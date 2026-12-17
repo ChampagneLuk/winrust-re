@@ -50,7 +50,11 @@ RENDERS = [
     ("photo-landscape", "photoview.exe", ["state=landscape"], "--render"),
     # paused on a subtitle, the folder's queue open at the side
     ("video-queue", "videoview.exe", ["state=queue"], "--render"),
-    ("installer-choose", r"examples\installer-ui.exe", ["state=choose"], "--render"),
+    # the Windows tools that take Windows' programs' places: the System log with an error open, the disks drawn to scale
+    ("events-system", "rs-events.exe", ["state=system"], "--render"),
+    ("diskmgmt-data", "rs-diskmgmt.exe", ["state=data"], "--render"),
+    # the installer with its "Windows tools" group scrolled into view, Notepad in the preview
+    ("installer-tools", r"examples\installer-ui.exe", ["state=tools"], "--render"),
 ]
 
 # feature pictures that are one app window: picture name -> render name
@@ -61,9 +65,11 @@ WINDOWS = {
     "taskmgr": "tm-processes",
     "taskmgr-speed": "tm-speed",
     "disk": "disk-drive-map",
+    "events": "events-system",
+    "diskmgmt": "diskmgmt-data",
     "photos": "photo-landscape",
     "video": "video-queue",
-    "installer": "installer-choose",
+    "installer": "installer-tools",
 }
 
 

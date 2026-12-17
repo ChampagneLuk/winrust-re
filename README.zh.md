@@ -18,7 +18,7 @@
 <h2 align="center">用 Rust 重新打造你的 Windows 桌面。</h2>
 
 <p align="center">
-  任务栏、开始菜单、文件资源管理器、设置、任务管理器和 Windows 搜索，全部重做成由 GPU 绘制的小型原生程序，另外还有我们自己的终端。不用 .NET，也不用 WebView：每个窗口都在几十毫秒内打开，浅色深色都是同一套设计，安装程序改动的一切都能一键还原。
+  任务栏、开始菜单、文件资源管理器、设置、任务管理器和 Windows 搜索，全部重做成由 GPU 绘制的小型原生程序，另外还有我们自己的终端和六个可选的 Windows 工具。不用 .NET，也不用 WebView：每个窗口都在几十毫秒内打开，浅色深色都是同一套设计，安装程序改动的一切都能一键还原。
 </p>
 
 <h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>下载 WinRust RE</ins></a> &nbsp;·&nbsp; <a href="#安装"><ins>安装</ins></a> &nbsp;·&nbsp; <a href="#功能"><ins>浏览功能 →</ins></a></h3>
@@ -59,13 +59,13 @@
 
 ### 随心的任务栏
 
-选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。
+选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。可选的灵动岛会显示正在播放的内容、时钟和下一个提醒，在最大化窗口旁则收成一条细线。
 
 [源码 →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="浮动任务栏上方打开的任务栏设置面板：Classic、Floating、Dock 三种形状，五种强调色，浅色、深色或自动，以及语言、任务栏位置和平铺窗口等选项"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="任务栏设置面板展开在浮动任务栏上方：Classic、Floating 和 Dock 三种形态，五种强调色，浅色、深色或自动，以及颜色、模板、任务栏布局、小组件与托盘、窗口、快捷键、集成和语言的入口"></picture>
 </td>
 </tr>
 <tr>
@@ -129,7 +129,7 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 
 ### 任务管理器
 
-按应用分组查看进程的 CPU、内存、磁盘、网络和 GPU，一次结束整个进程树，还能找出哪个启动项拖慢了开机、拖慢了多久。按 Ctrl+Shift+Esc 打开。
+按应用分组查看进程的 CPU、内存、磁盘、网络和 GPU，一次结束整个进程树，还能找出哪个启动项拖慢了开机、拖慢了多久。按 Ctrl+Shift+Esc 打开。优先级规则能让某个程序每次都以你设定的优先级启动。
 
 [源码 →](plugins/rtaskmgr-win32)
 
@@ -150,6 +150,20 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/taskmgr-speed-light.webp"><img src="docs/screenshots/taskmgr-speed.webp" width="100%" alt="任务管理器的加速页面：Normal、Game、Work 三个模式，带 Clear cache 按钮的内存条，以及每项都有开关的调整列表"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Windows 工具，重新做过
+
+记事本、计算器、事件查看器、设备管理器、注册表编辑器和磁盘管理，每个都是可选的，并在 Windows 自带程序的位置打开。卸载其中一个，Windows 自带的程序就回来了。
+
+[对 Windows 的更改 →](#对-windows-的更改)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/events-light.webp"><img src="docs/screenshots/events.webp" width="100%" alt="打开 System 日志的事件查看器：左侧是日志和错误数，中间是按天分组的事件，选中了 Windows Search 服务的错误，右侧是它的详细信息"></picture>
 </td>
 </tr>
 <tr>
@@ -178,6 +192,20 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/disk-light.webp"><img src="docs/screenshots/disk.webp" width="100%" alt="WinRust Disk 把 C 盘显示为按类型着色的文件夹树状图，右侧一栏是总计和最大的文件夹"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 磁盘管理
+
+按比例画出磁盘和卷。可以调整大小、新建卷、改盘符、改卷标和格式化；Windows 赖以运行的卷被锁定，删除或调整大小时要求输入盘符。
+
+[源码 →](plugins/rs-diskmgmt)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/diskmgmt-light.webp"><img src="docs/screenshots/diskmgmt.webp" width="100%" alt="磁盘管理，两块磁盘按比例绘制：卷显示为彩色条，下方是带可用空间的卷列表，右侧是选中的卷 Data (D:)，有 Extend、Resize、Change letter、Change label、Format 和 Delete volume"></picture>
 </td>
 </tr>
 <tr>
@@ -213,28 +241,38 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 
 ### 可以撤销的安装程序
 
-打开你想要的程序，每个都有实时预览，支持五种语言。Remove all 会让 Windows 恢复原样，所有保存的值都会还原。
+打开你想要的程序，每个都有实时预览，支持五种语言。Remove all 会让 Windows 恢复原样，所有保存的值都会还原。Update 可以更新所有已安装的内容，也可以只更新你选的模块。
 
 [安装 →](#安装)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/installer-light.webp"><img src="docs/screenshots/installer.webp" width="100%" alt="安装程序：左侧是带开关的程序列表，右侧是文件管理器的预览，底部是 Remove all、Update 和 Install 按钮"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/installer-light.webp"><img src="docs/screenshots/installer.webp" width="100%" alt="显示 Windows tools 分组的安装程序：带开关的 rs-notepad、rs-calc、rs-regedit、rs-events、rs-devices 和 rs-diskmgmt，右侧是记事本的预览，底部是 Remove all、Update 和 Install 按钮"></picture>
 </td>
 </tr>
 </table>
 
+**Windows 工具**（安装程序里的“Windows tools”分组，开启前不会安装）：
+
+- **记事本**（rs-notepad）：标签页、查找替换、转到行，保持文件读入时的编码，半秒打开 50 MB 的文件，未保存的标签页以草稿保留。
+- **计算器**（rs-calc）：标准、科学、程序员和换算，64 位十进制运算，所以 0.1 + 0.2 等于 0.3。
+- **事件查看器**（rs-events）：所有 Windows 日志、筛选、事件详情；System 日志的前几行几毫秒就能显示。
+- **设备管理器**（rs-devices）：设备树、属性、启用、禁用、卸载和驱动程序操作；Windows 需要的设备不能被禁用或卸载。
+- **注册表编辑器**（rs-regedit）：支持每种值类型的编辑器、查找、.reg 导入和导出；每次删除、重命名和导入前都会先备份，可在 Backups 页面还原。没有管理员权限时只能修改 HKEY_CURRENT_USER。
+- **磁盘管理**（rs-diskmgmt）：把磁盘和卷画成地图；调整大小、新建卷、删除、盘符、卷标、格式化。Windows 赖以运行的卷和系统分区被锁定；删除或调整大小时要求输入盘符。
+
 **还包括：**
 
-- **毫秒级搜索**：Alt+Space 直接从主文件表搜索所有 NTFS 驱动器，并通过更改日志保持最新。
-- **通知与日历**：日历上方的通知中心，显示 WinRust 自己的通知和托盘图标的气泡提示，并有免打扰模式。
+- **毫秒级搜索**：Alt+Space 直接从主文件表搜索所有 NTFS 驱动器，并通过更改日志保持最新。在右键菜单里固定一个结果，它就排在最前；设置里的 Search 页可以列出要跳过的文件夹。
+- **通知与日历**：日历上方的通知中心，显示 WinRust 自己的通知和托盘图标的气泡提示，并有免打扰模式。可以给日历上的任何一天添加提醒，到点时任务栏会通知你。
+- **任务栏上**：运行中应用下方的标记（每个应用一种颜色）、程序加在图标上的角标、Discord 的未读数、应用请求注意时的小圆点，以及负载旁边的网速（带详情卡片）。
+- **表情和符号**：Win+. 或 Win+; 打开选择器，有肤色、符号、搜索和最近使用，并插入你正在输入的窗口，不需要资源管理器。
 - **窗口触手可及**：任务视图把每个窗口显示为实时画面，Alt+Tab，任务栏按钮上的跳转列表和预览，Win+X，Win+1..9，资源管理器不是外壳时还有 Win+V 剪贴板历史。
 - **我们自己的快捷键**：Ctrl+Alt+T 打开终端（文件管理器里的"在终端中打开"也一样），Ctrl+Alt+W 平铺打开的窗口。
 - **你的外观**：浅色、深色或自动，五种强调色或任意颜色，任务栏的不透明度和大小，自动隐藏，保存整套外观的模板，动画完整、减弱或关闭，五种语言即时切换。
 - **签名更新**：计划任务检查本仓库的发布版本，验证 ed25519 签名的清单和每个文件的 SHA-256，绝不安装更旧的版本。
 - **不需要资源管理器的外壳**：rs-shell 维持会话（桌面、自启动、登录），reshell 让 Win+D、Win+E 和 Win+I 照常工作，并在任务栏崩溃时恢复系统任务栏。
 - **清理工具**：rs-du 清理缓存并隔离 30 天；在命令行中，debloat 关闭遥测、Copilot、Recall 和广告（可撤销），purge 删除预装的 Store 应用（不可撤销，会先列出）。
-- **即将推出**：我们自己的虚拟桌面，正在开发中。
 
 ---
 
@@ -242,11 +280,11 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 
 1. 从[最新版本](https://github.com/limeflash/winrust-re/releases/latest)下载 `WinRust.exe`（Windows 10 或 11，x64），或[自行构建](#构建)。
 2. 以管理员身份运行。SmartScreen 会提示 exe 未签名：**更多信息 → 仍要运行**。
-3. 窗口打开时已开启推荐的程序：任务栏、搜索、任务管理器、设置、终端、WinRust Disk、照片查看器和视频播放器，资源管理器保持不变。想让 rust-explorer 成为外壳就打开它，关掉不需要的，然后按 **Install**。组件按正确顺序安装；某个失败不会影响其他组件，最后一页列出每个组件的结果。
+3. 窗口打开时已开启推荐的程序：任务栏、搜索、任务管理器、设置、终端、WinRust Disk、照片查看器和视频播放器，资源管理器保持不变。想让 rust-explorer 成为外壳就打开它，关掉不需要的，然后按 **Install**。组件按正确顺序安装；某个失败不会影响其他组件，最后一页列出每个组件的结果。Windows 工具（记事本、计算器等）在单独的分组里，开启前不会安装。
 
 如果 UAC 要求输入其他管理员的密码，你的个人设置仍会写给当前登录的用户；如果安装程序无法确定是谁，它会在改动任何内容之前停止。
 
-**更新。** 计划任务 `WinRust-update` 在开机时和每天一次检查新版本。正在运行的程序会在下次启动时切换到新版本。要关闭更新，禁用该任务；要手动更新，运行更新的 `WinRust.exe` 并按 **Update**。日志：`%ProgramData%\plugin-launcher\install.log`。
+**更新。** 计划任务 `WinRust-update` 在开机时和每天一次检查新版本。正在运行的程序会在下次启动时切换到新版本。要关闭更新，运行 `plugin-launcher autoupdate off`（`on` 可恢复；该选择保存在 `HKLM\...\Uninstall\WinRust\AutoUpdate`，重新安装后依然有效）；要手动更新，运行更新的 `WinRust.exe` 并按 **Update**。日志：`%ProgramData%\plugin-launcher\install.log`。
 
 **卸载。** 在安装程序中按 **Remove all**，或在 **设置 → 应用 → 已安装的应用 → WinRust → 卸载**，即可恢复 Windows 搜索、任务栏、资源管理器和各项服务。卸载单个组件：`plugin-launcher uninstall <名称>`。没有任务栏也没有桌面了？按 Ctrl+Alt+Del → 任务管理器 → 运行新任务 → `explorer.exe`，然后运行安装程序并按 Remove all。
 
@@ -259,6 +297,7 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 | topbar | 隐藏系统任务栏；安装 reshell、rs-du 和可选的 PowerShell 配置文件片段（`zoxide`、`rg`、`eza`、`bat`，缺少时不起作用） |
 | rust-explorer | 文件夹在它里面打开；资源管理器不再是外壳（任务栏出错时会恢复）；全新安装时，在能备份原值的前提下调整 InventorySvc、DoSvc 和 svchost 拆分阈值。需要 topbar |
 | 设置、终端、Disk、照片查看器、视频播放器 | 只有自己的文件和一个开始菜单快捷方式，照片查看器和视频播放器各有一个"打开方式"条目 |
+| Windows 工具：记事本、计算器、注册表编辑器、事件查看器、设备管理器、磁盘管理（可选） | 每个都有自己的文件夹和一个开始菜单快捷方式。`notepad.exe`、`calc.exe`、`regedit.exe` 和 `eventvwr.exe` 被重定向到它们（系统文件不变），事件查看器、设备管理器和磁盘管理也能从各自的 `.msc` 打开：只要其中一个已安装，就由小巧的 rs-mmc 代替 `mmc.exe`，并把其他所有控制台交给真正的 mmc。重定向只在新 exe 成功启动一次之后才写入，卸载时恢复之前的值 |
 | debloat（命令行） | 服务和策略；旧值会保存，卸载时恢复 |
 | purge（命令行） | **不可撤销。** 为所有用户并从系统映像中删除预装应用；单独运行 `purge.exe` 只会列出 |
 
@@ -292,6 +331,7 @@ flowchart LR
     disk["WinRust Disk"]
     photos["照片查看器"]
     video["视频播放器"]
+    tools["Windows 工具<br/>记事本 · 计算器 · 事件<br/>设备 · 注册表 · 磁盘"]
   end
   ui[("winrust-ui<br/>Direct2D · DirectComposition · 控件")]
   installer -- "安装并保存原始值" --> shell
@@ -326,7 +366,8 @@ src/          安装程序（plugin-launcher.exe，发布为 WinRust.exe）：PL
 common/       winrust-common：语言（t!/tf!）、样式与配色、注册表、进程、MFT 读取
 ui/           winrust-ui：窗口宿主、Direct2D/DirectComposition 渲染器、控件、--render/--selftest/--bench
 plugins/      每个程序一个 crate：topbar、rust-explorer、rs-shell、rust-settings、rtaskmgr-win32、winrust-disk、photoview、
-              videoview、rust-term、rust-search（独立 workspace）、rs-du、debloat、purge
+              videoview、rust-term、rust-search（独立 workspace）、rs-du、debloat、purge、
+              rs-notepad、rs-calc、rs-events、rs-devices、rs-regedit、rs-diskmgmt、rs-mmc（Windows 工具）
 ReShell/      reshell：桌面快捷键和任务栏看门狗
 scripts/      构建、更新单个插件、发布、README 图片
 ```
@@ -355,9 +396,11 @@ target\release\rtaskmgr-win32.exe --render-all shots\        # 所有状态，�
 ```
 plugin-launcher list
 plugin-launcher install <插件>... --yes     (或 `all`；不加 --yes 只打印警告)
+plugin-launcher install <插件>... --dry-run --json   (install 将执行内容的 JSON，按顺序；不改动任何内容；两个参数都必须)
 plugin-launcher uninstall <插件>
 plugin-launcher rollback --yes                (全部移除)
 plugin-launcher autoupdate                    (立即检查一次更新)
+plugin-launcher autoupdate on|off            (自动更新的开关)
 ```
 
 添加插件：在 `plugins/` 中新建 crate，在 `payload.txt` 中加一行，在 `src/install/` 中写一对先保存原始值的 install/uninstall，并在 `PLUGINS` 中加一项。

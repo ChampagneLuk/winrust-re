@@ -18,7 +18,7 @@
 <h2 align="center">Your Windows desktop, rebuilt in Rust.</h2>
 
 <p align="center">
-  The taskbar, Start, File Explorer, Settings, Task Manager and Windows Search, redone as small native programs drawn on the GPU, plus a terminal of our own. No .NET, no WebView: every window opens in tens of milliseconds, all of them share one design in light or dark, and whatever the installer changes comes back with one button.
+  The taskbar, Start, File Explorer, Settings, Task Manager and Windows Search, redone as small native programs drawn on the GPU, plus a terminal of our own and six optional Windows tools. No .NET, no WebView: every window opens in tens of milliseconds, all of them share one design in light or dark, and whatever the installer changes comes back with one button.
 </p>
 
 <h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>Download WinRust RE</ins></a> &nbsp;·&nbsp; <a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#features"><ins>Take the tour →</ins></a></h3>
@@ -59,13 +59,13 @@ Press Win and Start fills the screen: your desktops along the top, a search for 
 
 ### A bar your way
 
-Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out.
+Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out. An optional Dynamic Island shows what is playing, the clock and your next reminder, and beside a maximized window it folds to a thin line.
 
 [Source →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="The bar's settings panel open above the floating bar: the Classic, Floating and Dock shapes, five accent colours, Light, Dark or Auto, and rows for the language, the bar's position and tiling the windows"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="The bar's settings panel open above the floating bar: the Classic, Floating and Dock shapes, five accent colours, Light, Dark or Auto, and tiles for colours, templates, bar layout, widgets and tray, windows, shortcuts, integration and language"></picture>
 </td>
 </tr>
 <tr>
@@ -129,7 +129,7 @@ Change resolution, scale and HDR, switch sound devices, join Wi-Fi and pair Blue
 
 ### Task Manager
 
-See processes grouped by app with CPU, memory, disk, network and GPU, end a whole tree, and find which startup app slowed your boot, and by how much. Ctrl+Shift+Esc opens it.
+See processes grouped by app with CPU, memory, disk, network and GPU, end a whole tree, and find which startup app slowed your boot, and by how much. Ctrl+Shift+Esc opens it. A priority rule makes a program start at the priority you set, every time.
 
 [Source →](plugins/rtaskmgr-win32)
 
@@ -150,6 +150,20 @@ Switch to Game or Work and the background services you don't need stop, then sta
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/taskmgr-speed-light.webp"><img src="docs/screenshots/taskmgr-speed.webp" width="100%" alt="The Speed page of Task Manager: the Normal, Game and Work profiles, the memory bar with a Clear cache button, and a list of tweaks, each with its own switch"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Windows tools, redone
+
+Notepad, Calculator, Event Viewer, Device Manager, Registry Editor and Disk Management, each optional and each opening in place of Windows' own. Remove one and Windows' program is back.
+
+[What it changes →](#what-it-changes-in-windows)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/events-light.webp"><img src="docs/screenshots/events.webp" width="100%" alt="The Event Viewer on the System log: the logs with their error counts on the left, the events grouped by day with a Windows Search service error selected in the middle, and its details on the right"></picture>
 </td>
 </tr>
 <tr>
@@ -178,6 +192,20 @@ See what fills a drive as a map of rectangles, read straight from the NTFS maste
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/disk-light.webp"><img src="docs/screenshots/disk.webp" width="100%" alt="WinRust Disk showing drive C as a treemap of folders in colour by kind, with the drive's totals and biggest folders in a column on the right"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Disk Management
+
+Disks and volumes drawn to scale. Resize, new volume, letter, label and format are there; the volumes Windows runs from are locked, and deleting or resizing asks you to type the drive letter.
+
+[Source →](plugins/rs-diskmgmt)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/diskmgmt-light.webp"><img src="docs/screenshots/diskmgmt.webp" width="100%" alt="Disk Management with two disks drawn to scale: their volumes as coloured bars, the list of volumes with free space under them, and on the right the selected volume Data (D:) with Extend, Resize, Change letter, Change label, Format and Delete volume"></picture>
 </td>
 </tr>
 <tr>
@@ -213,28 +241,38 @@ A small player on Windows' own codecs: previews as you seek, subtitles, speed, t
 
 ### An installer that undoes
 
-Switch on the programs you want, with a live preview of each, in one of five languages. Remove all puts Windows back as it was, every saved value restored.
+Switch on the programs you want, with a live preview of each, in one of five languages. Remove all puts Windows back as it was, every saved value restored. Update refreshes everything installed or only the modules you pick.
 
 [Install →](#install)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/installer-light.webp"><img src="docs/screenshots/installer.webp" width="100%" alt="The installer: a list of programs with switches on the left, a preview of the file manager on the right, and Remove all, Update and Install buttons at the bottom"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/installer-light.webp"><img src="docs/screenshots/installer.webp" width="100%" alt="The installer with its Windows tools group in view: rs-notepad, rs-calc, rs-regedit, rs-events, rs-devices and rs-diskmgmt with switches, a preview of Notepad on the right, and Remove all, Update and Install buttons at the bottom"></picture>
 </td>
 </tr>
 </table>
 
+**The Windows tools** (the installer's "Windows tools" group, off until you switch them on):
+
+- **Notepad** (rs-notepad): tabs, find and replace, go to line, keeps the encoding a file was read in, opens a 50 MB file in half a second, keeps unsaved tabs as drafts.
+- **Calculator** (rs-calc): standard, scientific, programmer and converter, with 64-digit decimal math, so 0.1 + 0.2 is 0.3.
+- **Event Viewer** (rs-events): every Windows log, filters, details of an event; the first rows of System in a few milliseconds.
+- **Device Manager** (rs-devices): the device tree, properties, enable, disable, uninstall and driver actions; devices Windows needs cannot be disabled or uninstalled.
+- **Registry Editor** (rs-regedit): editors for every value type, find, .reg import and export; every delete, rename and import is backed up first and restored from the Backups page. Without administrator rights it changes only HKEY_CURRENT_USER.
+- **Disk Management** (rs-diskmgmt): disks and volumes as a map; resize, new volume, delete, letter, label, format. The volumes Windows runs from and the system partitions are locked; deleting or resizing asks for the drive letter to be typed.
+
 **Also in the box:**
 
-- **Search in milliseconds**: Alt+Space searches every NTFS drive from its master file table, kept current through the change journal.
-- **Notifications and the calendar**: a notification centre above the calendar for WinRust's own notices and the tray icons' balloons, with Do not disturb.
+- **Search in milliseconds**: Alt+Space searches every NTFS drive from its master file table, kept current through the change journal. Pin a result from its right-click menu and it comes first; Settings has a Search page for the folders to skip.
+- **Notifications and the calendar**: a notification centre above the calendar for WinRust's own notices and the tray icons' balloons, with Do not disturb. Add a reminder to any day of the calendar and the bar tells you when it is due.
+- **On the bar**: marks under running apps, a colour per app; badges programs put on their icons, Discord's unread count and a dot when an app asks for attention; the network's speed beside the load, with a card of details.
+- **Emoji and symbols**: Win+. or Win+; opens a picker with skin tones, symbols, search and recent picks, and inserts into the window you were typing in, with no Explorer needed.
 - **Windows at hand**: Task view with every window as a live picture, Alt+Tab, jump lists and previews on the bar's buttons, Win+X, Win+1..9, and Win+V clipboard history when Explorer is not the shell.
 - **Keys of our own**: Ctrl+Alt+T opens the Terminal (so does "Open in Terminal" in the file manager), Ctrl+Alt+W tiles the open windows.
 - **Your look**: Light, Dark or Auto, five accents or any colour, the bar's opacity and size, auto-hide, templates that save a whole look, animations full, reduced or off, and five languages switched live.
 - **Signed updates**: a scheduled task checks this repository's releases, verifies an ed25519-signed manifest and every file's SHA-256, and never installs an older build.
 - **A shell without Explorer**: rs-shell keeps the session (desktop, autostart, sign-in) and reshell keeps Win+D, Win+E and Win+I working and brings the taskbar back if the bar ever dies.
 - **Clean-up tools**: rs-du clears caches into a 30-day quarantine; on the command line, debloat turns off telemetry, Copilot, Recall and ads (reversible) and purge removes the bundled Store apps (irreversible, it lists first).
-- **Coming next**: virtual desktops of our own.
 
 ---
 
@@ -242,7 +280,7 @@ Switch on the programs you want, with a live preview of each, in one of five lan
 
 1. Download `WinRust.exe` from the [latest release](https://github.com/limeflash/winrust-re/releases/latest) (Windows 10 or 11, x64), or [build it](#build).
 2. Run it as administrator. SmartScreen warns about an unsigned exe: **More info → Run anyway**.
-3. The window opens with the recommended programs switched on: the bar, search, Task Manager, Settings, the Terminal, WinRust Disk, the photo viewer and the video player, with Explorer left in place. Switch on rust-explorer to make it the shell, switch off what you don't want, and press **Install**. Components go in the right order; one that fails does not stop the others, and the last page lists each with its result.
+3. The window opens with the recommended programs switched on: the bar, search, Task Manager, Settings, the Terminal, WinRust Disk, the photo viewer and the video player, with Explorer left in place. Switch on rust-explorer to make it the shell, switch off what you don't want, and press **Install**. Components go in the right order; one that fails does not stop the others, and the last page lists each with its result. The Windows tools (Notepad, Calculator and the rest) are in a group of their own and stay off until you switch them on.
 
 If UAC asks for another administrator's password, your own settings still go to the user who is signed in; if the installer cannot tell who that is, it stops before changing anything.
 
@@ -259,6 +297,7 @@ If UAC asks for another administrator's password, your own settings still go to 
 | topbar | Hides the stock taskbar; installs reshell, rs-du and an optional PowerShell profile block (`zoxide`, `rg`, `eza`, `bat`, idle if missing) |
 | rust-explorer | Folders open in it; Explorer stops being the shell (and comes back if the bar fails); on fresh installs adjusts InventorySvc, DoSvc and the svchost split threshold when their values can be backed up. Requires topbar |
 | Settings, Terminal, Disk, Photo viewer, Video player | Nothing but their files and a Start shortcut, and for the viewer and the player an "Open with" entry |
+| Windows tools: Notepad, Calculator, Registry Editor, Event Viewer, Device Manager, Disk Management (optional) | Each in a folder of its own with a Start shortcut. `notepad.exe`, `calc.exe`, `regedit.exe` and `eventvwr.exe` are redirected to them (the system files are untouched), and Event Viewer, Device Manager and Disk Management also open from their `.msc` files: while one of them is installed, a small rs-mmc stands in for `mmc.exe` and hands every other console to the real one. A redirect is written only after the new exe has started once, and uninstalling puts the earlier value back |
 | debloat (command line) | Services and policies; old values saved and restored on uninstall |
 | purge (command line) | **Irreversible.** Removes the bundled apps for all users and from the image; `purge.exe` alone only lists |
 
@@ -292,6 +331,7 @@ flowchart LR
     disk["WinRust Disk"]
     photos["Photo viewer"]
     video["Video player"]
+    tools["Windows tools<br/>Notepad · Calculator · Event Viewer<br/>Device Manager · Registry · Disks"]
   end
   ui[("winrust-ui<br/>Direct2D · DirectComposition · widgets")]
   installer -- "installs, saves the originals" --> shell
@@ -326,7 +366,8 @@ src/          the installer (plugin-launcher.exe, shipped as WinRust.exe): PLUGI
 common/       winrust-common: languages (t!/tf!), styles and palettes, registry, processes, MFT reader
 ui/           winrust-ui: window host, Direct2D/DirectComposition renderer, widgets, --render/--selftest/--bench
 plugins/      one crate per program: topbar, rust-explorer, rs-shell, rust-settings, rtaskmgr-win32, winrust-disk, photoview,
-              videoview, rust-term, rust-search (own workspace), rs-du, debloat, purge
+              videoview, rust-term, rust-search (own workspace), rs-du, debloat, purge,
+              rs-notepad, rs-calc, rs-events, rs-devices, rs-regedit, rs-diskmgmt, rs-mmc (the Windows tools)
 ReShell/      reshell: desktop hotkeys and the bar's watchdog
 scripts/      build, update one plugin, release, the README pictures
 ```
