@@ -138,9 +138,11 @@ fn exe_key(name: &str) -> String {
     name.to_lowercase().replace('_', "-")
 }
 
-/// An exe that is not a program to launch: a copy in Windows' component store.
+/// An exe that is not a program to launch: a copy in Windows' component store, or a build's output (cargo's `target`, whose
+/// `deps` names each build with a hash).
 pub fn junk_exe(path: &str) -> bool {
-    path.to_lowercase().contains(r"\winsxs\")
+    let p = path.to_lowercase();
+    [r"\winsxs\", r"\target\debug\", r"\target\release\"].iter().any(|s| p.contains(s))
 }
 
 /// The classic panels as (name in the user's language, full path): those whose file is in `sys32` (`exists`), and not one whose
