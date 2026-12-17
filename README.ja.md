@@ -18,7 +18,7 @@
 <h2 align="center">Windows のデスクトップを、Rust で作り直す。</h2>
 
 <p align="center">
-  タスク バー、スタート、エクスプローラー、設定、タスク マネージャー、Windows Search を、GPU で描く小さなネイティブ プログラムとして作り直し、独自のターミナルも加えました。.NET も WebView も使いません。どのウィンドウも数十ミリ秒で開き、ライトでもダークでも同じデザインでそろい、インストーラーが変えたものはボタンひとつで元に戻ります。
+  タスク バー、スタート、エクスプローラー、設定、タスク マネージャー、Windows Search を、GPU で描く小さなネイティブ プログラムとして作り直し、独自のターミナルと、任意で入れられる 6 つの Windows ツールも加えました。.NET も WebView も使いません。どのウィンドウも数十ミリ秒で開き、ライトでもダークでも同じデザインでそろい、インストーラーが変えたものはボタンひとつで元に戻ります。
 </p>
 
 <h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>WinRust RE をダウンロード</ins></a> &nbsp;·&nbsp; <a href="#インストール"><ins>インストール</ins></a> &nbsp;·&nbsp; <a href="#機能"><ins>ツアー →</ins></a></h3>
@@ -59,13 +59,13 @@ Win キーを押すとスタートが画面を覆います。上にはデスク�
 
 ### 思いどおりのバー
 
-Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。
+Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。任意の Dynamic Island が、再生中のもの、時計、次のリマインダーを表示し、最大化したウィンドウの横では細い線にたたまれます。
 
 [ソース →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="フローティング バーの上に開いたバーの設定。Classic・Floating・Dock の形、5 つのアクセント色、ライト・ダーク・自動、言語、バーの位置、ウィンドウの並べ替えの行"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="バーの設定パネルがフローティング バーの上に開いた様子。Classic・Floating・Dock の形、5 つのアクセント色、ライト・ダーク・自動、そして色、テンプレート、バーのレイアウト、ウィジェットとトレイ、ウィンドウ、ショートカット、連携、言語の項目"></picture>
 </td>
 </tr>
 <tr>
@@ -129,7 +129,7 @@ Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッ
 
 ### タスク マネージャー
 
-アプリごとにまとめたプロセスと CPU・メモリ・ディスク・ネットワーク・GPU、ツリーごとの終了、そしてどのスタートアップ アプリが起動を何秒遅らせたか。Ctrl+Shift+Esc で開きます。
+アプリごとにまとめたプロセスと CPU・メモリ・ディスク・ネットワーク・GPU、ツリーごとの終了、そしてどのスタートアップ アプリが起動を何秒遅らせたか。Ctrl+Shift+Esc で開きます。優先度ルールを作ると、そのプログラムは毎回、設定した優先度で起動します。
 
 [ソース →](plugins/rtaskmgr-win32)
 
@@ -150,6 +150,20 @@ Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッ
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/taskmgr-speed-light.webp"><img src="docs/screenshots/taskmgr-speed.webp" width="100%" alt="タスク マネージャーのスピード ページ。Normal・Game・Work のプロファイル、Clear cache ボタン付きのメモリ バー、それぞれにスイッチのある調整の一覧"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Windows ツール、作り直し
+
+メモ帳、電卓、イベント ビューアー、デバイス マネージャー、レジストリ エディター、ディスクの管理。どれも任意で、Windows 標準のものの代わりに開きます。1 つ削除すれば Windows 標準のものが戻ります。
+
+[Windows への変更点 →](#windows-への変更点)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/events-light.webp"><img src="docs/screenshots/events.webp" width="100%" alt="System ログを開いたイベント ビューアー。左にログとエラー数、中央に日ごとにまとめたイベント（Windows Search サービスのエラーを選択）、右にその詳細"></picture>
 </td>
 </tr>
 <tr>
@@ -178,6 +192,20 @@ Win+Shift+S で領域・ウィンドウ・画面全体を切り取り、Win+Shif
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/disk-light.webp"><img src="docs/screenshots/disk.webp" width="100%" alt="ドライブ C を種類ごとに色分けしたフォルダーのツリーマップで表示する WinRust Disk。右に合計と大きなフォルダーの一覧"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### ディスクの管理
+
+ディスクとボリュームを縮尺どおりに表示。サイズ変更、新しいボリューム、ドライブ文字、ラベル、フォーマットができます。Windows が動いているボリュームはロックされ、削除やサイズ変更ではドライブ文字の入力を求められます。
+
+[ソース →](plugins/rs-diskmgmt)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/diskmgmt-light.webp"><img src="docs/screenshots/diskmgmt.webp" width="100%" alt="縮尺どおりに描いた 2 台のディスク。ボリュームは色分けの帯で、その下に空き容量付きのボリューム一覧、右に選択中の Data (D:) と Extend・Resize・Change letter・Change label・Format・Delete volume"></picture>
 </td>
 </tr>
 <tr>
@@ -213,28 +241,38 @@ Windows 自身のコーデックで動く小さなプレーヤー: シーク時�
 
 ### 元に戻せるインストーラー
 
-使いたいプログラムをオンにするだけ。それぞれのライブ プレビュー付きで、5 つの言語から選べます。Remove all で Windows は元どおり、保存した値もすべて戻ります。
+使いたいプログラムをオンにするだけ。それぞれのライブ プレビュー付きで、5 つの言語から選べます。Remove all で Windows は元どおり、保存した値もすべて戻ります。Update は、インストール済みのすべて、または選んだモジュールだけを更新します。
 
 [インストール →](#インストール)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/installer-light.webp"><img src="docs/screenshots/installer.webp" width="100%" alt="インストーラー。左にスイッチ付きのプログラム一覧、右にファイル マネージャーのプレビュー、下に Remove all・Update・Install ボタン"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/installer-light.webp"><img src="docs/screenshots/installer.webp" width="100%" alt="Windows ツールのグループを表示したインストーラー。左にスイッチ付きの rs-notepad・rs-calc・rs-regedit・rs-events・rs-devices・rs-diskmgmt、右にメモ帳のプレビュー、下に Remove all・Update・Install ボタン"></picture>
 </td>
 </tr>
 </table>
 
+**Windows ツール**（インストーラーの「Windows tools」グループ。オンにするまで入りません）:
+
+- **メモ帳**（rs-notepad）: タブ、検索と置換、行へ移動、読み込んだエンコードのまま保存、50 MB のファイルを 0.5 秒で開き、未保存のタブは下書きとして保持。
+- **電卓**（rs-calc）: 標準・関数・プログラマー・単位変換、64 桁の 10 進演算なので 0.1 + 0.2 は 0.3。
+- **イベント ビューアー**（rs-events）: Windows のすべてのログ、フィルター、イベントの詳細。System の最初の行は数ミリ秒で表示。
+- **デバイス マネージャー**（rs-devices）: デバイスのツリー、プロパティ、有効化・無効化・削除、ドライバー操作。Windows に必要なデバイスは無効化も削除もできません。
+- **レジストリ エディター**（rs-regedit）: すべての値の型に対応するエディター、検索、.reg のインポートとエクスポート。削除・名前変更・インポートの前に必ずバックアップを取り、Backups ページから戻せます。管理者権限がなければ変更できるのは HKEY_CURRENT_USER だけです。
+- **ディスクの管理**（rs-diskmgmt）: ディスクとボリュームをマップで表示。サイズ変更、新しいボリューム、削除、ドライブ文字、ラベル、フォーマット。Windows が動いているボリュームとシステム パーティションはロックされ、削除とサイズ変更ではドライブ文字の入力を求められます。
+
 **ほかにも入っているもの:**
 
-- **ミリ秒の検索**: Alt+Space で、すべての NTFS ドライブをマスター ファイル テーブルから検索。変更ジャーナルで常に最新です。
-- **通知とカレンダー**: カレンダーの上に通知センター。WinRust 自身の通知とトレイ アイコンのバルーンを表示し、応答不可モードもあります。
+- **ミリ秒の検索**: Alt+Space で、すべての NTFS ドライブをマスター ファイル テーブルから検索。変更ジャーナルで常に最新です。検索結果は右クリック メニューでピン留めすると先頭に並びます。設定の Search ページで、検索から外すフォルダーを指定できます。
+- **通知とカレンダー**: カレンダーの上に通知センター。WinRust 自身の通知とトレイ アイコンのバルーンを表示し、応答不可モードもあります。カレンダーのどの日にもリマインダーを追加でき、期限になるとバーが知らせます。
+- **バーの上で**: 実行中のアプリの下のマーク（色はアプリごと）、プログラムがアイコンに付けるバッジ、Discord の未読数、アプリが注意を求めるときの点、負荷の横のネットワーク速度（詳細カード付き）。
+- **絵文字と記号**: Win+. または Win+; で、スキン トーン、記号、検索、最近使ったものを備えたピッカーが開き、入力中のウィンドウに挿入します。エクスプローラーは不要です。
 - **ウィンドウを手元に**: すべてのウィンドウをライブ表示するタスク ビュー、Alt+Tab、バーのボタンのジャンプ リストとプレビュー、Win+X、Win+1..9、エクスプローラーがシェルでないときは Win+V のクリップボード履歴。
 - **独自のショートカット**: Ctrl+Alt+T でターミナル（ファイル マネージャーの「ターミナルで開く」も同じ）、Ctrl+Alt+W で開いているウィンドウを並べます。
 - **自分好みの見た目**: ライト・ダーク・自動、5 つのアクセントか任意の色、バーの不透明度とサイズ、自動的に隠す、見た目をまるごと保存するテンプレート、アニメーションはフル・控えめ・オフ、5 言語をその場で切り替え。
 - **署名付きの更新**: スケジュール タスクがこのリポジトリのリリースを確認し、ed25519 で署名されたマニフェストと各ファイルの SHA-256 を検証し、古いビルドは決して入れません。
 - **エクスプローラーなしのシェル**: rs-shell がセッション（デスクトップ、スタートアップ、サインイン）を保ち、reshell が Win+D・Win+E・Win+I を動かし、バーが落ちたらタスク バーを戻します。
 - **掃除の道具**: rs-du はキャッシュを 30 日間の検疫付きで片づけます。コマンド ラインでは debloat がテレメトリ・Copilot・Recall・広告をオフに（元に戻せます）、purge が同梱の Store アプリを削除します（元に戻せません。まず一覧を表示）。
-- **次に来るもの**: 独自の仮想デスクトップを開発中です。
 
 ---
 
@@ -242,11 +280,11 @@ Windows 自身のコーデックで動く小さなプレーヤー: シーク時�
 
 1. [最新リリース](https://github.com/limeflash/winrust-re/releases/latest)から `WinRust.exe` をダウンロード（Windows 10 または 11、x64）するか、[自分でビルド](#ビルド)します。
 2. 管理者として実行します。署名のない exe なので SmartScreen が警告します: **詳細情報 → 実行**。
-3. ウィンドウは推奨プログラムがオンの状態で開きます: バー、検索、タスク マネージャー、設定、ターミナル、WinRust Disk、フォト ビューアー、ビデオ プレーヤー。エクスプローラーはそのまま残ります。rust-explorer をシェルにしたいならオンに、要らないものはオフにして **Install** を押します。コンポーネントは正しい順に入り、1 つが失敗してもほかは止まらず、最後のページにそれぞれの結果が並びます。
+3. ウィンドウは推奨プログラムがオンの状態で開きます: バー、検索、タスク マネージャー、設定、ターミナル、WinRust Disk、フォト ビューアー、ビデオ プレーヤー。エクスプローラーはそのまま残ります。rust-explorer をシェルにしたいならオンに、要らないものはオフにして **Install** を押します。コンポーネントは正しい順に入り、1 つが失敗してもほかは止まらず、最後のページにそれぞれの結果が並びます。Windows ツール（メモ帳、電卓ほか）は専用のグループにあり、オンにするまで入りません。
 
 UAC が別の管理者のパスワードを求めても、ユーザーごとの設定はサインイン中のユーザーに入ります。それが誰か判断できないときは、何も変えずに止まります。
 
-**更新。** スケジュール タスク `WinRust-update` が起動時と 1 日 1 回新しいリリースを確認します。実行中のプログラムは次回の起動時に新しいバージョンに切り替わります。止めるにはタスクを無効に、手動で更新するには新しい `WinRust.exe` を実行して **Update** を押します。ログ: `%ProgramData%\plugin-launcher\install.log`。
+**更新。** スケジュール タスク `WinRust-update` が起動時と 1 日 1 回新しいリリースを確認します。実行中のプログラムは次回の起動時に新しいバージョンに切り替わります。止めるには `plugin-launcher autoupdate off` を実行（`on` で戻ります。選択は `HKLM\...\Uninstall\WinRust\AutoUpdate` に保存され、再インストールしても残ります）、手動で更新するには新しい `WinRust.exe` を実行して **Update** を押します。ログ: `%ProgramData%\plugin-launcher\install.log`。
 
 **削除。** インストーラーの **Remove all**、または **設定 → アプリ → インストールされているアプリ → WinRust → アンインストール** で、Windows Search、タスク バー、エクスプローラー、サービスが戻ります。1 つだけなら `plugin-launcher uninstall <名前>`。タスク バーもデスクトップもなくなったら: Ctrl+Alt+Del → タスク マネージャー → 新しいタスクの実行 → `explorer.exe`、それからインストーラーを実行して Remove all を押します。
 
@@ -259,6 +297,7 @@ UAC が別の管理者のパスワードを求めても、ユーザーごとの�
 | topbar | 標準のタスク バーを隠す。reshell、rs-du、任意の PowerShell プロファイル ブロック（`zoxide`、`rg`、`eza`、`bat`、なければ何もしない）を入れる |
 | rust-explorer | フォルダーがこれで開く。エクスプローラーはシェルでなくなる（バーが失敗すれば戻る）。新規インストールでは、値をバックアップできる場合に InventorySvc、DoSvc と svchost の分割しきい値を調整。topbar が必要 |
 | 設定、ターミナル、Disk、フォト ビューアー、ビデオ プレーヤー | 自分のファイルとスタートのショートカットだけ。ビューアーとプレーヤーは「プログラムから開く」にも登録 |
+| Windows ツール: メモ帳、電卓、レジストリ エディター、イベント ビューアー、デバイス マネージャー、ディスクの管理（任意） | それぞれ専用のフォルダーとスタートのショートカット。`notepad.exe`、`calc.exe`、`regedit.exe`、`eventvwr.exe` をこれらにリダイレクト（システム ファイルはそのまま）。イベント ビューアー、デバイス マネージャー、ディスクの管理は `.msc` からも開きます。そのうち 1 つでも入っている間は、小さな rs-mmc が `mmc.exe` の代わりに動き、ほかのコンソールは本物に渡します。リダイレクトは新しい exe を 1 度起動できてから書き込み、アンインストールで以前の値に戻します |
 | debloat（コマンド ライン） | サービスとポリシー。元の値を保存し、アンインストールで戻す |
 | purge（コマンド ライン） | **元に戻せません。** 同梱アプリを全ユーザーとイメージから削除。`purge.exe` だけなら一覧を表示するのみ |
 
@@ -292,6 +331,7 @@ flowchart LR
     disk["WinRust Disk"]
     photos["フォト ビューアー"]
     video["ビデオ プレーヤー"]
+    tools["Windows ツール<br/>メモ帳 · 電卓 · イベント<br/>デバイス · レジストリ · ディスク"]
   end
   ui[("winrust-ui<br/>Direct2D · DirectComposition · ウィジェット")]
   installer -- "インストールし、元の値を保存" --> shell
@@ -326,7 +366,8 @@ src/          インストーラー（plugin-launcher.exe、リリースでは W
 common/       winrust-common: 言語（t!/tf!）、スタイルとパレット、レジストリ、プロセス、MFT リーダー
 ui/           winrust-ui: ウィンドウ ホスト、Direct2D/DirectComposition レンダラー、ウィジェット、--render/--selftest/--bench
 plugins/      プログラムごとのクレート: topbar、rust-explorer、rs-shell、rust-settings、rtaskmgr-win32、winrust-disk、photoview、
-              videoview、rust-term、rust-search（独自のワークスペース）、rs-du、debloat、purge
+              videoview、rust-term、rust-search（独自のワークスペース）、rs-du、debloat、purge、
+              rs-notepad、rs-calc、rs-events、rs-devices、rs-regedit、rs-diskmgmt、rs-mmc（Windows ツール）
 ReShell/      reshell: デスクトップのホットキーとバーの監視
 scripts/      ビルド、プラグイン 1 つの更新、リリース、README の画像
 ```
@@ -355,9 +396,11 @@ target\release\rtaskmgr-win32.exe --render-all shots\        # 全状態、ダ�
 ```
 plugin-launcher list
 plugin-launcher install <プラグイン>... --yes     (または `all`。--yes がなければ警告を表示するだけ)
+plugin-launcher install <プラグイン>... --dry-run --json   (install が行う内容を順に JSON で出力。何も変更しない。両方のフラグが必要)
 plugin-launcher uninstall <プラグイン>
 plugin-launcher rollback --yes                (すべて削除)
 plugin-launcher autoupdate                    (今すぐ更新を 1 回確認)
+plugin-launcher autoupdate on|off            (自動更新のスイッチ)
 ```
 
 プラグインの追加: `plugins/` にクレート、`payload.txt` に 1 行、元の値を先に保存する install/uninstall の組を `src/install/` に、そして `PLUGINS` に項目を 1 つ。
