@@ -197,6 +197,13 @@ pub(crate) fn repair_steps(s: &mut impl Sys) -> Result<bool, String> {
         unhook_msc(s)?;
         fixed = true;
     }
+    // an install from before 0.8.10 (an update swaps files only): the mmc.exe Debugger gives way to the .msc command
+    let mmc = exe_of(&pf, &MMC);
+    if s.is_file(&mmc) && ours(s.debugger("mmc.exe"), &OLD_MMC) {
+        leave_old_mmc(s)?;
+        hook_msc(s, &mmc)?;
+        fixed = true;
+    }
     Ok(fixed)
 }
 
@@ -554,6 +561,19 @@ mod tests {
         assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())), "the command goes with its exe");
         assert_eq!(f.debugger["calc.exe"], r"C:\Tools\OtherCalc.exe", "another program's is not ours to check");
         assert_eq!(repair_steps(&mut f), Ok(false));
+    }
+
+    #[test]
+    fn an_update_of_an_old_install_moves_the_mmc_debugger_to_the_msc_command() {
+        // files swapped by an update, registry still as 0.8.9 left it
+        let mut f = windows();
+        f.files.insert(exe_of(&f.program_files(), &MMC));
+        f.debugger.insert("mmc.exe".into(), r#""C:\Program Files\rs-mmc\rs-mmc.exe""#.into());
+        assert_eq!(repair_steps(&mut f), Ok(true));
+        assert!(!f.debugger.contains_key("mmc.exe"));
+        assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), OURS_MSC.into())));
+        assert_eq!(f.msc_saved, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())));
+        assert_eq!(repair_steps(&mut f), Ok(false), "once");
     }
 
     #[test]
