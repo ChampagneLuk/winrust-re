@@ -95,6 +95,30 @@ pub fn load() {
     avatar();
 }
 
+/// Background, once the bar is idle (a few seconds after it started): what the first open of Start would otherwise do while its
+/// panel is on the screen. The icons of every app, not only of the pinned ones (the grid shows a page of them), and the shell's
+/// pictures of the newest recent files (the cards of its "Recent" row). Both are cached for the next open.
+pub fn warm_start() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    // SAFETY: lowers this thread's own priority; COM for the shell's calls, ended below.
+    let com = unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok()
+    };
+    let mut apps = pinned();
+    let pinned: std::collections::HashSet<Vec<u16>> = apps.iter().map(|a| a.path.clone()).collect();
+    apps.extend(launcher_all().into_iter().filter(|a| !pinned.contains(&a.path)));
+    warm_icons(apps.into_iter().map(|a| a.path));
+    for r in recent(60).iter().take(4) {
+        image(&r.path); // (the 60 are what the panel reads: their shortcuts and targets are in the file cache by then)
+    }
+    if com {
+        // SAFETY: pairs the CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    }
+}
+
 /// The classic panels Windows' own search finds and neither the Start menu's shortcuts nor the Apps folder have (#307): the name
 /// in the five languages (ru, en, ja, pt, zh) and the file in System32.
 pub const CLASSIC: [(&str, &str, &str, &str, &str, &str); 5] = [

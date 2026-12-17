@@ -834,7 +834,11 @@ fn run() {
         apps::pinned_load();
         reload_resized(); // notes the size the pins' icons have
         apps::set_icon_px(icon_load_px(0, SCALE.get())); // the panels' icons: whatever size the bar's are set to
-        thread::spawn(apps::load);
+        thread::spawn(|| {
+            apps::load();
+            thread::sleep(std::time::Duration::from_secs(5)); // the bar's own start is done: the first open of Start finds its pictures ready
+            apps::warm_start();
+        });
         qs::read_audio_soon(); // quick settings opens with the sound devices already read
         thread::spawn(winrust_common::eco::auto_loop); // efficiency mode for background CPU hogs while the Game profile is on
         thread::spawn(winrust_common::mem::auto_loop); // standby purge when memory runs short, switched on from the task manager's Speed page
