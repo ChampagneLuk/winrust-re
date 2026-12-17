@@ -1,12 +1,18 @@
 //! The Windows tools that open in place of Windows' own: rs-notepad, rs-calc, rs-regedit, rs-events, rs-devices and rs-diskmgmt, each in
 //! a Program Files folder of its own name with a Start menu shortcut, and rs-mmc, mmc.exe's stand-in, which the three consoles share
-//! (devmgmt.msc, diskmgmt.msc and eventvwr.msc reach Windows only through mmc.exe). The stand-in is the IFEO `Debugger` value, as for the
-//! task manager (taskmgr.rs), written through the plugin's journal (journal.rs): the value that was there before, another program's or
-//! none, comes back on uninstall, and no other value of the IFEO key is touched.
+//! (devmgmt.msc, diskmgmt.msc and eventvwr.msc reach Windows only through mmc.exe). The stand-in of a program is the IFEO `Debugger`
+//! value, as for the task manager (taskmgr.rs), written through the plugin's journal (journal.rs): the value that was there before,
+//! another program's or none, comes back on uninstall, and no other value of the IFEO key is touched.
+//!
+//! rs-mmc is not an IFEO Debugger of mmc.exe: Windows refuses to start an auto-elevated console (eventvwr.msc, compmgmt.msc, ..) whose
+//! mmc.exe has one, so none of them would open. It is the `open` command of the `.msc` file type instead (`MSCFile`, `"rs-mmc.exe" "%1" %*`);
+//! the command that was there is saved under `HKLM\SOFTWARE\plugin-launcher\rs-mmc`, with its type, and written back on uninstall.
+//! An earlier install's Debugger of ours on mmc.exe is taken back when rs-mmc is installed again.
 //!
 //! A mistake here leaves Windows without Notepad, regedit or mmc, so the order is fixed and tested: on install the exe is put in place
-//! and started once with `--version` before the Debugger points at it; on uninstall the Debugger goes first and the exe after it; and
-//! `repair` (run after every install and uninstall, and by the daily update) takes back a Debugger of ours whose exe is gone.
+//! and started once with `--version` before the Debugger (or the `.msc` command) points at it; on uninstall that goes first and the exe
+//! after it; and `repair` (run after every install and uninstall, and by the daily update) takes back a Debugger or command of ours
+//! whose exe is gone.
 use crate::*;
 
 const IFEO: &str = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
@@ -33,8 +39,18 @@ pub(crate) const TOOLS: [Tool; 6] = [
     Tool { plugin: "rs-diskmgmt", exe: "rs-diskmgmt.exe", lnk: Some("WinRust Disk Management"), images: &[], mmc: true },
 ];
 
-/// mmc.exe's stand-in: installed with the first of the consoles' programs, removed with the last.
-pub(crate) const MMC: Tool = Tool { plugin: "rs-mmc", exe: "rs-mmc.exe", lnk: None, images: &["mmc.exe"], mmc: false };
+/// mmc.exe's stand-in: installed with the first of the consoles' programs, removed with the last. It hooks the `.msc` file type
+/// (`hook_msc`), no IFEO key.
+pub(crate) const MMC: Tool = Tool { plugin: "rs-mmc", exe: "rs-mmc.exe", lnk: None, images: &[], mmc: false };
+
+/// What earlier installs made of rs-mmc: the IFEO Debugger of mmc.exe, taken back wherever it is found.
+const OLD_MMC: Tool = Tool { plugin: "rs-mmc", exe: "rs-mmc.exe", lnk: None, images: &["mmc.exe"], mmc: false };
+
+const MSC_OPEN: &str = r"HKLM\SOFTWARE\Classes\MSCFile\shell\open\command";
+/// The `.msc` command Windows ships with; written back when none was saved.
+const MSC_WINDOWS: (&str, &str) = ("REG_EXPAND_SZ", r#"%SystemRoot%\system32\mmc.exe "%1" %*"#);
+/// Where the command that was there before ours is kept (as taskmgr.rs keeps its Debugger): `Open` is the data, `Type` its registry type.
+const MSC_STATE: &str = r"HKLM\SOFTWARE\plugin-launcher\rs-mmc";
 
 /// What the steps ask of the machine: the real one below, a fake in the tests.
 pub(crate) trait Sys {
@@ -48,6 +64,15 @@ pub(crate) trait Sys {
     fn restore(&mut self, plugin: &str) -> Result<(), String>;
     /// Deletes `image`'s Debugger value (only that value).
     fn delete_debugger(&mut self, image: &str) -> Result<(), String>;
+    /// The default value of the `.msc` open command as (REG_SZ or REG_EXPAND_SZ, data).
+    fn msc_open(&self) -> Option<(String, String)>;
+    /// The command saved before ours, as (type, data).
+    fn msc_saved(&self) -> Option<(String, String)>;
+    fn msc_save(&mut self, ty: &str, data: &str) -> Result<(), String>;
+    /// Writes the `.msc` open command (its default value only).
+    fn msc_write(&mut self, ty: &str, data: &str) -> Result<(), String>;
+    /// Drops the saved command.
+    fn msc_forget(&mut self);
     /// Drops `plugin`'s journal without putting anything back.
     fn forget(&mut self, plugin: &str);
     /// The exe out of the payload into its folder, and the shortcut.
@@ -65,6 +90,16 @@ pub(crate) fn exe_of(pf: &Path, t: &Tool) -> PathBuf {
 /// A Debugger value that starts `t`'s exe (ours, wherever Program Files was): another program's is never touched.
 fn ours(value: Option<String>, t: &Tool) -> bool {
     value.is_some_and(|v| v.trim().trim_matches('"').to_lowercase().ends_with(&format!(r"\{}", t.exe)))
+}
+
+/// An open command that starts our rs-mmc (its first word is the exe, wherever Program Files was): another program's is never touched.
+fn msc_ours(data: &str) -> bool {
+    let d = data.trim_start();
+    let exe = match d.strip_prefix('"') {
+        Some(r) => r.split('"').next().unwrap_or(""),
+        None => d.split([' ', '\t']).next().unwrap_or(""),
+    };
+    exe.to_lowercase().ends_with(r"\rs-mmc.exe")
 }
 
 pub(crate) fn tool(plugin: &str) -> &'static Tool {
@@ -85,7 +120,36 @@ pub(crate) fn install_steps(s: &mut impl Sys, t: &Tool) -> Result<(), String> {
     }
     if t.mmc {
         install_steps(s, &MMC)?;
+        leave_old_mmc(s)?; // before the command: rs-mmc starts mmc.exe, which an old Debugger would send back to rs-mmc
+        hook_msc(s, &exe_of(&s.program_files(), &MMC))?;
     }
+    Ok(())
+}
+
+/// An IFEO Debugger of ours on mmc.exe (an earlier install) goes, the value before it comes back; another program's stays.
+fn leave_old_mmc(s: &mut impl Sys) -> Result<(), String> {
+    if ours(s.debugger("mmc.exe"), &OLD_MMC) { take_back(s, &OLD_MMC) } else { Ok(()) }
+}
+
+/// The `.msc` open command is rs-mmc's, its type kept; the one before is saved first, once (an update does not save our own).
+fn hook_msc(s: &mut impl Sys, exe: &Path) -> Result<(), String> {
+    let now = s.msc_open();
+    if let Some((ty, data)) = &now
+        && !msc_ours(data)
+        && s.msc_saved().is_none()
+    {
+        s.msc_save(ty, data)?;
+    }
+    s.msc_write(now.as_ref().map_or(MSC_WINDOWS.0, |n| &n.0), &format!("\"{}\" \"%1\" %*", exe.display()))
+}
+
+/// The command saved before ours is back (Windows' own when none was saved); a command another program wrote since stays theirs.
+fn unhook_msc(s: &mut impl Sys) -> Result<(), String> {
+    if s.msc_open().is_some_and(|(_, d)| msc_ours(&d)) {
+        let (ty, data) = s.msc_saved().unwrap_or((MSC_WINDOWS.0.into(), MSC_WINDOWS.1.into()));
+        s.msc_write(&ty, &data)?;
+    }
+    s.msc_forget();
     Ok(())
 }
 
@@ -112,7 +176,8 @@ pub(crate) fn uninstall_steps(s: &mut impl Sys, t: &Tool) -> Result<(), String> 
     s.remove(t)?;
     let pf = s.program_files();
     if t.mmc && !TOOLS.iter().any(|o| o.mmc && o.plugin != t.plugin && s.is_file(&exe_of(&pf, o))) {
-        take_back(s, &MMC)?;
+        unhook_msc(s)?;
+        leave_old_mmc(s)?;
         s.remove(&MMC)?;
     }
     Ok(())
@@ -122,11 +187,15 @@ pub(crate) fn uninstall_steps(s: &mut impl Sys, t: &Tool) -> Result<(), String> 
 pub(crate) fn repair_steps(s: &mut impl Sys) -> Result<bool, String> {
     let pf = s.program_files();
     let mut fixed = false;
-    for t in TOOLS.iter().chain([&MMC]) {
+    for t in TOOLS.iter().chain([&OLD_MMC]) {
         if !s.is_file(&exe_of(&pf, t)) && t.images.iter().any(|i| ours(s.debugger(i), t)) {
             take_back(s, t)?;
             fixed = true;
         }
+    }
+    if !s.is_file(&exe_of(&pf, &MMC)) && s.msc_open().is_some_and(|(_, d)| msc_ours(&d)) {
+        unhook_msc(s)?;
+        fixed = true;
     }
     Ok(fixed)
 }
@@ -164,6 +233,24 @@ impl Sys for Real {
         if let Ok(j) = Journal::open(plugin, Vec::new) {
             j.remove();
         }
+    }
+    fn msc_open(&self) -> Option<(String, String)> {
+        let (_, ty, b) = i18n::reg::values(MSC_OPEN).into_iter().find(|(n, _, _)| n.is_empty())?;
+        Some((if ty == 2 { "REG_EXPAND_SZ" } else { "REG_SZ" }.into(), i18n::reg::text(ty, &b)?))
+    }
+    fn msc_saved(&self) -> Option<(String, String)> {
+        let ty = i18n::reg::get_text(MSC_STATE, "Type").filter(|t| t == "REG_SZ" || t == "REG_EXPAND_SZ")?;
+        Some((ty, i18n::reg::get_text(MSC_STATE, "Open")?))
+    }
+    fn msc_save(&mut self, ty: &str, data: &str) -> Result<(), String> {
+        run("reg", &["add", MSC_STATE, "/v", "Open", "/t", "REG_SZ", "/d", data, "/f"])?;
+        run("reg", &["add", MSC_STATE, "/v", "Type", "/t", "REG_SZ", "/d", ty, "/f"]) // the last: a saved command is whole or not there
+    }
+    fn msc_write(&mut self, ty: &str, data: &str) -> Result<(), String> {
+        run("reg", &["add", MSC_OPEN, "/ve", "/t", ty, "/d", data, "/f"])
+    }
+    fn msc_forget(&mut self) {
+        let _ = run("reg", &["delete", MSC_STATE, "/f"]);
     }
     fn put(&mut self, t: &Tool) -> Result<(), String> {
         tool_install(t.exe, &program_files().join(t.plugin), t.lnk)
@@ -220,10 +307,13 @@ mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// A machine in memory: the IFEO Debugger values, other values of the same keys, the files, a journal per plugin (the
-    /// values before ours, as journal.rs keeps them: the first one recorded wins) and every step in order.
+    /// A machine in memory: the IFEO Debugger values, other values of the same keys, the `.msc` open command and the one saved before
+    /// ours, the files, a journal per plugin (the values before ours, as journal.rs keeps them: the first one recorded wins) and every
+    /// step in order.
     #[derive(Default)]
     struct Fake {
+        msc: Option<(String, String)>,
+        msc_saved: Option<(String, String)>,
         debugger: BTreeMap<String, String>,
         other_values: BTreeMap<String, String>,
         files: BTreeSet<PathBuf>,
@@ -269,6 +359,25 @@ mod tests {
         }
         fn forget(&mut self, plugin: &str) {
             self.journal.remove(plugin);
+        }
+        fn msc_open(&self) -> Option<(String, String)> {
+            self.msc.clone()
+        }
+        fn msc_saved(&self) -> Option<(String, String)> {
+            self.msc_saved.clone()
+        }
+        fn msc_save(&mut self, ty: &str, data: &str) -> Result<(), String> {
+            self.msc_saved = Some((ty.into(), data.into()));
+            self.steps.push("msc save".into());
+            Ok(())
+        }
+        fn msc_write(&mut self, ty: &str, data: &str) -> Result<(), String> {
+            self.msc = Some((ty.into(), data.into()));
+            self.steps.push("msc write".into());
+            Ok(())
+        }
+        fn msc_forget(&mut self) {
+            self.msc_saved = None;
         }
         fn put(&mut self, t: &Tool) -> Result<(), String> {
             self.files.insert(exe_of(&self.program_files(), t));
@@ -337,29 +446,100 @@ mod tests {
         assert!(f.debugger.is_empty());
     }
 
+    const WINDOWS_MSC: &str = r#"%SystemRoot%\system32\mmc.exe "%1" %*"#;
+    const OURS_MSC: &str = r#""C:\Program Files\rs-mmc\rs-mmc.exe" "%1" %*"#;
+
+    /// A machine as Windows ships it: the `.msc` command is mmc's own, an expandable string.
+    fn windows() -> Fake {
+        Fake { msc: Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())), ..Fake::default() }
+    }
+
     #[test]
     fn rs_mmc_comes_with_the_first_console_and_goes_with_the_last() {
-        let mut f = Fake::default();
-        f.debugger.insert("mmc.exe".into(), r"C:\Old\mmc-hook.exe".into());
+        let mut f = windows();
         install_steps(&mut f, tool("rs-events")).unwrap();
-        assert_eq!(steps(&mut f), ["put rs-events.exe", "smoke rs-events.exe", "debugger eventvwr.exe", "put rs-mmc.exe", "smoke rs-mmc.exe", "debugger mmc.exe"]);
+        assert_eq!(steps(&mut f), ["put rs-events.exe", "smoke rs-events.exe", "debugger eventvwr.exe", "put rs-mmc.exe", "smoke rs-mmc.exe", "msc save", "msc write"], "the command after rs-mmc is in place and started");
+        assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), OURS_MSC.into())), "the type stays");
+        assert_eq!(f.msc_saved, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())));
+        assert!(!f.debugger.contains_key("mmc.exe"), "mmc.exe has no Debugger");
         install_steps(&mut f, tool("rs-devices")).unwrap();
-        assert_eq!(steps(&mut f), ["put rs-devices.exe", "smoke rs-devices.exe", "put rs-mmc.exe", "smoke rs-mmc.exe"], "mmc's Debugger is ours already");
+        assert_eq!(steps(&mut f), ["put rs-devices.exe", "smoke rs-devices.exe", "put rs-mmc.exe", "smoke rs-mmc.exe", "msc write"], "an update saves nothing: ours is not the one before ours");
+        assert_eq!(f.msc_saved, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())));
         install_steps(&mut f, tool("rs-diskmgmt")).unwrap();
         steps(&mut f);
         uninstall_steps(&mut f, tool("rs-events")).unwrap();
         uninstall_steps(&mut f, tool("rs-diskmgmt")).unwrap();
         assert_eq!(steps(&mut f), ["restore eventvwr.exe", "remove rs-events.exe", "remove rs-diskmgmt.exe"], "rs-devices still needs rs-mmc");
-        assert!(ours(f.debugger("mmc.exe"), &MMC));
+        assert!(msc_ours(&f.msc.clone().unwrap().1));
         uninstall_steps(&mut f, tool("rs-devices")).unwrap();
-        assert_eq!(steps(&mut f), ["remove rs-devices.exe", "restore mmc.exe", "remove rs-mmc.exe"], "the Debugger before the exe");
+        assert_eq!(steps(&mut f), ["remove rs-devices.exe", "msc write", "remove rs-mmc.exe"], "the command before the exe");
+        assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())), "the one before ours is back, with its type");
+        assert!(f.msc_saved.is_none() && f.files.is_empty());
+    }
+
+    #[test]
+    fn another_programs_open_command_and_its_type_come_back() {
+        let mut f = Fake { msc: Some(("REG_SZ".into(), r#"C:\Tools\mmc-plus.exe "%1""#.into())), ..Fake::default() };
+        install_steps(&mut f, tool("rs-devices")).unwrap();
+        assert_eq!(f.msc.as_ref().unwrap().0, "REG_SZ");
+        install_steps(&mut f, tool("rs-devices")).unwrap();
+        uninstall_steps(&mut f, tool("rs-devices")).unwrap();
+        assert_eq!(f.msc, Some(("REG_SZ".into(), r#"C:\Tools\mmc-plus.exe "%1""#.into())));
+        // another program took the command over after ours: it stays theirs
+        install_steps(&mut f, tool("rs-devices")).unwrap();
+        f.msc = Some(("REG_SZ".into(), r"C:\Other\msc.exe %1".into()));
+        uninstall_steps(&mut f, tool("rs-devices")).unwrap();
+        assert_eq!(f.msc, Some(("REG_SZ".into(), r"C:\Other\msc.exe %1".into())));
+        assert!(f.msc_saved.is_none());
+        // nothing saved (the value was lost): Windows' own command comes back
+        let mut f = windows();
+        install_steps(&mut f, tool("rs-devices")).unwrap();
+        f.msc_saved = None;
+        uninstall_steps(&mut f, tool("rs-devices")).unwrap();
+        assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())));
+    }
+
+    #[test]
+    fn a_smoke_start_that_fails_leaves_the_msc_command_alone() {
+        let mut f = Fake { smoke_fails: true, ..windows() };
+        assert!(install_steps(&mut f, tool("rs-devices")).is_err());
+        assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())));
+        assert!(f.msc_saved.is_none());
+    }
+
+    #[test]
+    fn an_old_installs_debugger_on_mmc_is_taken_back_before_the_command_is_set() {
+        // an install of before: rs-mmc is the Debugger of mmc.exe, another program's value was under it
+        let mut f = windows();
+        f.debugger.insert("mmc.exe".into(), r"C:\Old\mmc-hook.exe".into());
+        f.journal.insert("rs-mmc".into(), vec![("mmc.exe".into(), Some(r"C:\Old\mmc-hook.exe".into()))]);
+        f.debugger.insert("mmc.exe".into(), r#""C:\Program Files\rs-mmc\rs-mmc.exe""#.into());
+        install_steps(&mut f, tool("rs-devices")).unwrap();
+        assert_eq!(steps(&mut f), ["put rs-devices.exe", "smoke rs-devices.exe", "put rs-mmc.exe", "smoke rs-mmc.exe", "restore mmc.exe", "msc save", "msc write"]);
         assert_eq!(f.debugger["mmc.exe"], r"C:\Old\mmc-hook.exe", "the one before ours is back");
-        assert!(f.files.is_empty());
+        // none before it: the value goes
+        let mut f = windows();
+        f.debugger.insert("mmc.exe".into(), r#""D:\PF\rs-mmc\rs-mmc.exe""#.into());
+        install_steps(&mut f, tool("rs-events")).unwrap();
+        assert!(!f.debugger.contains_key("mmc.exe") && msc_ours(&f.msc.clone().unwrap().1));
+        // someone else's Debugger on mmc.exe is not ours to touch
+        let mut f = windows();
+        f.debugger.insert("mmc.exe".into(), r"C:\Other\mmc-debug.exe".into());
+        install_steps(&mut f, tool("rs-events")).unwrap();
+        assert_eq!(f.debugger["mmc.exe"], r"C:\Other\mmc-debug.exe");
+        // an uninstall of an old install (Debugger, no command) takes the Debugger back too
+        let mut f = windows();
+        f.files.insert(exe_of(&f.program_files(), tool("rs-devices")));
+        f.files.insert(exe_of(&f.program_files(), &MMC));
+        f.debugger.insert("mmc.exe".into(), r#""C:\Program Files\rs-mmc\rs-mmc.exe""#.into());
+        uninstall_steps(&mut f, tool("rs-devices")).unwrap();
+        assert!(f.debugger.is_empty() && f.files.is_empty());
+        assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())), "a command that is not ours is not touched");
     }
 
     #[test]
     fn a_debugger_of_ours_whose_exe_is_missing_is_taken_back() {
-        let mut f = Fake::default();
+        let mut f = windows();
         install_steps(&mut f, tool("rs-notepad")).unwrap();
         install_steps(&mut f, tool("rs-devices")).unwrap();
         f.debugger.insert("calc.exe".into(), r"C:\Tools\OtherCalc.exe".into());
@@ -369,11 +549,23 @@ mod tests {
         f.files.remove(&exe_of(&pf, &MMC));
         steps(&mut f);
         assert_eq!(repair_steps(&mut f), Ok(true));
-        assert_eq!(steps(&mut f), ["restore notepad.exe", "restore mmc.exe"]);
-        assert!(!f.debugger.contains_key("notepad.exe") && !f.debugger.contains_key("mmc.exe"));
+        assert_eq!(steps(&mut f), ["restore notepad.exe", "msc write"]);
+        assert!(!f.debugger.contains_key("notepad.exe"));
+        assert_eq!(f.msc, Some(("REG_EXPAND_SZ".into(), WINDOWS_MSC.into())), "the command goes with its exe");
         assert_eq!(f.debugger["calc.exe"], r"C:\Tools\OtherCalc.exe", "another program's is not ours to check");
+        assert_eq!(repair_steps(&mut f), Ok(false));
     }
 
+    #[test]
+    fn our_open_command_is_known_by_its_exe_and_nothing_else() {
+        assert!(msc_ours(OURS_MSC));
+        assert!(msc_ours(r#""D:\PF\RS-MMC\RS-MMC.EXE" "%1" %*"#));
+        assert!(msc_ours(r"D:\PF\rs-mmc\rs-mmc.exe %1"));
+        assert!(!msc_ours(WINDOWS_MSC));
+        assert!(!msc_ours(r#"C:\Tools\not-rs-mmc.exe "%1""#));
+        assert!(!msc_ours(r#"C:\Tools\other.exe "C:\Program Files\rs-mmc\rs-mmc.exe""#));
+        assert!(!msc_ours(""));
+    }
     #[test]
     fn our_value_is_known_by_its_exe_and_nothing_else() {
         let t = tool("rs-notepad");

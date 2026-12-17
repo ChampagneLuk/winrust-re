@@ -34,14 +34,15 @@ pub fn relaunch_as_admin(log: &LogId) -> bool {
     unsafe { ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide(&args).as_ptr(), null(), 1) as usize > 32 }
 }
 
-/// Windows' own Event Viewer, past the redirect to us: what runs when this PC cannot draw our window. `args` are eventvwr's own.
-/// It is mmc with eventvwr.msc, started past mmc's redirect: eventvwr.exe itself would start mmc.exe, which rs-mmc sends back here.
+/// Windows' own Event Viewer: what runs when this PC cannot draw our window. `args` are eventvwr's own.
+/// It is mmc with eventvwr.msc, started through the shell (mmc.exe is not redirected, and Windows elevates the console as it does for
+/// a double click): eventvwr.exe itself would start mmc.exe, which rs-mmc sends back here.
 pub fn start_windows_viewer(args: &[String]) -> bool {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let exe = format!(r"{root}\System32\mmc.exe");
-    let line = [format!("\"{exe}\""), format!("\"{root}\\System32\\eventvwr.msc\""), "/s".into()].into_iter().chain(args.iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() })).collect::<Vec<_>>().join(" ");
-    // SAFETY: the process handle `spawn_past` handed us, closed once.
-    winrust_common::ifeo::spawn_past(&exe, &line).map(|h| unsafe { CloseHandle(h) }).is_ok()
+    let params = [format!("\"{root}\\System32\\eventvwr.msc\""), "/s".into()].into_iter().chain(args.iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() })).collect::<Vec<_>>().join(" ");
+    // SAFETY: the process handle `shell_start` handed us (null when it gave none), closed once.
+    winrust_common::ifeo::shell_start(&exe, &params).map(|h| if !h.is_null() { unsafe { CloseHandle(h) }; }).is_ok()
 }
 
 /// The user's Documents, where a saved copy of a log goes.
