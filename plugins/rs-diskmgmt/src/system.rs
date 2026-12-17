@@ -27,15 +27,17 @@ pub fn relaunch_as_admin() -> bool {
     unsafe { ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide(crate::cmdline::RELAUNCHED).as_ptr(), null(), 1) as usize > 32 }
 }
 
-/// Windows' own Disk Management, past the redirect that sends it to us: what runs when this PC cannot draw our window.
+/// Windows' own Disk Management: what runs when this PC cannot draw our window. mmc.exe is not redirected, so the shell starts it
+/// (and Windows asks for administrator rights where it wants them).
 pub fn start_windows_disk_management() -> bool {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let mmc = format!(r"{root}\System32\mmc.exe");
-    let line = format!("\"{mmc}\" \"{root}\\System32\\diskmgmt.msc\"");
-    match winrust_common::ifeo::spawn_past(&mmc, &line) {
+    match winrust_common::ifeo::shell_start(&mmc, &format!("\"{root}\\System32\\diskmgmt.msc\"")) {
         Ok(h) => {
-            // SAFETY: the process handle `spawn_past` handed us, closed once.
-            unsafe { windows_sys::Win32::Foundation::CloseHandle(h) };
+            // SAFETY: the process handle `shell_start` handed us (null when it gave none), closed once.
+            if !h.is_null() {
+                unsafe { windows_sys::Win32::Foundation::CloseHandle(h) };
+            }
             true
         }
         Err(_) => false,

@@ -1,7 +1,7 @@
 //! What the program asks of Windows round its window: one window at a time, standing in for `mmc devmgmt.msc`, Windows' own Device
 //! Manager when ours cannot start, administrator rights, the Event Viewer, a restart, and the news that devices changed.
 //!
-//! rs-mmc (mmc.exe's stand-in) decides which console is ours and sends only devmgmt.msc here, with mmc's arguments:
+//! rs-mmc (the stand-in of the .msc files) decides which console is ours and sends only devmgmt.msc here, with mmc's arguments:
 //! `rs-devices.exe "C:\Windows\System32\mmc.exe" "C:\Windows\system32\devmgmt.msc" [/s]`. The window ignores them.
 use std::time::Duration;
 
@@ -64,12 +64,12 @@ fn system32() -> String {
     format!(r"{}\System32", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
 }
 
-/// The real mmc with `args`, past the redirect that would start rs-mmc in its place. True when it runs.
+/// The real mmc with `args`, through the shell (mmc.exe is not redirected; rs-mmc stands in for the `.msc` files). True when it runs.
 pub fn real_mmc(args: &[String]) -> bool {
     let exe = format!(r"{}\mmc.exe", system32());
-    let line = std::iter::once(exe.as_str()).chain(args.iter().map(String::as_str)).map(|a| if a.is_empty() || a.contains([' ', '\t']) { format!("\"{}\"", a.trim_matches('"')) } else { a.to_string() }).collect::<Vec<_>>().join(" ");
-    // SAFETY: the process handle `spawn_past` handed us, closed once.
-    winrust_common::ifeo::spawn_past(&exe, &line).map(|h| unsafe { CloseHandle(h) }).is_ok()
+    let params = args.iter().map(String::as_str).map(|a| if a.is_empty() || a.contains([' ', '\t']) { format!("\"{}\"", a.trim_matches('"')) } else { a.to_string() }).collect::<Vec<_>>().join(" ");
+    // SAFETY: the process handle `shell_start` handed us (null when it gave none), closed once.
+    winrust_common::ifeo::shell_start(&exe, &params).map(|h| if !h.is_null() { unsafe { CloseHandle(h) }; }).is_ok()
 }
 
 /// Windows' own Device Manager.

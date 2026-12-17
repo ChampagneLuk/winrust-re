@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 //! rs-devices [C:\Windows\System32\mmc.exe C:\Windows\system32\devmgmt.msc [/s]]   The Device Manager of WinRust:RE, a window of
-//! `winrust-ui` in the Obsidian design. rs-mmc, mmc.exe's stand-in, starts it for devmgmt.msc with mmc's own arguments, which it ignores.
+//! `winrust-ui` in the Obsidian design. rs-mmc, the stand-in of the .msc files, starts it for devmgmt.msc with mmc's own arguments, which it ignores.
 //! rs-devices --version                  prints the version and ends (the installer's smoke start)
 //!
 //! rs-devices --render <png> [state=]<name> [light] [scale=1.5] [lang=ru] [hover=id] [focus=id] [click=id,..]   a state of the design

@@ -1,8 +1,11 @@
 #![windows_subsystem = "windows"]
-//! rs-mmc: mmc.exe's stand-in (the installer's IFEO Debugger while rs-devices, rs-diskmgmt or rs-events is installed). Windows starts
-//! `rs-mmc.exe <mmc's own command line>`, mmc's path first. A console of ours (devmgmt.msc, diskmgmt.msc, eventvwr.msc, by its bare
-//! name or in System32) whose program is installed opens in that program, with mmc's command line as it came; everything else, and
-//! every error on the way, starts the real mmc past the redirect with the original command line. Either way rs-mmc waits and ends
+//! rs-mmc: what Windows starts for a console, `.msc` file (the installer sets it as the `open` command of the `MSCFile` class,
+//! `rs-mmc.exe "%1" %*`, while rs-devices, rs-diskmgmt or rs-events is installed; mmc.exe itself is not hooked, because Windows
+//! refuses to start an auto-elevated console (eventvwr.msc, compmgmt.msc) whose mmc.exe has an IFEO `Debugger`). The line is
+//! `rs-mmc.exe "<console>.msc" [mmc's switches]`; one that still starts with mmc's path (an older install, someone's own hook) is
+//! read the same. A console of ours (devmgmt.msc, diskmgmt.msc, eventvwr.msc, by its bare name or in System32) whose program is
+//! installed opens in that program, with mmc's command line as it came; everything else, and every error on the way, starts the
+//! real mmc through the shell (`ShellExecuteExW`), so that Windows elevates it as it would have. Either way rs-mmc waits and ends
 //! with the exit code of what it started, as mmc would for a caller that waits (`start /wait devmgmt.msc`).
 //!
 //! It never refuses mmc: there is no window, no question and no state, and nothing here can stop the fall through to mmc but
@@ -56,6 +59,11 @@ fn after_first(line: &str) -> &str {
         None => l.find([' ', '\t']).unwrap_or(l.len()),
     };
     l[end..].trim_start()
+}
+
+/// `line` as mmc's command line: with `mmc` (its path) in front when the line starts with the console instead.
+fn with_mmc(line: &str, mmc: &str) -> String {
+    if split(line).first().is_some_and(|a| is_mmc(a)) { line.to_string() } else { format!("\"{mmc}\" {line}").trim_end().to_string() }
 }
 
 fn is_mmc(a: &str) -> bool {
@@ -122,25 +130,28 @@ fn main() {
         let n = (0..).take_while(|&i| *p.add(i) != 0).count();
         String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
     };
-    let mmc_line = after_first(&line);
-    // the installer's smoke start: Windows' own lines always begin with mmc's path, so this one is never mmc's
-    if mmc_line == "--version" {
+    let args = after_first(&line);
+    // the installer's smoke start: Windows' own lines never have this alone
+    if args == "--version" {
         println!("rs-mmc {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let system32 = format!(r"{root}\System32");
     let mmc = format!(r"{system32}\mmc.exe");
+    let mmc_line = with_mmc(args, &mmc);
     let pf = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.to_path_buf()));
-    if let Some(exe) = pf.and_then(|pf| route(mmc_line, &system32, &pf, Path::is_file))
-        && let Ok(mut child) = std::process::Command::new(&exe).raw_arg(mmc_line).spawn()
+    if let Some(exe) = pf.and_then(|pf| route(&mmc_line, &system32, &pf, Path::is_file))
+        && let Ok(mut child) = std::process::Command::new(&exe).raw_arg(&mmc_line).spawn()
     {
         std::process::exit(child.wait().ok().and_then(|s| s.code()).unwrap_or(0));
     }
-    // started by hand (no mmc path first): mmc's path is put in front, as Windows would have
-    let first_is_mmc = split(mmc_line).first().is_some_and(|a| is_mmc(a));
-    let real = if first_is_mmc { mmc_line.to_string() } else { format!("\"{mmc}\" {mmc_line}") };
-    std::process::exit(winrust_common::ifeo::spawn_past(&mmc, &real).map_or(1, wait));
+    // mmc itself is not redirected: the shell starts it, and asks for administrator rights where Windows wants them
+    match winrust_common::ifeo::shell_start(&mmc, after_first(&mmc_line)) {
+        Ok(h) if h.is_null() => std::process::exit(0),
+        Ok(h) => std::process::exit(wait(h)),
+        Err(_) => std::process::exit(1),
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +186,28 @@ mod tests {
         for (line, want) in ours {
             assert_eq!(to(line), want, "{line}");
         }
+    }
+
+    #[test]
+    fn a_line_that_starts_with_the_console_goes_where_mmcs_would() {
+        let mmc = r"C:\Windows\System32\mmc.exe";
+        let lines = [
+            (r#""C:\Windows\system32\eventvwr.msc""#, "rs-events"),
+            (r#""C:\Windows\system32\devmgmt.msc" /s"#, "rs-devices"),
+            (r"diskmgmt.msc", "rs-diskmgmt"),
+            (r#""C:\Windows\system32\eventvwr.msc" "/c:Microsoft-Windows-Kernel-PnP/Configuration""#, "rs-events"),
+            (r#""C:\Windows\system32\compmgmt.msc""#, "mmc"),
+            (r#""D:\My consoles\devmgmt.msc""#, "mmc"),
+            ("", "mmc"),
+            (r#""C:\Windows\system32\mmc.exe" devmgmt.msc"#, "rs-devices"),
+        ];
+        for (line, want) in lines {
+            assert_eq!(to(&with_mmc(line, mmc)), want, "{line}");
+        }
+        assert_eq!(with_mmc(r#""C:\a b\x.msc" /s"#, mmc), r#""C:\Windows\System32\mmc.exe" "C:\a b\x.msc" /s"#);
+        assert_eq!(with_mmc("", mmc), r#""C:\Windows\System32\mmc.exe""#);
+        assert_eq!(with_mmc("mmc.exe devmgmt.msc", mmc), "mmc.exe devmgmt.msc", "an older line is left as it came");
+        assert_eq!(after_first(&with_mmc(r#""C:\a b\x.msc" /s"#, mmc)), r#""C:\a b\x.msc" /s"#);
     }
 
     #[test]
