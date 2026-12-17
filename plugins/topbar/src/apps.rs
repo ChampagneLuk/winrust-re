@@ -73,6 +73,10 @@ pub fn load() {
     v.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
     // what each entry leads to (a shortcut's target): read once, for the games below and for the ranks
     let mut targets: Vec<String> = v.iter().map(|(_, p)| target_of(p)).collect();
+    // Windows' shortcuts to a console one of ours replaces (Event Viewer is eventvwr.msc): mmc elevates itself for them and Windows
+    // refuses that past the redirect to ours, so the click did nothing; our own entry ("WinRust Event Viewer") stands for it
+    let (kept, kept_t): (Vec<_>, Vec<_>) = v.into_iter().zip(targets).filter(|(_, t)| !replaced_console(t)).unzip();
+    (v, targets) = (kept, kept_t);
     *TARGET_STEMS.lock().unwrap() = targets.iter().filter_map(|t| std::path::Path::new(t).file_stem()).map(|s| exe_key(&s.to_string_lossy())).collect();
     // Steam's games are entries of their own, from the library (not from the Start menu's .url files); one that has an entry
     // already (a shortcut into its folder) is left out. No Steam: nothing but one registry lookup.
@@ -80,7 +84,7 @@ pub fn load() {
     // the classic panels: found by search, not listed among the apps
     let sys32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32");
     let names: Vec<String> = v.iter().map(|a| a.0.clone()).collect();
-    *PANELS.lock().unwrap() = classic_panels(&names, &sys32.to_string_lossy(), |p| std::path::Path::new(p).is_file()).into_iter().map(|(n, p)| (n, wide(&p))).collect();
+    *PANELS.lock().unwrap() = classic_panels(&names, &sys32.to_string_lossy(), |p| std::path::Path::new(p).is_file()).into_iter().filter(|(_, p)| !replaced_console(p)).map(|(n, p)| (n, wide(&p))).collect();
     // where each app stands in "All apps" is settled before the list is published, so the first open is already in order
     *RANKS.lock().unwrap() = Some(rank_all(&v, &targets));
     *APPS.lock().unwrap() = v;
@@ -136,6 +140,14 @@ static TARGET_STEMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// A program's name as two builds of it may spell it: any case, `_` as `-`.
 fn exe_key(name: &str) -> String {
     name.to_lowercase().replace('_', "-")
+}
+
+/// A Windows console (`...\devmgmt.msc`) whose replacement of ours is installed.
+fn replaced_console(target: &str) -> bool {
+    const OURS: [(&str, &str); 3] = [("eventvwr.msc", r"rs-events\rs-events.exe"), ("devmgmt.msc", r"rs-devices\rs-devices.exe"), ("diskmgmt.msc", r"rs-diskmgmt\rs-diskmgmt.exe")];
+    let t = target.to_lowercase();
+    let pf = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default());
+    OURS.iter().any(|(msc, exe)| t.ends_with(&format!(r"\{msc}")) && pf.join(exe).is_file())
 }
 
 /// An exe that is not a program to launch: a copy in Windows' component store, or a build's output (cargo's `target`, whose
