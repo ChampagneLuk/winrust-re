@@ -72,7 +72,10 @@ fn main() {
         }
     }
     let start = cmdline::parse(&args);
-    // no Direct2D here: Windows' own viewer, past the redirect that sent us its start
+    // no Direct2D here: Windows' own viewer, past the redirect that sent us its start. COM first: without it WIC fails and the
+    // probe would always say no
+    // SAFETY: COM for this thread, as winrust_ui::window::run does it later (a second call is harmless).
+    let _ = unsafe { windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), windows_sys::Win32::System::Com::COINIT_APARTMENTTHREADED as u32) };
     if winrust_ui::gfx::Gfx::new(1.0).is_err() {
         let own: Vec<String> = args.iter().skip_while(|a| a.to_lowercase().ends_with(".exe") || a.to_lowercase().ends_with(".msc")).filter(|a| *a != cmdline::RELAUNCHED).cloned().collect();
         quit(u32::from(!system::start_windows_viewer(&own)));

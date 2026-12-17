@@ -69,7 +69,10 @@ fn main() {
         }
     }
     let start = cmdline::parse(&args);
-    // no Direct2D here: Windows' own Disk Management, past the redirect that sent us its start
+    // no Direct2D here: Windows' own Disk Management, past the redirect that sent us its start. COM first: without it WIC fails
+    // and the probe would always say no
+    // SAFETY: COM for this thread, as winrust_ui::window::run does it later (a second call is harmless).
+    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
     if winrust_ui::gfx::Gfx::new(1.0).is_err() {
         quit(u32::from(!system::start_windows_disk_management()));
     }
