@@ -26,10 +26,11 @@ impl Kind {
         if self == Kind::App { 8 } else { 3 }
     }
 
-    /// An app wins over a setting, a setting over an action, an action over a file that matches as well.
+    /// An app wins over a setting, a setting over an action, an action over a file that matches as well; an app found by a word
+    /// of its name ("WinRust Notepad" for "notepad") also wins over a file whose name begins with the query (notepad.exe).
     fn boost(self) -> i32 {
         match self {
-            Kind::App => 40,
+            Kind::App => 120,
             Kind::Setting => 20,
             Kind::Action => 10,
             Kind::File => 0,
@@ -143,7 +144,7 @@ fn score(name: &str, kw: &str, q: &[char]) -> Option<(i32, Vec<usize>)> {
     let at = |i: usize| n.len() >= i + len && n[i..i + len] == *q;
     let run = |i: usize| (i..i + len).collect::<Vec<_>>();
     if n == q {
-        return Some((1000, run(0)));
+        return Some((1200, run(0))); // above any beginning, whatever the kind's boost
     }
     if at(0) {
         return Some((900 - (n.len() - len).min(60) as i32, run(0)));
@@ -190,7 +191,7 @@ pub(super) fn search<T>(cands: Vec<Cand<T>>, q: &str) -> Vec<Hit<T>> {
     let mut out: Vec<Hit<T>> = cands
         .into_iter()
         .filter_map(|c| {
-            let (s, hits) = score(&c.name, &c.kw, &q).map(|(s, hits)| (s + c.kind.boost(), hits)).or_else(|| (c.floor > 0 && !q.is_empty()).then(|| (c.floor, Vec::new())))?;
+            let (s, hits) = score(&c.name, &c.kw, &q).map(|(s, hits)| (if s >= 600 { s + c.kind.boost() } else { s }, hits)).or_else(|| (c.floor > 0 && !q.is_empty()).then(|| (c.floor, Vec::new())))?;
             Some(Hit { kind: c.kind, name: c.name, hits, score: s.max(c.floor), what: c.what })
         })
         .collect();

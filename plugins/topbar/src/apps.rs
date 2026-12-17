@@ -73,6 +73,7 @@ pub fn load() {
     v.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
     // what each entry leads to (a shortcut's target): read once, for the games below and for the ranks
     let mut targets: Vec<String> = v.iter().map(|(_, p)| target_of(p)).collect();
+    *TARGET_STEMS.lock().unwrap() = targets.iter().filter_map(|t| std::path::Path::new(t).file_stem()).map(|s| exe_key(&s.to_string_lossy())).collect();
     // Steam's games are entries of their own, from the library (not from the Start menu's .url files); one that has an entry
     // already (a shortcut into its folder) is left out. No Steam: nothing but one registry lookup.
     add_games(&mut v, &mut targets, &steam_games());
@@ -105,6 +106,18 @@ pub const CLASSIC: [(&str, &str, &str, &str, &str, &str); 5] = [
 ];
 
 static PANELS: Mutex<Vec<(String, Vec<u16>)>> = Mutex::new(Vec::new()); // the classic panels this machine has, set by `load`
+/// The programs the entries lead to, by [`exe_key`] of their file name, set by `load`: a found exe that one of them is gets no tile.
+static TARGET_STEMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// A program's name as two builds of it may spell it: any case, `_` as `-`.
+fn exe_key(name: &str) -> String {
+    name.to_lowercase().replace('_', "-")
+}
+
+/// An exe that is not a program to launch: a copy in Windows' component store.
+pub fn junk_exe(path: &str) -> bool {
+    path.to_lowercase().contains(r"\winsxs\")
+}
 
 /// The classic panels as (name in the user's language, full path): those whose file is in `sys32` (`exists`), and not one whose
 /// name an app of the list already has (a shortcut of the same name would be the same thing twice).
@@ -579,12 +592,16 @@ pub fn find_loose_exes(q: &str) {
         }
         let mut apps = APPS.lock().unwrap();
         let mut added = false;
-        for line in found.iter().filter(|l| l.to_lowercase().ends_with(".exe")).take(12) {
+        // one tile per program: not a copy in a build folder or WinSxS, not one an entry already leads to ("WinRust Notepad" is
+        // rs-notepad.exe), not the same name twice (rs-notepad and rs_notepad of other builds)
+        let mut have: std::collections::HashSet<String> = TARGET_STEMS.lock().unwrap().iter().cloned().collect();
+        have.extend(apps.iter().map(|a| exe_key(&a.0)));
+        for line in found.iter().filter(|l| l.to_lowercase().ends_with(".exe") && !junk_exe(l)).take(12) {
             let w = wide(line);
-            if apps.iter().any(|a| a.1 == w) {
+            let name = std::path::Path::new(line).file_stem().unwrap_or_default().to_string_lossy().to_string();
+            if apps.iter().any(|a| a.1 == w) || !have.insert(exe_key(&name)) {
                 continue;
             }
-            let name = std::path::Path::new(line).file_stem().unwrap_or_default().to_string_lossy().to_string();
             apps.push((name, w));
             added = true;
         }

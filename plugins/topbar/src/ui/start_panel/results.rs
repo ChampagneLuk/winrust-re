@@ -376,7 +376,8 @@ impl StartPanel {
             }
         }
         for (path, dir) in find::files(&self.query.trim().to_lowercase()).0 {
-            if seen.insert(path.to_lowercase()) {
+            // the component store's copies: Windows' own search leaves them out too
+            if !apps::junk_exe(&path) && seen.insert(path.to_lowercase()) {
                 let name = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
                 v.push(cand(Kind::File, &name, String::new(), 300, Thing::new(find::parent_of(&path), Do::File { path, dir })));
             }
