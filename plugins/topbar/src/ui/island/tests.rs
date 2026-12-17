@@ -191,7 +191,7 @@ fn a_maximized_window_makes_it_the_line_near_the_edge_and_music_may_keep_it_open
     let mut isl = Island::new(Facts { max_line: true, ..facts() }, 0);
     isl.set_track(track("Bohemian Rhapsody", true, 0), 0);
     assert_eq!(isl.size(), Size::Line);
-    assert_eq!(isl.hit_box().y, MAX_LINE_TOP, "3 px from the edge");
+    assert_eq!(isl.hit_box().y, 0.0, "the pointer stopped at the screen's edge is on it");
     isl.wants(0, |w| w.hover = true); // the pointer rested on it
     assert_eq!(isl.size(), Size::Open);
     let mut isl = Island::new(Facts { keep: true, ..facts() }, 0);

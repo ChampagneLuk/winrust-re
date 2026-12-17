@@ -365,9 +365,9 @@ impl Island {
     pub fn hit_box(&self) -> Rect {
         let size = self.size();
         if size == Size::Line && self.facts.max_line {
-            // little under it: the window's own tabs and title start just below
+            // up to the screen's edge, where a thrown pointer stops; little under it: the window's own tabs and title start just below
             let f = self.form_of(size);
-            return Rect::new(WIN.0 / 2.0 - f.w / 2.0 - LINE_PAD, f.top, f.w + 2.0 * LINE_PAD, f.h + MAX_LINE_UNDER);
+            return Rect::new(WIN.0 / 2.0 - f.w / 2.0 - LINE_PAD, 0.0, f.w + 2.0 * LINE_PAD, f.top + f.h + MAX_LINE_UNDER);
         }
         hit_box(size, self.music, self.facts.notch)
     }
