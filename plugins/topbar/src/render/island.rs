@@ -1,5 +1,5 @@
 //! `topbar --render-panel <file.png> island [line|compact|open] [music|paused|none] [track=0..3] [batt=<percent>|batt=no] [charging]
-//! [remind] [muted] [notch] [thin] [pin] [hover=prev|play|next] [press] [fs] [still] [t=<ms>] [ran=<ms>] [scale=1.5] [op=85] [light]
+//! [remind] [muted] [notch] [thin] [pin] [hover=prev|play|next|date] [press] [fs] [still] [t=<ms>] [ran=<ms>] [scale=1.5] [op=85] [light]
 //! [lang=ru]`
 //!
 //! The Dynamic Island in one state of the mockup, on a plain backdrop the size of its window. `t=<ms>` is so long after the change
@@ -96,7 +96,7 @@ pub(crate) unsafe fn render_island(args: &[String]) {
         isl.set_facts(f, t0);
     }
     if let Some(z) = val("hover") {
-        isl.point(Some(match z { "prev" => Zone::Prev, "next" => Zone::Next, _ => Zone::Play }), t0);
+        isl.point(Some(match z { "prev" => Zone::Prev, "next" => Zone::Next, "date" => Zone::Date, _ => Zone::Play }), t0);
     }
     if has("press") {
         isl.press(t0);

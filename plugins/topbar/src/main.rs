@@ -75,10 +75,12 @@ mod file_manager;
 mod appid;
 mod fullscreen;
 mod drag_hover;
+mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod snap;
 mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
 mod launch;
+mod jumpdest; // the apps' own jump lists (tasks, categories) from CustomDestinations
 mod jumplist;
 mod wndproc;
 mod refresh;

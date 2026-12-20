@@ -71,6 +71,10 @@ pub(super) struct Demo {
     order: ui::qs_order::Order,
     /// `hide=<tiles>`: tiles this pretended machine has nothing for.
     hidden: Vec<usize>,
+    /// `vpn`: this pretended machine has a VPN client (tile 9 is there; `on=9` is a connection).
+    vpn: bool,
+    /// `nightk=<kelvin>`: the night light is WinRust Settings' own filter at that strength (its tile has a chevron and says it).
+    night_k: Option<u32>,
 }
 
 impl Demo {
@@ -87,6 +91,8 @@ impl Demo {
             // the tiles named come first, in that order; the rest follow as the design has them (what a saved file means)
             order: get("order").map_or(ui::qs_order::DEFAULT, |v| ui::qs_order::parse(&v.split(',').filter_map(|n| ui::qs_order::IDS.get(n.parse::<usize>().ok()?).copied()).collect::<Vec<_>>().join("\n"))),
             hidden: get("hide").map_or(Vec::new(), |v| v.split(',').filter_map(|n| n.parse().ok()).collect()),
+            vpn: args.iter().any(|a| a == "vpn"),
+            night_k: num("nightk").map(|k| k as u32),
         }
     }
 }
@@ -95,11 +101,13 @@ impl qp::Host for Demo {
     fn tick(&mut self, _wifi_page: bool) {}
 
     fn state(&mut self) -> qp::State {
-        let status = ["Not connected", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Win+P"];
-        let on_text = ["Home network", "On", "On", "On", "On", "On", "On", "On", "Win+P"];
+        let status = ["Not connected", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Win+P", "Off"];
+        let night_text = self.night_k.map(|k| format!("{k} K"));
+        let on_text = ["Home network", "On", "On", "On", "On", "On", "On", "On", "Win+P", "Connected"].map(String::from);
+        let on_text: Vec<String> = on_text.into_iter().enumerate().map(|(i, t)| if i == 7 { night_text.clone().unwrap_or(t) } else { t }).collect();
         // Dark style is on while the mode is dark, whatever `on=` says
         let on = |i: usize| if i == 5 { !i18n::style::light() } else { self.on.contains(&i) };
-        let tiles = (0..9).map(|i| qp::Tile { on: on(i), status: (if on(i) { on_text[i] } else { status[i] }).into(), hidden: self.hidden.contains(&i) }).collect();
+        let tiles = (0..10).map(|i| qp::Tile { on: on(i), status: if on(i) { on_text[i].clone() } else { status[i].into() }, hidden: self.hidden.contains(&i) || (i == 9 && !self.vpn), more: (i == 7 && self.night_k.is_some()) || i == 9 }).collect();
         qp::State {
             tiles,
             vol: self.vol,
@@ -116,6 +124,7 @@ impl qp::Host for Demo {
     fn tile(&mut self, _i: usize, _cx: &mut ui::panel::Cx) {}
     fn volume(&mut self, _percent: i32) {}
     fn mute(&mut self) {}
+    fn mixer(&mut self, _cx: &mut ui::panel::Cx) {}
     fn audio_set(&mut self, _input: bool, _id: &str) {}
     fn brightness(&mut self, _percent: i32, _done: bool) {}
     fn media(&mut self, _cmd: u8) {}
@@ -307,8 +316,8 @@ pub(crate) fn demo_icon(icon: &dyn Fn(&str) -> Hi, i: usize) -> Hi {
     if ic.0.is_null() { icon(r"C:\Windows\System32\notepad.exe") } else { ic }
 }
 
-pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, icon: &dyn Fn(&str) -> Hi, at: i32) -> Box<dyn ui::panel::Content> {
-    use ui::jump::{Act, Data, JumpPanel, Recent, Win};
+pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, tasks: bool, icon: &dyn Fn(&str) -> Hi, at: i32) -> Box<dyn ui::panel::Content> {
+    use ui::jump::{Act, Data, JumpPanel, Recent, Task, Tasks, Win};
     let titles = ["Lemxy/WinRust \u{b7} GitHub", "heydamir/unslop \u{b7} GitHub", "New Tab"];
     let wins: Vec<Win> = (0..n_wins.min(3)).map(|i| Win { hwnd: i as isize + 1, title: titles[i].into(), active: i == 0 }).collect();
     let running = !wins.is_empty();
@@ -327,6 +336,16 @@ pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, ico
     } else {
         Vec::new()
     };
+    // `tasks`: the app's own jump list, a category and the tasks (a browser's), their icons the bar's own demo ones
+    let task = |title: &str, n: usize| Task { title: title.into(), icon: demo_icon(icon, n) };
+    let tasks = if tasks {
+        vec![
+            Tasks { caption: "Recently closed".into(), items: vec![task("Lemxy/WinRust \u{b7} Releases", 0), task("Unslop \u{b7} GitHub", 0)] },
+            Tasks { caption: "Tasks".into(), items: vec![task("New window", 1), task("New incognito window", 1)] },
+        ]
+    } else {
+        Vec::new()
+    };
     let d = Data {
         icon: demo_icon(icon, 0),
         name: name.into(),
@@ -334,6 +353,7 @@ pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, ico
         running,
         wins,
         recent,
+        tasks,
         acts,
         close: running.then(|| if n_wins > 1 { "Close all windows".to_string() } else { "Close window".to_string() }),
         kill: (running && kill).then(|| "End process".to_string()),

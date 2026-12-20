@@ -209,6 +209,8 @@ pub enum Zone {
     Next,
     Pin,
     Volume,
+    /// The date under the clock of the open island without music: a click opens the month.
+    Date,
 }
 
 impl Zone {
@@ -288,6 +290,11 @@ pub struct Island {
     hot: Option<Zone>,
     /// The left button is down, on this one of the three buttons.
     down: Option<Option<u8>>,
+    /// Where the open clock drew its date last (set by the painter, which is where the text is measured), and whether the button
+    /// went down on it and came up on it.
+    date: std::cell::Cell<Rect>,
+    down_date: bool,
+    date_click: bool,
     glow: [Transition; 3],
     push: [Transition; 3],
     pics: Option<Pics>,
@@ -319,6 +326,9 @@ impl Island {
             jump: still,
             hot: None,
             down: None,
+            date: std::cell::Cell::new(Rect::new(0.0, 0.0, 0.0, 0.0)),
+            down_date: false,
+            date_click: false,
             glow: [still; 3],
             push: [still; 3],
             pics: None,
@@ -481,7 +491,7 @@ impl Island {
             }
         }
         self.dirty |= changed;
-        if size != Size::Open || !self.music {
+        if size != Size::Open || !self.music && self.hot != Some(Zone::Date) {
             self.point(None, now);
         }
     }
@@ -497,7 +507,8 @@ impl Island {
         let f = form(Size::Open, self.music, self.facts.notch);
         let o = Rect::new(WIN.0 / 2.0 - f.w / 2.0, f.top + f.pt, f.w, f.h - f.pt);
         if !self.music {
-            return None;
+            // the clock alone: its date opens the month (where the painter put it; empty until the first painting)
+            return self.date.get().contains(x, y).then_some(Zone::Date);
         }
         let buttons = [Zone::Prev, Zone::Play, Zone::Next];
         if let Some(i) = (0..3).find(|&i| button(o, i).contains(x, y)) {
@@ -527,6 +538,7 @@ impl Island {
     /// The left button went down: on one of the three buttons, or on the island.
     pub fn press(&mut self, now: u64) {
         self.down = Some(self.hot.and_then(Zone::button));
+        self.down_date = self.hot == Some(Zone::Date);
         self.sink(now);
     }
 
@@ -534,8 +546,15 @@ impl Island {
     /// it went down elsewhere.
     pub fn release(&mut self, now: u64) -> Option<Option<u8>> {
         let down = self.down.take();
+        self.date_click = std::mem::take(&mut self.down_date) && self.hot == Some(Zone::Date);
         self.sink(now);
         down.filter(|d| *d == self.hot.and_then(Zone::button))
+    }
+
+    /// The last `release` was a click on the date (it went down on it and came up on it): the island opens the month instead
+    /// of pinning itself.
+    pub fn date_clicked(&self) -> bool {
+        self.date_click
     }
 
     fn sink(&mut self, now: u64) {

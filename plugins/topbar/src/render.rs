@@ -733,7 +733,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         ("menu", "winx") => 0,
         ("menu", _) => at,
         ("quick" | "wifi", _) => WIFI_I,
-        ("calendar" | "popups", _) => CLOCK,
+        ("calendar" | "popups" | "month", _) => CLOCK,
         ("alarms" | "ring", _) => ALARM_I,
         ("start", _) => 0,
         ("search", _) => SEARCH,
@@ -803,6 +803,14 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             } else {
                 panel
             })
+        } else if what == "month" {
+            // the month alone under the island's date (a click on it): centred, 56 px under the top of the screen
+            let get = |k: &str| args.iter().find_map(|a| a.strip_prefix(k).and_then(|v| v.strip_prefix('=')));
+            let today = get("today").and_then(parse_date).unwrap_or((2026, 11, 26));
+            DEMO_DATE.set(today);
+            let view = get("view").and_then(parse_date).map_or((today.0, today.1), |d| (d.0, d.1));
+            let at = ((sw - ui::cal_popup::CalPanel::month_width(scale)) / 2, (56.0 * scale).round() as i32);
+            Box::new(ui::cal_popup::CalPanel::month(demo_now, side, at).pick(view, get("sel").and_then(parse_date).unwrap_or(today)))
         } else if what == "start" && !real {
             // The design's own machine: its apps, tabs, files, desktops and account, and nothing of this one. `state=<name>` is a
             // state of the design (see `StartPanel::in_state` and `start_demo::tabs`), `q` what is typed, `desks` how many desktops.
@@ -916,7 +924,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             let room = if side == Side::Bottom { p.rest.1 as f32 / scale } else { screen_h } - 24.0;
             Box::new(ui::tray_pick::TrayPick::new(demo_pick_rows, |_| {}, || {}, room))
         } else if what == "jumplist" {
-            demo_jump(side, n_wins, recent, !args.iter().any(|a| a == "nokill"), &icon, at)
+            demo_jump(side, n_wins, recent, !args.iter().any(|a| a == "nokill"), args.iter().any(|a| a == "tasks"), &icon, at)
         } else if what == "preview" {
             demo_preview(n_wins, &icon, at, match fm_state { "playing" => Some(true), "paused" => Some(false), _ => None })
         } else if what == "taskview" && args.iter().any(|a| a == "own") {

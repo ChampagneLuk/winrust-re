@@ -36,7 +36,7 @@ unsafe fn exe_path(h: HWND) -> String {
 /// Right click on an app button: its jump list (`ui::jump`). The app on top, its windows, its recent files when Windows keeps
 /// a list for it, then open / pin / move / Start, and below close and end process in red.
 pub(crate) unsafe fn jump_list(h: i32) {
-    use ui::jump::{Act, Data, JumpPanel, Pick, Recent, Win};
+    use ui::jump::{Act, Data, JumpPanel, Pick, Recent, Task, Tasks, Win};
     #[derive(Clone, Copy)]
     enum A {
         Open,
@@ -129,6 +129,22 @@ pub(crate) unsafe fn jump_list(h: i32) {
     let recent_rows: Vec<Recent> = docs.iter().map(|d| Recent { name: d.name.clone(), folder: d.folder }).collect();
     let paths: Vec<String> = docs.into_iter().map(|d| d.path).collect();
 
+    // the app's own jump list, as on the Windows taskbar: its categories ("Recently closed"), then its tasks ("New incognito
+    // window" in Brave or Chrome). A pin of a file manager has none.
+    let jexe = if !exe.is_empty() { exe.clone() } else if !lnk.is_empty() && !manager { lnk_target(&wide(&lnk)) } else { String::new() };
+    let mut jumps: Vec<(String, String)> = Vec::new();
+    let mut task_groups: Vec<Tasks> = Vec::new();
+    if !jexe.is_empty() {
+        for g in jumpdest::for_exe(&jexe) {
+            let caption = g.name.clone().unwrap_or_else(|| t!("Задачи", "Tasks", ja: "タスク", pt: "Tarefas", zh: "任务").to_string());
+            let items = g.items.into_iter().take(if g.name.is_some() { 4 } else { 6 }).map(|it| {
+                jumps.push((it.target, it.args));
+                Task { title: it.title, icon: wicon(it.icon) }
+            });
+            task_groups.push(Tasks { caption, items: items.collect() });
+        }
+    }
+
     let running = !wins.is_empty();
     let data = Data {
         icon: wicon(icon),
@@ -137,6 +153,7 @@ pub(crate) unsafe fn jump_list(h: i32) {
         running,
         wins: rows,
         recent: recent_rows,
+        tasks: task_groups,
         acts,
         close: running.then(|| if wins.len() > 1 { t!("Закрыть все окна", "Close all windows", ja: "すべてのウィンドウを閉じる", pt: "Fechar todas as janelas", zh: "关闭所有窗口") } else { t!("Закрыть окно", "Close window", ja: "ウィンドウを閉じる", pt: "Fechar janela", zh: "关闭窗口") }.to_string()),
         kill: (running && i18n::style::SHOW_KILL.get()).then(|| t!("Завершить процесс", "End process", ja: "プロセスを終了", pt: "Finalizar processo", zh: "结束进程").to_string()),
@@ -153,6 +170,16 @@ pub(crate) unsafe fn jump_list(h: i32) {
             }
             Pick::CloseWindow(w) => close_window(w as HWND),
             Pick::Recent(i) => paths.get(i).iter().for_each(|p| open(&wide(p))),
+            Pick::Task(i) => {
+                if let Some((target, args)) = jumps.get(i) {
+                    AllowSetForegroundWindow(u32::MAX); // ASFW_ANY: the window it opens may come to the front
+                    if args.trim().is_empty() {
+                        open(&wide(target));
+                    } else {
+                        winrust_common::launch::start_with_args(target, args);
+                    }
+                }
+            }
             Pick::Act(i) => match what.get(i).copied() {
                 // an app found by its window (no pin) starts the way it was resolved: a Java app with its jar, as the user
                 Some(A::Open) => match &app {

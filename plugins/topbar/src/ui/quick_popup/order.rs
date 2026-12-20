@@ -6,7 +6,7 @@ impl QuickPanel {
     // ---- the order of the tiles ----
 
     /// Which tiles the machine shows now.
-    pub(super) fn shown(&self) -> [bool; 9] {
+    pub(super) fn shown(&self) -> [bool; NT] {
         std::array::from_fn(|i| self.st.tiles.get(i).is_some_and(|t| !t.hidden))
     }
 
@@ -29,10 +29,10 @@ impl QuickPanel {
         let order = self.drawn_order();
         let carried = self.held.filter(|h| h.live).map(|h| h.tile);
         let (dur, delay) = anim::timing(style::anim(), 280, 0);
-        for i in 0..9 {
+        for i in 0..NT {
             // a hidden tile is not drawn; it waits where the list has it
             let slot = qs_order::slot_of(&order, &self.present, i).unwrap_or_else(|| order.iter().position(|&o| o == i).unwrap_or(i));
-            self.slide.rank[i] = slot.min(8) as u32;
+            self.slide.rank[i] = slot.min(NT - 1) as u32;
             if carried == Some(i) {
                 continue;
             }

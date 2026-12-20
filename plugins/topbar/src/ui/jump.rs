@@ -24,12 +24,14 @@ const RECENT_BASE: i32 = 2000;
 const ACT_BASE: i32 = 3000;
 const CLOSE_ALL: i32 = 4000;
 const KILL: i32 = 4001;
+const TASK_BASE: i32 = 6000; // + the n-th task of the app's own jump list, over all its groups
 
 const CROSS: &str = "M7 7l10 10M17 7L7 17";
 const CLOSE_WINDOW: &str = "M4 5h16v14H4zM9.5 9.5l5 5M14.5 9.5l-5 5";
 const END_PROCESS: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8";
 const FILE: &str = "M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5";
 const FOLDER: &str = "M3.5 7.5V18h17V9h-9l-2-2h-6z";
+const TASK: &str = "M8 5l11 7-11 7z";
 
 /// What was chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub enum Pick {
     Recent(usize),
     /// The n-th action, in the order the owner gave them.
     Act(usize),
+    /// The n-th task or item of the app's own jump list ("New incognito window", "Recently closed"), over all its groups.
+    Task(usize),
     CloseAll,
     Kill,
     /// The running-app mark takes this colour (None: the icon's own again).
@@ -88,6 +92,18 @@ pub struct Act {
     pub label: String,
 }
 
+/// A row of the app's own jump list: its title and its icon (null: a plain arrow).
+pub struct Task {
+    pub title: String,
+    pub icon: HICON,
+}
+
+/// A category of the app's own jump list ("Recently closed") or its tasks, under a caption of its own.
+pub struct Tasks {
+    pub caption: String,
+    pub items: Vec<Task>,
+}
+
 pub struct Data {
     pub icon: HICON,
     pub name: String,
@@ -95,6 +111,8 @@ pub struct Data {
     pub running: bool,
     pub wins: Vec<Win>,
     pub recent: Vec<Recent>,
+    /// The app's own jump list (what Windows' taskbar shows above "Pin"), between its windows and its recent files.
+    pub tasks: Vec<Tasks>,
     pub acts: Vec<Act>,
     /// "Close window" / "Close all windows", when the app is running.
     pub close: Option<String>,
@@ -112,6 +130,8 @@ pub struct JumpPanel {
     y: [f32; 6],
     /// Top of the mark's colour block (its rule), between the acts and the close group.
     ym: f32,
+    /// Where each group of the app's own jump list begins (top, and the number of its first row over all groups).
+    groups: Vec<(f32, usize)>,
     caption: String,
 }
 
@@ -136,6 +156,13 @@ impl JumpPanel {
             let n = d.wins.len() as f32;
             at += 8.0 + n * WIN_ROW + (n - 1.0) * 2.0 + 6.0;
         }
+        let mut groups = Vec::new();
+        let mut first = 0;
+        for g in d.tasks.iter().filter(|g| !g.items.is_empty()) {
+            groups.push((at, first));
+            first += g.items.len();
+            at += 26.0 + g.items.len() as f32 * ROW + (g.items.len() as f32 - 1.0) + 13.0;
+        }
         y[2] = at;
         if !d.recent.is_empty() {
             let n = d.recent.len() as f32;
@@ -159,7 +186,7 @@ impl JumpPanel {
             at += tail as f32 * ROW + (tail as f32 - 1.0);
         }
         let caption = winrust_common::t!("Недавние", "Recent", ja: "最近使った項目", pt: "Recentes", zh: "最近").to_string();
-        Self { d, pick: Rc::new(pick), side, size: (W, at + PAD), y, ym, caption }
+        Self { d, pick: Rc::new(pick), side, size: (W, at + PAD), y, ym, groups, caption }
     }
 
     /// Swatch `i` (0: the icon's own): nine of them spread over the row, 12 in from its ends.
@@ -207,6 +234,21 @@ impl JumpPanel {
     fn win_close(&self, i: usize) -> Rect {
         let r = self.win_row(i);
         Rect::new(r.x + r.w - 10.0 - 24.0, r.cy() - 12.0, 24.0, 24.0)
+    }
+
+    /// The groups of the app's own jump list that have rows, each with its caption.
+    fn task_groups(&self) -> impl Iterator<Item = (&Tasks, (f32, usize))> {
+        self.d.tasks.iter().filter(|g| !g.items.is_empty()).zip(self.groups.iter().copied())
+    }
+
+    /// Row `n` of the app's own jump list (over all groups).
+    fn task_row(&self, n: usize) -> Option<Rect> {
+        let (_, (top, first)) = self.task_groups().find(|(g, (_, first))| n >= *first && n < first + g.items.len())?;
+        Some(Rect::new(PAD, top + 26.0 + (n - first) as f32 * (ROW + 1.0), W - 2.0 * PAD, ROW))
+    }
+
+    fn tasks_len(&self) -> usize {
+        self.d.tasks.iter().map(|g| g.items.len()).sum()
     }
 
     fn recent_row(&self, i: usize) -> Rect {
@@ -304,6 +346,27 @@ impl Content for JumpPanel {
             });
         }
 
+        for (g, (top, first)) in self.task_groups() {
+            let rise = next(f);
+            c.faded(out, |c| {
+                rise.draw(c, (mid, top), |c| {
+                    c.text_fit(&g.caption, Rect::new(PAD + 10.0, top + 4.0, W - 2.0 * PAD - 20.0, 18.0), Font::new(12.0, 500), MUTED, Align::Start);
+                    for (i, t) in g.items.iter().enumerate() {
+                        let r = self.task_row(first + i).unwrap_or_default();
+                        let hot = f.hover(TASK_BASE + (first + i) as i32, 140, SPRING);
+                        // the app's own icon of the task when it has one, else an arrow
+                        let has = !t.icon.0.is_null();
+                        menu::draw_row(c, r, hot, false, if has { "" } else { TASK }, &t.title, Hint::None);
+                        if has {
+                            c.hicon(t.icon, Rect::new(r.x + 10.5, r.cy() - 8.0, 16.0, 16.0), 1.0);
+                        }
+                    }
+                    let y = top + 26.0 + g.items.len() as f32 * (ROW + 1.0) + 6.0 - 1.0;
+                    c.fill(Rect::new(PAD + 8.0, y, W - 2.0 * PAD - 16.0, 1.0), 0.0, Rgba::white(0.07));
+                });
+            });
+        }
+
         if !self.d.recent.is_empty() {
             let rise = next(f);
             c.faded(out, |c| {
@@ -365,6 +428,9 @@ impl Content for JumpPanel {
                 return Some(WIN_BASE + i as i32);
             }
         }
+        if let Some(i) = (0..self.tasks_len()).find(|&i| self.task_row(i).is_some_and(|r| r.contains(x, y))) {
+            return Some(TASK_BASE + i as i32);
+        }
         if let Some(i) = (0..self.d.recent.len()).find(|&i| self.recent_row(i).contains(x, y)) {
             return Some(RECENT_BASE + i as i32);
         }
@@ -395,6 +461,7 @@ impl Content for JumpPanel {
                 let Some(w) = self.d.wins.get((id - CLOSE_BASE) as usize) else { return };
                 Pick::CloseWindow(w.hwnd)
             }
+            TASK_BASE..7000 => Pick::Task((id - TASK_BASE) as usize),
             RECENT_BASE..ACT_BASE => Pick::Recent((id - RECENT_BASE) as usize),
             ACT_BASE..CLOSE_ALL => Pick::Act((id - ACT_BASE) as usize),
             CLOSE_ALL => Pick::CloseAll,
@@ -416,6 +483,7 @@ impl Content for JumpPanel {
 
     fn nav(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
         let mut order: Vec<i32> = (0..self.d.wins.len() as i32).collect();
+        order.extend((0..self.tasks_len() as i32).map(|i| TASK_BASE + i));
         order.extend((0..self.d.recent.len() as i32).map(|i| RECENT_BASE + i));
         order.extend((0..self.d.acts.len() as i32).map(|i| ACT_BASE + i));
         if self.d.mark.is_some() {
@@ -451,6 +519,7 @@ mod tests {
             running: wins > 0,
             wins: (0..wins).map(|i| Win { hwnd: i as isize + 10, title: format!("w{i}"), active: i == 0 }).collect(),
             recent: (0..recent).map(|i| Recent { name: format!("f{i}"), folder: false }).collect(),
+            tasks: Vec::new(),
             acts: vec![Act { icon: "M0 0", label: "a".into() }, Act { icon: "M0 0", label: "b".into() }],
             close: (wins > 0).then(|| "Close".into()),
             kill: (wins > 0).then(|| "Kill".into()),
@@ -510,6 +579,34 @@ mod tests {
         p.click(CLOSE_BASE + 120, Button::Left, &mut cx);
         cx.run_for_test();
         assert_eq!(got.get(), Some(Pick::CloseWindow(130)), "the 121st window, not a recent file");
+    }
+
+    #[test]
+    fn the_apps_own_jump_list_has_rows_that_are_found_clicked_and_walked() {
+        let task = |t: &str| Task { title: t.into(), icon: HICON(std::ptr::null_mut()) };
+        let tasks = vec![Tasks { caption: "Recently closed".into(), items: vec![task("a"), task("b")] }, Tasks { caption: "Tasks".into(), items: vec![task("c")] }, Tasks { caption: "Empty".into(), items: vec![] }];
+        let got = Rc::new(std::cell::Cell::new(None));
+        let g = Rc::clone(&got);
+        let plain = JumpPanel::new(data(1, 2), Side::Bottom, |_| {});
+        let mut p = JumpPanel::new(Data { tasks, ..data(1, 2) }, Side::Bottom, move |k| g.set(Some(k)));
+        // two captions of 26 and the rows under them, a rule of 13 after each; a group without rows takes none
+        assert_eq!(p.size.1 - plain.size.1, 2.0 * 26.0 + 3.0 * ROW + 1.0 + 2.0 * 13.0);
+        // the rows are numbered over the groups, the second group's first row is the third
+        for n in 0..3 {
+            let r = p.task_row(n).unwrap();
+            assert_eq!(p.hit(r.cx(), r.cy()), Some(TASK_BASE + n as i32));
+        }
+        assert!(p.task_row(3).is_none());
+        // the recent files and the acts are still where they were drawn, under the tasks
+        let (r, a) = (p.recent_row(1), p.act_row(0));
+        assert_eq!((p.hit(r.cx(), r.cy()), p.hit(a.cx(), a.cy())), (Some(RECENT_BASE + 1), Some(ACT_BASE)));
+        // the keys walk windows, tasks, recent files
+        assert_eq!(p.nav(Some(0), Dir::Down), Some(TASK_BASE));
+        assert_eq!(p.nav(Some(TASK_BASE + 2), Dir::Down), Some(RECENT_BASE));
+        let mut cx = Cx::default();
+        p.click(TASK_BASE + 2, Button::Left, &mut cx);
+        cx.run_for_test();
+        assert_eq!(got.get(), Some(Pick::Task(2)));
     }
 
     #[test]

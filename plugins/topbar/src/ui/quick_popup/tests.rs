@@ -7,14 +7,15 @@ fn audio() -> Audio {
 
 #[test]
 fn the_first_page_is_the_mockups() {
-    let g = geo(Sheet::CLOSED, false, 90.0, Lines::of(&audio()).shown());
+    let g = geo(Sheet::CLOSED, false, 90.0, Lines::of(&audio()).shown(), 9);
     assert_eq!(g.height, 508.0); // 12 + 3 tiles of 86 and 2 gaps + 8 + sound 88 + 8 + player 58 + 8 + footer 40 + 12
     assert_eq!((g.tiles[0].x, g.tiles[0].y, g.tiles[0].h), (12.0, 12.0, 86.0));
     assert!((g.tiles[1].x - (12.0 + 113.333_33 + 8.0)).abs() < 1e-3);
-    assert_eq!((g.mute.x, g.mute.y, g.mute.w, g.vol.x, g.vol.y, g.vol.w, g.vol.h), (20.0, 338.0, 32.0, 62.0, 340.0, 244.0, 28.0));
+    assert_eq!((g.mute.x, g.mute.y, g.mute.w, g.vol.x, g.vol.y, g.vol.w, g.vol.h), (20.0, 338.0, 32.0, 62.0, 340.0, 206.0, 28.0));
+    assert_eq!((g.mixer.x, g.mixer.y, g.mixer.w), (274.0, 338.0, 32.0)); // after the slider, before the value
     assert_eq!(g.vol_num.x + g.vol_num.w, 356.0);
     assert_eq!(g.gear.x + g.gear.w, 368.0);
-    assert_eq!(geo(Sheet::CLOSED, true, 90.0, 0.0).height, 548.0); // a laptop's brightness row: 32 and a gap more
+    assert_eq!(geo(Sheet::CLOSED, true, 90.0, 0.0, 9).height, 548.0); // a laptop's brightness row: 32 and a gap more
 }
 
 #[test]
@@ -22,7 +23,7 @@ fn the_list_of_devices_makes_the_panel_as_tall_as_the_mockups() {
     // the strip is 36 high, the card holds a list of 299 (3 outputs, 2 inputs) and its 8 of gap, the rest is as before
     let lines = Lines::of(&audio());
     assert_eq!((lines.height, lines.shown()), (303.0, 299.0));
-    let g = geo(Sheet::OPEN, false, 90.0, lines.shown());
+    let g = geo(Sheet::OPEN, false, 90.0, lines.shown(), 9);
     assert_eq!(g.height, 577.0);
     assert_eq!((g.tiles[8].x, g.tiles[8].y, g.tiles[8].w, g.tiles[8].h), (332.0, 12.0, 36.0, 36.0));
     assert_eq!((g.wrap.y, g.wrap.h), (66.0, 299.0));
@@ -51,8 +52,8 @@ fn the_strip_goes_to_its_row_tile_by_tile_and_back() {
     // each tile starts 16 ms after the one before it, and all have arrived 500 ms after the last
     let mid = slide.sheet(1100);
     assert!(mid.tiles[0] > mid.tiles[8] && mid.grid > 0.0 && mid.grid < 1.0);
-    let end = slide.sheet(1000 + 16 * 8 + 500);
-    assert_eq!((end.grid, end.list, end.tiles), (1.0, 1.0, [1.0; 9]));
+    let end = slide.sheet(1000 + 16 * 9 + 500);
+    assert_eq!((end.grid, end.list, end.tiles), (1.0, 1.0, [1.0; NT]));
     assert!(!slide.running(3000));
     slide.set(false, 3000, true); // snapped, as the Wi-Fi page does
     assert_eq!(slide.sheet(3000).grid, 0.0);
@@ -74,18 +75,22 @@ struct Log {
     clicks: Vec<usize>,
     saved: Vec<Order>,
     scans: usize,
+    mixers: usize,
+    corners: Vec<usize>,
 }
 
 struct Fake {
     log: Rc<std::cell::RefCell<Log>>,
     order: Order,
     hidden: Vec<usize>,
+    vpn: bool,
 }
 
 impl Host for Fake {
     fn tick(&mut self, _wifi_page: bool) {}
     fn state(&mut self) -> State {
-        let tiles = (0..9).map(|i| Tile { status: String::new(), on: false, hidden: self.hidden.contains(&i) }).collect();
+        // the VPN tile is only there on a machine that has a client (`vpn`)
+        let tiles = (0..NT).map(|i| Tile { status: String::new(), on: false, hidden: self.hidden.contains(&i) || (i == 9 && !self.vpn), more: i == 7 || i == 9 }).collect();
         State { tiles, vol: Some((50, false)), bright: None, media: None, battery: None, audio: Rc::new(audio()) }
     }
     fn tile(&mut self, i: usize, _cx: &mut Cx) {
@@ -99,6 +104,12 @@ impl Host for Fake {
     }
     fn volume(&mut self, _percent: i32) {}
     fn mute(&mut self) {}
+    fn tile_more(&mut self, i: usize, _cx: &mut Cx) {
+        self.log.borrow_mut().corners.push(i);
+    }
+    fn mixer(&mut self, _cx: &mut Cx) {
+        self.log.borrow_mut().mixers += 1;
+    }
     fn audio_set(&mut self, _input: bool, _id: &str) {}
     fn brightness(&mut self, _percent: i32, _done: bool) {}
     fn media(&mut self, _cmd: u8) {}
@@ -120,8 +131,12 @@ impl Host for Fake {
 }
 
 fn panel(order: Order, hidden: &[usize]) -> (QuickPanel, Rc<std::cell::RefCell<Log>>) {
+    panel_of(order, hidden, false)
+}
+
+fn panel_of(order: Order, hidden: &[usize], vpn: bool) -> (QuickPanel, Rc<std::cell::RefCell<Log>>) {
     let log = Rc::new(std::cell::RefCell::new(Log::default()));
-    (QuickPanel::new(Box::new(Fake { log: Rc::clone(&log), order, hidden: hidden.to_vec() }), Side::Bottom, false), log)
+    (QuickPanel::new(Box::new(Fake { log: Rc::clone(&log), order, hidden: hidden.to_vec(), vpn }), Side::Bottom, false), log)
 }
 
 /// The middle of slot `s` of the grid.
@@ -139,7 +154,7 @@ fn rests(p: &mut QuickPanel, i: usize) -> (f32, f32) {
 
 #[test]
 fn the_tiles_stand_in_the_saved_order_and_are_hit_where_they_stand() {
-    let (mut p, _) = panel([8, 7, 0, 1, 2, 3, 4, 5, 6], &[]);
+    let (mut p, _) = panel([8, 7, 0, 1, 2, 3, 4, 5, 6, 9], &[]);
     assert_eq!(rests(&mut p, 8), mid(0));
     assert_eq!(rests(&mut p, 0), mid(2));
     assert_eq!(p.hit(mid(0).0, mid(0).1), Some(8));
@@ -151,6 +166,56 @@ fn the_tiles_stand_in_the_saved_order_and_are_hit_where_they_stand() {
     assert_eq!(p.hit(wifi.x + wifi.w - 18.0, wifi.y + 26.0), Some(MORE));
     // the panel is as tall as ever: the cards below have not moved
     assert_eq!(p.geo().height, 508.0);
+}
+
+#[test]
+fn the_mixer_button_stands_after_the_volume_slider_and_opens_the_mixer() {
+    let (mut p, log) = panel(qs_order::DEFAULT, &[]);
+    let g = p.geo();
+    assert!(g.mixer.x >= g.vol.x + g.vol.w && g.mixer.x + g.mixer.w <= g.vol_num.x, "between the slider and the value");
+    assert_eq!(p.hit(g.mixer.cx(), g.mixer.cy()), Some(MIXER));
+    assert_eq!(p.hit(g.vol.x + 10.0, g.vol.cy()), Some(VOL), "the slider is still the slider");
+    p.click(MIXER, Button::Left, &mut Cx::default());
+    assert_eq!(log.borrow().mixers, 1);
+}
+
+#[test]
+fn without_a_vpn_the_panel_has_nine_tiles_and_three_rows() {
+    let (p, _) = panel(qs_order::DEFAULT, &[]);
+    assert_eq!(p.count(), 9);
+    assert_eq!(p.geo().height, 508.0);
+    assert_eq!(p.hit(mid(8).0, mid(8).1), Some(8));
+    let t = p.geo().tiles[9];
+    assert_ne!(p.hit(t.cx(), t.cy()), Some(9));
+}
+
+#[test]
+fn a_vpn_makes_a_fourth_row_and_its_tile_is_hit_there() {
+    let (mut p, log) = panel_of(qs_order::DEFAULT, &[], true);
+    assert_eq!(p.count(), 10);
+    assert_eq!(p.geo().height, 508.0 + 94.0, "one more row of 86 and its gap");
+    let r = grid_rect(cell(9));
+    assert_eq!((r.x, r.y), (12.0, 12.0 + 3.0 * 94.0));
+    assert_eq!(p.hit(mid(9).0, mid(9).1), Some(9));
+    // the chevron in the corner of a tile that has one is its own button, the rest of the tile is the tile
+    let t = p.geo().tiles[9];
+    let id = p.hit(t.x + t.w - 18.0, t.y + 26.0);
+    assert_eq!(id, Some(CORNER + 9));
+    p.click(id.unwrap(), Button::Left, &mut Cx::default());
+    assert_eq!(log.borrow().corners, [9]);
+    let night = p.geo().tiles[7];
+    assert_eq!(p.hit(night.x + night.w - 18.0, night.y + 26.0), Some(CORNER + 7));
+    assert_eq!(p.hit(night.x + 20.0, night.y + 40.0), Some(7));
+}
+
+#[test]
+fn ten_icons_still_fit_the_row_over_the_list_of_devices() {
+    let n = 10;
+    let g = geo(Sheet::OPEN, false, 90.0, 299.0, n);
+    let last = g.tiles[9];
+    assert!(last.x + last.w <= 12.0 + 356.0 + 0.01, "the tenth icon ends inside the panel: {}", last.x + last.w);
+    assert!(g.tiles.windows(2).all(|w| w[0].x + w[0].w <= w[1].x), "no two icons touch");
+    assert_eq!((g.tiles[0].y, g.tiles[0].h), (14.0, 32.0), "square, in the middle of the 36 high strip");
 }
 
 #[test]
@@ -187,7 +252,7 @@ fn a_dragged_tile_follows_the_pointer_and_lands_where_the_others_made_room() {
     p.drag(0, to.0, to.1);
     assert_eq!(p.held.unwrap().to, 4);
     assert_eq!(p.ghost, 4);
-    assert_eq!(p.drawn_order(), [1, 2, 3, 4, 0, 5, 6, 7, 8]);
+    assert_eq!(p.drawn_order(), [1, 2, 3, 4, 0, 5, 6, 7, 8, 9]);
     assert_eq!(p.order, qs_order::DEFAULT, "nothing is saved before the drop");
     // it cannot be carried out of the grid, onto the cards below
     p.drag(0, to.0, 400.0);
@@ -195,7 +260,7 @@ fn a_dragged_tile_follows_the_pointer_and_lands_where_the_others_made_room() {
     p.drag(0, to.0, to.1);
     p.released(0, &mut Cx::default());
     assert!(log.borrow().clicks.is_empty(), "a drag is not a click");
-    assert_eq!(log.borrow().saved, [[1, 2, 3, 4, 0, 5, 6, 7, 8]]);
+    assert_eq!(log.borrow().saved, [[1, 2, 3, 4, 0, 5, 6, 7, 8, 9]]);
     assert_eq!(rests(&mut p, 0), mid(4));
     assert_eq!(rests(&mut p, 1), mid(0));
     assert_eq!(rests(&mut p, 5), mid(5));
@@ -249,12 +314,12 @@ fn alt_and_an_arrow_move_the_focused_tile_one_slot() {
     let (mut p, log) = panel(qs_order::DEFAULT, &[]);
     let mut cx = Cx::default();
     assert!(p.alt_arrow(Some(4), Dir::Right, &mut cx));
-    assert_eq!(p.order, [0, 1, 2, 3, 5, 4, 6, 7, 8]);
+    assert_eq!(p.order, [0, 1, 2, 3, 5, 4, 6, 7, 8, 9]);
     assert!(p.alt_arrow(Some(4), Dir::Up, &mut cx));
-    assert_eq!(p.order, [0, 1, 4, 2, 3, 5, 6, 7, 8]);
+    assert_eq!(p.order, [0, 1, 4, 2, 3, 5, 6, 7, 8, 9]);
     assert!(p.alt_arrow(Some(4), Dir::Down, &mut cx));
     assert!(p.alt_arrow(Some(4), Dir::Left, &mut cx));
-    assert_eq!(p.order, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(p.order, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert_eq!(log.borrow().saved.len(), 4);
     // at an edge there is nowhere to go: the key is taken, nothing is saved
     assert!(p.alt_arrow(Some(0), Dir::Left, &mut cx));
@@ -269,7 +334,7 @@ fn alt_and_an_arrow_move_the_focused_tile_one_slot() {
     assert!(p.alt_arrow(Some(0), Dir::Down, &mut cx));
     assert_eq!(p.order, qs_order::DEFAULT);
     assert!(p.alt_arrow(Some(0), Dir::Right, &mut cx));
-    assert_eq!(p.order, [1, 0, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(p.order, [1, 0, 2, 3, 4, 5, 6, 7, 8, 9]);
     p.now += 5000;
     assert_eq!(p.geo().tiles[0].x, PAD + 40.0);
     // and the row is not a place to drag in: a press there that wanders is neither a drag nor a click
@@ -294,14 +359,14 @@ fn a_hidden_tile_leaves_no_gap_and_keeps_its_place_in_the_saved_order() {
     assert!(p.grab(8, a.0, a.1));
     p.drag(8, b.0, b.1);
     p.released(8, &mut Cx::default());
-    assert_eq!(log.borrow().saved, [[8, 0, 1, 2, 3, 4, 6, 5, 7]]);
+    assert_eq!(log.borrow().saved, [[8, 0, 1, 2, 3, 4, 6, 5, 7, 9]]);
     assert_eq!(p.geo().height, 508.0);
 }
 
 #[test]
 fn the_refresh_button_scans_once_and_is_deaf_while_it_searches() {
     let log = Rc::new(std::cell::RefCell::new(Log::default()));
-    let mut p = QuickPanel::new(Box::new(Fake { log: Rc::clone(&log), order: qs_order::DEFAULT, hidden: Vec::new() }), Side::Bottom, true);
+    let mut p = QuickPanel::new(Box::new(Fake { log: Rc::clone(&log), order: qs_order::DEFAULT, hidden: Vec::new(), vpn: false }), Side::Bottom, true);
     let (r, mut cx) = (QuickPanel::rescan_rect(), Cx::default());
     // it stands left of the switch and takes nothing of the switch's own room
     assert_eq!(p.hit(r.cx(), r.cy()), Some(RESCAN));

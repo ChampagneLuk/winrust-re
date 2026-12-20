@@ -410,7 +410,15 @@ impl qp::Host for Live {
         };
         let (bt, air, acc, eco) = (crate::quick::bluetooth(), crate::quick::airplane(), crate::quick::accessibility_on(), crate::quick::energy_saver());
         let (hot, night) = (crate::quick::hotspot(), crate::quick::night_light());
-        let tile = |on: bool, status: String| qp::Tile { status, on, hidden: false };
+        let tile = |on: bool, status: String| qp::Tile { status, on, hidden: false, more: false };
+        // WinRust Settings' own filter has strengths: the tile says which and has a chevron for the menu of them
+        let strengths = crate::quick::night_strengths();
+        let night_status = match crate::quick::night_kelvin() {
+            k if strengths && night == Some(true) && k > 0 => format!("{k} K"),
+            _ => onoff(night),
+        };
+        let vpn = crate::quick::vpn();
+        let vpn_status = if crate::quick::vpn_connecting() { t!("Подключение…", "Connecting…", ja: "接続中…", pt: "Conectando…", zh: "正在连接…").into() } else if vpn == Some(true) { t!("Подключён", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接").into() } else { onoff(Some(false)) };
         let tiles = vec![
             tile(q >= 0, wsub),
             tile(bt == Some(true), onoff(bt)),
@@ -419,8 +427,10 @@ impl qp::Host for Live {
             tile(eco, onoff(Some(eco))),
             tile(!i18n::style::light(), onoff(Some(!i18n::style::light()))), // Dark style: on while the mode is dark
             tile(hot == Some(true), onoff(hot)),
-            tile(night == Some(true), onoff(night)),
+            qp::Tile { more: strengths, ..tile(night == Some(true), night_status) },
             tile(false, "Win+P".into()),
+            // only on a machine that has a VPN to switch (Mullvad, or a VPN set up in Windows)
+            qp::Tile { hidden: !crate::quick::has_vpn(), more: true, ..tile(vpn == Some(true), vpn_status) },
         ];
         let (vol, muted) = VOL.get();
         let (pct, ac) = BAT.get();
@@ -477,7 +487,31 @@ impl qp::Host for Live {
                         cx.close();
                     }
                 }
-                _ => cx.close_then(|| _ = Command::new("DisplaySwitch.exe").spawn()), // Win+P's own panel; it needs no Explorer
+                8 => cx.close_then(|| _ = Command::new("DisplaySwitch.exe").spawn()), // Win+P's own panel; it needs no Explorer
+                _ => {
+                    // the VPN: no client to switch, then Windows' own page for setting one up
+                    if !crate::quick::toggle_vpn() {
+                        open(&wide("ms-settings:network-vpn"));
+                        cx.close();
+                    }
+                }
+            }
+        }
+    }
+
+    fn tile_more(&mut self, i: usize, cx: &mut ui::panel::Cx) {
+        // SAFETY: the old flyout's menu and the shell's open, on the bar's thread.
+        unsafe {
+            match i {
+                7 => cx.close_then(|| night_menu()),
+                _ => {
+                    // the VPN client's own window, else Windows' page of VPN connections
+                    match crate::quick::vpn_app() {
+                        Some(app) => _ = winrust_common::launch::program(&app.to_string_lossy()),
+                        None => _ = open(&wide("ms-settings:network-vpn")),
+                    }
+                    cx.close();
+                }
             }
         }
     }
@@ -490,6 +524,13 @@ impl qp::Host for Live {
     fn mute(&mut self) {
         // SAFETY: as above.
         unsafe { toggle_mute() }
+    }
+
+    fn mixer(&mut self, cx: &mut ui::panel::Cx) {
+        // the mixer starts with the desktop user's token like any program (the bar may be elevated)
+        let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\SndVol.exe");
+        winrust_common::launch::program(&exe.to_string_lossy());
+        cx.close();
     }
 
     fn audio_set(&mut self, input: bool, id: &str) {
@@ -640,6 +681,32 @@ unsafe fn accessibility_menu() {
     });
 }
 
+/// A row of the night light tile's menu, named as on WinRust Settings' Display page.
+fn night_step_label(k: u32) -> String {
+    match k {
+        5500 => tf!("Слабый · {} K", "Low · {} K", ja: "弱 · {} K", pt: "Fraco · {} K", zh: "弱 · {} K", k),
+        4800 => tf!("Средний · {} K", "Medium · {} K", ja: "中 · {} K", pt: "Médio · {} K", zh: "中 · {} K", k),
+        4200 => tf!("Сильный · {} K", "Strong · {} K", ja: "強 · {} K", pt: "Forte · {} K", zh: "强 · {} K", k),
+        3600 => tf!("Очень сильный · {} K", "Very strong · {} K", ja: "とても強 · {} K", pt: "Muito forte · {} K", zh: "很强 · {} K", k),
+        _ => tf!("Максимальный · {} K", "Maximum · {} K", ja: "最大 · {} K", pt: "Máximo · {} K", zh: "最高 · {} K", k),
+    }
+}
+
+/// The night light tile's menu: off, and the strengths of WinRust Settings' own filter (a check on the one in use).
+unsafe fn night_menu() {
+    let mut pt: POINT = zeroed();
+    GetCursorPos(&mut pt);
+    let now = if crate::quick::night_light() == Some(true) { crate::quick::night_kelvin() } else { 0 };
+    let mut items = vec![fly::MItem::new(t!("Выкл.", "Off", ja: "オフ", pt: "Desligado", zh: "关")).on(now == 0)];
+    items.extend(crate::quick::NIGHT_STEPS.iter().map(|&k| fly::MItem::new(night_step_label(k)).on(now == k)));
+    items[1].sep = true;
+    fly::menu(pt.x, None, items, |i| {
+        let k = i.checked_sub(1).and_then(|i| crate::quick::NIGHT_STEPS.get(i).copied()).unwrap_or(0);
+        // WinRust Settings takes a moment to switch it: not on the bar's thread
+        std::thread::spawn(move || crate::quick::set_night_kelvin(k));
+    });
+}
+
 /// The panel with its host, over the bar button `key`; `wifi` opens it on the Wi-Fi page.
 unsafe fn build(key: i32, wifi: bool) -> Option<(Box<dyn ui::panel::Content>, ui::panel::Anchor)> {
     let a = anchor(key)?;
@@ -709,6 +776,14 @@ mod tests {
         assert!(super::security_xml("WPA2PSK", &"a".repeat(64)).contains("<keyType>networkKey</keyType>"));
         assert!(super::security_xml("WPA3SAE", &"a".repeat(64)).contains("<keyType>passPhrase</keyType>"));
         assert!(!super::security_xml("open", "").contains("sharedKey"));
+    }
+
+    #[test]
+    fn the_night_menu_names_every_strength_once() {
+        let k = crate::quick::NIGHT_STEPS;
+        let labels: Vec<String> = k.iter().map(|&k| super::night_step_label(k)).collect();
+        assert!(labels.iter().zip(k).all(|(l, k)| l.ends_with(&format!("{k} K"))));
+        assert_eq!(labels.iter().collect::<std::collections::HashSet<_>>().len(), k.len(), "no two rows alike");
     }
 
     #[test]
