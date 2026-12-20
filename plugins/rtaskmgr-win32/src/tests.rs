@@ -288,6 +288,48 @@ fn the_speed_page_switches_things_through_the_fake_and_asks_before_the_defender(
 }
 
 #[test]
+fn a_tweak_that_is_already_set_by_something_else_shows_on_and_is_not_switched() {
+    use crate::boost::{Id as B, State};
+    let (mut tm, fake) = window("speed");
+    {
+        let mut m = fake.boost.lock().unwrap();
+        m.insert(B::Ntfs.key(), State::AlreadySet);
+        m.insert(B::Defender.key(), State::Unavailable("Microsoft Defender is not installed".into()));
+    }
+    tm.rebuild();
+    assert!(tm.boost_on(B::Ntfs), "set already counts as on");
+    assert!(!tm.boost_on(B::Defender), "Defender is not installed: nothing is on");
+}
+
+#[test]
+fn the_performance_page_has_a_menu_a_summary_view_and_copies_the_device() {
+    let (mut tm, fake) = window("performance");
+    assert!(!tm.d.cfg.summary);
+    // a right click on the card opens the menu of the page, nothing else happens
+    let mut cx = Cx::default();
+    tm.click(ID_PERF_CARD, Button::Right, 10.0, 10.0, &mut cx);
+    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Menu { tag, items, .. } if *tag == TAG_ROW_MENU && items.len() == 4)));
+    assert_eq!(tm.menu_acts, [Act::PerfSummary, Act::PerfRefresh, Act::PerfCopy]);
+    let mut cx = Cx::default();
+    tm.click(ID_CHART, Button::Left, 10.0, 10.0, &mut cx);
+    assert!(!cx.reqs.iter().any(|r| matches!(r, Req::Menu { .. })), "a left click opens no menu");
+    // the summary view: from the menu, saved; a double click on the chart takes it back
+    let mut cx = Cx::default();
+    tm.command(TAG_ROW_MENU, 0, &mut cx);
+    assert!(tm.d.cfg.summary && fake.changes().iter().any(|l| l.starts_with("save settings")));
+    tm.double(ID_CHART, &mut cx);
+    assert!(!tm.d.cfg.summary);
+    // Ctrl+C: the title, the device and the numbers of the chosen device, tab-separated
+    let mut cx = Cx::default();
+    assert!(tm.key(0x43, Mods { ctrl: true, shift: false }, &mut cx));
+    let text = cx.reqs.iter().find_map(|r| if let Req::Clipboard(t) = r { Some(t.clone()) } else { None }).expect("the clipboard");
+    assert!(text.lines().count() > 3 && text.contains('\t'), "{text}");
+    // on another page Ctrl+C is not taken
+    let (mut tm, _) = window("processes");
+    assert!(!tm.key(0x43, Mods { ctrl: true, shift: false }, &mut Cx::default()));
+}
+
+#[test]
 fn rules_come_from_the_menu_and_go_with_delete() {
     let (mut tm, _) = window("processes");
     pick(&mut tm, "winhelper.exe");
@@ -445,6 +487,8 @@ fn the_settings_and_the_more_menu_reach_the_fake_not_the_registry() {
     let mut cx = Cx::default();
     tm.do_act(Act::Export, &mut cx);
     assert!(fake.changes().iter().any(|l| l.starts_with("export rtaskmgr-")), "the CSV goes to the fake's Desktop");
+    tm.run_answers(&mut cx); // the Save dialog answers from its own thread: where it went
+    assert!(tm.toast.as_ref().is_some_and(|t| t.text.contains("Desktop\\rtaskmgr-")), "the toast says where the file went");
     let n = fake.changes().len();
     tm.do_act(Act::RunTask, &mut cx);
     assert!(tm.run.is_some() && fake.changes().len() == n, "Run new task is a dialog of our own: nothing is started yet");

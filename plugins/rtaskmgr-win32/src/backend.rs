@@ -77,8 +77,9 @@ pub trait Machine: Send + Sync {
     fn save_settings(&self, cfg: &store::Settings);
     /// Deletes the usage history (the program's own file).
     fn clear_history(&self);
-    /// Writes `text` as `file` on the user's Desktop; where it went.
-    fn export(&self, file: &str, text: &str) -> Result<String, String>;
+    /// Asks where to save `text` (the Save dialog opens on the Desktop with the name `file`) and writes it there. The answer
+    /// comes as `RunEv::Exported`: the dialog is modal and must not hold the window's thread.
+    fn export(&self, hwnd: isize, file: &str, text: &str);
 
     // ---- the window and the tray
     fn window_hidden(&self, hwnd: isize) -> bool;
@@ -216,10 +217,12 @@ impl Machine for Real {
     fn clear_history(&self) {
         store::clear_history();
     }
-    fn export(&self, file: &str, text: &str) -> Result<String, String> {
-        let dir = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default().join("Desktop");
-        let path = dir.join(file);
-        std::fs::write(&path, text).map(|()| path.display().to_string()).map_err(|e| e.to_string())
+    fn export(&self, hwnd: isize, file: &str, text: &str) {
+        let (file, text) = (file.to_string(), text.to_string());
+        self.run_work(hwnd, move || {
+            let Some(path) = run::save_csv_as(hwnd, &file) else { return vec![RunEv::Exported(Ok(None))] };
+            vec![RunEv::Exported(std::fs::write(&path, text).map(|()| Some(path.display().to_string())).map_err(|e| e.to_string()))]
+        });
     }
 
     fn window_hidden(&self, hwnd: isize) -> bool {

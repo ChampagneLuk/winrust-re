@@ -916,9 +916,9 @@ impl Machine for Fake {
     fn clear_history(&self) {
         self.log("clear history".into());
     }
-    fn export(&self, file: &str, _text: &str) -> Result<String, String> {
+    fn export(&self, hwnd: isize, file: &str, _text: &str) {
         self.log(format!("export {file}"));
-        Ok(format!("Desktop\\{file}"))
+        self.answer(hwnd, vec![RunEv::Exported(Ok(Some(format!("Desktop\\{file}"))))]);
     }
 
     fn window_hidden(&self, _hwnd: isize) -> bool {

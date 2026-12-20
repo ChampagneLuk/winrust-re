@@ -38,6 +38,8 @@ pub enum RunEv {
     Done(u32, String, Outcome),
     /// The file picked with "Browse", None when the dialog was closed.
     Browsed(Option<String>),
+    /// A CSV was asked to be saved: where it went (None when the Save dialog was closed), or why it could not be written.
+    Exported(Result<Option<String>, String>),
 }
 
 /// The first argument of the copy that opens a line for an elevated one.
@@ -351,6 +353,32 @@ pub fn browse(hwnd: isize) -> Option<String> {
         GetOpenFileNameW(&mut o) != 0
     };
     ok.then(|| winrust_common::from_wide(&file))
+}
+
+/// The Save dialog of a CSV export over `hwnd`, starting on the Desktop with `name`; None when it was closed.
+pub fn save_csv_as(hwnd: isize, name: &str) -> Option<PathBuf> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
+    let dir = wide(&std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Desktop").to_string_lossy());
+    let filter = wide("CSV\0*.csv\0");
+    let ext = wide("csv");
+    let mut file = vec![0u16; 4096];
+    for (to, c) in file.iter_mut().zip(name.encode_utf16().take(4095)) {
+        *to = c;
+    }
+    // SAFETY: the structure and its buffers live for the call; the dialog is modal over our window.
+    let ok = unsafe {
+        let mut o: OPENFILENAMEW = std::mem::zeroed();
+        o.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+        o.hwndOwner = hwnd as _;
+        o.lpstrFilter = filter.as_ptr();
+        o.lpstrFile = file.as_mut_ptr();
+        o.nMaxFile = file.len() as u32;
+        o.lpstrInitialDir = dir.as_ptr();
+        o.lpstrDefExt = ext.as_ptr();
+        o.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+        GetSaveFileNameW(&mut o) != 0
+    };
+    ok.then(|| PathBuf::from(winrust_common::from_wide(&file)))
 }
 
 #[cfg(test)]

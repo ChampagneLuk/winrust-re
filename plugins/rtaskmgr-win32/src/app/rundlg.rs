@@ -189,7 +189,7 @@ impl Tm {
         }
     }
 
-    /// What the worker threads have to say: what a line opens, how a start ended, the file that was picked.
+    /// What the worker threads have to say: what a line opens, how a start ended, the file that was picked, where a CSV went.
     pub fn run_answers(&mut self, cx: &mut Cx) {
         for ev in self.m.run_events() {
             match ev {
@@ -207,6 +207,9 @@ impl Tm {
                     }
                     cx.focus(ID_RUN_FIELD);
                 }
+                RunEv::Exported(Ok(Some(path))) => self.say(&tf!("Сохранено: {}", "Saved: {}", ja: "保存しました: {}", pt: "Salvo: {}", zh: "已保存：{}", path), crate::look::DOT_OK),
+                RunEv::Exported(Ok(None)) => {}
+                RunEv::Exported(Err(e)) => self.say(&tf!("Не удалось сохранить CSV: {e}", "Could not save CSV: {e}", ja: "CSV を保存できませんでした: {e}", pt: "Não foi possível salvar o CSV: {e}", zh: "无法保存 CSV：{e}"), crate::look::DOT_WARN),
                 RunEv::Done(serial, line, how) => {
                     let waits = self.run.as_ref().is_some_and(|r| r.busy == Some(serial));
                     match how {

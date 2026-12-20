@@ -35,10 +35,11 @@ impl Tm {
         }
         let cur = items.iter().position(|i| i.kind == self.perf_sel).unwrap_or(0);
         let inner = Rect::new(body.x + 20.0, body.y + 4.0, body.w - 40.0, body.h - 4.0 - 20.0);
-        // the list: 240 wide, a tab of 68 for each
+        // the list: 240 wide, a tab of 68 for each; the graph summary view has none (the card takes the whole page)
+        let summary = self.d.cfg.summary;
         let n = items.len() as f32;
         let tab_h = 68.0f32.min((inner.h - 6.0 * (n - 1.0)) / n);
-        for (k, it) in items.iter().enumerate() {
+        for (k, it) in items.iter().enumerate().filter(|_| !summary) {
             let col = Self::perf_color(it.kind);
             let r = Rect::new(inner.x, inner.y + k as f32 * (tab_h + 6.0), 240.0, tab_h);
             let on = k == cur;
@@ -63,7 +64,8 @@ impl Tm {
             c.text_fit(&sub, Rect::new(tx, r.cy() + 1.0, r.x + r.w - tx - 8.0, 17.0), F12.tabular(), T3, Align::Start);
         }
         // the card
-        let card = Rect::new(inner.x + 252.0, inner.y, inner.w - 252.0, inner.h);
+        let card = if summary { inner } else { Rect::new(inner.x + 252.0, inner.y, inner.w - 252.0, inner.h) };
+        f.item(ID_PERF_CARD, card); // before the chart: the chart is on top of it
         let it = &items[cur];
         let col = Self::perf_color(it.kind);
         c.fill(card, 16.0, CARD);

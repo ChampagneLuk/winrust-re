@@ -88,6 +88,7 @@ impl Id {
 #[derive(Clone, PartialEq, Debug)]
 pub enum State {
     On,
+    AlreadySet, // всё уже так настроено, но не нами: файла отмены нет, выключать нечего
     Off,
     Busy,
     Info(String),        // разовое действие: что сейчас
@@ -141,7 +142,10 @@ pub fn state(id: Id, is_admin: bool) -> State {
         Id::MemAuto => on(winrust_common::mem::auto_on()),
         Id::Shell if !topbar_installed() => State::Unavailable(t!("нужна панель topbar (без неё не будет меню «Пуск»)", "needs the topbar (no Start menu without it)", ja: "topbar が必要です (なければスタート メニューがありません)", pt: "requer a topbar (sem ela não há menu Iniciar)", zh: "需要 topbar（没有它就没有开始菜单）").into()),
         Id::Shell => on(shell_blocked()),
+        // still "on" while an undo file exists, so that it can be turned off
+        Id::Defender if !debloat_applied("defender") && !winrust_common::svc::exists("WinDefend") => State::Unavailable(t!("Microsoft Defender не установлен", "Microsoft Defender is not installed", ja: "Microsoft Defender がインストールされていません", pt: "o Microsoft Defender não está instalado", zh: "未安装 Microsoft Defender").into()),
         _ => match (id.debloat_group(), debloat_exe()) {
+            (Some(g), Some(_)) if !debloat_applied(g) && winrust_common::tweaks::already_set(g) => State::AlreadySet,
             (Some(g), Some(_)) => on(debloat_applied(g)),
             _ => State::Unavailable(t!("нет debloat.exe (переустановите диспетчер задач)", "no debloat.exe (reinstall the task manager)", ja: "debloat.exe がありません (タスク マネージャーを再インストールしてください)", pt: "sem debloat.exe (reinstale o gerenciador de tarefas)", zh: "找不到 debloat.exe（请重新安装任务管理器）").into()),
         },
@@ -153,6 +157,7 @@ pub fn start(id: Id, on: bool, donors: Vec<u32>) -> Result<(), String> {
     match state(id, true) {
         State::Busy => return Err(t!("уже выполняется", "already running", ja: "すでに実行中", pt: "já em execução", zh: "已在运行").into()),
         State::Unavailable(why) => return Err(why),
+        State::AlreadySet => return Err(t!("уже настроено не здесь: менять и отменять нечего", "already set, but not from here: nothing to change or undo", ja: "ここ以外ですでに設定済みです: 変更や取り消しは不要です", pt: "já definido, mas não por aqui: nada a alterar ou desfazer", zh: "已在别处设置：没有可更改或撤销的内容").into()),
         _ => {}
     }
     if id == Id::MemNow && !on {

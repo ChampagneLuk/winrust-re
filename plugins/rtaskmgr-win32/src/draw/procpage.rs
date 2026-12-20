@@ -68,7 +68,7 @@ impl Tm {
             (2usize, t!("ЦП", "CPU", ja: "CPU", pt: "CPU", zh: "CPU"), format!("{:.0}%", self.d.cpu_total)),
             (3, t!("Память", "Memory", ja: "メモリ", pt: "Memória", zh: "内存"), format!("{:.0}%", self.d.mem_pct)),
             (4, t!("Диск", "Disk", ja: "ディスク", pt: "Disco", zh: "磁盘"), format!("{:.0}%", self.d.sample.disk_active)),
-            (5, t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络"), if net_known { format!("{:.0}%", self.d.sample.net_util) } else { "—".into() }),
+            (5, t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络"), crate::model::fmt_net_ru(self.d.sample.net.as_ref().map_or(0.0, |n| n.rx + n.tx), self.d.sample.net.is_some())), // a speed: a share of the link rounds to "0%" for most traffic
             (6, "GPU", format!("{:.0}%", self.d.sample.gpu_total)),
             (7, t!("Подозрительное", "Suspicious", ja: "不審", pt: "Suspeito", zh: "可疑"), sus_n.to_string()),
         ];
@@ -106,7 +106,7 @@ impl Tm {
             let col = T3.mix(acc_text(), t);
             let lw = c.measure(label, F12M).ceil();
             let right = r.x + r.w - 12.0;
-            c.text(total, Rect::new(r.x, head.y + 13.0, r.w - 12.0, 20.0), Font::new(18.0, 600).tracking(-0.01).tabular(), T1, Align::End);
+            c.text_fit(total, Rect::new(r.x, head.y + 13.0, r.w - 12.0, 20.0), Font::new(18.0, 600).tracking(-0.01).tabular(), T1, Align::End);
             let extra = if on { 4.0 + 10.0 } else { 0.0 };
             c.text(label, Rect::new(right - lw - extra, head.y + 35.0, lw + 2.0, 15.0), F12M, col, Align::Start);
             if on {
@@ -117,18 +117,19 @@ impl Tm {
         grips(c, f, ID_COLS, Rect::new(head.x, head.y + 26.0, head.w, 34.0), &self.cols, 16.0);
         // the rows
         let list = Rect::new(area.x, area.y + head.h + 1.0, area.w, area.h - head.h - 1.0);
+        self.list_hit = Some(list);
         let n = self.rows.len();
         let mut offs = Vec::with_capacity(n + 1);
         let mut yy = 6.0f32;
         for r in &self.rows {
             offs.push(yy);
-            yy += if r.depth > 0 { KID_H } else { ROW_H } + 2.0;
+            yy += Self::row_h(r) + 2.0;
         }
         let content = yy + 4.0;
         if let Some(i) = self.reveal.take()
             && let Some(&top) = offs.get(i)
         {
-            let h = if self.rows[i].depth > 0 { KID_H } else { ROW_H };
+            let h = Self::row_h(&self.rows[i]);
             self.proc_sc.set_extent(content, list.h);
             self.proc_sc.ensure_visible(top - 6.0, h + 12.0, f.now);
         }
@@ -139,7 +140,7 @@ impl Tm {
             let first = offs2.partition_point(|&o| o + ROW_H < v.y).min(n);
             for i in first..n {
                 let row = &self.rows[i];
-                let hgt = if row.depth > 0 { KID_H } else { ROW_H };
+                let hgt = Self::row_h(row);
                 let top = v.at(offs2[i]);
                 if top > list.y + list.h {
                     break;
@@ -155,8 +156,18 @@ impl Tm {
         self.proc_sc = sc;
     }
 
+    /// The height of a row of the table: a child, a process, or the heading of a section.
+    fn row_h(r: &Row) -> f32 {
+        if r.header { HEAD_ROW_H } else if r.depth > 0 { KID_H } else { ROW_H }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_proc_row(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, i: usize, row: &Row, rr: Rect, xs: &[f32], sel: bool) {
+        if row.header {
+            // a heading: the section's name and the number of its processes over the whole row, nothing to pick
+            c.text(&row.cells[0], Rect::new(xs[0] + 6.0, rr.y + 8.0, rr.w, rr.h - 8.0), F12M, T3, Align::Start);
+            return;
+        }
         let kid = row.depth > 0;
         let id = ID_PROW + i as Id;
         let hot = f.item(id, rr);

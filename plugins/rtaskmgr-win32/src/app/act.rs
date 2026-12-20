@@ -121,8 +121,34 @@ impl Tm {
         MenuItem::new(label).icon(crate::look::I_CLOCK).kbd(why).disabled(true)
     }
 
-    pub fn more_menu(&mut self) -> Vec<MenuItem> {
-        let mut acts = Vec::new();
+    /// The right-click menu of the Performance page, as Windows' Task Manager has it where this one has the thing to show:
+    /// the graph summary view, a refresh, and copying the chosen device.
+    pub fn perf_menu(&mut self) -> Vec<MenuItem> {
+        self.menu_acts = vec![Act::PerfSummary, Act::PerfRefresh, Act::PerfCopy];
+        vec![
+            MenuItem::new(t!("Сводка графиков", "Graph summary view", ja: "グラフ概要ビュー", pt: "Exibição de resumo do gráfico", zh: "图表摘要视图")).radio(self.d.cfg.summary),
+            MenuItem::sep(),
+            MenuItem::new(t!("Обновить сейчас", "Refresh now", ja: "今すぐ更新", pt: "Atualizar agora", zh: "立即刷新")).icon(crate::look::I_TW_UPD),
+            MenuItem::new(t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制")).icon(crate::look::I_COPY).kbd("Ctrl+C"),
+        ]
+    }
+
+    /// The chosen device of the Performance page as text for the clipboard: title, device, then the numbers and facts.
+    pub fn perf_text(&self) -> String {
+        let items = self.perf_list();
+        let Some(it) = items.iter().find(|i| i.kind == self.perf_sel).or_else(|| items.first()) else { return String::new() };
+        let mut out = it.big_title.clone();
+        if !it.device.is_empty() {
+            out += &format!("\t{}", it.device);
+        }
+        out.push('\n');
+        for (k, v) in it.stats.iter().chain(it.facts.iter()) {
+            out += &format!("{}\t{v}\n", k.trim_end_matches([':', '\u{ff1a}']).trim_end());
+        }
+        out
+    }
+
+    pub fn more_menu(&mut self) -> Vec<MenuItem> {        let mut acts = Vec::new();
         let mut it = |label: &str, icon: &'static str, a: Act| -> MenuItem {
             acts.push(a);
             MenuItem::new(label).icon(icon)
@@ -230,6 +256,15 @@ impl Tm {
                 return self.save_settings();
             }
             Act::Export => return self.export(),
+            Act::PerfSummary => {
+                self.d.cfg.summary = !self.d.cfg.summary;
+                return self.save_settings();
+            }
+            Act::PerfRefresh => return self.tick(),
+            Act::PerfCopy => {
+                cx.set_clipboard_text(self.perf_text());
+                return self.say(t!("Скопировано", "Copied", ja: "コピーしました", pt: "Copiado", zh: "已复制"), crate::look::DOT_OK);
+            }
             Act::CheckSlow => return self.slow_check(),
             Act::ClearHistory => {
                 self.m.clear_history();
@@ -492,7 +527,7 @@ impl Tm {
     }
 
     pub fn boost_on(&self, id: boost::Id) -> bool {
-        self.speed.iter().find(|s| s.id == id).is_some_and(|s| s.state == boost::State::On)
+        self.speed.iter().find(|s| s.id == id).is_some_and(|s| matches!(s.state, boost::State::On | boost::State::AlreadySet))
     }
 
     fn export(&mut self) {
@@ -502,15 +537,13 @@ impl Tm {
         let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         let mut out = String::from("\u{feff}");
         out += &columns(self.page).iter().map(|c| esc(c.title)).collect::<Vec<_>>().join(";");
-        for r in &self.rows {
+        for r in self.rows.iter().filter(|r| !r.header) {
             out += "\r\n";
             out += &r.cells.iter().map(|c| esc(c)).collect::<Vec<_>>().join(";");
         }
         let (y, mo, d, h, mi, s) = sys::local_time();
         let file = format!("rtaskmgr-{}-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}.csv", page_file(self.page));
-        match self.m.export(&file, &out) {
-            Ok(path) => self.say(&tf!("Сохранено: {}", "Saved: {}", ja: "保存しました: {}", pt: "Salvo: {}", zh: "已保存：{}", path), crate::look::DOT_OK),
-            Err(e) => self.say(&tf!("Не удалось сохранить CSV: {e}", "Could not save CSV: {e}", ja: "CSV を保存できませんでした: {e}", pt: "Não foi possível salvar o CSV: {e}", zh: "无法保存 CSV：{e}"), crate::look::DOT_WARN),
-        }
+        // asks where to save; the answer is `RunEv::Exported`, as the Save dialog runs on a thread of its own
+        self.m.export(self.hwnd, &file, &out);
     }
 }

@@ -53,6 +53,8 @@ pub const ID_SCROLL_SET: Id = 130;
 pub const ID_SCROLL_INS: Id = 140;
 pub const ID_COLS: Id = 150;
 pub const ID_CHART: Id = 160;
+/// The card of the chosen device on the Performance page: it takes the right click and the double click that the chart does not.
+pub const ID_PERF_CARD: Id = 161;
 pub const ID_UMET: Id = 200;
 pub const ID_USER: Id = 210;
 pub const ID_UEND: Id = 20_000; // "End task" of the Users page's apps: one id each (+ 10 000 for the row's hover), however many apps there are
@@ -85,6 +87,8 @@ pub const NAV_PAGES: [Page; 11] = [Page::Processes, Page::Performance, Page::His
 
 pub const ROW_H: f32 = 40.0;
 pub const KID_H: f32 = 36.0;
+/// The heading of a section of the Processes page ("Current windows", "Background processes").
+pub const HEAD_ROW_H: f32 = 32.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UMetric {
@@ -132,6 +136,11 @@ pub enum Act {
     Exit,
     Toggle,
     Go(Page),
+    /// Performance page, right-click menu: the list of devices away and the chart on the whole page, or back (#946).
+    PerfSummary,
+    PerfRefresh,
+    /// The chosen device's numbers as text on the clipboard.
+    PerfCopy,
 }
 
 /// What a button of the head does.
@@ -230,6 +239,10 @@ pub struct Tm {
     pub away: bool,
     /// The row the keys moved to last, that the next frame brings into view.
     pub reveal: Option<usize>,
+    /// Where the table's rows were in the last frame (none: no table is on screen).
+    pub list_hit: Option<Rect>,
+    /// The pointer is over that table: a tick refreshes the numbers but leaves the order as it is (#772).
+    pub hover_list: bool,
 }
 
 /// The clock as the page says when it looked: `17:02`.
@@ -275,7 +288,7 @@ pub fn table_spec(p: Page) -> &'static [(usize, f32, f32)] {
         Page::Details => &[(0, 200.0, 120.0), (1, 72.0, 50.0), (2, 110.0, 80.0), (3, 64.0, 44.0), (4, 96.0, 70.0), (5, 96.0, 70.0), (6, 84.0, 60.0), (7, 0.0, 140.0)],
         Page::Rules => &[(0, 290.0, 120.0), (1, 0.0, 140.0), (2, 200.0, 120.0), (3, 140.0, 90.0)],
         // the page draws its own header and rows (procpage.rs): only the widths and the grips come from here
-        Page::Processes => &[(0, 0.0, 120.0), (1, 104.0, 64.0), (2, 88.0, 64.0), (3, 104.0, 64.0), (4, 96.0, 64.0), (5, 88.0, 64.0), (6, 64.0, 64.0), (7, 124.0, 64.0)],
+        Page::Processes => &[(0, 0.0, 120.0), (1, 104.0, 64.0), (2, 88.0, 64.0), (3, 104.0, 64.0), (4, 96.0, 64.0), (5, 120.0, 64.0), (6, 64.0, 64.0), (7, 124.0, 64.0)],
         _ => &[(0, 160.0, 100.0), (2, 0.0, 140.0), (1, 80.0, 50.0), (3, 120.0, 90.0)],
     }
 }
@@ -329,6 +342,8 @@ impl Tm {
             head_rects: Vec::new(),
             away: hidden_start,
             reveal: None,
+            list_hit: None,
+            hover_list: false,
         };
         me.enter_page();
         me
@@ -391,6 +406,9 @@ impl Tm {
             let ctx = BuildCtx { page: self.page, search: &self.search.text, expanded: &self.expanded, sort: self.sort_of(self.page) };
             build_rows(&self.d, &ctx)
         };
+        if self.page == Page::Processes && self.demo.is_none() {
+            self.rows = crate::model::in_sections(&self.d, std::mem::take(&mut self.rows));
+        }
         if let Some(dm) = &self.demo {
             dm.post_rows(self.page, &mut self.rows);
         }
@@ -465,8 +483,14 @@ impl Tm {
         self.m.window_hidden(self.hwnd)
     }
 
-    /// One tick of the numbers (the window's, and the tray's every 5 s).
+    /// One tick of the numbers (the window's, and the tray's every 5 s). While the pointer is over the table or a row is
+    /// picked, the rows stay where they are and only their numbers change, so a process cannot slip away as it is clicked.
     pub fn tick(&mut self) {
+        self.tick_with(true);
+    }
+
+    /// `keep`: hold the order of the rows (see `tick`); F5 asks for the list sorted afresh.
+    pub fn tick_with(&mut self, keep: bool) {
         self.d.want_gpu_temp = self.page == Page::Performance && matches!(self.perf_sel, PerfKind::Gpu(_));
         let mut notes = self.m.refresh(&mut self.d);
         notes.extend(self.m.boost_done());
@@ -487,7 +511,11 @@ impl Tm {
         if self.page == Page::History && ticks.is_multiple_of(30) {
             self.m.load_history(&mut self.d);
         }
+        let held: Option<Vec<String>> = (keep && self.page_has_search() && (self.hover_list || self.sel.is_some())).then(|| self.rows.iter().map(|r| r.key.clone()).collect());
         self.rebuild();
+        if let Some(order) = held {
+            self.rows = crate::model::keep_order(std::mem::take(&mut self.rows), &order);
+        }
     }
 
     /// "Check again": the startup entries are read again and the page waits a moment.
@@ -518,7 +546,7 @@ impl Tm {
         d.cfg.sort = sc;
         d.cfg.desc = sd;
         d.cfg.rules = d.rules.clone();
-        d.cfg.etw = d.etw.is_some();
+        // `cfg.etw` is what the user chose (the switch writes it): a run without administrator rights must not turn it off
         self.m.save_settings(&d.cfg);
     }
 
@@ -577,7 +605,7 @@ impl Tm {
 
     /// Selects row `i` and asks for it to be brought into view.
     pub fn select_at(&mut self, i: usize) {
-        if let Some(r) = self.rows.get(i) {
+        if let Some(r) = self.rows.get(i).filter(|r| !r.header) {
             self.sel = Some(r.key.clone());
             self.list.cursor = Some(i);
             self.reveal = Some(i);
@@ -600,6 +628,8 @@ impl Tm {
             0x23 => n - 1,
             _ => return false,
         };
+        // the section headings are no rows to land on
+        let to = crate::model::skip_header(&self.rows, to, !matches!(vk, 0x26 | 0x21));
         self.select_at(to);
         true
     }

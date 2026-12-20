@@ -119,6 +119,7 @@ pub struct Row {
     pub sev: u8,
     pub tip: String,
     pub pids: Vec<u32>,
+    pub header: bool, // a heading of a section ("Current windows" / "Background processes", upstream #680): not selectable, only cells[0] is shown
     pub aux: String, // служебное: имя службы, ключ автозагрузки и т.п.
 }
 
@@ -243,6 +244,7 @@ fn proc_row(d: &Data, key: String, depth: u8, name: String, members: &[&Proc], e
         sev,
         tip: tip_for(members, members.len() > 1),
         pids: members.iter().map(|p| p.pid).collect(),
+        header: false,
         aux: String::new(),
     }
 }
@@ -395,6 +397,7 @@ pub fn build_rows(d: &Data, c: &BuildCtx) -> Vec<Row> {
                 let st = crate::boost::state(id, d.is_admin);
                 let text = match &st {
                     State::On => t!("Включено", "On", ja: "オン", pt: "Ligado", zh: "开").to_string(),
+                    State::AlreadySet => t!("Включено (уже было)", "On (already set)", ja: "オン (設定済み)", pt: "Ligado (já definido)", zh: "开（已设置）").to_string(),
                     State::Off => t!("Выключено", "Off", ja: "オフ", pt: "Desligado", zh: "关").to_string(),
                     State::Busy => t!("Выполняется…", "Running…", ja: "実行中…", pt: "Executando…", zh: "正在运行…").to_string(),
                     State::Info(s) => s.clone(),
@@ -466,6 +469,41 @@ pub fn rule_action(r: &crate::store::Rule) -> String {
     if r.enabled { what } else { tf!("Выкл. · {}", "Off · {}", ja: "オフ · {}", pt: "Desl. · {}", zh: "关 · {}", what) }
 }
 
+/// A section of the Processes page: its heading (with the number of processes) and then its rows; nothing when the section is empty.
+fn section(title: &str, key: &str, n: usize, rows: Vec<Row>) -> Vec<Row> {
+    if rows.is_empty() {
+        return vec![];
+    }
+    let head = Row { key: key.into(), header: true, cells: vec![format!("{title} ({n})")], ..Default::default() };
+    std::iter::once(head).chain(rows).collect()
+}
+
+/// The Processes page's rows in two sections: the processes with a visible window first ("Current windows", as Apps in
+/// Windows 11), then the rest ("Background processes"); each keeps the order it had, and a group keeps its children. A section
+/// with no rows has no heading. (Upstream #680.) Not for the made-up rows of a render, which follow the mockup.
+pub fn in_sections(d: &Data, rows: Vec<Row>) -> Vec<Row> {
+    let titled: HashSet<u32> = d.procs.iter().filter(|p| p.title.is_some()).map(|p| p.pid).collect();
+    let mut groups: Vec<Vec<Row>> = vec![];
+    for r in rows {
+        match groups.last_mut() {
+            Some(g) if r.depth > 0 => g.push(r),
+            _ => groups.push(vec![r]),
+        }
+    }
+    let (windows, background): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g[0].pids.iter().any(|pid| titled.contains(pid)));
+    let (nw, nb) = (windows.len(), background.len());
+    let (windows, background) = (windows.into_iter().flatten().collect(), background.into_iter().flatten().collect());
+    let mut out = section(t!("Текущие окна", "Current windows", ja: "現在のウィンドウ", pt: "Janelas atuais", zh: "当前窗口"), "section:windows", nw, windows);
+    out.extend(section(t!("Фоновые процессы", "Background processes", ja: "バックグラウンド プロセス", pt: "Processos em segundo plano", zh: "后台进程"), "section:background", nb, background));
+    out
+}
+/// The row to land on when the keys point at `t`: `t` itself, or the nearest one that is not a heading (in the direction
+/// of travel, else the other way). `t` stays when every row is a heading.
+pub fn skip_header(rows: &[Row], t: usize, down: bool) -> usize {
+    let ahead = if down { (t..rows.len()).find(|&i| !rows[i].header) } else { (0..=t.min(rows.len().saturating_sub(1))).rev().find(|&i| !rows[i].header) };
+    ahead.or_else(|| if down { (0..t).rev().find(|&i| !rows[i].header) } else { (t + 1..rows.len()).find(|&i| !rows[i].header) }).unwrap_or(t)
+}
+
 fn cmp_cells(a: &Row, b: &Row, ci: usize) -> std::cmp::Ordering {
     let (x, y) = (a.sortv.get(ci).copied().unwrap_or(f64::NAN), b.sortv.get(ci).copied().unwrap_or(f64::NAN));
     if x.is_nan() || y.is_nan() {
@@ -487,6 +525,32 @@ fn sort_pairs(v: &mut [(Row, Vec<Row>)], sort: (usize, bool)) {
     }
 }
 
+/// Keeps the rows in the order the user is looking at (and pointing at) while the numbers keep refreshing, so the list does not
+/// jump under the pointer every tick. A row that appeared meanwhile goes right after its group head (keys are `group#pid`) or,
+/// for a brand-new group, at the end. After upstream v0.8.7 (#772).
+pub fn keep_order(rows: Vec<Row>, order: &[String]) -> Vec<Row> {
+    let pos: HashMap<&str, usize> = order.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+    let tail = (order.len() * 2) as f64 + 2.0;
+    let mut ranked: Vec<(f64, usize, Row)> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let rank = if let Some(&p) = pos.get(r.key.as_str()) {
+                p as f64 * 2.0
+            } else if let Some((parent, _)) = r.key.split_once('#')
+                && let Some(&p) = pos.get(parent)
+            {
+                p as f64 * 2.0 + 1.0
+            } else {
+                tail
+            };
+            (rank, i, r)
+        })
+        .collect();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    ranked.into_iter().map(|(_, _, r)| r).collect()
+}
+
 /// Путь к исполняемому файлу из команды автозагрузки (в кавычках или до первого пробела после «.exe»).
 pub fn exe_from_command(cmd: &str) -> Option<String> {
     let c = cmd.trim();
@@ -505,6 +569,23 @@ pub fn exe_from_command(cmd: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row_keyed(key: &str) -> Row {
+        Row { key: key.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn keep_order_stabilises_rows_while_the_list_refreshes() {
+        let keys = |v: Vec<Row>| v.into_iter().map(|r| r.key).collect::<Vec<_>>();
+        let old: Vec<String> = ["b", "a", "c"].iter().map(|s| s.to_string()).collect();
+        let rows = vec![row_keyed("a"), row_keyed("c"), row_keyed("b")];
+        assert_eq!(keys(keep_order(rows, &old)), ["b", "a", "c"]);
+        // an expanded group inserts its new child right under the head, not at the bottom; a new group goes last
+        let rows = vec![row_keyed("a"), row_keyed("a#2"), row_keyed("c"), row_keyed("b"), row_keyed("new"), row_keyed("new2")];
+        assert_eq!(keys(keep_order(rows, &old)), ["b", "a", "a#2", "c", "new", "new2"]);
+        // a row that left drops out without moving the others
+        assert_eq!(keys(keep_order(vec![row_keyed("c"), row_keyed("b")], &old)), ["b", "c"]);
+    }
 
     #[test]
     fn exe_extraction() {
@@ -613,6 +694,46 @@ mod tests {
         // a search for the app finds its WebView2 processes with it
         let found = build_rows(&d, &BuildCtx { page: Page::Processes, search: "notes", expanded: &HashSet::new(), sort: default_sort(Page::Processes) });
         assert!(found.iter().any(|r| r.key == "notes.exe" && r.pids.len() == 7));
+    }
+
+    fn made_up(pid: u32, name: &str, cpu: f32, window: bool) -> Proc {
+        Proc { pid, ppid: 0, name: name.into(), exe: None, cpu, avg: cpu, mem: 1 << 20, commit: 0, disk: 0.0, net: 0.0, gpu: 0.0, reasons: vec![], title: window.then(|| "w".into()), user: String::new(), started: 0 }
+    }
+
+    #[test]
+    fn sections_have_a_heading_only_when_they_have_rows() {
+        assert!(section("S", "s", 0, vec![]).is_empty());
+        let rows = section("Current windows", "section:windows", 2, vec![row_keyed("a"), row_keyed("b")]);
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].header && !rows[1].header && !rows[2].header);
+        assert_eq!(rows[0].cells[0], "Current windows (2)");
+    }
+
+    #[test]
+    fn keys_skip_the_section_headings() {
+        let head = |k: &str| Row { key: k.into(), header: true, ..Default::default() };
+        // 0 heading, 1 a, 2 b, 3 heading, 4 c
+        let rows = vec![head("h1"), row_keyed("a"), row_keyed("b"), head("h2"), row_keyed("c")];
+        assert_eq!(skip_header(&rows, 0, true), 1, "Home lands on the first process");
+        assert_eq!(skip_header(&rows, 0, false), 1, "Up from the first process stays on it");
+        assert_eq!(skip_header(&rows, 3, true), 4, "Down over the second heading");
+        assert_eq!(skip_header(&rows, 3, false), 2, "Up over the second heading");
+        assert_eq!((skip_header(&rows, 2, true), skip_header(&rows, 4, true)), (2, 4));
+        assert_eq!(skip_header(&[head("h")], 0, true), 0);
+    }
+
+    #[test]
+    fn processes_with_a_window_go_first_and_each_section_is_sorted() {
+        let mut d = Data::blank(crate::store::Settings::default());
+        d.procs = vec![made_up(1, "bg-low.exe", 1.0, false), made_up(2, "win-low.exe", 2.0, true), made_up(3, "bg-high.exe", 9.0, false), made_up(4, "win-high.exe", 5.0, true)];
+        let exp = HashSet::new();
+        let ctx = |q| BuildCtx { page: Page::Processes, search: q, expanded: &exp, sort: default_sort(Page::Processes) };
+        let keys = |v: &[Row]| v.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+        let rows = in_sections(&d, build_rows(&d, &ctx("")));
+        assert_eq!(keys(&rows), ["section:windows", "win-high.exe", "win-low.exe", "section:background", "bg-high.exe", "bg-low.exe"]);
+        assert!(rows[0].cells[0].ends_with("(2)") && rows[3].cells[0].ends_with("(2)"), "the headings say how many");
+        // a search that only matches a background process leaves just that section
+        assert_eq!(keys(&in_sections(&d, build_rows(&d, &ctx("bg-low")))), ["section:background", "bg-low.exe"]);
     }
 
     #[test]
