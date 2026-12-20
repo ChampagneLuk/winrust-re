@@ -232,19 +232,12 @@ struct Cds {
     cb: u32,
     p: *const u8,
 }
-static USAGE: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None); // launches per shortcut name, lower-case
-
 fn appdata_file(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(name)
 }
+/// Launches of the app called `name` (lower case). The file is shared with the search card, which counts its launches too.
 fn uses(name: &str) -> u32 {
-    USAGE
-        .lock()
-        .unwrap()
-        .get_or_insert_with(|| std::fs::read_to_string(appdata_file("topbar-usage.txt")).unwrap_or_default().lines().filter_map(|l| l.rsplit_once('\t')).filter_map(|(k, n)| Some((k.to_string(), n.parse().ok()?))).collect())
-        .get(name)
-        .copied()
-        .unwrap_or(0)
+    winrust_common::usage::count(name)
 }
 /// Counts one launch of the shortcut at `path` (by file name, so the same app pinned and in Start counts together).
 fn bump(path: &str) {
@@ -252,14 +245,8 @@ fn bump(path: &str) {
 }
 /// Counts one launch of the app called `name` (Start search ranks by it).
 fn bump_name(name: &str) {
-    let name = name.to_lowercase();
-    uses(&name); // loads the file first
-    let mut g = USAGE.lock().unwrap();
-    let m = g.as_mut().unwrap();
-    *m.entry(name).or_insert(0) += 1;
-    let _ = std::fs::write(appdata_file("topbar-usage.txt"), m.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect::<String>());
-}
-fn lnk_uses(lnk: &std::path::Path) -> u32 {
+    winrust_common::usage::bump(name); // on top of what the search card counted since
+}fn lnk_uses(lnk: &std::path::Path) -> u32 {
     uses(&lnk.file_stem().unwrap_or_default().to_string_lossy().to_lowercase())
 }
 
