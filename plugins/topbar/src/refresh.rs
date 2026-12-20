@@ -72,7 +72,12 @@ pub(crate) fn pin_of_window(p: &[Pin], exes: &[&str], id: &str) -> Option<usize>
         }
         // a pin with no id takes a window with none; a window that has one belongs to the pin of that id, not to the pin of a host exe
         // (ApplicationFrameHost.exe, javaw.exe) that says nothing
-        mine.iter().copied().find(|&i| id.is_empty() || (p[i].aumid.is_empty() && !is_host(exe)))
+        // A window with none joins the first pin of its exe that has none, else the first pin of the exe (#687: ZapFast's shortcut has
+        // an id its window lacks)
+        if id.is_empty() {
+            return mine.iter().copied().find(|&i| p[i].aumid.is_empty()).or_else(|| mine.first().copied());
+        }
+        mine.iter().copied().find(|&i| p[i].aumid.is_empty() && !is_host(exe))
     })
 }
 
@@ -307,17 +312,21 @@ pub(crate) fn refresh_status() {
     }
     unsafe {
         // icons of apps that died without NIM_DELETE
-        TAPPS.with_borrow_mut(|t| {
+        let gone = TAPPS.with_borrow_mut(|t| {
+            let n = t.len();
             t.retain(|x| {
                 let alive = IsWindow(x.hwnd) != 0;
                 if !alive {
                     destroy_icon(x.icon);
                 }
                 alive
-            })
+            });
+            t.len() != n
         });
-        // explorer re-raises its own Shell_TrayWnd now and then; ours must stay in front so apps keep finding it first
-        SetWindowPos(HOST.get(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if gone {
+            ui::panel::refresh(); // an open panel of hidden icons kept drawing the dead one until the pointer moved over it (#738)
+        }
+        sync_host(); // kept in front of explorer's Shell_TrayWnd, over the bar (#804)
     }
 }
 
@@ -545,5 +554,17 @@ mod tests {
         assert_eq!(pin_of_window(&two, &[brave], "brave.b"), Some(1));
         assert_eq!(pin_of_window(&two, &[brave], "brave.zzz"), Some(0), "an id no pin has: the pin that says none");
         assert_eq!(pin_of_window(&two, &[brave], ""), Some(0));
+    }
+
+    #[test]
+    fn a_window_without_an_app_id_joins_the_pin_of_its_exe_that_carries_one() {
+        use super::pin_of_window;
+        // ZapFast (#687): the shortcut has an app id, its window none: one button, not a pin and a loose second one
+        let zap = r"c:\z\zapfast.exe";
+        let only = [pin(zap, "", "me.paolino.zapfast")];
+        assert_eq!(pin_of_window(&only, &[zap], ""), Some(0));
+        // with a pin of the exe that has none, that one is the first choice
+        let both = [pin(zap, "", "me.paolino.zapfast"), pin(zap, "", "")];
+        assert_eq!(pin_of_window(&both, &[zap], ""), Some(1), "the pin that says none comes first");
     }
 }

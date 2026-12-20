@@ -214,6 +214,7 @@ struct TIcon {
     hwnd: HWND, // the app's callback window
     uid: u32,
     guid: [u8; 16], // zero unless the app identifies the icon by GUID
+    pid: u32,       // the process that registered the icon: a GUID icon may only be changed by it
     icon: HICON,    // our own copy
     cb: u32,        // uCallbackMessage
     ver: u32,       // NIM_SETVERSION value; >= 4 means the NOTIFYICON_VERSION_4 message format
@@ -408,7 +409,7 @@ unsafe fn anchor_main(key: i32) -> Option<ui::panel::Anchor> {
 }
 
 unsafe fn anchor_of(bar: &bars::BarCx, key: i32) -> Option<ui::panel::Anchor> {
-    let ui = bar.ui.borrow();
+    let ui = bar.ui.try_borrow().ok()?; // the once-a-second tray host sync asks too (one borrow too many would end the bar)
     let b = ui.as_ref()?;
     let p = b.placement();
     let (dx, dy) = (p.rest.0 - p.bar.0, p.rest.1 - p.bar.1);
@@ -722,6 +723,12 @@ fn quit(code: u32) -> ! {
 
 fn run() {
     unsafe {
+        // `topbar --activate <app id>`: the short-lived helper of an elevated bar (see launch::activate_app); no bar, no hooks
+        let argv: Vec<String> = std::env::args().collect();
+        if let Some(id) = activate_request(&argv) {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            quit(if activate_here(id) { 0 } else { 1 }); // the exit code tells whether the app started
+        }
         if std::env::args().any(|a| a == "--restore") {
             // the windows a killed bar had hidden for its desktops: shown when the bar ends for good (uninstall, the give-back to
             // Explorer); a plain --restore (an update, the watchdog's restart) leaves them to the bar that starts next
@@ -855,17 +862,8 @@ fn run() {
         // The main bar's window (the primary monitor) with its shadow window; the bars of the other monitors come with `bars::sync`
         let Some(main_bar) = bars::create_main() else { return };
         let hwnd = main_bar.hwnd;
-        // Our own Shell_TrayWnd (hidden, topmost, so apps find it before explorer's): apps register their tray icons here.
-        let tc = wide("Shell_TrayWnd");
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hi, lpszClassName: tc.as_ptr(), ..zeroed() });
-        HOST.set(CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, tc.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), hi, null()));
-        // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (icon data, appbar callbacks).
-        ChangeWindowMessageFilterEx(HOST.get(), WM_COPYDATA, MSGFLT_ALLOW, null_mut());
-        // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd, which is ours: without it
-        // HrInit failed (E_NOTIMPL) for every app while the bar ran. DeleteTab / AddTab then come here (tray_proc).
-        SetPropW(HOST.get(), wide("TaskbandHWND").as_ptr(), HOST.get());
-        ChangeWindowMessageFilterEx(HOST.get(), SH_MSG.get(), MSGFLT_ALLOW, null_mut());
-        ChangeWindowMessageFilterEx(HOST.get(), badges::SET_OVERLAY, MSGFLT_ALLOW, null_mut()); // ITaskbarList3::SetOverlayIcon
+        create_host(); // our own Shell_TrayWnd: apps register their tray icons here
+        // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (appbar callbacks).
         ChangeWindowMessageFilterEx(hwnd, SH_MSG.get(), MSGFLT_ALLOW, null_mut()); // the shell's messages (HSHELL_APPCOMMAND from unelevated apps, #574)
         ui::panel::init(hi, SCALE.get(), hwnd, panel_notice);
         ui::tip::init(hi, SCALE.get(), (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
@@ -880,6 +878,7 @@ fn run() {
         OLD_STATE.set(remember_taskbar_state());
         bars::appbar_register(&main_bar);
         EXP_TRAY.set(tray()[0]);
+        watch_explorer(hwnd, EXP_TRAY.get());
         // the taskman role (see taskman_sync); Explorer lending messages may come from an unelevated Settings
         ChangeWindowMessageFilterEx(hwnd, LEND_MSG.get(), MSGFLT_ALLOW, null_mut());
         taskman_sync(hwnd);

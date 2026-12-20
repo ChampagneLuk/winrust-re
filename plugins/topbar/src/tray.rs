@@ -1,6 +1,134 @@
 //! topbar: tray (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
+thread_local! {
+    static NOTIFY: Cell<HWND> = const { Cell::new(null_mut()) }; // the host's "TrayNotifyWnd" child, as in Explorer's taskbar
+    static WATCHED: Cell<u32> = const { Cell::new(0) }; // the explorer process `watch_explorer` waits on
+    static HOST_WAIT: Cell<(u64, bool)> = const { Cell::new((0, false)) }; // host gone: give up waiting at (ms), explorer ready on the last tick
+}
+
+/// Posted to the bar by `watch_explorer`: the process of explorer's taskbar ended.
+pub(crate) const EXPLORER_GONE: u32 = WM_APP + 28;
+/// The bar's timer that waits for a restarted Explorer to become the shell (`host_back`).
+pub(crate) const HOST_TIMER: usize = 45;
+
+/// Our own Shell_TrayWnd (hidden, topmost, so apps find it before explorer's): apps register their tray icons here.
+pub(crate) unsafe fn create_host() {
+    let (hi, tc) = (GetModuleHandleW(null()), wide("Shell_TrayWnd"));
+    RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hi, lpszClassName: tc.as_ptr(), ..zeroed() }); // again after explorer_gone: fails, the class stays
+    let host = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, tc.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), hi, null());
+    HOST.set(host);
+    // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (icon data, appbar callbacks).
+    for m in [WM_COPYDATA, badges::SET_OVERLAY /* ITaskbarList3::SetOverlayIcon */, SH_MSG.get()] {
+        ChangeWindowMessageFilterEx(host, m, MSGFLT_ALLOW, null_mut());
+    }
+    // ITaskbarList::HrInit reads the task band from this property of the first Shell_TrayWnd, which is ours: without it
+    // HrInit failed (E_NOTIMPL) for every app while the bar ran. DeleteTab / AddTab then come here (tray_proc).
+    SetPropW(host, wide("TaskbandHWND").as_ptr(), host);
+}
+
+/// Posts EXPLORER_GONE to the bar when the process that owns explorer's taskbar `tray` ends (crash, killed, signed out).
+pub(crate) unsafe fn watch_explorer(bar: HWND, tray: HWND) {
+    let pid = if tray.is_null() { 0 } else { window_pid(tray) };
+    if pid == 0 || WATCHED.replace(pid) == pid {
+        return;
+    }
+    use windows_sys::Win32::System::Threading::{INFINITE, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    let p = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+    if p.is_null() {
+        return;
+    }
+    let (p, bar) = (p as usize, bar as usize);
+    thread::spawn(move || unsafe {
+        WaitForSingleObject(p as HANDLE, INFINITE);
+        CloseHandle(p as HANDLE);
+        PostMessageW(bar as HWND, EXPLORER_GONE, 0, 0);
+    });
+}
+
+/// Explorer's process ended, and Winlogon starts a new one at once. That one becomes the shell only in part when it finds our
+/// Shell_TrayWnd before its own: windows opened from then on got no virtual desktop (GetWindowDesktopId failed with
+/// TYPE_E_ELEMENTNOTFOUND) and showed on every desktop. Like at sign-in (`wait_for_explorer`), the host is gone until the new
+/// Explorer is the shell with its taskbar up, or 15 s have passed; at once when no Explorer is coming (rs-shell lent it, #959).
+pub(crate) unsafe fn explorer_gone(bar: HWND) {
+    WATCHED.set(0);
+    let host = HOST.replace(null_mut());
+    if host.is_null() {
+        return;
+    }
+    DestroyWindow(host); // and its TrayNotifyWnd child
+    NOTIFY.set(null_mut());
+    if !winrust_common::settings::explorer_comes() {
+        create_host();
+        announce();
+        return;
+    }
+    HOST_WAIT.set((now_ms() + 15_000, false));
+    SetTimer(bar, HOST_TIMER, 500, None);
+}
+
+/// HOST_TIMER: the host comes back once the new Explorer was ready on two ticks in a row (it may still be starting up when its
+/// taskbar appears), and the apps register their icons with us again.
+pub(crate) unsafe fn host_back(bar: HWND) {
+    let (due, was) = HOST_WAIT.get();
+    let ready = winrust_common::settings::explorer_ready();
+    HOST_WAIT.set((due, ready));
+    if !(ready && was) && now_ms() < due {
+        return;
+    }
+    KillTimer(bar, HOST_TIMER);
+    create_host();
+    announce();
+}
+
+/// The tray part of the bar in the host window's client coordinates (the host covers the bar): `span` (screen pixels, along the bar)
+/// from the first tray icon to the end of the clock, across the whole bar, like Explorer's TrayNotifyWnd.
+fn notify_rect(span: (i32, i32), bar: (i32, i32, i32, i32), vertical: bool) -> RECT {
+    let (w, h) = (bar.2 - bar.0, bar.3 - bar.1);
+    if vertical {
+        RECT { left: 0, top: span.0 - bar.1, right: w, bottom: span.1 - bar.1 }
+    } else {
+        RECT { left: span.0 - bar.0, top: 0, right: span.1 - bar.0, bottom: h }
+    }
+}
+
+/// From the first tray icon (or the arrow) to the end of the clock, along the bar, in screen pixels: None while the bar has neither.
+unsafe fn tray_span() -> Option<(i32, i32)> {
+    let vertical = vert();
+    let keys = std::iter::once(TAPP).chain((0..bar_idx().len() as i32).map(|s| TAPP + s + 1)).chain([CLOCK]);
+    keys.filter_map(|k| anchor_main(k).map(|a| a.button))
+        .filter(|b| b.2 > b.0 && b.3 > b.1)
+        .map(|b| if vertical { (b.1, b.3) } else { (b.0, b.2) })
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
+/// Apps that place their tray menu by the taskbar window itself (the rectangle of "Shell_TrayWnd" or of its "TrayNotifyWnd" child)
+/// found our hidden 0x0 window in the screen's corner and opened the menu at the top left (Logitech G Hub, upstream #804). The host
+/// stays hidden but takes the main bar's rectangle, and a TrayNotifyWnd child the tray's. Once a second, with the re-raise (explorer
+/// re-raises its own Shell_TrayWnd now and then; ours must stay in front so apps keep finding it first).
+pub(crate) unsafe fn sync_host() {
+    let host = HOST.get();
+    if host.is_null() {
+        return;
+    }
+    let Some(a) = anchor_main(NONE).map(|a| a.bar).filter(|b| b.2 > b.0 && b.3 > b.1) else {
+        SetWindowPos(host, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        return;
+    };
+    SetWindowPos(host, HWND_TOPMOST, a.0, a.1, a.2 - a.0, a.3 - a.1, SWP_NOACTIVATE);
+    if NOTIFY.get().is_null() {
+        let (hi, class) = (GetModuleHandleW(null()), wide("TrayNotifyWnd"));
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: hi, lpszClassName: class.as_ptr(), ..zeroed() });
+        NOTIFY.set(CreateWindowExW(0, class.as_ptr(), null(), WS_CHILD, 0, 0, 0, 0, host, null_mut(), hi, null()));
+        if NOTIFY.get().is_null() {
+            return;
+        }
+    }
+    let Some(span) = tray_span() else { return };
+    let n = notify_rect(span, a, vert());
+    SetWindowPos(NOTIFY.get(), null_mut(), n.left, n.top, n.right - n.left, n.bottom - n.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /// The window belongs to a process called explorer.exe. `--restore` runs in a second process, where HOST is empty and the live
 /// bar's own Shell_TrayWnd host (created topmost, so found first) looks like Explorer's taskbar: restoring that one hid nothing
 /// back and deleted the saved state.
@@ -88,6 +216,24 @@ unsafe fn copy_payload<'a>(c: &Cds, min: usize) -> Option<&'a [u8]> {
     (!c.p.is_null() && c.cb as usize >= min).then(|| std::slice::from_raw_parts(c.p, c.cb as usize))
 }
 
+/// The process that owns a window, 0 when it is gone.
+unsafe fn window_pid(h: HWND) -> u32 {
+    let mut pid = 0;
+    GetWindowThreadProcessId(h, &mut pid);
+    pid
+}
+
+/// A GUID icon belongs to the process that registered it, as in Explorer: another process may not re-bind it while the owner is
+/// alive. Shell_NotifyIcon puts nid.hWnd in the message, which is 0 for GUID-only updates (H.NotifyIcon), so ownership can only
+/// be checked when the message names a window. A GUID whose owner window is gone is free again (after upstream #688).
+unsafe fn owns_guid(x: &TIcon, h: HWND) -> bool {
+    if h.is_null() {
+        return true; // a GUID-only update: no window to check
+    }
+    let pid = window_pid(h);
+    pid != 0 && (x.pid == pid || (!x.hwnd.is_null() && window_pid(x.hwnd) == 0))
+}
+
 /// WM_COPYDATA (dwData 1) from Shell_NotifyIcon: u32 magic, u32 NIM_*, then the platform-neutral NOTIFYICONDATA
 /// (32-bit handles): hWnd@12 uID@16 uFlags@20 callback@24 hIcon@28 dwState@288 mask@292 version@808 guid@944.
 /// The bar builds with panic = "abort": one bad slice here would end it, so a short payload is dropped here too.
@@ -101,10 +247,22 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
     let (op, flags, uid) = (u(4), u(20), u(16));
     let h = u(12) as i32 as isize as HWND;
     let guid: [u8; 16] = if flags & 0x20 != 0 { d[944..960].try_into().unwrap() } else { [0; 16] };
+    if op == 0 && h.is_null() {
+        return false; // NIM_ADD without a callback window: a click would post to the bar's own message queue
+    }
     let mut balloon = None;
     let mut changed = false;
     TAPPS.with_borrow_mut(|t| {
-        let pos = t.iter().position(|x| x.hwnd == h && x.uid == uid && x.guid == guid);
+        // A GUID icon is identified by its GUID alone: H.NotifyIcon (Wave Link) sends modify, set version and delete with
+        // hWnd = 0 and uID = 0. Without a GUID, window and id identify the icon (#688).
+        let pos = if guid != [0; 16] {
+            t.iter().position(|x| x.guid == guid)
+        } else {
+            t.iter().position(|x| x.hwnd == h && x.uid == uid && x.guid == guid)
+        };
+        if guid != [0; 16] && pos.is_some_and(|i| !owns_guid(&t[i], h)) {
+            return;
+        }
         match (op, pos) {
             (2, Some(i)) => {
                 destroy_icon(t.remove(i).icon);
@@ -121,12 +279,24 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
                         if (n == "explorer.exe" && own_icon(&guid)) || n == "topbar.exe" || (n == "onedrive.exe" && hide_onedrive()) {
                             return; // the system's own icons are drawn by the bar itself
                         }
-                        t.push(TIcon { hwnd: h, uid, guid, icon: null_mut(), cb: 0, ver: 0, hidden: false, tip: String::new(), key: n.to_string(), exe: exe.clone(), changed: [0; 3] });
-                        changed = true;
-                        t.len() - 1
+                        // the same process, uid and GUID from a new window is the same icon (Intel Graphics Software adds a fresh window on
+                        // every TaskbarCreated, #799); two icons of one process that share a uid collapse, upgrade if one shows up
+                        let pid = window_pid(h);
+                        if let Some(j) = t.iter().position(|x| pid != 0 && x.uid == uid && x.guid == guid && window_pid(x.hwnd) == pid) {
+                            j
+                        } else {
+                            t.push(TIcon { hwnd: h, uid, guid, pid, icon: null_mut(), cb: 0, ver: 0, hidden: false, tip: String::new(), key: n.to_string(), exe: exe.clone(), changed: [0; 3] });
+                            changed = true;
+                            t.len() - 1
+                        }
                     }
                 };
                 let x = &mut t[i];
+                if !h.is_null() {
+                    // the owner recreated its window: NIM_ADD or NIM_MODIFY carries the new handle
+                    x.hwnd = h;
+                    x.uid = uid;
+                }
                 if flags & 1 != 0 {
                     x.cb = u(24);
                 }
@@ -323,7 +493,7 @@ pub(crate) fn tray_icon_of(exe: &str) -> Option<(HWND, u32, u32, u32)> {
 /// Posts the same messages explorer would for a click on the icon; the app shows its own window or menu.
 pub(crate) unsafe fn tray_click(t: (HWND, u32, u32, u32), left: bool) {
     let (hwnd, uid, cb, ver) = t;
-    if cb == 0 {
+    if cb == 0 || hwnd.is_null() {
         return;
     }
     let mut pid = 0u32;
@@ -609,6 +779,16 @@ mod tests {
     }
 
     #[test]
+    fn the_notify_window_spans_the_tray_to_the_clock_across_the_bar() {
+        let bar = (100, 1032, 2020, 1080); // a bottom bar on a monitor that starts at x = 100
+        let n = notify_rect((1600, 2000), bar, false);
+        assert_eq!((n.left, n.top, n.right, n.bottom), (1500, 0, 1900, 48));
+        let side = (0, 0, 56, 1080); // a bar on the left or right edge runs downwards
+        let n = notify_rect((700, 1060), side, true);
+        assert_eq!((n.left, n.top, n.right, n.bottom), (0, 700, 56, 1060));
+    }
+
+    #[test]
     fn reset_brings_the_tray_back_to_no_icon_kept_on_the_bar() {
         let file = std::env::temp_dir().join(format!("winrust-tray-reset-{}.txt", std::process::id()));
         std::fs::write(&file, "a.exe\nb.exe").unwrap();
@@ -676,7 +856,7 @@ mod tests {
                 m[28..32].copy_from_slice(&(icon as i32).to_le_bytes());
                 m
             };
-            TAPPS.set(vec![TIcon { hwnd: null_mut(), uid: 7, guid: [0; 16], icon: null_mut(), cb: 0, ver: 0, hidden: false,
+            TAPPS.set(vec![TIcon { hwnd: null_mut(), uid: 7, guid: [0; 16], pid: 0, icon: null_mut(), cb: 0, ver: 0, hidden: false,
                 tip: String::new(), key: "fixture".into(), exe: String::new(), changed: [0; 3] }]);
             assert!(!tray_msg(&message(1, 1, 0)), "a callback-only modify changes nothing drawn");
             assert!(!tray_msg(&message(1, 2, 0)), "an empty icon over no icon changes nothing");
@@ -691,6 +871,99 @@ mod tests {
             assert!(tray_msg(&hidden) && TAPPS.with_borrow(|t| t[0].hidden));
             assert!(tray_msg(&message(2, 0, 0)) && TAPPS.with_borrow(|t| t.is_empty()));
             assert!(!tray_msg(&message(1, 2, icon)), "modify of an icon we never saw");
+        }
+    }
+
+    /// Two hidden windows of this process, far off screen.
+    unsafe fn two_windows() -> (HWND, HWND) {
+        let make = || CreateWindowExW(WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), null(), WS_POPUP, -28000, -24900, 10, 10, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+        let (a, b) = (make(), make());
+        assert!(!a.is_null() && !b.is_null());
+        (a, b)
+    }
+
+    #[test]
+    fn an_app_that_adds_its_icon_from_a_new_window_gets_one_icon() {
+        unsafe {
+            let (a, b) = two_windows();
+            let add = |w: HWND, uid: u32| {
+                let mut m = vec![0u8; TRAY_DATA];
+                m[12..16].copy_from_slice(&(w as isize as i32).to_le_bytes());
+                m[16..20].copy_from_slice(&uid.to_le_bytes());
+                m
+            };
+            TAPPS.set(Vec::new());
+            assert!(tray_msg(&add(a, 3)));
+            tray_msg(&add(b, 3)); // the same process and uid from a new window: the same icon (#799)
+            assert_eq!(TAPPS.with_borrow(|t| (t.len(), t[0].hwnd)), (1, b));
+            tray_msg(&add(a, 4)); // another uid is another icon
+            assert_eq!(TAPPS.with_borrow(|t| t.len()), 2);
+            TAPPS.set(Vec::new());
+            DestroyWindow(a);
+            DestroyWindow(b);
+        }
+    }
+
+    #[test]
+    fn a_guid_icon_is_found_by_its_guid_alone() {
+        unsafe {
+            let (a, b) = two_windows();
+            TAPPS.set(Vec::new());
+            let mut d = vec![0u8; TRAY_DATA];
+            d[944..960].copy_from_slice(&[7u8; 16]);
+            let message = |window: HWND, op: u8, flags: u8| {
+                let mut m = d.clone();
+                m[4] = op;
+                m[20] = flags;
+                m[12..16].copy_from_slice(&(window as isize as i32).to_le_bytes());
+                m
+            };
+            let state = |m: &mut Vec<u8>, hidden: u32| {
+                m[288..292].copy_from_slice(&hidden.to_le_bytes()); // dwState: NIS_HIDDEN or not
+                m[292..296].copy_from_slice(&1u32.to_le_bytes()); // dwStateMask
+            };
+            assert!(!tray_msg(&message(null_mut(), 0, 0x20)), "NIM_ADD without a window is refused");
+            assert!(TAPPS.with_borrow(|t| t.is_empty()));
+            // NIM_ADD with NIF_GUID | NIF_STATE, hidden: hWnd and uID are stored
+            let mut add = message(a, 0, 0x20 | 0x08);
+            add[16..20].copy_from_slice(&7u32.to_le_bytes());
+            state(&mut add, 1);
+            assert!(tray_msg(&add));
+            assert!(TAPPS.with_borrow(|t| t.len() == 1 && t[0].hidden && t[0].hwnd == a && t[0].uid == 7));
+            // NIM_MODIFY with only the GUID (hWnd = 0, uID = 0) makes the icon visible
+            let mut show = message(null_mut(), 1, 0x20 | 0x08);
+            state(&mut show, 0);
+            assert!(tray_msg(&show), "showing a GUID icon reaches the bar at once");
+            assert!(!TAPPS.with_borrow(|t| t[0].hidden));
+            // a message that names another process's window cannot re-add, modify or delete the icon
+            TAPPS.with_borrow_mut(|t| t[0].pid = 0xFFFF_FFFF);
+            let mut rebind = message(b, 0, 0x20);
+            state(&mut rebind, 0);
+            assert!(!tray_msg(&rebind));
+            let mut hide = message(b, 1, 0x20 | 0x08);
+            state(&mut hide, 1);
+            assert!(!tray_msg(&hide));
+            assert!(!tray_msg(&message(b, 2, 0x20)));
+            assert!(TAPPS.with_borrow(|t| t.len() == 1 && t[0].hwnd == a && !t[0].hidden));
+            // its owner adding the icon again from a new window refreshes the handle
+            TAPPS.with_borrow_mut(|t| t[0].pid = window_pid(a));
+            assert!(!tray_msg(&rebind), "adding the same icon again changes nothing drawn");
+            assert!(TAPPS.with_borrow(|t| t.len() == 1 && t[0].hwnd == b));
+            // NIM_MODIFY with a new window refreshes the handle and the id too
+            let mut moved = message(a, 1, 0x20);
+            moved[16..20].copy_from_slice(&9u32.to_le_bytes());
+            assert!(!tray_msg(&moved));
+            assert!(TAPPS.with_borrow(|t| t.len() == 1 && t[0].hwnd == a && t[0].uid == 9));
+            // NIM_SETVERSION with only the GUID
+            let mut ver = message(null_mut(), 4, 0x20);
+            ver[808..812].copy_from_slice(&4u32.to_le_bytes());
+            assert!(!tray_msg(&ver));
+            assert_eq!(TAPPS.with_borrow(|t| t[0].ver), 4);
+            // NIM_DELETE with only the GUID (H.NotifyIcon sends hWnd = 0)
+            assert!(tray_msg(&message(null_mut(), 2, 0x20)));
+            assert!(TAPPS.with_borrow(|t| t.is_empty()));
+            DestroyWindow(a);
+            DestroyWindow(b);
         }
     }
 
