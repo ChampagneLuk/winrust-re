@@ -833,7 +833,7 @@ fn own(w: &dyn Win, hw: *mut c_void, s: &Live, id: u32) {
         syn::PROPS => if let [p] = s.paths.as_slice() { crate::properties(p) },
         syn::DELETE => {
             // the shell's own confirmation and undo, as the Delete key has them
-            let _ = crate::sh::fileop(hw, crate::sh::Op::Delete, &s.paths, &s.dir);
+            let _ = crate::undo::recycle(hw, &s.paths);
             w.reload(hw);
         }
         syn::CUT | syn::COPY => _ = crate::sh::clip_set(hw, &s.paths, id == syn::CUT),

@@ -123,7 +123,7 @@ pub(crate) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], key: bool) {
         Some(MENU_RUNAS) => run_as(h, &paths[0]),
         Some(MENU_COPY_PATH) => shellmenu::copy_paths_text(h, paths),
         Some(MENU_PROPS) => properties(&paths[0]),
-        Some(MENU_DELETE) => { let _ = sh::fileop(h, sh::Op::Delete, paths, &dir.to_path_buf()); reload(h); }
+        Some(MENU_DELETE) => { let _ = undo::recycle(h, paths); reload(h); }
         Some(MENU_PIN) => { if let Err(e) = pins::toggle_pin(&paths[0]) { warn(h, &e); } }
         Some(MENU_RENAME) => rename_row(&paths[0]),
         Some(MENU_ZIP) => {
@@ -660,7 +660,15 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                         match vk {
                             0x1B if jobs::busy() => { jobs::cancel(); return 0; } // Esc stops packing / unpacking
                             // Shift+Del deletes for good: the desktop has no dialog of ours, so Windows' own "delete permanently?" box asks
-                            0x2E if !without_bin(&paths).is_empty() => { let _ = sh::fileop(h, if GetKeyState(VK_SHIFT as i32) < 0 { sh::Op::Purge { ask: true } } else { sh::Op::Delete }, &without_bin(&paths), &dir); }
+                            0x2E if !without_bin(&paths).is_empty() => {
+                                let files = without_bin(&paths);
+                                if GetKeyState(VK_SHIFT as i32) < 0 {
+                                    let _ = sh::fileop(h, sh::Op::Purge { ask: true }, &files, &dir);
+                                    undo::purged(&files); // what is gone for good is not coming back, and no Ctrl+Z may skip over it
+                                } else {
+                                    let _ = undo::recycle(h, &files);
+                                }
+                            }
                             0x71 => {
                                 let i = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
                                 if i >= 0 { put(list, LVM_EDITLABELW, i as usize, 0); }
@@ -678,6 +686,8 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                                 put(list, LVM_SETITEMSTATE, usize::MAX, &it as *const _ as isize);
                                 return 0;
                             }
+                            // Ctrl+Z / Ctrl+Y: undo and redo the file operations of this program (it refuses rather than overwrite, #728, #923)
+                            0x5A | 0x59 if ctrl => { if let Err(e) = if vk == 0x5A { undo::undo(h) } else { undo::redo(h) } { warn(h, &e); } }
                             0x56 if ctrl => paste(h, &dir),
                             0x4E if ctrl => { new_entry(&dir, t!("Новая папка", "New folder", ja: "新しいフォルダー", pt: "Nova pasta", zh: "新建文件夹"), true); }
                             0x48 if ctrl => { SHOW_HIDDEN.fetch_xor(true, Relaxed); } // Ctrl+H: hidden files
@@ -716,7 +726,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                                 let job = ST.with_borrow(|st| usize::try_from(it.iItem).ok().and_then(|i| st.rows.get(i)).map(|r| (st.dir.join(&r.name), st.dir.join(renamed_row(&r.name, &new, r.dir)), r.name.clone(), renamed_row(&r.name, &new, r.dir))));
                                 if let Some((from, to, old, to_row)) = job {
                                     match rename_keep(&from, &to) {
-                                        Ok(()) => desk::renamed(&old, &to_row), // the icon keeps its place under the new name
+                                        Ok(()) => { undo::record_rename(&from, &to); desk::renamed(&old, &to_row) } // the icon keeps its place under the new name
                                         // told once the edit box is gone: the old name stays
                                         Err(e) => RENAME_ERR.set(Some(rename_failed(&new, &e))),
                                     }

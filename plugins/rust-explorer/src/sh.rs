@@ -66,6 +66,26 @@ pub fn fileop(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Result<
     }
 }
 
+/// Moves or copies `from` to exactly `to` (its folder and the name it gets there), as the undo needs it: the shell asks about a clash
+/// itself, a replaced file goes to the Recycle Bin. Must not be called while ST is borrowed.
+pub fn place_as(h: *mut c_void, copy: bool, from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else { return Err(E_INVALIDARG.into()) };
+    unsafe {
+        let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        fo.SetOwnerWindow(HWND(h))?;
+        fo.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR)?;
+        let (src, dst, new) = (wide(from), wide(dir), wide(name));
+        let it: IShellItem = SHCreateItemFromParsingName(PCWSTR(src.as_ptr()), None)?;
+        let dest: IShellItem = SHCreateItemFromParsingName(PCWSTR(dst.as_ptr()), None)?;
+        if copy { fo.CopyItem(&it, &dest, PCWSTR(new.as_ptr()), None)? } else { fo.MoveItem(&it, &dest, PCWSTR(new.as_ptr()), None)? }
+        fo.PerformOperations()?;
+        if fo.GetAnyOperationsAborted()?.as_bool() {
+            return Err(windows::Win32::Foundation::E_ABORT.into());
+        }
+        Ok(())
+    }
+}
+
 /// Puts `paths` on the system clipboard like Explorer: the shell's own data object plus the "Preferred DropEffect"
 /// marker (copy or cut), so Ctrl+V works in a real Explorer window and in other file managers.
 pub fn clip_set(h: *mut c_void, paths: &[PathBuf], cut: bool) -> Result<()> {

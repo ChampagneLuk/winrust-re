@@ -34,6 +34,8 @@ const VK_RIGHT: u32 = 0x27;
 const VK_INSERT: u32 = 0x2D;
 const VK_DELETE: u32 = 0x2E;
 const VK_D: u32 = 0x44;
+const VK_Y: u32 = 0x59;
+const VK_Z: u32 = 0x5A;
 const VK_F2: u32 = 0x71;
 const VK_F3: u32 = 0x72;
 const VK_F4: u32 = 0x73;
@@ -75,6 +77,9 @@ impl Fm {
             VK_INSERT if ctrl && !in_box => self.copy(false, cx),
             VK_INSERT if shift && !ctrl && !in_box => self.paste(),
             VK_D if ctrl && !shift && !in_box => self.delete_or_purge(false, cx),
+            // Ctrl+Z / Ctrl+Y: undo and redo the file operations of this program (it refuses rather than overwrite, #728, #923)
+            VK_Z if ctrl && !shift && !in_box => self.be.run(self.hwnd, Do::Undo),
+            VK_Y if ctrl && !shift && !in_box => self.be.run(self.hwnd, Do::Redo),
             // Ctrl+Shift+1..4: extra large, large, medium and small icons, 6: the details (the numbers of Explorer's views, #780)
             0x31..=0x34 | 0x36 if ctrl && shift && !in_box => self.set_size(if vk == 0x36 { None } else { Some(0x34 - vk as usize) }, cx),
             VK_RETURN => {

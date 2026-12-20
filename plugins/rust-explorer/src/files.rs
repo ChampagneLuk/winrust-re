@@ -180,6 +180,7 @@ pub(crate) fn new_entry_named(dir: &Path, base: &str, folder: bool) -> Option<St
     // the name is claimed by creating it (create_new / create_dir): a file another program made meanwhile is not truncated, the next name is tried
     let want = dir.join(base);
     let path = if folder { jobs::create_free_dir(&want).ok()? } else { jobs::create_free_file(&want).ok()?.1 };
+    undo::record_made(&path, folder);
     path.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
@@ -208,7 +209,7 @@ pub(crate) fn paste(h: HWND, dir: &PathBuf) {
         // the clipboard is emptied when the move has arrived (cut_finished, from WM_JOB), not before: a failed or cancelled move keeps its cut
         if cut { *PENDING_CUT.lock().unwrap() = paths.clone(); }
         if !jobs::copy(h as isize, paths, dir.clone(), cut) { PENDING_CUT.lock().unwrap().clear(); }
-    } else if sh::fileop(h, if cut { sh::Op::Move } else { sh::Op::Copy }, &paths, dir).is_ok() && cut {
+    } else if undo::shell_paste(h, cut, &paths, dir).is_ok() && cut {
         sh::clip_clear();
     }
 }
