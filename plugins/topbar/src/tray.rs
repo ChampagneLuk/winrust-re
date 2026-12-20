@@ -8,7 +8,7 @@ thread_local! {
 }
 
 /// Posted to the bar by `watch_explorer`: the process of explorer's taskbar ended.
-pub(crate) const EXPLORER_GONE: u32 = WM_APP + 28;
+pub(crate) const EXPLORER_GONE: u32 = WM_APP + 32; // 28 is WIN_ARROW (main.rs)
 /// The bar's timer that waits for a restarted Explorer to become the shell (`host_back`).
 pub(crate) const HOST_TIMER: usize = 45;
 
