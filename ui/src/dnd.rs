@@ -68,7 +68,7 @@ impl Target {
         if !paths.is_empty() {
             event(self.hwnd as _, |h| {
                 ok = h.core.drag_over(&paths, x, y);
-                fx = h.core.app.drag_effect(&paths, k.0 & 8 != 0); // MK_CONTROL
+                fx = h.core.app.drag_effect(&paths, k.0 & 8 != 0, k.0 & 4 != 0); // MK_CONTROL, MK_SHIFT
                 None
             });
         }
@@ -110,7 +110,7 @@ impl IDropTarget_Impl for Target_Impl {
         event(self.hwnd as _, |h| {
             h.core.drag_leave(anim::now_ms());
             if got {
-                fx = h.core.app.drop_effect(&paths, k.0 & 8 != 0);
+                fx = h.core.app.drop_effect(&paths, k.0 & 8 != 0, k.0 & 4 != 0);
                 h.core.files(paths, x, y, anim::now_ms());
             }
             None

@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use winrust_ui::{
     core::{App, DropFx},
-    frame::{Button, Cx, Id, Mods, Req},
+    frame::{Button, Cx, Id, Mods, Req, Stand},
     gfx::Rect,
     widgets::{list::row_id, overlay::MenuItem},
 };
@@ -14,7 +14,7 @@ use super::{
     backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, Opts, Places},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE, sort_bin},
     demo::{Fake, build},
-    live::{MSG_BIN_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
+    live::{MSG_BIN_DONE, MSG_CLIPCUE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
     model::*,
     ops::*,
     text,
@@ -34,12 +34,14 @@ struct T {
     closed: usize,
     /// The keys that follow are auto-repeats of a key held down.
     repeat: bool,
+    /// What the window asked of how it stands on the screen (F11).
+    stands: Vec<Stand>,
 }
 
 impl T {
     fn new(state: &str) -> Self {
         let (fm, fake) = build(state);
-        Self { fm, fake, focus: None, menu: None, toasts: Vec::new(), dialog: None, closed: 0, repeat: false }
+        Self { fm, fake, focus: None, menu: None, toasts: Vec::new(), dialog: None, closed: 0, repeat: false, stands: Vec::new() }
     }
 
     fn cx(&self, alt: bool) -> Cx {
@@ -55,6 +57,7 @@ impl T {
                 Req::Toast { text, .. } => self.toasts.push(text),
                 Req::Dialog { tag, dialog } => self.dialog = Some((tag, dialog)),
                 Req::Close => self.closed += 1,
+                Req::Stand(s) => self.stands.push(s),
                 _ => {}
             }
         }
@@ -159,13 +162,17 @@ const VK_LEFT: u32 = 0x25;
 const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
 const VK_DOWN: u32 = 0x28;
+const VK_INSERT: u32 = 0x2D;
 const VK_DELETE: u32 = 0x2E;
 const VK_F2: u32 = 0x71;
+const VK_F3: u32 = 0x72;
 const VK_F4: u32 = 0x73;
 const VK_F5: u32 = 0x74;
+const VK_F11: u32 = 0x7A;
 const VK_APPS: u32 = 0x5D;
 const A: u32 = 0x41;
 const C: u32 = 0x43;
+const D: u32 = 0x44;
 const F: u32 = 0x46;
 const H: u32 = 0x48;
 const L: u32 = 0x4C;
@@ -621,9 +628,18 @@ fn group_by_date_makes_headings_that_are_no_rows() {
     t.press(VK_HOME);
     t.press(VK_DOWN);
     assert_eq!(t.fm.list.cursor, Some(1));
-    // the icons view has no headings
+    // the icons view has the same headings (#790), and its keys go by lines that never mix two groups
     t.ctrl(M);
-    assert!(t.fm.heads.is_empty());
+    assert_eq!((t.fm.view, t.fm.rows.len(), t.fm.heads.len()), (View::Icons, 10, 7));
+    t.fm.list.cols = 4;
+    t.fm.geo.lines_per_page = 3;
+    t.press(VK_HOME);
+    t.press(VK_DOWN);
+    let (heads, lines) = (t.fm.headings(), winrust_ui::widgets::list::grid_lines(10, 4, &t.fm.headings()));
+    assert!(lines.len() >= heads.len(), "every group has a line of its own: {lines:?}");
+    let cursor = t.fm.list.cursor.unwrap();
+    assert_eq!(cursor, lines[1].first, "down from the first tile is the first tile of the next line");
+    assert!(lines.iter().all(|l| heads.iter().all(|h| h.before <= l.first || h.before >= l.end)), "no line has a heading inside it: {lines:?}");
 }
 
 #[test]
@@ -851,18 +867,18 @@ fn a_drop_on_a_crumb_a_place_or_a_folder_row_moves_on_a_drive_and_copies_across(
     assert!(!t.fm.drag_over(&[r"C:\~x.txt".to_string()], 500.0, 300.0));
     // over a place on the same drive: Move
     assert!(t.fm.drag_over(&from, 20.0, 210.0));
-    assert_eq!(t.fm.drag_effect(&from, false), DropFx::Move);
-    assert_eq!(t.fm.drag_effect(&from, true), DropFx::Copy, "Ctrl copies");
-    t.fm.drag_effect(&from, false);
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Move);
+    assert_eq!(t.fm.drag_effect(&from, true, false), DropFx::Copy, "Ctrl copies");
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 20.0, 210.0, &mut cx);
     // over a crumb that is another drive: Copy
     assert!(t.fm.drag_over(&from, 200.0, 70.0));
-    assert_eq!(t.fm.drag_effect(&from, false), DropFx::Copy);
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Copy);
     t.fm.drop(from.clone(), 200.0, 70.0, &mut cx);
     // over a folder row
     assert!(t.fm.drag_over(&from, 400.0, 410.0));
     assert!(matches!(t.fm.drop_hl, Some(DropAt::Row(..))));
-    t.fm.drag_effect(&from, false);
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 400.0, 410.0, &mut cx);
     // a folder does not go into itself
     assert!(!t.fm.drag_over(&[r"C:\Windows".to_string()], 400.0, 410.0));
@@ -875,6 +891,230 @@ fn a_drop_on_a_crumb_a_place_or_a_folder_row_moves_on_a_drive_and_copies_across(
 }
 
 #[test]
+fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
+    let mut t = T::new("folder");
+    t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];
+    t.fm.geo.places = vec![(Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents"))];
+    let from = vec![r"C:\Temp\winhelper.exe".to_string()];
+    let mut cx = Cx::default();
+    // another drive: a copy, unless Shift
+    assert!(t.fm.drag_over(&from, 200.0, 70.0));
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Copy);
+    assert_eq!(t.fm.drag_effect(&from, false, true), DropFx::Move, "Shift moves across drives");
+    assert_eq!(t.fm.drag_effect(&from, true, true), DropFx::Copy, "Ctrl wins over Shift");
+    t.fm.drag_effect(&from, false, true);
+    t.fm.drop(from.clone(), 200.0, 70.0, &mut cx);
+    // the same drive: a move, unless Ctrl
+    assert!(t.fm.drag_over(&from, 20.0, 210.0));
+    assert_eq!(t.fm.drag_effect(&from, false, true), DropFx::Move);
+    t.fm.drag_effect(&from, true, false);
+    t.fm.drop(from.clone(), 20.0, 210.0, &mut cx);
+    let calls = t.calls();
+    assert_eq!(calls[0], r#"DropOn { paths: ["C:\\Temp\\winhelper.exe"], to: "D:\\", copy: false }"#);
+    assert_eq!(calls[1], r#"DropOn { paths: ["C:\\Temp\\winhelper.exe"], to: "C:\\Users\\Alex\\Documents", copy: true }"#);
+}
+
+#[test]
+fn f3_and_alt_d_focus_the_boxes_and_f11_goes_full_screen_and_back() {
+    let mut t = T::new("folder");
+    assert!(t.press(VK_F3));
+    assert_eq!(t.focus, Some(ID_SEARCH));
+    assert!(t.alt(D));
+    assert_eq!(t.focus, Some(ID_ADDR), "Alt+D works from the search box too");
+    assert!(t.fm.addr_edit);
+    assert!(!t.alt(0x58), "other Alt keys stay the system's");
+    assert!(!t.fm.full && t.stands.is_empty());
+    assert!(t.press(VK_F11) && t.fm.full);
+    assert!(t.press(VK_F11) && !t.fm.full);
+    assert_eq!(t.stands, [Stand::Full, Stand::Normal]);
+}
+
+#[test]
+fn ctrl_insert_copies_shift_insert_pastes_and_ctrl_d_deletes_but_not_while_typing_in_a_box() {
+    let mut t = T::new("folder");
+    t.select("Projects");
+    assert!(t.ctrl(VK_INSERT));
+    assert!(t.key(VK_INSERT, false, true, false));
+    assert!(t.ctrl(D));
+    assert_eq!(t.calls(), [r#"Clip { paths: ["C:\\Projects"], cut: false }"#, r#"Paste("C:\\")"#, r#"Delete { paths: ["C:\\Projects"], dir: "C:\\" }"#]);
+    // a box that has the focus keeps Ctrl+D: it must not delete the file picked behind it
+    t.focus = Some(ID_SEARCH);
+    t.ctrl(D);
+    t.focus = Some(ID_REN);
+    t.ctrl(D);
+    assert_eq!(t.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn ctrl_wheel_and_ctrl_shift_numbers_change_the_size_and_it_is_kept_for_next_time() {
+    use super::zoom;
+    let mut t = T::new("folder");
+    let wheel = |t: &mut T, dy: f32| {
+        let mut cx = t.cx(false);
+        t.fm.wheel(None, 0.0, dy, Mods { ctrl: true, shift: false }, &mut cx);
+    };
+    assert_eq!(t.fm.size(), None, "the details list is where it starts");
+    wheel(&mut t, 1.0);
+    assert_eq!(t.fm.size(), Some(0), "one notch up from the details: the smallest icons");
+    wheel(&mut t, 2.0);
+    assert_eq!(t.fm.size(), Some(2));
+    wheel(&mut t, 9.0);
+    assert_eq!(t.fm.size(), Some(3), "nothing is bigger than extra large");
+    wheel(&mut t, -9.0);
+    assert_eq!(t.fm.size(), None, "smaller than the smallest icons is the details");
+    assert_eq!(t.fake.setting("view-size").as_deref(), Some("details"));
+    // without Ctrl the wheel scrolls
+    let mut cx = t.cx(false);
+    t.fm.wheel(None, 0.0, 1.0, Mods::default(), &mut cx);
+    assert_eq!(t.fm.size(), None);
+    // Ctrl+Shift+1..4 are XL, L, M, S and 6 is the details
+    for (vk, want) in [(0x31, Some(3)), (0x32, Some(2)), (0x33, Some(1)), (0x34, Some(0)), (0x36, None)] {
+        assert!(t.key(vk, true, true, false));
+        assert_eq!(t.fm.size(), want, "vk {vk:#x}");
+    }
+    t.key(0x31, true, true, false);
+    assert_eq!(t.fake.setting("view-size").as_deref(), Some("3"));
+    // a window that opens next time takes it up
+    let (mut fm, _) = build("folder");
+    fm.be = t.fake.clone();
+    fm.flags_from_backend();
+    assert_eq!((fm.view, fm.tile), (View::Icons, 3));
+    // a size that is none of ours is ignored
+    t.fake.set_setting("view-size", "17");
+    let (mut fm, _) = build("folder");
+    fm.be = t.fake.clone();
+    fm.flags_from_backend();
+    assert_eq!((fm.view, fm.tile), (View::List, zoom::DEFAULT));
+}
+
+#[test]
+fn the_sidebar_is_dragged_between_its_limits_and_its_width_is_kept() {
+    use super::draw::{SIDE_MAX, SIDE_MIN, SIDE_W, clamp_side};
+    assert_eq!((clamp_side(10.0, 1200.0), clamp_side(900.0, 1200.0), clamp_side(300.0, 1200.0)), (SIDE_MIN, SIDE_MAX, 300.0));
+    assert_eq!(clamp_side(480.0, 700.0), 380.0, "the content keeps 320 DIPs of a narrow window");
+    assert_eq!(clamp_side(480.0, 300.0), SIDE_MIN, "and the sidebar never goes under its minimum");
+    let mut t = T::new("folder");
+    t.fm.geo.size = (1200.0, 800.0);
+    assert_eq!(t.fm.side_w, SIDE_W);
+    let mut cx = t.cx(false);
+    t.fm.down(ID_SIDE_GRIP, Button::Left, 216.0, 300.0, &mut cx);
+    assert!(t.fm.side_grab);
+    t.fm.drag(ID_SIDE_GRIP, 300.4, 300.0, &mut cx);
+    assert_eq!(t.fm.side_w, 300.0);
+    t.fm.drag(ID_SIDE_GRIP, -50.0, 300.0, &mut cx);
+    assert_eq!(t.fm.side_w, SIDE_MIN);
+    t.fm.drag(ID_SIDE_GRIP, 330.0, 300.0, &mut cx);
+    assert_eq!(t.fake.setting("nav"), None, "kept when the grip is let go, not on every step");
+    t.fm.release(ID_SIDE_GRIP, &mut cx);
+    assert!(!t.fm.side_grab);
+    assert_eq!(t.fake.setting("nav").as_deref(), Some("330"));
+    let (mut fm, _) = build("folder");
+    fm.be = t.fake.clone();
+    fm.flags_from_backend();
+    assert_eq!(fm.side_w, 330.0);
+    t.fake.set_setting("nav", "9999");
+    fm.flags_from_backend();
+    assert_eq!(fm.side_w, SIDE_MAX);
+    t.fake.set_setting("nav", "wide");
+    fm.side_w = 250.0;
+    fm.flags_from_backend();
+    assert_eq!(fm.side_w, 250.0, "text that is no width is ignored");
+}
+
+#[test]
+fn a_pin_of_quick_access_is_dragged_into_a_gap_and_a_drag_is_no_click() {
+    let mut t = T::new("folder");
+    // the sidebar as it was drawn: Home and seven pins, 33 DIPs apart
+    let n = t.fm.places.quick.len();
+    assert_eq!(n, 8);
+    t.fm.geo.size = (1200.0, 800.0);
+    t.fm.geo.places = t.fm.places.quick.iter().enumerate().map(|(i, p)| (Rect::new(8.0, 100.0 + 33.0 * i as f32, 200.0, 32.0), p.path.clone())).collect();
+    let row_y = |i: usize| 100.0 + 33.0 * i as f32 + 16.0;
+    let paths: Vec<String> = t.fm.places.quick.iter().map(|p| p.path.to_string_lossy().into_owned()).collect();
+    let path = |i: usize| paths[i].clone();
+    let (projects, desktop) = (path(7), path(1));
+    let mut cx = Cx::default();
+    let id = ID_PLACE + 7;
+    // pulled above the first pin, and not above Home: the gap is before Desktop
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    assert!(t.fm.pin_press.is_some());
+    t.fm.drag(id, 100.0, row_y(7) - 2.0, &mut cx);
+    assert_eq!(t.fm.pin_gap, None, "a pointer that has not moved far is still a click");
+    t.fm.drag(id, 100.0, 10.0, &mut cx);
+    assert_eq!(t.fm.pin_gap, Some(1));
+    t.fm.release(id, &mut cx);
+    t.fm.click(id, Button::Left, 100.0, 10.0, &mut cx);
+    assert_eq!(t.calls(), [format!("MovePin {{ path: {projects:?}, before: Some({desktop:?}) }}")], "moved, and it did not open");
+    assert_eq!(t.dir(), r"C:\");
+    // held over the gap it is in, or off the sidebar: nothing happens
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.drag(id, 100.0, row_y(7) + 20.0, &mut cx);
+    assert_eq!(t.fm.pin_gap, Some(8), "below the last: the end of the list");
+    t.fm.release(id, &mut cx);
+    t.fm.click(id, Button::Left, 100.0, row_y(7) + 20.0, &mut cx);
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.drag(id, 600.0, row_y(3), &mut cx);
+    assert_eq!(t.fm.pin_gap, None);
+    t.fm.release(id, &mut cx);
+    assert_eq!(t.calls(), Vec::<String>::new());
+    // into the middle: the gap before Pictures (4), and the pin of the middle is moved down to the end
+    t.fm.down(ID_PLACE + 2, Button::Left, 100.0, row_y(2), &mut cx);
+    t.fm.drag(ID_PLACE + 2, 100.0, row_y(4) - 5.0, &mut cx);
+    t.fm.release(ID_PLACE + 2, &mut cx);
+    assert_eq!(t.calls(), [format!("MovePin {{ path: {:?}, before: Some({:?}) }}", path(2), path(4))]);
+    // a plain click still opens it, and a right click still has its menu after a drag
+    t.click(ID_PLACE + 7, Button::Left);
+    assert_eq!(t.dir(), projects);
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.drag(id, 100.0, 10.0, &mut cx);
+    t.fm.release(id, &mut cx);
+    t.fm.down(id, Button::Right, 100.0, row_y(7), &mut cx);
+    t.fm.click(id, Button::Right, 100.0, row_y(7), &mut cx);
+    t.fm.release(id, &mut cx);
+    t.settle(cx);
+    assert!(t.menu.as_ref().is_some_and(|(tag, _)| *tag == TAG_PLACE));
+    // Home is no pin: it is not held; and with one pin only there is nothing to put in order
+    t.fm.down(ID_PLACE, Button::Left, 100.0, row_y(0), &mut Cx::default());
+    assert!(t.fm.pin_press.is_none());
+}
+
+#[test]
+fn what_the_clipboard_holds_is_marked_when_it_changes_and_not_before() {
+    use super::clipcue::Mark;
+    let mut t = T::new("folder");
+    let at = |t: &T, name: &str| t.fm.clip.mark(&t.fm.dir.join(name));
+    assert_eq!(at(&t, "Projects"), Mark::None);
+    *t.fake.clip.lock().unwrap() = Some((vec![PathBuf::from(r"C:\Projects"), PathBuf::from(r"c:/config.TOML")], true));
+    assert_eq!(at(&t, "Projects"), Mark::None, "the window is told of a change, it does not poll");
+    t.message(MSG_CLIPCUE);
+    assert_eq!((at(&t, "Projects"), at(&t, "config.toml"), at(&t, "Windows")), (Mark::Cut, Mark::Cut, Mark::None));
+    *t.fake.clip.lock().unwrap() = Some((vec![PathBuf::from(r"C:\Windows")], false));
+    t.message(MSG_CLIPCUE);
+    assert_eq!((at(&t, "Projects"), at(&t, "Windows")), (Mark::None, Mark::Copied));
+    // a clipboard with no files clears it, and a paste (Ctrl+V) does not read the clipboard for the marks
+    *t.fake.clip.lock().unwrap() = None;
+    t.message(MSG_CLIPCUE);
+    assert!(t.fm.clip.is_empty());
+}
+
+#[test]
+fn up_leaves_the_folder_it_came_from_picked() {
+    let mut t = T::new("folder");
+    t.select("Projects");
+    t.press(VK_RETURN);
+    t.select("WinRust");
+    t.press(VK_RETURN);
+    assert_eq!(t.dir(), r"C:\Projects\WinRust");
+    t.press(VK_BACK);
+    assert_eq!((t.dir(), t.one()), (r"C:\Projects".to_string(), Some("WinRust".to_string())));
+    t.press(VK_BACK);
+    assert_eq!((t.dir(), t.one()), (r"C:\".to_string(), Some("Projects".to_string())));
+    t.press(VK_BACK);
+    assert!(t.fm.at_pc());
+    assert_eq!(t.fm.one().map(|i| t.fm.rows[i].name.clone()), Some(r"C:\".to_string()), "the drive it left");
+}
+
+#[test]
 fn files_dropped_on_a_tab_go_into_that_tabs_folder_and_a_stay_over_another_tab_shows_it_once() {
     let mut t = T::new("folder");
     t.fm.geo.tabs = vec![Rect::new(10.0, 7.0, 160.0, 32.0), Rect::new(172.0, 7.0, 160.0, 32.0)];
@@ -884,12 +1124,12 @@ fn files_dropped_on_a_tab_go_into_that_tabs_folder_and_a_stay_over_another_tab_s
     // over the other tab: it is lit, and a drop goes into its folder (another drive: a copy)
     assert!(t.fm.drag_over(&from, 200.0, 20.0));
     assert!(matches!(&t.fm.drop_hl, Some(DropAt::Tab(1, p)) if *p == other), "{:?}", t.fm.drop_hl);
-    t.fm.drag_effect(&from, false);
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 200.0, 20.0, &mut cx);
     // over the shown tab: into the folder shown
     t.fm.drag_leave(&mut cx);
     assert!(t.fm.drag_over(&from, 50.0, 20.0));
-    t.fm.drag_effect(&from, false);
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 50.0, 20.0, &mut cx);
     // files already in that folder, and a folder onto its own tab, are no drop
     let inside = vec![other.join("x.txt").to_string_lossy().into_owned()];
@@ -1928,10 +2168,10 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     // a folder of a place on the drive of the bin: a move, whatever Ctrl says; and the drop tells the source nothing was moved (a worker does
     // it later), so that it takes nothing away
     assert!(t.fm.drag_over(&data, 20.0, 210.0));
-    assert_eq!(t.fm.drag_effect(&data, false), DropFx::Move);
-    assert_eq!(t.fm.drag_effect(&data, true), DropFx::Move, "no copy out of the bin");
-    assert_eq!(t.fm.drop_effect(&data, false), DropFx::Handled);
-    assert_eq!(t.fm.drop_effect(&[r"C:\x.txt".to_string()], false), DropFx::Move, "files of the disk are answered as ever");
+    assert_eq!(t.fm.drag_effect(&data, false, false), DropFx::Move);
+    assert_eq!(t.fm.drag_effect(&data, true, false), DropFx::Move, "no copy out of the bin");
+    assert_eq!(t.fm.drop_effect(&data, false, false), DropFx::Handled);
+    assert_eq!(t.fm.drop_effect(&[r"C:\x.txt".to_string()], false, false), DropFx::Move, "files of the disk are answered as ever");
     t.fm.drop(data.clone(), 20.0, 210.0, &mut cx);
     let calls = t.calls();
     assert_eq!(calls, [format!("BinTake {{ ids: {:?}, to: {:?} }}", infos.iter().map(PathBuf::from).collect::<Vec<_>>(), r"C:\Users\Alex\Documents")], "the `$I` files are named: that is what the bin knows items by");

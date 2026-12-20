@@ -10,13 +10,14 @@ use winrust_ui::{
     widgets::{
         caption::window_buttons,
         field::{FieldStyle, field_with},
-        list::{ListLook, columns, grid, list_grouped},
+        list::{ListLook, columns, grid_grouped, list_grouped},
         scroll::scroll,
     },
 };
 
 use super::{
     backend::{BinItem, DriveInfo},
+    clipcue::Mark,
     look::{self, BAR, BODY, BODY_M, DriveKind, IconKind, SIDE, SMALL, T1, T2, T3, T4, WELL, WIN, accent, ink},
     model::*,
     text,
@@ -28,6 +29,15 @@ pub const TOOLBAR_H: f32 = 52.0;
 /// The toolbar is 52 high and has a hairline under it (1): the body starts at 99.
 pub const TOP: f32 = CAPTION_H + TOOLBAR_H + 1.0;
 pub const SIDE_W: f32 = 216.0;
+/// How narrow and how wide the sidebar may be dragged; the content keeps at least 320 DIPs of the window.
+pub const SIDE_MIN: f32 = 140.0;
+pub const SIDE_MAX: f32 = 480.0;
+
+/// The width the sidebar really has in a window `w` wide.
+#[must_use]
+pub fn clamp_side(side: f32, w: f32) -> f32 {
+    side.clamp(SIDE_MIN, SIDE_MAX.min(w - 320.0).max(SIDE_MIN))
+}
 /// The preview pane: 264 wide and a hairline (1) on its left.
 pub const PV_W: f32 = 265.0;
 pub const PV_INNER: f32 = 264.0;
@@ -133,6 +143,26 @@ fn cover(c: &mut Canvas<'_>, pic: &Picture, r: Rect, radius: f32) {
     c.masked(r, radius, Xf::NONE, |c| c.picture_in(pic, dst, 0.0, 1.0, winrust_ui::gfx::Sample::Smooth));
 }
 
+/// Draws a row or a tile by what the clipboard says of its file (#681): `Cut` dims everything in it, `Copied` puts a thin outline round it.
+fn cued(c: &mut Canvas<'_>, mark: Mark, rect: Rect, radius: f32, body: impl FnOnce(&mut Canvas<'_>)) {
+    match mark {
+        Mark::None => body(c),
+        Mark::Copied => {
+            c.ring(rect, radius, 1.0, accent().alpha(0.55));
+            body(c);
+        }
+        Mark::Cut => c.faded(0.45, body),
+    }
+}
+
+/// A date heading ("Today  12") of the list or the icons, in the box `rect` the widget gives it.
+fn head_text(c: &mut Canvas<'_>, rect: Rect, label: &str, count: usize) {
+    let font = Font::new(12.0, 600);
+    let lw = c.measure(label, font).ceil();
+    c.text(label, Rect::new(rect.x + 14.0, rect.y + 10.0, lw + 2.0, 15.0), font, T2, Align::Start);
+    c.text(&count.to_string(), Rect::new(rect.x + 14.0 + lw + 8.0, rect.y + 10.0, 60.0, 15.0), Font::new(12.0, 400), T3, Align::Start);
+}
+
 /// What a toolbar button looks like: its icon, hint and ink, and the plate it keeps while it is on.
 struct Tool {
     icon: &'static str,
@@ -159,13 +189,18 @@ impl Fm {
         let pv_t = f.tween(ID_PV_BODY, 0, f32::from(self.pv && w >= 700.0), 320, EASE);
         let pv_w = (PV_W * pv_t).round();
         let body_h = h - TOP;
-        let content = Rect::new(SIDE_W, TOP, (w - SIDE_W - pv_w).max(100.0), body_h);
+        let side_w = clamp_side(self.side_w, w);
+        let content = Rect::new(side_w, TOP, (w - side_w - pv_w).max(100.0), body_h);
         self.geo.content = content;
         self.content(c, f, content);
         if pv_w > 0.5 {
             self.preview(c, f, Rect::new(w - pv_w, TOP, pv_w, body_h));
         }
-        self.sidebar(c, f, Rect::new(0.0, TOP, SIDE_W, body_h));
+        self.sidebar(c, f, Rect::new(0.0, TOP, side_w, body_h));
+        // the grip on the sidebar's right edge: drag it to make the sidebar wider or narrower (#777)
+        let grip = f.item(ID_SIDE_GRIP, Rect::new(side_w - 3.0, TOP, 6.0, body_h));
+        f.cursor(Cursor::SizeWE);
+        c.fill(Rect::new(side_w - 1.0, TOP, 1.0, body_h), 0.0, accent().alpha(0.6 * grip.hover.max(f32::from(self.side_grab))));
         self.caption(c, f, w);
         self.toolbar(c, f, w);
         self.demo_ids(c, f);
@@ -451,6 +486,7 @@ impl Fm {
         let (dir, searching) = (self.dir.clone(), self.searching());
         let hl = self.drop_hl.clone();
         let mut places_geo: Vec<(Rect, std::path::PathBuf)> = Vec::new();
+        let (pin_gap, held) = (self.pin_gap, self.pin_press.filter(|_| self.pin_moved).map(|p| p.0));
         scroll(c, f, ID_SIDE, r, &mut side, content_h, |c, f, v| {
             let x = r.x + 8.0;
             let wd = r.w - 16.0 - 1.0;
@@ -465,6 +501,15 @@ impl Fm {
                 f.hand();
                 let drop = matches!(&hl, Some(DropAt::Place(q)) if *q == p.path);
                 plate(c, b, cur, hot.hover, drop);
+                if held == Some(i) {
+                    c.ring(b, 8.0, 1.0, accent().alpha(0.5)); // the pin in the hand
+                }
+                // the gap it would land in: a line in the accent colour between two rows
+                if pin_gap == Some(i) {
+                    c.fill(Rect::new(b.x + 6.0, b.y - 1.5, b.w - 12.0, 2.0), 1.0, accent());
+                } else if pin_gap == Some(i + 1) && i + 1 == np {
+                    c.fill(Rect::new(b.x + 6.0, b.y + b.h + 0.5, b.w - 12.0, 2.0), 1.0, accent());
+                }
                 let (col, icol) = (if cur { T1 } else { T2 }, if cur { accent() } else { T3 });
                 c.icon(place_glyph(p.icon), (b.x + 10.0 + 8.0, b.cy()), 16.0, 1.9, icol, 0.0);
                 c.text_fit(&p.title, Rect::new(b.x + 10.0 + 16.0 + 10.0, b.y, b.w - 46.0 - 10.0, b.h), BODY_M, col, Align::Start);
@@ -607,7 +652,7 @@ impl Fm {
         let mut vis: Vec<(Rect, usize)> = Vec::new();
         let dir = self.dir.clone();
         {
-            let Fm { rows, drives, bin, places, thumbs, ren, launch, .. } = self;
+            let Fm { rows, drives, bin, places, thumbs, ren, launch, clip, .. } = self;
             let starting = launch.starting(f.now);
             let kinds = |i: usize| row_kind(rows, drives, bin, places, &dir, pc, i);
             list_grouped(
@@ -621,14 +666,10 @@ impl Fm {
                 GROUP_H,
                 &heads,
                 &ListLook::ROWS,
-                |c, _f, k, rect| {
-                    let (label, count) = &head_info[k];
-                    let font = Font::new(12.0, 600);
-                    let lw = c.measure(label, font).ceil();
-                    c.text(label, Rect::new(rect.x + 14.0, rect.y + 10.0, lw + 2.0, 15.0), font, T2, Align::Start);
-                    c.text(&count.to_string(), Rect::new(rect.x + 14.0 + lw + 8.0, rect.y + 10.0, 60.0, 15.0), Font::new(12.0, 400), T3, Align::Start);
-                },
+                |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1),
                 |c, f, i, rect, st| {
+                  let mark = if clip.is_empty() { Mark::None } else { clip.mark(&dir.join(&rows[i].name)) };
+                  cued(c, mark, rect, 8.0, |c| {
                     let row = &rows[i];
                     let x0 = rect.x + 6.0;
                     vis.push((rect, i));
@@ -730,6 +771,7 @@ impl Fm {
                         crate::size_text(row.size)
                     };
                     c.text_fit(&size, Rect::new(cx3 + 8.0, rect.y, cw3 - 16.0, rect.h), tab, T2, Align::End);
+                  });
                 },
             );
         }
@@ -754,10 +796,16 @@ impl Fm {
         let mut want: Vec<usize> = Vec::new();
         let mut vis: Vec<(Rect, usize)> = Vec::new();
         let single = list.sel.len() == 1;
+        // the size of the tiles (Ctrl+wheel): everything in a tile grows with it, the type of the name does not
+        let k = super::zoom::SCALE[self.tile];
+        let heads = self.headings();
+        let head_info: Vec<(String, usize)> = self.heads.iter().map(|h| (h.label.clone(), h.count)).collect();
         let cols = {
-            let Fm { rows, drives, bin, places, thumbs, ren, launch, .. } = self;
+            let Fm { rows, drives, bin, places, thumbs, ren, launch, clip, .. } = self;
             let starting = launch.starting(f.now);
-            grid(c, f, ID_LIST, r, &mut list, n, 112.0, 124.0, |c, f, i, rect, st| {
+            grid_grouped(c, f, ID_LIST, r, &mut list, n, 112.0 * k, 124.0 * k, GROUP_H, &heads, &ListLook::TILES, |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1), |c, f, i, rect, st| {
+              let mark = if clip.is_empty() { Mark::None } else { clip.mark(&dir.join(&rows[i].name)) };
+              cued(c, mark, rect, 12.0, |c| {
                 let row = &rows[i];
                 vis.push((rect, i));
                 if starting {
@@ -788,20 +836,20 @@ impl Fm {
                 let nfont = Font::new(12.0, 500);
                 let name_lines = if renaming { 1 } else { c.lines(&name, nfont, rect.w - 16.0).clamp(1, 2) };
                 let has_pic = !pc && !row.dir && thumbs.contains_key(&path);
-                let pic_h = if has_pic { 54.0 } else { 56.0 };
+                let pic_h = if has_pic { 54.0 * k } else { 56.0 * k };
                 let name_h = if renaming { 22.0 } else { name_lines as f32 * 15.6 };
                 let block = pic_h + 8.0 + name_h + if pc { 8.0 + 3.0 } else { 0.0 };
                 let top = rect.y + ((rect.h - block) / 2.0).max(4.0);
-                let centre = (rect.cx(), top + 28.0 + lift);
+                let centre = (rect.cx(), top + 28.0 * k + lift);
                 let mut shown = false;
                 if !pc && !row.dir {
                     if thumbs.contains_key(&path) {
                         let is_icon = thumbs.get(&path).is_some_and(|t| t.icon);
                         if let Some(pic) = picture_of(c, thumbs, &path) {
                             if is_icon {
-                                show(c, pic, true, Rect::new(rect.cx() - 28.0, top + lift, 56.0, 56.0), 0.0);
+                                show(c, pic, true, Rect::new(rect.cx() - 28.0 * k, top + lift, 56.0 * k, 56.0 * k), 0.0);
                             } else {
-                                let b = Rect::new(rect.cx() - 36.0, top + lift, 72.0, 54.0);
+                                let b = Rect::new(rect.cx() - 36.0 * k, top + lift, 72.0 * k, 54.0 * k);
                                 c.shadow(b, 6.0, 4.0, 12.0, Rgba::css(0, 0, 0, 0.3));
                                 show(c, pic, false, b, 6.0);
                             }
@@ -812,7 +860,7 @@ impl Fm {
                     }
                 }
                 if !shown {
-                    look::icon(c, row_kind(rows, drives, bin, places, &dir, pc, i), centre, 56.0, 1.25, true);
+                    look::icon(c, row_kind(rows, drives, bin, places, &dir, pc, i), centre, 56.0 * k, 1.25, true);
                 }
                 let ty = top + pic_h + 8.0;
                 if renaming {
@@ -836,14 +884,15 @@ impl Fm {
                     c.fill(tr, 2.0, ink(0.10));
                     c.fill(Rect::new(tr.x, tr.y, tr.w * d.used_pct() as f32 / 100.0, 3.0), 2.0, look::bar_colour(d.used_pct()));
                 }
+              });
             })
         };
         let _ = cols;
         self.list = list;
-        self.geo.lines_per_page = (((r.h - 12.0) / 130.0).floor() as usize).max(1);
+        self.geo.lines_per_page = (((r.h - 12.0) / (124.0 * k + 6.0)).floor() as usize).max(1);
         self.geo.rows = vis;
         for i in want {
-            self.want_picture(i, 96);
+            self.want_picture(i, super::zoom::thumb_px(self.tile));
         }
     }
 

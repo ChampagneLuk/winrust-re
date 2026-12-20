@@ -188,11 +188,15 @@ pub struct Fake {
     pub single: AtomicBool,
     /// The clipboard holds nothing Paste can take, as a test sets it.
     pub clip_empty: AtomicBool,
+    /// What the window kept for next time (never a file: a test must not touch the real settings).
+    pub settings: Mutex<HashMap<String, String>>,
+    /// The files on the made-up clipboard (what a test or a state of the design put there; Copy and Cut do not change it).
+    pub clip: Mutex<Option<(Vec<PathBuf>, bool)>>,
 }
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), clip_empty: AtomicBool::new(false) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
     }
 }
 
@@ -288,6 +292,14 @@ impl Backend for Fake {
         }
     }
 
+    fn setting(&self, name: &str) -> Option<String> {
+        self.settings.lock().unwrap().get(name).cloned()
+    }
+
+    fn set_setting(&self, name: &str, value: &str) {
+        self.settings.lock().unwrap().insert(name.to_string(), value.to_string());
+    }
+
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String> {
         let mut fs = self.fs.lock().unwrap();
         let base = if folder { "New folder" } else { "New text document.txt" };
@@ -370,6 +382,10 @@ impl Backend for Fake {
         !self.clip_empty.load(Relaxed)
     }
 
+    fn clip_files(&self) -> Option<(Vec<PathBuf>, bool)> {
+        self.clip.lock().unwrap().clone()
+    }
+
     fn bin_items(&self) -> Vec<BinItem> {
         self.bin.lock().unwrap().clone()
     }
@@ -440,7 +456,8 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
             go(&mut fm, &pics, &mut cx);
             fm.select_names(&["mountains.jpg".to_string()]);
         }
-        "grouped" => {
+        "grouped" | "grouped-icons" => {
+            fm.view = if state == "grouped" { View::List } else { View::Icons };
             fm.group = true;
             fm.sort = (1, false);
             go(&mut fm, r"C:\", &mut cx);
@@ -462,6 +479,11 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
     }
     match state {
+        "clip-cut" | "clip-copy" => {
+            // two files of the folder are on the clipboard: dimmed when they were cut, outlined when they were copied (#681)
+            *fake.clip.lock().unwrap() = Some((vec![p(r"C:\Projects"), p(r"C:\config.toml")], state == "clip-cut"));
+            fm.clip_refresh();
+        }
         "no-preview" => {
             fm.pv = false;
             fm.select_names(&["Projects".to_string()]);

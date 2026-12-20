@@ -11,7 +11,7 @@ use winrust_ui::{
     widgets::{
         field,
         field_model::Ev,
-        list::{ColItem, col_of, grid_key, list_key, row_of},
+        list::{ColItem, col_of, grid_key_grouped, list_key, row_of},
         overlay::TOAST_UNDO,
         scroll::{bar_down, bar_drag, bar_id, bar_up, wheel},
     },
@@ -19,7 +19,7 @@ use winrust_ui::{
 
 use super::{
     backend::{BinDone, Do},
-    live::{MSG_BIN_DONE, MSG_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
+    live::{MSG_BIN_DONE, MSG_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
@@ -31,11 +31,15 @@ const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
 const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
+const VK_INSERT: u32 = 0x2D;
 const VK_DELETE: u32 = 0x2E;
+const VK_D: u32 = 0x44;
 const VK_F2: u32 = 0x71;
+const VK_F3: u32 = 0x72;
 const VK_F4: u32 = 0x73;
 const VK_F5: u32 = 0x74;
 const VK_F10: u32 = 0x79;
+const VK_F11: u32 = 0x7A;
 const VK_APPS: u32 = 0x5D;
 /// How long files dragged over a tab wait there before the tab is shown.
 const TAB_DWELL_MS: u64 = 700;
@@ -57,11 +61,22 @@ impl Fm {
                 VK_RIGHT => self.forward(cx),
                 VK_UP => self.up(cx),
                 VK_RETURN => self.props(),
+                VK_D => self.addr_begin(cx), // Alt+D: the address box, as in Explorer (#781)
                 _ => return false,
             }
             return true;
         }
+        // the keys of the list only: a box that has the focus keeps Ctrl+D (and the clipboard's Insert pairs) to itself
+        let in_box = matches!(cx.focus, Some(ID_ADDR | ID_SEARCH | ID_REN));
         match vk {
+            VK_F3 => self.search_focus(cx), // F3: the search box, as in Explorer (#781)
+            VK_F11 => self.toggle_full(cx),
+            // Ctrl+Insert copies and Shift+Insert pastes (#670); Ctrl+D deletes to the Recycle Bin (#678)
+            VK_INSERT if ctrl && !in_box => self.copy(false, cx),
+            VK_INSERT if shift && !ctrl && !in_box => self.paste(),
+            VK_D if ctrl && !shift && !in_box => self.delete_or_purge(false, cx),
+            // Ctrl+Shift+1..4: extra large, large, medium and small icons, 6: the details (the numbers of Explorer's views, #780)
+            0x31..=0x34 | 0x36 if ctrl && shift && !in_box => self.set_size(if vk == 0x36 { None } else { Some(0x34 - vk as usize) }, cx),
             VK_RETURN => {
                 if let Some(i) = self.current() {
                     self.open_row(i, false, cx);
@@ -123,7 +138,8 @@ impl Fm {
             _ => {
                 let used = if self.view == View::Icons {
                     let lines = self.geo.lines_per_page;
-                    grid_key(&mut self.list, vk, shift, ctrl, n, lines)
+                    let heads = self.headings();
+                    grid_key_grouped(&mut self.list, vk, shift, ctrl, n, lines, &heads)
                 } else {
                     let per = self.rows_in_view();
                     list_key(&mut self.list, vk, shift, ctrl, n, per)
@@ -346,6 +362,15 @@ impl App for Fm {
             bar_down(&mut self.list.scroll, y, now);
         } else if id == bar_id(ID_SIDE) {
             bar_down(&mut self.side, y, now);
+        } else if id == ID_SIDE_GRIP {
+            self.side_grab = true;
+        } else if (ID_PLACE..ID_PLACE + MAX_PLACES as Id).contains(&id) {
+            // a pin of Quick access may be dragged to another place of the list (#692); the click is the release's, as any
+            self.pin_moved = false;
+            let k = (id - ID_PLACE) as usize;
+            if b == Button::Left && self.place(k).is_some_and(|p| p.pinned) && self.places.quick.iter().filter(|p| p.pinned).count() > 1 {
+                self.pin_press = Some((k, x, y));
+            }
         } else if let Some(ColItem::Grip(k)) = col_of(ID_COLS, id) {
             self.cols.grip_down(k, x);
         } else if id == ID_ADDR {
@@ -371,6 +396,8 @@ impl App for Fm {
             bar_drag(&mut self.list.scroll, y, now);
         } else if id == bar_id(ID_SIDE) {
             bar_drag(&mut self.side, y, now);
+        } else if id == ID_SIDE_GRIP {
+            self.side_w = super::draw::clamp_side(x, self.geo.size.0).round();
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
             self.cols.grip_drag(x);
         } else if id == ID_ADDR {
@@ -383,6 +410,13 @@ impl App for Fm {
             }
         } else if self.tab_drag.is_some() {
             self.drag_tab(x);
+        } else if let Some((k, px, py)) = self.pin_press
+            && id == ID_PLACE + k as Id
+            && (self.pin_moved || winrust_ui::widgets::list_model::drag_threshold(x - px, y - py))
+        {
+            self.pin_moved = true;
+            // over the sidebar the gap shows; off it the drop is cancelled
+            self.pin_gap = if (0.0..super::draw::clamp_side(self.side_w, self.geo.size.0)).contains(&x) { self.pin_gap_at(y) } else { None };
         } else if let (Some((i, px, py)), false) = (self.press, self.dragging)
             && row_of(ID_LIST, id) == Some(i)
             && winrust_ui::widgets::list_model::drag_threshold(x - px, y - py)
@@ -407,6 +441,13 @@ impl App for Fm {
             bar_up(&mut self.list.scroll);
         } else if id == bar_id(ID_SIDE) {
             bar_up(&mut self.side);
+        } else if id == ID_SIDE_GRIP {
+            self.side_grab = false;
+            self.be.set_setting("nav", &format!("{}", self.side_w.round() as i32));
+        } else if let Some((k, ..)) = self.pin_press
+            && id == ID_PLACE + k as Id
+        {
+            self.pin_drop(k);
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
             self.cols.grip_up();
         } else if id == ID_ADDR {
@@ -507,7 +548,8 @@ impl App for Fm {
             }
             i if (ID_PLACE..ID_PLACE + 90).contains(&i) => {
                 let k = (i - ID_PLACE) as usize;
-                if let Some(p) = self.place(k).map(|p| p.path.clone()) {
+                // a pin that was dragged is no click
+                if let Some(p) = self.place(k).map(|p| p.path.clone()).filter(|_| !std::mem::take(&mut self.pin_moved)) {
                     match b {
                         Button::Left => self.go(p, cx),
                         Button::Middle => self.tab_open(p, cx),
@@ -584,7 +626,12 @@ impl App for Fm {
         self.settle(cx);
     }
 
-    fn wheel(&mut self, _id: Option<Id>, _dx: f32, dy: f32, _m: Mods, cx: &mut Cx) {
+    fn wheel(&mut self, _id: Option<Id>, _dx: f32, dy: f32, m: Mods, cx: &mut Cx) {
+        // Ctrl+wheel makes the things of the folder bigger or smaller, as in Explorer (#780)
+        if m.ctrl && !m.shift {
+            self.zoom_wheel(dy, cx);
+            return;
+        }
         let now = now_ms();
         if !wheel(&mut self.list.scroll, cx.pointer, dy, ROW_STEP, now) {
             wheel(&mut self.side, cx.pointer, dy, 32.0, now);
@@ -595,7 +642,7 @@ impl App for Fm {
     fn key(&mut self, vk: u32, m: Mods, cx: &mut Cx) -> bool {
         let now = now_ms();
         // Alt and a key is the history whatever has the focus (the old window took them before any box could)
-        if cx.alt && matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_RETURN) {
+        if cx.alt && matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_RETURN | VK_D) {
             let used = self.list_keys(vk, m, cx);
             self.settle(cx);
             return used;
@@ -786,6 +833,8 @@ impl App for Fm {
                 self.reload(cx);
             }
             MSG_PLACES => self.places = self.be.places(),
+            // the clipboard changed: what was cut or copied is marked in the rows (#681)
+            MSG_CLIPCUE => self.clip_refresh(),
             MSG_SAY => {
                 // SAFETY: `wp` is the `Box<String>` `live::toggle_pin` posted for this window, taken back exactly once.
                 cx.toast(unsafe { *Box::from_raw(wp as *mut String) }, None);
@@ -845,17 +894,19 @@ impl App for Fm {
         self.tab_dwell = None;
     }
 
-    fn drag_effect(&self, paths: &[String], ctrl: bool) -> DropFx {
+    fn drag_effect(&self, paths: &[String], ctrl: bool, shift: bool) -> DropFx {
         if from_bin(paths) {
             return DropFx::Move; // Ctrl does not copy out of the bin
         }
         self.fx_ctrl.set(ctrl);
-        if ctrl || !self.fx_move.get() { DropFx::Copy } else { DropFx::Move }
+        self.fx_shift.set(shift);
+        // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move (Ctrl wins)
+        if ctrl || !(self.fx_move.get() || shift) { DropFx::Copy } else { DropFx::Move }
     }
 
-    fn drop_effect(&self, paths: &[String], ctrl: bool) -> DropFx {
+    fn drop_effect(&self, paths: &[String], ctrl: bool, shift: bool) -> DropFx {
         // the restore is done later by a worker: the source is told nothing was moved, and takes nothing away
-        if from_bin(paths) { DropFx::Handled } else { self.drag_effect(paths, ctrl) }
+        if from_bin(paths) { DropFx::Handled } else { self.drag_effect(paths, ctrl, shift) }
     }
 
     fn drop(&mut self, paths: Vec<String>, x: f32, y: f32, cx: &mut Cx) {
@@ -874,8 +925,8 @@ impl App for Fm {
         if paths.is_empty() || paths.iter().any(|p| *p == to || to.starts_with(p)) || paths[0].parent() == Some(to.as_path()) {
             return;
         }
-        // like Explorer: the same drive moves, another one copies, Ctrl forces a copy
-        let copy = self.fx_ctrl.get() || paths[0].components().next() != to.components().next();
+        // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move
+        let copy = self.fx_ctrl.get() || (!self.fx_shift.get() && paths[0].components().next() != to.components().next());
         self.be.run(self.hwnd, Do::DropOn { paths, to, copy });
         cx.invalidate();
     }

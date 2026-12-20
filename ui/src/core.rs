@@ -94,14 +94,15 @@ pub trait App {
     }
     /// What is dragged over the window left it without dropping.
     fn drag_leave(&mut self, _cx: &mut Cx) {}
-    /// What a drop of `paths` would do, for the cursor ("Copy to ..", "Move to .."): `ctrl` is held. Copy unless the app says Move.
-    fn drag_effect(&self, _paths: &[String], _ctrl: bool) -> DropFx {
+    /// What a drop of `paths` would do, for the cursor ("Copy to ..", "Move to .."): `ctrl` and `shift` are held (Explorer: Ctrl
+    /// copies, Shift moves). Copy unless the app says Move.
+    fn drag_effect(&self, _paths: &[String], _ctrl: bool, _shift: bool) -> DropFx {
         DropFx::Copy
     }
     /// What the drop itself answers the drag source (the cursor over the window is [`App::drag_effect`]). The same by default; an app
     /// that does the work later or itself answers [`DropFx::Handled`], so that the source is told nothing was moved.
-    fn drop_effect(&self, paths: &[String], ctrl: bool) -> DropFx {
-        self.drag_effect(paths, ctrl)
+    fn drop_effect(&self, paths: &[String], ctrl: bool, shift: bool) -> DropFx {
+        self.drag_effect(paths, ctrl, shift)
     }
     /// `--render`: the items the renderer clicks, one after the other, before it takes the picture (what a state of the design needs
     /// open: a menu, a toast).

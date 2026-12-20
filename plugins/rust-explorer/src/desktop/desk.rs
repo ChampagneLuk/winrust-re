@@ -210,6 +210,34 @@ pub fn save(list: HWND) {
     update_places(&pos_file(), |old| Some(merged_text(&now, old, &gone)));
 }
 
+/// The places of the icons that stand now, as `save` writes them (and of no others): the text of a layout to keep (`layouts`), and the
+/// names it is of. Empty while the list is not loaded.
+pub fn snapshot(list: HWND) -> (String, Vec<String>) {
+    let names = names();
+    if names.is_empty() || put(list, LVM_GETITEMCOUNT, 0, 0) as usize != names.len() { return (String::new(), Vec::new()); }
+    let o = origin();
+    let text = HOMED.with_borrow(|h| saved_text(names.iter().enumerate().map(|(i, n)| (n.as_str(), saved_place(h.get(&key(n)), pos(list, i), o)))));
+    (text, names)
+}
+
+/// How many of the icons that stand now a layout (the text `snapshot` made) has a place for.
+pub fn matching(text: &str) -> usize {
+    let places = parse_saved(text);
+    names().iter().filter(|n| places.contains_key(&key(n))).count()
+}
+
+/// Puts the icons on the cells of a layout: those it has no place for go to free cells, as new icons do.
+pub fn apply_layout(list: HWND, text: &str) {
+    let names = names();
+    if put(list, LVM_GETITEMCOUNT, 0, 0) as usize != names.len() { return; } // not loaded yet
+    let (was, o) = (LAST.with_borrow(|l| l.1.clone()), origin());
+    let g = Grid::of(list);
+    let laid = lay_out(&g, o, &names, wishes(parse_saved(text), o, false, &HashSet::new()), &HashMap::new(), &was, None);
+    for (i, &p) in laid.put.iter().enumerate() { set_pos(list, i, p); }
+    HOMED.set(laid.homed);
+    save(list);
+}
+
 /// An icon put off its saved place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Homed {

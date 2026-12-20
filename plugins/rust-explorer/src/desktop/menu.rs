@@ -15,6 +15,7 @@ struct Entry {
     checked: bool,
     sep: bool,
     sub: bool,
+    off: bool,
 }
 
 thread_local! {
@@ -22,15 +23,15 @@ thread_local! {
     static ITEMS: RefCell<Vec<Box<Entry>>> = const { RefCell::new(Vec::new()) }; // alive while the menu is open
 }
 
-unsafe fn insert(m: HMENU, id: usize, label: &str, glyph: &'static str, checked: bool, sep: bool, sub: HMENU) {
+unsafe fn insert(m: HMENU, id: usize, label: &str, glyph: &'static str, checked: bool, sep: bool, sub: HMENU, off: bool) {
     let label: Vec<u16> = label.encode_utf16().chain([0]).collect();
-    let mut e = Box::new(Entry { msaa_sig: 0xAA0D_F00D, msaa_len: label.len() as u32 - 1, msaa_text: std::ptr::null(), label, glyph, checked, sep, sub: !sub.is_null() });
+    let mut e = Box::new(Entry { msaa_sig: 0xAA0D_F00D, msaa_len: label.len() as u32 - 1, msaa_text: std::ptr::null(), label, glyph, checked, sep, sub: !sub.is_null(), off });
     e.msaa_text = e.label.as_ptr();
     let mut mi: MENUITEMINFOW = std::mem::zeroed();
     mi.cbSize = size_of::<MENUITEMINFOW>() as u32;
     mi.fMask = MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STATE | if sub.is_null() { 0 } else { MIIM_SUBMENU };
     mi.fType = MFT_OWNERDRAW | if sep { MFT_SEPARATOR } else { 0 };
-    mi.fState = if checked { MFS_CHECKED } else { 0 };
+    mi.fState = if checked { MFS_CHECKED } else { 0 } | if off { MFS_DISABLED } else { 0 };
     mi.wID = id as u32;
     mi.hSubMenu = sub;
     mi.dwItemData = &*e as *const Entry as usize;
@@ -39,11 +40,21 @@ unsafe fn insert(m: HMENU, id: usize, label: &str, glyph: &'static str, checked:
 }
 
 pub unsafe fn item(m: HMENU, id: usize, glyph: &'static str, label: &str, checked: bool) {
-    insert(m, id, label, glyph, checked, false, std::ptr::null_mut());
+    insert(m, id, label, glyph, checked, false, std::ptr::null_mut(), false);
+}
+
+/// A row that cannot be chosen now (greyed out).
+pub unsafe fn item_off(m: HMENU, glyph: &'static str, label: &str) {
+    insert(m, 0, label, glyph, false, false, std::ptr::null_mut(), true);
+}
+
+/// A row that opens `sub` (made with `CreatePopupMenu`, filled with these functions; `track` destroys it with its parent).
+pub unsafe fn submenu(m: HMENU, glyph: &'static str, label: &str, sub: HMENU) {
+    insert(m, 0, label, glyph, false, false, sub, false);
 }
 
 pub unsafe fn sep(m: HMENU) {
-    insert(m, 0, "", "", false, true, std::ptr::null_mut());
+    insert(m, 0, "", "", false, true, std::ptr::null_mut(), false);
 }
 
 /// Shows the menu at the pointer and returns the picked id (0: none). Destroys the menu.
@@ -101,7 +112,7 @@ pub unsafe fn message(h: HWND, msg: u32, lp: LPARAM) -> bool {
         fill(dc, RECT { left: r.left + sc(12), top: y, right: r.right - sc(12), bottom: y + 1 }, pal().line, 0);
         return true;
     }
-    if di.itemState & ODS_SELECTED != 0 {
+    if di.itemState & ODS_SELECTED != 0 && !e.off {
         fill(dc, RECT { left: r.left + sc(4), top: r.top + sc(1), right: r.right - sc(4), bottom: r.bottom - sc(1) }, pal().hover, sc(8));
     }
     SetBkMode(dc, TRANSPARENT as i32);
@@ -117,7 +128,7 @@ pub unsafe fn message(h: HWND, msg: u32, lp: LPARAM) -> bool {
     }
     SelectObject(dc, f_txt as _);
     let label = String::from_utf16_lossy(&e.label[..e.msaa_len as usize]);
-    text(dc, &label, RECT { left: r.left + sc(44), right: r.right - sc(30), ..r }, pal().text, DT_LEFT);
+    text(dc, &label, RECT { left: r.left + sc(44), right: r.right - sc(30), ..r }, if e.off { pal().dim } else { pal().text }, DT_LEFT);
     SelectObject(dc, old);
     DeleteObject(f_txt as _);
     DeleteObject(f_glyph as _);

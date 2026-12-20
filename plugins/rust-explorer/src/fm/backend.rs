@@ -21,7 +21,7 @@ pub struct Opts {
     pub hidden: bool,
     pub group: bool,
     pub folders_first: bool,
-    /// The icons view: its rows carry no date headings.
+    /// The icons view (its tiles are asked for thumbnails; the date headings stand over them as over the rows of the list).
     pub icons: bool,
 }
 
@@ -134,6 +134,8 @@ pub enum Do {
     /// The picture becomes the desktop background.
     Wallpaper(PathBuf),
     Pin(PathBuf),
+    /// A pin dragged into the gap before another pin of Quick access (the end of the list when `before` is None).
+    MovePin { path: PathBuf, before: Option<PathBuf> },
     Terminal(PathBuf),
     DiskUsage(PathBuf),
     /// Folder sizes for the Size column, one at a time in the background.
@@ -181,6 +183,11 @@ pub trait Backend: Send + Sync {
     fn search(&self, dir: &Path, q: &str, o: &Opts) -> Found;
     fn flag(&self, f: Flag) -> bool;
     fn set_flag(&self, f: Flag, on: bool);
+    /// A small setting the window keeps for next time (the size of the icons, the width of the sidebar): its text, if it was ever set.
+    fn setting(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn set_setting(&self, _name: &str, _value: &str) {}
     /// Makes "New folder" / "New text document.txt" in `dir`; the name it got.
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String>;
     fn rename(&self, dir: &Path, old: &str, new: &str) -> Result<(), String>;
@@ -202,6 +209,10 @@ pub trait Backend: Send + Sync {
     fn can_paste(&self) -> bool {
         true
     }
+    /// The files on the clipboard (paths, and whether they were cut), for the marks on the rows (#681).
+    fn clip_files(&self) -> Option<(Vec<PathBuf>, bool)> {
+        None
+    }
     /// What the Recycle Bin holds (the bin is a place of the window like This PC: it is no folder).
     fn bin_items(&self) -> Vec<BinItem> {
         Vec::new()
@@ -213,6 +224,11 @@ pub trait Backend: Send + Sync {
 // the machine
 
 pub struct Real;
+
+/// `%APPDATA%\rust-explorer\<name>.txt`, where [`Backend::set_setting`] keeps a setting.
+fn setting_file(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("rust-explorer").join(format!("{name}.txt"))
+}
 
 impl Backend for Real {
     fn clock(&self) -> Clock {
@@ -237,7 +253,6 @@ impl Backend for Real {
         crate::SORT_COL.store(o.col, Relaxed);
         crate::SORT_ASC.store(o.asc, Relaxed);
         crate::SHOW_HIDDEN.store(o.hidden, Relaxed);
-        crate::THUMBS.store(o.icons, Relaxed);
         crate::rows_of(dir)
     }
 
@@ -259,6 +274,10 @@ impl Backend for Real {
 
     fn can_paste(&self) -> bool {
         crate::sh::can_paste()
+    }
+
+    fn clip_files(&self) -> Option<(Vec<PathBuf>, bool)> {
+        crate::sh::clip_files()
     }
 
     fn places(&self) -> Places {
@@ -289,6 +308,18 @@ impl Backend for Real {
         } else {
             let _ = std::fs::remove_file(&k);
         }
+    }
+
+    fn setting(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(setting_file(name)).ok()
+    }
+
+    fn set_setting(&self, name: &str, value: &str) {
+        let f = setting_file(name);
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, value);
     }
 
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String> {

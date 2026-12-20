@@ -352,6 +352,201 @@ pub fn list_grouped(
     });
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// a grid with headings between its groups
+
+/// One line of a grouped grid: the tiles `first..end` (at most `cols`), and the heading over it when it is the first line of its group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridLine {
+    pub first: usize,
+    pub end: usize,
+    /// Index into the headings.
+    pub head: Option<usize>,
+}
+
+/// The lines of `n` tiles, `cols` to a line, when `heads` (ascending by `before`) stand before the tiles they name: every group
+/// starts on a line of its own, and a heading with no tile under it is not shown. Tiles before the first heading are a group
+/// without one.
+#[must_use]
+pub fn grid_lines(n: usize, cols: usize, heads: &[Heading]) -> Vec<GridLine> {
+    let cols = cols.max(1);
+    let mut groups: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    let (mut start, mut head) = (0, None);
+    for (k, h) in heads.iter().enumerate() {
+        let at = h.before.min(n);
+        groups.push((start, at, head));
+        (start, head) = (at, Some(k));
+    }
+    groups.push((start, n, head));
+    let mut out = Vec::with_capacity(n.div_ceil(cols) + heads.len());
+    for (s, e, head) in groups {
+        for (j, a) in (s..e).step_by(cols).enumerate() {
+            out.push(GridLine { first: a, end: (a + cols).min(e), head: if j == 0 { head } else { None } });
+        }
+    }
+    out
+}
+
+/// Where each line starts, below the padding at the top of the content: a line with a heading has it above its tiles.
+fn grid_ys(lines: &[GridLine], pitch: f32, head_pitch: f32) -> Vec<f32> {
+    let mut y = 0.0;
+    lines.iter().map(|l| {
+        let at = y;
+        y += pitch + if l.head.is_some() { head_pitch } else { 0.0 };
+        at
+    }).collect()
+}
+
+/// [`grid_with`] for tiles in groups: each group starts on a line of its own under its heading (`head_h` high, drawn by
+/// `head(c, f, k, rect)`; headings are no items). Tiles are numbered without the headings, as in [`list_grouped`].
+#[allow(clippy::too_many_arguments)] // the widget's own signature: what, where, which rows, how to draw them
+pub fn grid_grouped(
+    c: &mut Canvas<'_>,
+    f: &mut Frame<'_>,
+    base: Id,
+    r: Rect,
+    st: &mut ListState,
+    n: usize,
+    min_w: f32,
+    cell_h: f32,
+    head_h: f32,
+    heads: &[Heading],
+    look: &ListLook,
+    mut head: impl FnMut(&mut Canvas<'_>, &mut Frame<'_>, usize, Rect),
+    mut cell: impl FnMut(&mut Canvas<'_>, &mut Frame<'_>, usize, Rect, RowState),
+) -> usize {
+    st.set_len(n);
+    let inner = r.w - 2.0 * look.inset;
+    let cols = (((inner + look.gap) / (min_w + look.gap)).floor() as usize).max(1);
+    st.cols = cols;
+    let cell_w = (inner - (cols - 1) as f32 * look.gap) / cols as f32;
+    let (pitch, hp) = (cell_h + look.gap, head_h + look.gap);
+    // ponytail: the lines are made again every frame (a few thousand for a folder of 10,000 files); keep them in the state if that shows
+    let lines = grid_lines(n, cols, heads);
+    let ys = grid_ys(&lines, pitch, hp);
+    let content = look.top + ys.last().map_or(0.0, |y| y + pitch + if lines.last().is_some_and(|l| l.head.is_some()) { hp } else { 0.0 }) + look.bottom;
+    st.scroll.set_extent(content, r.h);
+    if st.cursor != st.shown {
+        if let Some(i) = st.cursor {
+            let k = lines.partition_point(|l| l.end <= i).min(lines.len().saturating_sub(1));
+            if let Some(l) = lines.get(k) {
+                // a line with a heading brings the heading into view too
+                let lead = if l.head.is_some() { hp } else { 0.0 };
+                st.bring(look.top + ys[k], cell_h + lead, f.now);
+            }
+        }
+        st.shown = st.cursor;
+    }
+    let ring = f.mo.hits.focus == Some(base) && f.mo.hits.focus_visible;
+    let (sel, cursor) = (&st.sel, st.cursor);
+    scroll_with(c, f, base, r, &mut st.scroll, content, true, |c, f, v| {
+        // the lines in view (a line is never taller than a tile and its heading)
+        let first = ys.partition_point(|&y| look.top + y + pitch + hp <= v.y);
+        let last = ys.partition_point(|&y| look.top + y < v.bottom());
+        for k in first..last {
+            let l = lines[k];
+            let mut y = look.top + ys[k];
+            if let Some(h) = l.head {
+                head(c, f, h, Rect::new(r.x + look.inset, v.at(y), inner, head_h));
+                y += hp;
+            }
+            for i in l.first..l.end {
+                let rect = Rect::new(r.x + look.inset + (i - l.first) as f32 * (cell_w + look.gap), v.at(y), cell_w, cell_h);
+                draw_cell(c, f, base, i, rect, look.radius, sel.contains(&i), cursor == Some(i), ring, &mut cell);
+            }
+        }
+    });
+    cols
+}
+
+/// [`grid_key`] when `heads` break the grid into groups: Up and Down keep the column of the cursor from line to line (a short last
+/// line of a group takes the cursor to its last tile), and the pages are lines.
+pub fn grid_key_grouped(st: &mut ListState, vk: u32, shift: bool, ctrl: bool, n: usize, lines_per_page: usize, heads: &[Heading]) -> bool {
+    let by = match vk {
+        0x26 => -1,
+        0x28 => 1,
+        0x21 => -(lines_per_page.max(1) as isize),
+        0x22 => lines_per_page.max(1) as isize,
+        _ => return grid_key(st, vk, shift, ctrl, n, lines_per_page),
+    };
+    let Some(i) = st.cursor.filter(|&i| i < n) else {
+        st.step(by, shift, ctrl, n); // no cursor yet: the first tile
+        return true;
+    };
+    let lines = grid_lines(n, st.cols, heads);
+    let from = lines.partition_point(|l| l.end <= i);
+    let to = from as isize + by;
+    let target = if to < 0 {
+        0
+    } else if to >= lines.len() as isize {
+        n - 1
+    } else {
+        let l = lines[to as usize];
+        (l.first + (i - lines[from].first)).min(l.end - 1)
+    };
+    st.step(target as isize - i as isize, shift, ctrl, n);
+    true
+}
+
+#[cfg(test)]
+mod grid_grouped_tests {
+    use super::*;
+
+    fn heads(at: &[usize]) -> Vec<Heading> {
+        at.iter().map(|&before| Heading { before }).collect()
+    }
+
+    #[test]
+    fn every_group_starts_on_a_line_of_its_own_and_an_empty_one_has_no_line() {
+        // 7 tiles, 3 to a line; groups 0..4 and 4..7 (and a heading with nothing under it at the end)
+        let l = grid_lines(7, 3, &heads(&[0, 4, 7]));
+        let want = [(0, 3, Some(0)), (3, 4, None), (4, 7, Some(1))];
+        assert_eq!(l.iter().map(|l| (l.first, l.end, l.head)).collect::<Vec<_>>(), want);
+        // tiles before the first heading are a group without one; no heading at all is the plain grid
+        let l = grid_lines(5, 2, &heads(&[3]));
+        assert_eq!(l.iter().map(|l| (l.first, l.end, l.head)).collect::<Vec<_>>(), [(0, 2, None), (2, 3, None), (3, 5, Some(0))]);
+        let plain = grid_lines(7, 3, &[]);
+        assert_eq!(plain.iter().map(|l| (l.first, l.end)).collect::<Vec<_>>(), [(0, 3), (3, 6), (6, 7)]);
+        assert!(grid_lines(0, 3, &[]).is_empty());
+        // the lines stand under the headings before them
+        let ys = grid_ys(&grid_lines(7, 3, &heads(&[0, 4])), 100.0, 30.0);
+        assert_eq!(ys, [0.0, 130.0, 230.0]);
+    }
+
+    #[test]
+    fn up_and_down_keep_the_column_across_groups_and_without_headings_are_the_plain_grids_keys() {
+        // groups of 4 and 3 tiles, 3 to a line: lines (0 1 2) (3) (4 5 6)
+        let h = heads(&[0, 4]);
+        let mut st = ListState::default();
+        st.cols = 3;
+        st.click(2, false, false);
+        grid_key_grouped(&mut st, 0x28, false, false, 7, 5, &h);
+        assert_eq!(st.cursor, Some(3), "the next line is short: its only tile");
+        grid_key_grouped(&mut st, 0x28, false, false, 7, 5, &h);
+        assert_eq!(st.cursor, Some(4), "the next group's first line, from its first column");
+        st.click(5, false, false);
+        grid_key_grouped(&mut st, 0x28, false, false, 7, 5, &h);
+        assert_eq!(st.cursor, Some(6), "at the last line: the last tile, as the plain grid goes");
+        grid_key_grouped(&mut st, 0x26, false, false, 7, 5, &h);
+        assert_eq!(st.cursor, Some(3), "up from the last group lands on the short line");
+        grid_key_grouped(&mut st, 0x22, true, false, 7, 5, &h);
+        assert_eq!((st.cursor, st.sel.len()), (Some(6), 4), "a page is lines, and Shift extends");
+        // no headings: the same moves as grid_key
+        for start in 0..7 {
+            for vk in [0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x24, 0x23] {
+                let (mut a, mut b) = (ListState::default(), ListState::default());
+                a.cols = 3;
+                b.cols = 3;
+                a.click(start, false, false);
+                b.click(start, false, false);
+                grid_key(&mut a, vk, false, false, 7, 2);
+                grid_key_grouped(&mut b, vk, false, false, 7, 2, &[]);
+                assert_eq!(a.cursor, b.cursor, "vk {vk:#x} from {start}");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod grouped_tests {
     use super::*;

@@ -59,6 +59,7 @@ pub const ID_TAB: Id = 20; // 20..60
 pub const ID_TAB_X: Id = 60; // 60..100
 pub const ID_CRUMB: Id = 100; // 100..140
 pub const ID_SIDE: Id = 200; // the sidebar's scroll area; 201 its bar
+pub const ID_SIDE_GRIP: Id = 202; // the grip on its right edge
 pub const ID_PLACE: Id = 210; // 210..300
 /// How many rows Quick access can have: the ids of ID_PLACE up to ID_PC.
 pub const MAX_PLACES: usize = (ID_PC - ID_PLACE) as usize;
@@ -255,7 +256,24 @@ pub struct Fm {
     pub dragging: bool,
     pub drop_hl: Option<DropAt>,
     pub fx_ctrl: std::cell::Cell<bool>,
+    /// Shift was held over the last drag: it moves, whatever drive the files are going to (Ctrl wins).
+    pub fx_shift: std::cell::Cell<bool>,
     pub fx_move: std::cell::Cell<bool>,
+    /// F11: the window is full screen.
+    pub full: bool,
+    /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
+    pub tile: usize,
+    pub zoom_rest: f32,
+    /// The width the sidebar was dragged to (#777), and the grip is held.
+    pub side_w: f32,
+    pub side_grab: bool,
+    /// A pin of Quick access that is held for dragging (#692): its place in the sidebar's list and where the pointer went down; the
+    /// gap (the place before which it would land) while it is over the sidebar; and that it moved, so that the click is none.
+    pub pin_press: Option<(usize, f32, f32)>,
+    pub pin_gap: Option<usize>,
+    pub pin_moved: bool,
+    /// The files that are cut or copied (on the clipboard), to mark them in the rows (#681).
+    pub clip: super::clipcue::ClipCue,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
@@ -342,7 +360,17 @@ impl Fm {
             dragging: false,
             drop_hl: None,
             fx_ctrl: std::cell::Cell::new(false),
+            fx_shift: std::cell::Cell::new(false),
             fx_move: std::cell::Cell::new(false),
+            full: false,
+            tile: super::zoom::DEFAULT,
+            zoom_rest: 0.0,
+            side_w: super::draw::SIDE_W,
+            side_grab: false,
+            pin_press: None,
+            pin_gap: None,
+            pin_moved: false,
+            clip: super::clipcue::ClipCue::default(),
             tab_drag: None,
             tab_dwell: None,
             nav_at: 0,
@@ -396,7 +424,7 @@ impl Fm {
 
     #[must_use]
     pub fn opts(&self) -> Opts {
-        Opts { col: self.sort.0, asc: self.sort.1, hidden: self.hidden, group: self.group && !self.searching() && self.view == View::List, folders_first: self.folders_first, icons: self.view == View::Icons }
+        Opts { col: self.sort.0, asc: self.sort.1, hidden: self.hidden, group: self.group && !self.searching(), folders_first: self.folders_first, icons: self.view == View::Icons }
     }
 
     #[must_use]
@@ -640,7 +668,7 @@ impl Fm {
         } else {
             self.clock = self.be.clock();
             let mut o = self.opts();
-            o.group = self.group && self.view == View::List;
+            o.group = self.group;
             let Some(r) = self.be.list(&dir, &o) else {
                 cx.toast(tf!("Не удаётся открыть «{}»", "Can\u{2019}t open \u{201C}{}\u{201D}", ja: "「{}」を開けません", pt: "Não foi possível abrir \u{201C}{}\u{201D}", zh: "无法打开「{}」", self.label_of(&dir)), None);
                 return;
@@ -756,13 +784,19 @@ impl Fm {
         if crate::files::unc_server(&self.dir).is_some() {
             return self.go(pc_dir(), cx);
         }
+        // the folder left stays picked in the one above it (#958): its row's name, or a drive's root as the drives list it
+        let left = self.dir.file_name().map_or_else(|| self.dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
         if let Some(server) = crate::files::unc_root_server(&self.dir) {
             return self.go(PathBuf::from(format!(r"\\{server}")), cx);
         }
+        let from = self.dir.clone();
         match self.dir.parent().map(Path::to_path_buf) {
             Some(p) if crate::zipx::split_zip(&self.dir).is_some() || !p.as_os_str().is_empty() => self.go(p, cx),
             // a drive's root: up from it is the list of drives
             _ => self.go(pc_dir(), cx),
+        }
+        if self.dir != from {
+            self.reveal_names(&[left]);
         }
     }
 
@@ -946,7 +980,7 @@ impl Fm {
             self.heads.clear();
             self.set_rows(rows);
         } else {
-            let o = Opts { group: self.group && !self.searching() && self.view == View::List, ..self.opts() };
+            let o = Opts { group: self.group && !self.searching(), ..self.opts() };
             self.be.sort(&mut rows, &o);
             self.set_rows(rows);
         }
@@ -965,8 +999,41 @@ impl Fm {
         self.view = v;
         self.thumbs.clear();
         self.asked.clear();
-        // the icons view has no date headings: the rows are listed again
+        // the thumbnails are asked for in the icons view only: the rows are listed again
         self.reload(cx);
+    }
+
+    /// The size of what the folder shows: `None` the details list, else a step of the icons (Ctrl+wheel, Ctrl+Shift+1..4 and 6).
+    #[must_use]
+    pub fn size(&self) -> Option<usize> {
+        (self.view == View::Icons).then_some(self.tile)
+    }
+
+    /// Shows the folder at that size, and keeps it for next time.
+    pub fn set_size(&mut self, at: Option<usize>, cx: &mut Cx) {
+        match at {
+            Some(i) => {
+                if i != self.tile {
+                    // the pictures asked for are of another size
+                    self.tile = i;
+                    self.thumbs.clear();
+                    self.asked.clear();
+                }
+                self.set_view(View::Icons, cx);
+            }
+            None => self.set_view(View::List, cx),
+        }
+        self.be.set_setting("view-size", &super::zoom::encode(at));
+        cx.invalidate();
+    }
+
+    /// Ctrl+wheel: `notches` of the wheel (positive: up, bigger) as steps of the size.
+    pub fn zoom_wheel(&mut self, notches: f32, cx: &mut Cx) {
+        let by = super::zoom::wheel_steps(&mut self.zoom_rest, notches);
+        let to = super::zoom::step(self.size(), by);
+        if by != 0 && to != self.size() {
+            self.set_size(to, cx);
+        }
     }
 
     pub fn toggle_view(&mut self, cx: &mut Cx) {
@@ -1047,6 +1114,32 @@ impl Fm {
     #[must_use]
     pub fn place(&self, i: usize) -> Option<&Place> {
         self.places.quick.get(i)
+    }
+
+    /// The gap of Quick access a pin dropped at height `y` would go into: the place before which it lands (the length of the list is
+    /// the gap after the last), among the pins only (Home is no pin and stays first). `rects` are the places on screen.
+    #[must_use]
+    pub fn pin_gap_at(&self, y: f32) -> Option<usize> {
+        let pins = || self.places.quick.iter().enumerate().filter(|(_, p)| p.pinned).map(|(i, _)| i);
+        let last = pins().last()?;
+        Some(pins().find(|&i| self.geo.places.get(i).is_some_and(|(r, _)| y < r.cy())).unwrap_or(last + 1))
+    }
+
+    /// The clipboard changed: asks the machine what files are on it.
+    pub fn clip_refresh(&mut self) {
+        self.clip = super::clipcue::ClipCue::new(self.be.clip_files());
+    }
+
+    /// The pointer went up after dragging pin `k`: it is moved into the gap it was shown in, if that is another place.
+    pub fn pin_drop(&mut self, k: usize) {
+        let gap = self.pin_gap.take();
+        self.pin_press = None;
+        let (Some(gap), Some(p)) = (gap, self.places.quick.get(k)) else { return };
+        if gap == k || gap == k + 1 {
+            return;
+        }
+        let before = self.places.quick.get(gap).map(|b| b.path.clone());
+        self.be.run(self.hwnd, Do::MovePin { path: p.path.clone(), before });
     }
 }
 
