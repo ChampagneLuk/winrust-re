@@ -427,7 +427,7 @@ pub(crate) unsafe fn render(args: &[String]) {
 /// `state=rem|done|typing|past|edit` (the mockup's reminders, in a state of their card; without it there are none); `ring` takes
 /// `state=timer|reminder|missed`.
 ///
-/// `settings` takes a page (main, colors, templates, lang, layout, buttons, widgets, windows, keys, system, help, reset, upd, rollback) and, besides
+/// `settings` takes a page (main, colors, templates, lang, layout, buttons, displays, apps, widgets, windows, keys, system, help, reset, upd, rollback) and, besides
 /// the above, `q=<text>` (typed in the main page's search), `lang=<en|ru|ja|pt|zh>`,
 /// `open=<colour row>`, `upd=busy|done`, `tpl=<n>` sample templates, `follow=<n>,<n>` (the light and the dark one of them that follow Windows), `tiled`, `del`, `size=<0|1|2>`, `op=<percent>`, `hide`, `hidesmart` (auto-hide: always, under windows),
 /// `alignl`, `appicon=<16|20|24|28|32>`, `accent=<blue|teal|lilac|amber|rose>`, `dir=fwd|bwd` (the page has just arrived: `t` is the time since); `toast` takes `text=<words>`. Both run on a scratch `%ProgramData%`: the
