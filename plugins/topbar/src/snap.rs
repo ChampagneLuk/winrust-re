@@ -26,11 +26,15 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
     if DRAG_SIZE.get() != (0, 0) && DRAG_SIZE.get() != (r.right - r.left, r.bottom - r.top) {
         return;
     }
-    if stick() && !edge_snap(w) {
-        if DRAG_SIZE.get() == (r.right - r.left, r.bottom - r.top) {
-            magnet_window(w, r);
+    match drop_action(stick(), drag_snap() && edge_snap(w)) {
+        OnDrop::Magnet => {
+            if DRAG_SIZE.get() == (r.right - r.left, r.bottom - r.top) {
+                magnet_window(w, r);
+            }
+            return;
         }
-        return;
+        OnDrop::Nothing => return,
+        OnDrop::Snap => {}
     }
     if GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME == 0 {
         return;
@@ -75,6 +79,47 @@ pub(crate) fn stick() -> bool {
 pub(crate) fn set_stick(on: bool) {
     STICK.store(on as u8, Relaxed);
     let _ = std::fs::write(stick_file(), if on { "1" } else { "0" });
+}
+
+/// What a window dropped after a move does.
+#[derive(Debug, PartialEq)]
+enum OnDrop {
+    /// the window magnet: it sticks to a near edge
+    Magnet,
+    /// the pointer's screen edge: half of the monitor or maximized
+    Snap,
+    Nothing,
+}
+
+/// `magnet`: windows stick to edges and each other; `snaps`: the snap takes this drop (it is on, #936, and the pointer is on a screen
+/// edge). A drop the snap does not take goes to the magnet, when that is on.
+fn drop_action(magnet: bool, snaps: bool) -> OnDrop {
+    match (snaps, magnet) {
+        (true, _) => OnDrop::Snap,
+        (false, true) => OnDrop::Magnet,
+        (false, false) => OnDrop::Nothing,
+    }
+}
+
+static DRAG_SNAP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0xFF); // 0 off, 1 on, 0xFF not read yet
+
+fn drag_snap_file() -> PathBuf {
+    appdata_file("topbar-no-drag-snap.txt") // "1": a window dropped on a screen edge stays as it is (same file as upstream's switch)
+}
+
+/// A window dropped on a screen edge snaps (default on).
+pub(crate) fn drag_snap() -> bool {
+    if DRAG_SNAP.load(Relaxed) == 0xFF {
+        DRAG_SNAP.store(std::fs::read_to_string(drag_snap_file()).is_ok_and(|s| s.trim() == "1") as u8 ^ 1, Relaxed);
+    }
+    DRAG_SNAP.load(Relaxed) == 1
+}
+
+/// (no row of the settings panel calls it yet: its Windows page is full, the switch's row goes with the panel's next rework)
+#[allow(dead_code)]
+pub(crate) fn set_drag_snap(on: bool) {
+    DRAG_SNAP.store(on as u8, Relaxed);
+    let _ = std::fs::write(drag_snap_file(), if on { "0" } else { "1" });
 }
 
 /// Would the edge snap above take this drop (the pointer on a screen edge)?
@@ -309,6 +354,15 @@ pub(crate) unsafe fn min_windows(what: usize) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_drop_snaps_sticks_or_is_left_alone() {
+        use super::{OnDrop::*, drop_action as act};
+        assert_eq!(act(true, true), Snap, "on a screen edge, snapping on");
+        assert_eq!(act(false, true), Snap);
+        assert_eq!(act(true, false), Magnet, "anywhere else the magnet; also on an edge once snapping is off (#936)");
+        assert_eq!(act(false, false), Nothing);
+    }
+
     #[test]
     fn magnet_picks_the_nearest_edge_within_reach() {
         let r = windows_sys::Win32::Foundation::RECT { left: 105, top: 50, right: 505, bottom: 350 };
