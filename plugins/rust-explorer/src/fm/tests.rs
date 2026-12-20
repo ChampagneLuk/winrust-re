@@ -979,6 +979,40 @@ fn ctrl_wheel_and_ctrl_shift_numbers_change_the_size_and_it_is_kept_for_next_tim
 }
 
 #[test]
+fn the_sidebar_is_dragged_between_its_limits_and_its_width_is_kept() {
+    use super::draw::{SIDE_MAX, SIDE_MIN, SIDE_W, clamp_side};
+    assert_eq!((clamp_side(10.0, 1200.0), clamp_side(900.0, 1200.0), clamp_side(300.0, 1200.0)), (SIDE_MIN, SIDE_MAX, 300.0));
+    assert_eq!(clamp_side(480.0, 700.0), 380.0, "the content keeps 320 DIPs of a narrow window");
+    assert_eq!(clamp_side(480.0, 300.0), SIDE_MIN, "and the sidebar never goes under its minimum");
+    let mut t = T::new("folder");
+    t.fm.geo.size = (1200.0, 800.0);
+    assert_eq!(t.fm.side_w, SIDE_W);
+    let mut cx = t.cx(false);
+    t.fm.down(ID_SIDE_GRIP, Button::Left, 216.0, 300.0, &mut cx);
+    assert!(t.fm.side_grab);
+    t.fm.drag(ID_SIDE_GRIP, 300.4, 300.0, &mut cx);
+    assert_eq!(t.fm.side_w, 300.0);
+    t.fm.drag(ID_SIDE_GRIP, -50.0, 300.0, &mut cx);
+    assert_eq!(t.fm.side_w, SIDE_MIN);
+    t.fm.drag(ID_SIDE_GRIP, 330.0, 300.0, &mut cx);
+    assert_eq!(t.fake.setting("nav"), None, "kept when the grip is let go, not on every step");
+    t.fm.release(ID_SIDE_GRIP, &mut cx);
+    assert!(!t.fm.side_grab);
+    assert_eq!(t.fake.setting("nav").as_deref(), Some("330"));
+    let (mut fm, _) = build("folder");
+    fm.be = t.fake.clone();
+    fm.flags_from_backend();
+    assert_eq!(fm.side_w, 330.0);
+    t.fake.set_setting("nav", "9999");
+    fm.flags_from_backend();
+    assert_eq!(fm.side_w, SIDE_MAX);
+    t.fake.set_setting("nav", "wide");
+    fm.side_w = 250.0;
+    fm.flags_from_backend();
+    assert_eq!(fm.side_w, 250.0, "text that is no width is ignored");
+}
+
+#[test]
 fn up_leaves_the_folder_it_came_from_picked() {
     let mut t = T::new("folder");
     t.select("Projects");

@@ -361,6 +361,8 @@ impl App for Fm {
             bar_down(&mut self.list.scroll, y, now);
         } else if id == bar_id(ID_SIDE) {
             bar_down(&mut self.side, y, now);
+        } else if id == ID_SIDE_GRIP {
+            self.side_grab = true;
         } else if let Some(ColItem::Grip(k)) = col_of(ID_COLS, id) {
             self.cols.grip_down(k, x);
         } else if id == ID_ADDR {
@@ -386,6 +388,8 @@ impl App for Fm {
             bar_drag(&mut self.list.scroll, y, now);
         } else if id == bar_id(ID_SIDE) {
             bar_drag(&mut self.side, y, now);
+        } else if id == ID_SIDE_GRIP {
+            self.side_w = super::draw::clamp_side(x, self.geo.size.0).round();
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
             self.cols.grip_drag(x);
         } else if id == ID_ADDR {
@@ -422,6 +426,9 @@ impl App for Fm {
             bar_up(&mut self.list.scroll);
         } else if id == bar_id(ID_SIDE) {
             bar_up(&mut self.side);
+        } else if id == ID_SIDE_GRIP {
+            self.side_grab = false;
+            self.be.set_setting("nav", &format!("{}", self.side_w.round() as i32));
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
             self.cols.grip_up();
         } else if id == ID_ADDR {

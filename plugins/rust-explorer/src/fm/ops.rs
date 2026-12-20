@@ -571,6 +571,10 @@ impl Fm {
     pub fn flags_from_backend(&mut self) {
         self.group = self.be.flag(Flag::Group);
         self.folders_first = self.be.flag(Flag::FoldersFirst);
+        // the width of the sidebar it was left at (#777): whole DIPs in nav.txt
+        if let Some(w) = self.be.setting("nav").and_then(|s| s.trim().parse::<f32>().ok()).filter(|w| w.is_finite()) {
+            self.side_w = w.clamp(super::draw::SIDE_MIN, super::draw::SIDE_MAX);
+        }
         // the size the window was left at (#780)
         if let Some(at) = self.be.setting("view-size").and_then(|s| super::zoom::decode(&s)) {
             if let Some(i) = at {

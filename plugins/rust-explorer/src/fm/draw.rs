@@ -28,6 +28,15 @@ pub const TOOLBAR_H: f32 = 52.0;
 /// The toolbar is 52 high and has a hairline under it (1): the body starts at 99.
 pub const TOP: f32 = CAPTION_H + TOOLBAR_H + 1.0;
 pub const SIDE_W: f32 = 216.0;
+/// How narrow and how wide the sidebar may be dragged; the content keeps at least 320 DIPs of the window.
+pub const SIDE_MIN: f32 = 140.0;
+pub const SIDE_MAX: f32 = 480.0;
+
+/// The width the sidebar really has in a window `w` wide.
+#[must_use]
+pub fn clamp_side(side: f32, w: f32) -> f32 {
+    side.clamp(SIDE_MIN, SIDE_MAX.min(w - 320.0).max(SIDE_MIN))
+}
 /// The preview pane: 264 wide and a hairline (1) on its left.
 pub const PV_W: f32 = 265.0;
 pub const PV_INNER: f32 = 264.0;
@@ -159,13 +168,18 @@ impl Fm {
         let pv_t = f.tween(ID_PV_BODY, 0, f32::from(self.pv && w >= 700.0), 320, EASE);
         let pv_w = (PV_W * pv_t).round();
         let body_h = h - TOP;
-        let content = Rect::new(SIDE_W, TOP, (w - SIDE_W - pv_w).max(100.0), body_h);
+        let side_w = clamp_side(self.side_w, w);
+        let content = Rect::new(side_w, TOP, (w - side_w - pv_w).max(100.0), body_h);
         self.geo.content = content;
         self.content(c, f, content);
         if pv_w > 0.5 {
             self.preview(c, f, Rect::new(w - pv_w, TOP, pv_w, body_h));
         }
-        self.sidebar(c, f, Rect::new(0.0, TOP, SIDE_W, body_h));
+        self.sidebar(c, f, Rect::new(0.0, TOP, side_w, body_h));
+        // the grip on the sidebar's right edge: drag it to make the sidebar wider or narrower (#777)
+        let grip = f.item(ID_SIDE_GRIP, Rect::new(side_w - 3.0, TOP, 6.0, body_h));
+        f.cursor(Cursor::SizeWE);
+        c.fill(Rect::new(side_w - 1.0, TOP, 1.0, body_h), 0.0, accent().alpha(0.6 * grip.hover.max(f32::from(self.side_grab))));
         self.caption(c, f, w);
         self.toolbar(c, f, w);
         self.demo_ids(c, f);

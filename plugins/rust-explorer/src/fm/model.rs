@@ -59,6 +59,7 @@ pub const ID_TAB: Id = 20; // 20..60
 pub const ID_TAB_X: Id = 60; // 60..100
 pub const ID_CRUMB: Id = 100; // 100..140
 pub const ID_SIDE: Id = 200; // the sidebar's scroll area; 201 its bar
+pub const ID_SIDE_GRIP: Id = 202; // the grip on its right edge
 pub const ID_PLACE: Id = 210; // 210..300
 /// How many rows Quick access can have: the ids of ID_PLACE up to ID_PC.
 pub const MAX_PLACES: usize = (ID_PC - ID_PLACE) as usize;
@@ -263,6 +264,9 @@ pub struct Fm {
     /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
     pub tile: usize,
     pub zoom_rest: f32,
+    /// The width the sidebar was dragged to (#777), and the grip is held.
+    pub side_w: f32,
+    pub side_grab: bool,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
@@ -354,6 +358,8 @@ impl Fm {
             full: false,
             tile: super::zoom::DEFAULT,
             zoom_rest: 0.0,
+            side_w: super::draw::SIDE_W,
+            side_grab: false,
             tab_drag: None,
             tab_dwell: None,
             nav_at: 0,
