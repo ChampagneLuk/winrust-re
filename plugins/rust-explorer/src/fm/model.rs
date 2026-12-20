@@ -272,6 +272,8 @@ pub struct Fm {
     pub pin_press: Option<(usize, f32, f32)>,
     pub pin_gap: Option<usize>,
     pub pin_moved: bool,
+    /// The files that are cut or copied (on the clipboard), to mark them in the rows (#681).
+    pub clip: super::clipcue::ClipCue,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
@@ -368,6 +370,7 @@ impl Fm {
             pin_press: None,
             pin_gap: None,
             pin_moved: false,
+            clip: super::clipcue::ClipCue::default(),
             tab_drag: None,
             tab_dwell: None,
             nav_at: 0,
@@ -1120,6 +1123,11 @@ impl Fm {
         let pins = || self.places.quick.iter().enumerate().filter(|(_, p)| p.pinned).map(|(i, _)| i);
         let last = pins().last()?;
         Some(pins().find(|&i| self.geo.places.get(i).is_some_and(|(r, _)| y < r.cy())).unwrap_or(last + 1))
+    }
+
+    /// The clipboard changed: asks the machine what files are on it.
+    pub fn clip_refresh(&mut self) {
+        self.clip = super::clipcue::ClipCue::new(self.be.clip_files());
     }
 
     /// The pointer went up after dragging pin `k`: it is moved into the gap it was shown in, if that is another place.

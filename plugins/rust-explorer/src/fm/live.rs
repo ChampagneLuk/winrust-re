@@ -53,6 +53,10 @@ pub const MSG_NET: u32 = WM_APP + 24;
 pub const MSG_TAB_HOP: u32 = WM_APP + 25;
 /// Something to say in a toast: `wp` is a `Box<String>` (`post_boxed`).
 pub const MSG_SAY: u32 = WM_APP + 26;
+/// The clipboard changed: the window asks it again for the files that are cut or copied (#681).
+pub const MSG_CLIPCUE: u32 = WM_APP + 27;
+/// WM_CLIPBOARDUPDATE, which `AddClipboardFormatListener` makes the window get.
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 /// Posted to wake the subclass so that it runs what was queued.
 const MSG_WAKE: u32 = WM_APP + 60;
 /// The timer that waits for a plugged-in drive to settle: a drive's arrival is several messages, and the first of them comes before
@@ -213,7 +217,14 @@ unsafe extern "system" fn subclass(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
         }
         return 0;
     }
+    if m == WM_CLIPBOARDUPDATE {
+        // SAFETY: a message to our own window; the clipboard is read in the window's own handling of it, not inside the host's.
+        unsafe { PostMessageW(h, MSG_CLIPCUE, 0, 0) };
+        return 0;
+    }
     if m == WM_NCDESTROY {
+        // SAFETY: our own window, which stops being told of the clipboard.
+        unsafe { let _ = windows::Win32::System::DataExchange::RemoveClipboardFormatListener(windows::Win32::Foundation::HWND(h)); };
         // SAFETY: removes the subclass this function was installed as.
         unsafe { RemoveWindowSubclass(h, Some(subclass), 1) };
     }
@@ -247,6 +258,8 @@ pub fn attach(hwnd: isize) {
     // SAFETY: our own window; the subclass lives as long as it.
     unsafe {
         SetWindowSubclass(hw(hwnd), Some(subclass), 1, 0);
+        // the window is told when the clipboard changes (and once now), so that what is cut or copied is marked (#681)
+        let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(windows::Win32::Foundation::HWND(hwnd as *mut c_void));
         ChangeWindowMessageFilterEx(hw(hwnd), filemenu::act_msg(), MSGFLT_ALLOW, std::ptr::null_mut());
         ChangeWindowMessageFilterEx(hw(hwnd), crate::pins::changed_msg(), MSGFLT_ALLOW, std::ptr::null_mut()); // from a window that is not elevated when this one is
     }

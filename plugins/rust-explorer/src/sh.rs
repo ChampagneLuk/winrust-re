@@ -138,6 +138,16 @@ fn drop_onto_folder(h: HWND, data: &IDataObject, dest: &IShellItem) -> Result<()
     }
 }
 
+/// [`clip_get`] for the marks on the rows: asked at every change of the clipboard, so a clipboard with no files is told by the format
+/// alone, without being opened.
+pub fn clip_files() -> Option<(Vec<PathBuf>, bool)> {
+    // ponytail: read on the window's thread, as Paste does; a program that holds the clipboard and never renders it can stall this
+    if unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_err() {
+        return None;
+    }
+    clip_get()
+}
+
 /// What is on the system clipboard as files: (paths, cut?). None = no files there.
 pub fn clip_get() -> Option<(Vec<PathBuf>, bool)> {
     unsafe {

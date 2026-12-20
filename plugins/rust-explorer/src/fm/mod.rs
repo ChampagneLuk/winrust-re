@@ -10,6 +10,7 @@ pub mod app;
 pub mod backend;
 pub mod bin;
 pub mod check;
+pub mod clipcue;
 pub mod demo;
 pub mod draw;
 pub mod live;

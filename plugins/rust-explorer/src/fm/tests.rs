@@ -14,7 +14,7 @@ use super::{
     backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, Opts, Places},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE, sort_bin},
     demo::{Fake, build},
-    live::{MSG_BIN_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
+    live::{MSG_BIN_DONE, MSG_CLIPCUE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
     model::*,
     ops::*,
     text,
@@ -1076,6 +1076,25 @@ fn a_pin_of_quick_access_is_dragged_into_a_gap_and_a_drag_is_no_click() {
     // Home is no pin: it is not held; and with one pin only there is nothing to put in order
     t.fm.down(ID_PLACE, Button::Left, 100.0, row_y(0), &mut Cx::default());
     assert!(t.fm.pin_press.is_none());
+}
+
+#[test]
+fn what_the_clipboard_holds_is_marked_when_it_changes_and_not_before() {
+    use super::clipcue::Mark;
+    let mut t = T::new("folder");
+    let at = |t: &T, name: &str| t.fm.clip.mark(&t.fm.dir.join(name));
+    assert_eq!(at(&t, "Projects"), Mark::None);
+    *t.fake.clip.lock().unwrap() = Some((vec![PathBuf::from(r"C:\Projects"), PathBuf::from(r"c:/config.TOML")], true));
+    assert_eq!(at(&t, "Projects"), Mark::None, "the window is told of a change, it does not poll");
+    t.message(MSG_CLIPCUE);
+    assert_eq!((at(&t, "Projects"), at(&t, "config.toml"), at(&t, "Windows")), (Mark::Cut, Mark::Cut, Mark::None));
+    *t.fake.clip.lock().unwrap() = Some((vec![PathBuf::from(r"C:\Windows")], false));
+    t.message(MSG_CLIPCUE);
+    assert_eq!((at(&t, "Projects"), at(&t, "Windows")), (Mark::None, Mark::Copied));
+    // a clipboard with no files clears it, and a paste (Ctrl+V) does not read the clipboard for the marks
+    *t.fake.clip.lock().unwrap() = None;
+    t.message(MSG_CLIPCUE);
+    assert!(t.fm.clip.is_empty());
 }
 
 #[test]

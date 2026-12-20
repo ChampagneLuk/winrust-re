@@ -17,6 +17,7 @@ use winrust_ui::{
 
 use super::{
     backend::{BinItem, DriveInfo},
+    clipcue::Mark,
     look::{self, BAR, BODY, BODY_M, DriveKind, IconKind, SIDE, SMALL, T1, T2, T3, T4, WELL, WIN, accent, ink},
     model::*,
     text,
@@ -140,6 +141,18 @@ fn cover(c: &mut Canvas<'_>, pic: &Picture, r: Rect, radius: f32) {
     let (w, h) = (pic.w * k, pic.h * k);
     let dst = Rect::new(r.cx() - w / 2.0, r.cy() - h / 2.0, w, h);
     c.masked(r, radius, Xf::NONE, |c| c.picture_in(pic, dst, 0.0, 1.0, winrust_ui::gfx::Sample::Smooth));
+}
+
+/// Draws a row or a tile by what the clipboard says of its file (#681): `Cut` dims everything in it, `Copied` puts a thin outline round it.
+fn cued(c: &mut Canvas<'_>, mark: Mark, rect: Rect, radius: f32, body: impl FnOnce(&mut Canvas<'_>)) {
+    match mark {
+        Mark::None => body(c),
+        Mark::Copied => {
+            c.ring(rect, radius, 1.0, accent().alpha(0.55));
+            body(c);
+        }
+        Mark::Cut => c.faded(0.45, body),
+    }
 }
 
 /// A date heading ("Today  12") of the list or the icons, in the box `rect` the widget gives it.
@@ -639,7 +652,7 @@ impl Fm {
         let mut vis: Vec<(Rect, usize)> = Vec::new();
         let dir = self.dir.clone();
         {
-            let Fm { rows, drives, bin, places, thumbs, ren, launch, .. } = self;
+            let Fm { rows, drives, bin, places, thumbs, ren, launch, clip, .. } = self;
             let starting = launch.starting(f.now);
             let kinds = |i: usize| row_kind(rows, drives, bin, places, &dir, pc, i);
             list_grouped(
@@ -655,6 +668,8 @@ impl Fm {
                 &ListLook::ROWS,
                 |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1),
                 |c, f, i, rect, st| {
+                  let mark = if clip.is_empty() { Mark::None } else { clip.mark(&dir.join(&rows[i].name)) };
+                  cued(c, mark, rect, 8.0, |c| {
                     let row = &rows[i];
                     let x0 = rect.x + 6.0;
                     vis.push((rect, i));
@@ -756,6 +771,7 @@ impl Fm {
                         crate::size_text(row.size)
                     };
                     c.text_fit(&size, Rect::new(cx3 + 8.0, rect.y, cw3 - 16.0, rect.h), tab, T2, Align::End);
+                  });
                 },
             );
         }
@@ -785,9 +801,11 @@ impl Fm {
         let heads = self.headings();
         let head_info: Vec<(String, usize)> = self.heads.iter().map(|h| (h.label.clone(), h.count)).collect();
         let cols = {
-            let Fm { rows, drives, bin, places, thumbs, ren, launch, .. } = self;
+            let Fm { rows, drives, bin, places, thumbs, ren, launch, clip, .. } = self;
             let starting = launch.starting(f.now);
             grid_grouped(c, f, ID_LIST, r, &mut list, n, 112.0 * k, 124.0 * k, GROUP_H, &heads, &ListLook::TILES, |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1), |c, f, i, rect, st| {
+              let mark = if clip.is_empty() { Mark::None } else { clip.mark(&dir.join(&rows[i].name)) };
+              cued(c, mark, rect, 12.0, |c| {
                 let row = &rows[i];
                 vis.push((rect, i));
                 if starting {
@@ -866,6 +884,7 @@ impl Fm {
                     c.fill(tr, 2.0, ink(0.10));
                     c.fill(Rect::new(tr.x, tr.y, tr.w * d.used_pct() as f32 / 100.0, 3.0), 2.0, look::bar_colour(d.used_pct()));
                 }
+              });
             })
         };
         let _ = cols;

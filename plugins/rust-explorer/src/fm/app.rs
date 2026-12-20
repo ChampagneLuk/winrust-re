@@ -19,7 +19,7 @@ use winrust_ui::{
 
 use super::{
     backend::{BinDone, Do},
-    live::{MSG_BIN_DONE, MSG_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
+    live::{MSG_BIN_DONE, MSG_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
@@ -833,6 +833,8 @@ impl App for Fm {
                 self.reload(cx);
             }
             MSG_PLACES => self.places = self.be.places(),
+            // the clipboard changed: what was cut or copied is marked in the rows (#681)
+            MSG_CLIPCUE => self.clip_refresh(),
             MSG_SAY => {
                 // SAFETY: `wp` is the `Box<String>` `live::toggle_pin` posted for this window, taken back exactly once.
                 cx.toast(unsafe { *Box::from_raw(wp as *mut String) }, None);

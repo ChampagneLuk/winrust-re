@@ -209,6 +209,10 @@ pub trait Backend: Send + Sync {
     fn can_paste(&self) -> bool {
         true
     }
+    /// The files on the clipboard (paths, and whether they were cut), for the marks on the rows (#681).
+    fn clip_files(&self) -> Option<(Vec<PathBuf>, bool)> {
+        None
+    }
     /// What the Recycle Bin holds (the bin is a place of the window like This PC: it is no folder).
     fn bin_items(&self) -> Vec<BinItem> {
         Vec::new()
@@ -270,6 +274,10 @@ impl Backend for Real {
 
     fn can_paste(&self) -> bool {
         crate::sh::can_paste()
+    }
+
+    fn clip_files(&self) -> Option<(Vec<PathBuf>, bool)> {
+        crate::sh::clip_files()
     }
 
     fn places(&self) -> Places {
