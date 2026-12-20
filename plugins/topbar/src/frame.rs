@@ -34,8 +34,8 @@ unsafe fn view_sig() -> u64 {
     notify::with(|s| (s.badge(), s.dnd())).hash(&mut h);
     badges::sig(&mut h);
     {
-        use i18n::style::{ATTENTION_DOT, DISCORD_COUNT, FIT_CONTENT, NET_WIDGET};
-        (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
+        use i18n::style::{ATTENTION_DOT, DISCORD_COUNT, FIT_CONTENT, GPU_WIDGET, NET_WIDGET};
+        (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), GPU_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
     }
     TAPPS.with_borrow(|t| t.iter().for_each(|x| (x.hwnd as usize, x.uid, x.icon as usize, x.hidden, &x.tip).hash(&mut h)));
     // the widgets and the other monitors' tray: their switches, and the programs chosen for that tray
@@ -176,7 +176,7 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         alarm: if full { alarms_live::pill() } else { None },
         desk_on: desk_on_for(bar),
         // the load capsule is the main bar's alone
-        mon: if bar.main { load::segs(i18n::style::CPU_WIDGET.get(), i18n::style::RAM_WIDGET.get(), i18n::style::NET_WIDGET.get()) } else { Vec::new() },
+        mon: if bar.main { load::segs(i18n::style::CPU_WIDGET.get(), i18n::style::RAM_WIDGET.get(), i18n::style::GPU_WIDGET.get(), i18n::style::NET_WIDGET.get()) } else { Vec::new() },
         mon_graph: i18n::style::LOAD_GRAPH.get(),
         tray2,
         chevron: full && !over_idx().is_empty(),

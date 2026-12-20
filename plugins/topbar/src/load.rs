@@ -5,6 +5,10 @@
 use super::*;
 use std::collections::VecDeque;
 use ui::load_card::{Data, LoadCard, Row};
+use windows_sys::Win32::System::Performance::{
+    PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+    PdhOpenQueryW,
+};
 
 /// One reading a second, the last minute of them.
 const MINUTE: usize = 60;
@@ -37,6 +41,134 @@ struct Load {
     up: u64,
     octets: Option<(u32, u64, u64)>,
     online: bool,
+    /// The graphics adapter: the minute of its load, its video memory (all of it, in use), the open PDH query (only while the
+    /// widget is on) and the seconds to wait before looking for the counters again after they were not there.
+    gpu: VecDeque<u8>,
+    vram: (u64, u64),
+    gpu_q: Option<GpuQuery>,
+    gpu_wait: u8,
+}
+
+/// The PDH query of the graphics adapter: the engines' utilization and the adapters' dedicated memory (`mem` is null where
+/// Windows has no such counter), the adapter it reads (`luid`, as the counters' instance names write it, lower case; empty: all
+/// of them) and that adapter's video memory. Closed when dropped.
+struct GpuQuery {
+    q: PDH_HQUERY,
+    eng: PDH_HCOUNTER,
+    mem: PDH_HCOUNTER,
+    luid: String,
+    total: u64,
+}
+
+impl Drop for GpuQuery {
+    fn drop(&mut self) {
+        // SAFETY: `q` came from PdhOpenQueryW and is closed only here; its counters go with it.
+        unsafe { PdhCloseQuery(self.q) };
+    }
+}
+
+impl GpuQuery {
+    /// Opens the query and takes its first sample (the load is a rate: the next sample is the first that says anything).
+    /// `None` where Windows has no GPU counters.
+    unsafe fn open() -> Option<Self> {
+        let mut q = std::ptr::null_mut();
+        if PdhOpenQueryW(null(), 0, &mut q) != 0 {
+            return None;
+        }
+        let (luid, total) = main_adapter().unwrap_or_default();
+        let mut me = Self { q, eng: std::ptr::null_mut(), mem: std::ptr::null_mut(), luid, total };
+        if PdhAddEnglishCounterW(q, wide(r"\GPU Engine(*)\Utilization Percentage").as_ptr(), 0, &mut me.eng) != 0 {
+            return None;
+        }
+        PdhAddEnglishCounterW(q, wide(r"\GPU Adapter Memory(*)\Dedicated Usage").as_ptr(), 0, &mut me.mem);
+        PdhCollectQueryData(q);
+        Some(me)
+    }
+
+    /// The load now (percent) and the video memory in use (bytes); (0, 0) where the counters do not answer.
+    unsafe fn read(&self) -> (u8, u64) {
+        if PdhCollectQueryData(self.q) != 0 {
+            return (0, 0);
+        }
+        let luid = (!self.luid.is_empty()).then_some(self.luid.as_str());
+        fn refs(v: &[(String, f64)]) -> impl Iterator<Item = (&str, f64)> {
+            v.iter().map(|(n, x)| (n.as_str(), *x))
+        }
+        let load = pdh_array(self.eng);
+        let used = if self.mem.is_null() { Vec::new() } else { pdh_array(self.mem) };
+        (gpu_percent(refs(&load), luid), gpu_vram(refs(&used), luid))
+    }
+}
+
+/// The adapter with the most video memory of its own (the software one left out): its LUID as the counters write it
+/// (`0x00000000_0x0000c3a1`) and that memory in bytes.
+unsafe fn main_adapter() -> Option<(String, u64)> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
+    let f: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+    let d = (0..).map_while(|i| f.EnumAdapters1(i).ok()).filter_map(|a| a.GetDesc1().ok()).filter(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0).max_by_key(|d| d.DedicatedVideoMemory)?;
+    Some((format!("0x{:08x}_0x{:08x}", d.AdapterLuid.HighPart, d.AdapterLuid.LowPart), d.DedicatedVideoMemory as u64))
+}
+
+/// Every instance of a wildcard counter as (instance name, value).
+unsafe fn pdh_array(counter: PDH_HCOUNTER) -> Vec<(String, f64)> {
+    let (mut bytes, mut n) = (0u32, 0u32);
+    // processes come and go between the two calls: a few tries for the size to hold
+    for _ in 0..3 {
+        if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut n, std::ptr::null_mut()) != PDH_MORE_DATA {
+            return Vec::new();
+        }
+        let mut buf = vec![0u64; (bytes as usize).div_ceil(8)]; // aligned for the items
+        match PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut n, buf.as_mut_ptr().cast()) {
+            0 => {
+                let items = std::slice::from_raw_parts(buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(), n as usize);
+                return items
+                    .iter()
+                    .filter(|i| i.FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || i.FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
+                    .map(|i| {
+                        let len = (0..).take_while(|&k| *i.szName.add(k) != 0).count();
+                        (String::from_utf16_lossy(std::slice::from_raw_parts(i.szName, len)), i.FmtValue.Anonymous.doubleValue)
+                    })
+                    .collect();
+            }
+            PDH_MORE_DATA => {}
+            _ => return Vec::new(),
+        }
+    }
+    Vec::new()
+}
+
+/// The adapter an instance name belongs to, lower case: `0x00000000_0x0000c3a1` of
+/// `pid_1234_luid_0x00000000_0x0000C3A1_phys_0_eng_0_engtype_3D` (and of the memory's `luid_0x00000000_0x0000C3A1_phys_0`).
+fn instance_luid(name: &str) -> Option<String> {
+    Some(name.split_once("luid_")?.1.split("_phys").next()?.to_ascii_lowercase())
+}
+
+/// How busy the graphics adapter is, percent, from the engine counter's (instance name, value) pairs, one a process and engine:
+/// Task Manager's way, the processes' values of an engine type added up and the busiest type of the adapter taken (3D mostly).
+/// With `luid` only that adapter's engines count; without, every adapter's own busiest type is looked at.
+pub(crate) fn gpu_percent<'a>(items: impl IntoIterator<Item = (&'a str, f64)>, luid: Option<&str>) -> u8 {
+    let mut sums: HashMap<(String, String), f64> = HashMap::new();
+    for (name, v) in items {
+        let (Some(adapter), Some((_, kind))) = (instance_luid(name), name.rsplit_once("engtype_")) else { continue };
+        if luid.is_some_and(|l| !l.eq_ignore_ascii_case(&adapter)) {
+            continue;
+        }
+        *sums.entry((adapter, kind.to_ascii_lowercase())).or_default() += v.max(0.0);
+    }
+    sums.values().fold(0.0, |a: f64, &b| a.max(b)).round().clamp(0.0, 100.0) as u8
+}
+
+/// The video memory in use, bytes: the adapter counter's values added up (of the adapter `luid` only, when it is given).
+pub(crate) fn gpu_vram<'a>(items: impl IntoIterator<Item = (&'a str, f64)>, luid: Option<&str>) -> u64 {
+    items.into_iter().filter(|(n, _)| luid.is_none_or(|l| instance_luid(n).is_some_and(|a| a.eq_ignore_ascii_case(l)))).map(|(_, v)| v.max(0.0)).sum::<f64>() as u64
+}
+
+/// One more second of a minute.
+fn push(h: &mut VecDeque<u8>, v: u8) {
+    if h.len() == MINUTE {
+        h.pop_front();
+    }
+    h.push_back(v);
 }
 
 /// The interface that carries the default route, and the bytes it has received and sent; `None` without a route.
@@ -227,7 +359,7 @@ unsafe fn nice_name(image: &str, pid: u32) -> String {
 
 /// The card is on the screen, or the pointer rests on a segment and it is about to be.
 unsafe fn watched() -> bool {
-    let is_seg = |k: i32| matches!(k, MON_CPU | MON_RAM | MON_NET);
+    let is_seg = |k: i32| matches!(k, MON_CPU | MON_RAM | MON_GPU | MON_NET);
     (ui::panel::is_open(ui::panel::Id::Preview) && is_seg(hover_btn())) || bars::main_bar().is_some_and(|b| is_seg(b.hot.get()))
 }
 
@@ -251,7 +383,8 @@ unsafe fn look_at_processes() {
 
 /// The main bar's tick, once a second. With both widgets off it reads nothing and forgets what it had.
 pub(crate) unsafe fn tick() {
-    if !i18n::style::CPU_WIDGET.get() && !i18n::style::RAM_WIDGET.get() && !i18n::style::NET_WIDGET.get() {
+    let gpu_on = i18n::style::GPU_WIDGET.get();
+    if !i18n::style::CPU_WIDGET.get() && !i18n::style::RAM_WIDGET.get() && !i18n::style::NET_WIDGET.get() && !gpu_on {
         LOAD.with_borrow_mut(|l| {
             if l.times.is_some() {
                 *l = Load::default();
@@ -262,12 +395,21 @@ pub(crate) unsafe fn tick() {
     let (times, mem) = (sys_times(), memory());
     let net = i18n::style::NET_WIDGET.get().then(net_now);
     LOAD.with_borrow_mut(|l| {
-        let push = |h: &mut VecDeque<u8>, v: u8| {
-            if h.len() == MINUTE {
-                h.pop_front();
-            }
-            h.push_back(v);
-        };
+        if !gpu_on {
+            // off: the query is closed (dropped) and nothing of the adapter is kept
+            (l.gpu_q, l.gpu_wait, l.vram) = (None, 0, (0, 0));
+            l.gpu.clear();
+        } else if let Some(q) = &l.gpu_q {
+            let (pct, used) = q.read();
+            push(&mut l.gpu, pct);
+            l.vram = (q.total, used);
+        } else if l.gpu_wait > 0 {
+            l.gpu_wait -= 1;
+        } else if let Some(q) = GpuQuery::open() {
+            l.gpu_q = Some(q); // its first sample is taken; the next second has the first reading
+        } else {
+            l.gpu_wait = 30; // no counters: looked for again in half a minute
+        }
         if let Some(prev) = l.times.replace(times) {
             push(&mut l.cpu, busy_percent(prev, times));
         }
@@ -307,13 +449,13 @@ pub(crate) unsafe fn hovered() {
     }
 }
 
-/// The segments of the capsule for the widgets that are on (`cpu`, `ram`, `net`).
-pub(crate) fn segs(cpu: bool, ram: bool, net: bool) -> Vec<barui::MonSeg> {
+/// The segments of the capsule for the widgets that are on (`cpu`, `ram`, `gpu`, `net`).
+pub(crate) fn segs(cpu: bool, ram: bool, gpu: bool, net: bool) -> Vec<barui::MonSeg> {
     LOAD.with_borrow(|l| {
-        let mut segs: Vec<_> = [(cpu, MON_CPU, &l.cpu), (ram, MON_RAM, &l.ram)]
+        let mut segs: Vec<_> = [(cpu, MON_CPU, &l.cpu), (ram, MON_RAM, &l.ram), (gpu, MON_GPU, &l.gpu)]
             .into_iter()
             .filter(|s| s.0)
-            .map(|(_, key, h)| barui::MonSeg { key, pct: h.back().copied().map_or(0, i32::from), bars: bars(h, key == MON_CPU, 2.4 / 18.0), net: None })
+            .map(|(_, key, h)| barui::MonSeg { key, pct: h.back().copied().map_or(0, i32::from), bars: bars(h, key != MON_RAM, 2.4 / 18.0), net: None })
             .collect();
         if net {
             let text = |v: u64| if l.online { speed(v) } else { "—".into() };
@@ -343,7 +485,7 @@ pub(crate) fn net_card(_: bool) -> Data {
         // the minute scaled to its busiest second, a flat line without a connection
         let top = l.dn.iter().copied().max().unwrap_or(0).max(1) as f64;
         let pct: VecDeque<u8> = l.dn.iter().map(|&v| if l.online { (100.0 * v as f64 / top).round() as u8 } else { 0 }).collect();
-        Data { cpu: false, net: Some(status), pct: 0, big, unit, sub, hist: bars(&pct, false, 0.06), rows: Vec::new() }
+        Data { cpu: false, gpu: false, net: Some(status), pct: 0, big, unit, sub, hist: bars(&pct, false, 0.06), rows: Vec::new() }
     })
 }
 
@@ -374,7 +516,25 @@ pub(crate) fn card(cpu: bool) -> Data {
             let all = gb(l.mem.0).round() as u64;
             (dec(gb(l.mem.1), 1), tf!("из {all} ГБ", "of {all} GB", ja: "/ {all} GB", pt: "de {all} GB", zh: "/ {all} GB"), format!("{pct}%"))
         };
-        Data { cpu, net: None, pct, big, unit, sub, hist: bars(h, cpu, 0.06), rows: l.top[usize::from(!cpu)].clone() }
+        Data { cpu, gpu: false, net: None, pct, big, unit, sub, hist: bars(h, cpu, 0.06), rows: l.top[usize::from(!cpu)].clone() }
+    })
+}
+
+/// What the graphics adapter's card shows now: the load in large type and the video memory in use beside it; no rows (the
+/// counters name no programs).
+pub(crate) fn gpu_card(_: bool) -> Data {
+    LOAD.with_borrow(|l| {
+        let pct = l.gpu.back().copied().map_or(0, i32::from);
+        let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
+        let sub = match l.vram {
+            (0, 0) => String::new(),
+            (0, used) => mem_text(used),
+            (total, used) => {
+                let all = if total >= 1 << 30 { dec(gb(total), 0) } else { dec(gb(total), 1) };
+                format!("{} {}", dec(gb(used), 1), tf!("из {all} ГБ", "of {all} GB", ja: "/ {all} GB", pt: "de {all} GB", zh: "/ {all} GB"))
+            }
+        };
+        Data { cpu: false, gpu: true, net: None, pct, big: pct.to_string(), unit: "%".into(), sub, hist: bars(&l.gpu, true, 0.06), rows: Vec::new() }
     })
 }
 
@@ -386,9 +546,9 @@ pub(crate) unsafe fn card_open(key: i32) {
         hover_panel(key, Box::new(LoadCard::new(false, net_card, a.side, gap, || unsafe { open_net() })), a);
         return;
     }
-    look_at_processes();
+    let (read, cpu): (fn(bool) -> Data, bool) = if key == MON_GPU { (gpu_card, false) } else { look_at_processes(); (card, key == MON_CPU) };
     let gap = barui::mon_tip_gap(&shape(), i18n::style::bar_size());
-    hover_panel(key, Box::new(LoadCard::new(key == MON_CPU, card, a.side, gap, || unsafe { open_perf() })), a);
+    hover_panel(key, Box::new(LoadCard::new(cpu, read, a.side, gap, || unsafe { open_perf() })), a);
 }
 
 /// Opens the task manager on its Performance page. With rtaskmgr-win32 installed `taskmgr.exe` is ours, and `/performance` is
@@ -402,8 +562,8 @@ pub(crate) unsafe fn open_perf() {
 }
 
 /// The mockup's made-up machine for the pictures (`--render`): a minute that ends at `cpu` and `ram` percent, 16 GB of memory
-/// and the design's three programs. Nothing of this computer is read.
-pub(crate) fn demo(cpu: u8, ram: u8) {
+/// and the design's three programs, and an 8 GB graphics card at `gpu` percent. Nothing of this computer is read.
+pub(crate) fn demo(cpu: u8, ram: u8, gpu: u8) {
     // the mockup's `seed`; under high load the minute climbs to where it ends
     let wave = |base: f32, amp: f32, k: f32, end: u8| -> VecDeque<u8> {
         (0..MINUTE)
@@ -425,6 +585,8 @@ pub(crate) fn demo(cpu: u8, ram: u8) {
         ram: wave(48.0, 2.0, 0.3, ram),
         times: None,
         mem: (16 * gb, 16 * gb * u64::from(ram) / 100),
+        gpu: wave(22.0, 10.0, 0.4, gpu),
+        vram: (8 * gb, 8 * gb * u64::from(gpu) / 100),
         mhz: 2100 + 23 * u32::from(cpu),
         procs: None,
         top: rows(top, f32::from(cpu), |n, _| n.to_string()),
@@ -480,6 +642,31 @@ mod tests {
         assert_eq!(bars::<12>(&full, true, 0.0), [0.95; 12], "and never over 100 %");
     }
 
+    #[test]
+    fn the_adapters_load_is_its_busiest_engine_type_summed_over_the_processes() {
+        let e = |pid: u32, luid: &str, eng: u32, kind: &str| format!("pid_{pid}_luid_0x00000000_{luid}_phys_0_eng_{eng}_engtype_{kind}");
+        let (a, b) = ("0x0000C3A1", "0x0000D4B2");
+        let rows = [
+            (e(10, a, 0, "3D"), 30.0),
+            (e(11, a, 0, "3D"), 25.0),
+            (e(11, a, 1, "VideoDecode"), 12.0),
+            (e(12, a, 2, "Copy"), 0.0),
+            (e(13, b, 0, "3D"), 90.0),
+            ("garbage".to_string(), 99.0),
+            (e(14, a, 0, "3D"), f64::NAN),
+        ];
+        let pairs = || rows.iter().map(|(n, v)| (n.as_str(), *v));
+        assert_eq!(gpu_percent(pairs(), Some("0x00000000_0x0000c3a1")), 55, "3D of the adapter: 30 + 25, not the decoder's 12, nor the other card's 90");
+        assert_eq!(gpu_percent(pairs(), Some("0x00000000_0x0000D4B2")), 90, "the case of the LUID does not matter");
+        assert_eq!(gpu_percent(pairs(), None), 90, "without an adapter, the busiest of any");
+        assert_eq!(gpu_percent([(e(1, a, 0, "3D").as_str(), 70.0), (e(2, a, 0, "3D").as_str(), 60.0)], None), 100, "never over 100");
+        assert_eq!(gpu_percent([(e(1, a, 0, "Compute_0").as_str(), 41.6)], None), 42);
+        assert_eq!(gpu_percent([], None), 0);
+        let mem = [("luid_0x00000000_0x0000C3A1_phys_0", 3.0e9), ("luid_0x00000000_0x0000D4B2_phys_0", 1.0e9), ("luid_0x00000000_0x0000C3A1_phys_1", 1.0e9)];
+        assert_eq!(gpu_vram(mem, Some("0x00000000_0x0000c3a1")), 4_000_000_000);
+        assert_eq!(gpu_vram(mem, None), 5_000_000_000);
+    }
+
     fn snap(total: u64, list: &[(&str, u64, u64)]) -> Procs {
         Procs { total, by: list.iter().enumerate().map(|(i, &(n, t, m))| (n.to_string(), (t, m, i as u32 + 10))).collect() }
     }
@@ -515,16 +702,24 @@ mod tests {
 
     #[test]
     fn the_capsule_shows_the_widgets_that_are_on_and_the_card_reads_the_same_minute() {
-        demo(23, 48);
-        assert_eq!(segs(true, true, false).iter().map(|s| (s.key, s.pct)).collect::<Vec<_>>(), [(MON_CPU, 23), (MON_RAM, 48)]);
-        assert_eq!(segs(false, true, false).iter().map(|s| s.key).collect::<Vec<_>>(), [MON_RAM]);
-        assert!(segs(false, false, false).is_empty());
-        let (cpu, ram) = (card(true), card(false));
+        demo(23, 48, 37);
+        assert_eq!(segs(true, true, false, false).iter().map(|s| (s.key, s.pct)).collect::<Vec<_>>(), [(MON_CPU, 23), (MON_RAM, 48)]);
+        assert_eq!(segs(true, true, true, false).iter().map(|s| (s.key, s.pct)).collect::<Vec<_>>(), [(MON_CPU, 23), (MON_RAM, 48), (MON_GPU, 37)]);
+        assert_eq!(segs(false, true, false, false).iter().map(|s| s.key).collect::<Vec<_>>(), [MON_RAM]);
+        assert_eq!(segs(false, false, true, false).iter().map(|s| s.key).collect::<Vec<_>>(), [MON_GPU]);
+        assert!(segs(false, false, false, false).is_empty());
+        let (cpu, ram, gpu) = (card(true), card(false), gpu_card(false));
         assert_eq!((cpu.big.as_str(), cpu.unit.as_str(), cpu.sub.as_str()), ("23", "%", "2,63 ГГц"));
         assert_eq!((ram.big.as_str(), ram.unit.as_str(), ram.sub.as_str()), ("7,7", "из 16 ГБ", "48%"));
+        assert_eq!((gpu.big.as_str(), gpu.unit.as_str(), gpu.sub.as_str(), gpu.pct), ("37", "%", "3,0 из 8 ГБ", 37));
+        assert!(gpu.gpu && !gpu.cpu && gpu.rows.is_empty() && gpu.hist.iter().all(|b| *b > 0.0), "the card of the adapter: its minute, no rows");
         assert_eq!((cpu.rows.len(), ram.rows[0].name.as_str()), (3, "Microsoft Edge"));
-        demo(92, 88);
-        assert!(segs(true, true, false).iter().all(|s| s.pct >= barui::MON_HOT));
+        demo(92, 88, 94);
+        assert!(segs(true, true, true, false).iter().all(|s| s.pct >= barui::MON_HOT));
+        LOAD.set(Load::default());
+        // no counters (nothing read yet): a segment of 0 and a card without a figure for the memory
+        assert_eq!(segs(false, false, true, false).iter().map(|s| s.pct).collect::<Vec<_>>(), [0]);
+        assert_eq!((gpu_card(false).big.as_str(), gpu_card(false).sub.as_str()), ("0", ""));
         LOAD.set(Load::default());
     }
 }

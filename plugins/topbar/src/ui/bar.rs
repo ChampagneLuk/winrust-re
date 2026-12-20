@@ -45,6 +45,8 @@ pub mod keys {
     pub const MON_RAM: i32 = -21;
     /// The network's segment after them: the download and upload speed.
     pub const MON_NET: i32 = -22;
+    /// The graphics adapter's segment, after the memory's.
+    pub const MON_GPU: i32 = -23;
     /// A lighter bar's own arrow and the tray icons chosen for it: `TAPP2 + slot`, like `TAPP`.
     pub const TAPP2: i32 = -2000;
 }

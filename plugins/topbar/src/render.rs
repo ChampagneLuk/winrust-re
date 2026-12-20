@@ -143,6 +143,7 @@ fn key_of(name: &str) -> i32 {
         "showdesk" => SHOWDESK,
         "cpu" => MON_CPU,
         "ram" => MON_RAM,
+        "gpu" => MON_GPU,
         "chevron2" => TAPP2,
         n => n.parse().unwrap_or(NONE),
     }
@@ -185,7 +186,7 @@ pub(crate) unsafe fn render(args: &[String]) {
     let (mut second, mut same) = (false, false); // a bar on another monitor (1920x1080): the lighter one, or with `same` the whole one
     let mut drag = None::<(usize, usize, f32)>; // `drag=<app>,<app>,<t>`: an app button carried `t` (0..1) of the way to another's place
     let mut desk = None::<usize>; // `desk=<n>`: the buttons of the demo's desktop n
-    let (mut cpu, mut ram, mut graph) = (None::<u8>, None::<u8>, false); // the load capsule's segments
+    let (mut cpu, mut ram, mut gpu, mut graph) = (None::<u8>, None::<u8>, None::<u8>, false); // the load capsule's segments
     let (mut tray2, mut blink, mut t_blink) = (None::<usize>, None::<usize>, 0u64); // a lighter bar's tray icons
     let mut nocombine = false; // `nocombine`: every window has a button of its own
     let mut ime = 0u8; // `ime=native|alpha`: the language button of a Chinese layout whose input method is in that mode
@@ -235,6 +236,7 @@ pub(crate) unsafe fn render(args: &[String]) {
             }
             Some(("cpu", v)) => cpu = v.parse().ok(),
             Some(("ram", v)) => ram = v.parse().ok(),
+            Some(("gpu", v)) => gpu = v.parse().ok(),
             Some(("tray2", v)) => tray2 = v.parse().ok(),
             Some(("blink", v)) => blink = v.parse().ok(),
             Some(("batt", v)) => (battery, batt) = (true, v.parse().unwrap_or(98)),
@@ -294,8 +296,8 @@ pub(crate) unsafe fn render(args: &[String]) {
         .collect();
     let tray_icons: Vec<_> = (0..tray).map(|_| icon(r"C:\Windows\System32\notepad.exe")).collect();
     let tray2_icons: Vec<_> = PICK_EXES.iter().take(tray2.unwrap_or(0).min(ui::tray_pick::MAX)).map(|exe| icon(exe)).collect();
-    if cpu.is_some() || ram.is_some() {
-        load::demo(cpu.unwrap_or(14), ram.unwrap_or(48));
+    if cpu.is_some() || ram.is_some() || gpu.is_some() {
+        load::demo(cpu.unwrap_or(14), ram.unwrap_or(48), gpu.unwrap_or(31));
     }
     load::demo_net(!args.iter().any(|a| a == "netoff"));
     let screen = if second { (1920.0, 1080.0) } else { (1440.0, 900.0) };
@@ -315,7 +317,7 @@ pub(crate) unsafe fn render(args: &[String]) {
         apps,
         blink: (0..tray2_icons.len()).map(|i| blink == Some(i)).collect(),
         tray: if second && !same { tray2_icons } else { tray_icons },
-        mon: if second { Vec::new() } else { load::segs(cpu.is_some(), ram.is_some(), i18n::style::NET_WIDGET.get()) },
+        mon: if second { Vec::new() } else { load::segs(cpu.is_some(), ram.is_some(), gpu.is_some(), i18n::style::NET_WIDGET.get()) },
         mon_graph: graph,
         tray2: tray2.is_some(),
         chevron: true,
@@ -438,7 +440,7 @@ pub(crate) unsafe fn render(args: &[String]) {
 /// files are the machine's. `jumplist` and `preview` belong to app button `at`
 /// (`wins` windows, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`), the clock's or Win+X, and
 /// `taskview` shows `wins` windows on `desks` desktops; the live thumbnails are faked here (there is no window to show).
-/// `load` is the card over a segment of the load capsule: `kind=cpu|ram`, `state=hot` (high load), `size=<0|1|2>`, `graph`.
+/// `load` is the card over a segment of the load capsule: `kind=cpu|ram|gpu|net`, `state=hot` (high load), `size=<0|1|2>`, `graph`.
 /// `tray2` is a lighter bar's menu of tray icons: `state=three|none|limit|closed` (the mockup's states); `traylist` is the main
 /// bar's list of them (right click on the arrow) with `n` programs, the first three kept on the bar. With
 /// `own`, `taskview` and `start` show the bar's own demo desktops instead (`desks_demo`; `taskview own drag=<card>,<tile>`
@@ -590,9 +592,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         })
         .collect();
     // the load capsule's card: the mockup's made-up minute, under high load with `state=hot`
-    let load_key = match kind { "ram" => MON_RAM, "net" => MON_NET, _ => MON_CPU };
+    let load_key = match kind { "ram" => MON_RAM, "gpu" => MON_GPU, "net" => MON_NET, _ => MON_CPU };
     if what == "load" {
-        if fm_state == "hot" { load::demo(92, 88) } else { load::demo(23, 48) }
+        if fm_state == "hot" { load::demo(92, 88, 94) } else { load::demo(23, 48, 37) }
         load::demo_net(fm_state != "off");
     }
     // a lighter bar's menu of tray icons: the mockup's eight programs in one of its states
@@ -615,7 +617,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         op: 0.85,
         apps,
         tray: tray2_shown,
-        mon: if what == "load" { load::segs(true, true, load_key == MON_NET) } else { Vec::new() },
+        mon: if what == "load" { load::segs(true, true, load_key == MON_GPU, load_key == MON_NET) } else { Vec::new() },
         mon_graph: args.iter().any(|a| a == "graph"),
         tray2: what == "tray2",
         chevron: true,
@@ -899,7 +901,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             Box::new(panel)
         } else if what == "load" {
             let gap = barui::mon_tip_gap(&barui::shape(style, side, bar_size), bar_size);
-            Box::new(ui::load_card::LoadCard::new(load_key == MON_CPU, if load_key == MON_NET { load::net_card } else { load::card }, side, gap, || {}))
+            Box::new(ui::load_card::LoadCard::new(load_key == MON_CPU, match load_key { MON_NET => load::net_card, MON_GPU => load::gpu_card, _ => load::card }, side, gap, || {}))
         } else if what == "tray2" {
             let room = if side == Side::Bottom { p.rest.1 as f32 / scale } else { screen_h } - 24.0;
             Box::new(ui::tray_pick::TrayPick::new(demo_pick_rows, |_| {}, || {}, room))

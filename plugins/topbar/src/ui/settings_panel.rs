@@ -139,6 +139,7 @@ const ATT_DOT: i32 = 864; // the attention dot instead of the lit button
 const NET: i32 = 865; // the network's segment of the load capsule
 const ISLAND_KEEP: i32 = 866; // the island stays open while music plays
 const FIT: i32 = 867; // the bar as long as its contents
+const GPU: i32 = 868; // the graphics adapter's segment of the load capsule
 const ISLAND_MAX: i32 = 870; // + the place in `style::IslandMax::ALL`
 const ALT_SPACE: i32 = 840;
 const OPEN_LOG: i32 = 830;
@@ -845,8 +846,9 @@ impl SettingsPanel {
         };
         // the widgets and the second tray are the bar's to draw; the switches keep what was chosen
         let (cpu, ram, tray) = (CPU_WIDGET.get(), RAM_WIDGET.get(), TRAY_OTHER_MONITORS.get());
-        let any = cpu || ram;
-        let shown: Vec<&str> = [style::ISLAND.get().then_some(t!("Остров", "Island", ja: "アイランド", pt: "Ilha", zh: "灵动岛")), cpu.then_some("CPU"), ram.then_some("RAM"), tray.then_some(t!("трей", "tray", ja: "トレイ", pt: "bandeja", zh: "托盘"))].into_iter().flatten().collect();
+        let gpu = style::GPU_WIDGET.get();
+        let any = cpu || ram || gpu;
+        let shown: Vec<&str> = [style::ISLAND.get().then_some(t!("Остров", "Island", ja: "アイランド", pt: "Ilha", zh: "灵动岛")), cpu.then_some("CPU"), ram.then_some("RAM"), gpu.then_some("GPU"), tray.then_some(t!("трей", "tray", ja: "トレイ", pt: "bandeja", zh: "托盘"))].into_iter().flatten().collect();
         let widgets = Cat {
             page: Page::Widgets,
             go: GO_WIDGETS,
@@ -886,6 +888,7 @@ impl SettingsPanel {
                     rows: vec![
                         sw(BEHAVIOR + 8, t!("Процессор на панели", "Processor on the bar", ja: "バーにプロセッサを表示", pt: "Processador na barra", zh: "在任务栏显示处理器"), t!("Обновляется раз в секунду", "Updates once a second", ja: "1 秒ごとに更新", pt: "Atualiza a cada segundo", zh: "每秒更新一次"), cpu),
                         sw(BEHAVIOR + 9, t!("Память на панели", "Memory on the bar", ja: "バーにメモリを表示", pt: "Memória na barra", zh: "在任务栏显示内存"), "", ram),
+                        sw(GPU, t!("Видеокарта на панели", "Graphics card on the bar", ja: "バーにグラフィックスを表示", pt: "Placa de vídeo na barra", zh: "在任务栏显示显卡"), "", gpu),
                         sw(NET, t!("Сеть на панели", "Network on the bar", ja: "バーにネットワークを表示", pt: "Rede na barra", zh: "在任务栏显示网络"), t!("Загрузка и отдача, раз в секунду", "Download and upload, every second", ja: "ダウンロードとアップロード、毎秒", pt: "Download e upload, a cada segundo", zh: "下载和上传，每秒"), style::NET_WIDGET.get()),
                         sw(
                             if any { BEHAVIOR + 10 } else { 0 },
@@ -893,7 +896,7 @@ impl SettingsPanel {
                             if any {
                                 t!("Вместо кольца-индикатора", "Instead of the ring gauge", ja: "リング ゲージの代わりに", pt: "Em vez do anel", zh: "代替环形指示")
                             } else {
-                                t!("Сначала включите процессор или память", "Turn on processor or memory first", ja: "先にプロセッサかメモリをオンに", pt: "Ative processador ou memória primeiro", zh: "请先开启处理器或内存")
+                                t!("Сначала включите процессор, память или видеокарту", "Turn on processor, memory or graphics card first", ja: "先にプロセッサ、メモリ、グラフィックスのいずれかをオンに", pt: "Ative processador, memória ou placa de vídeo primeiro", zh: "请先开启处理器、内存或显卡")
                             },
                             any && LOAD_GRAPH.get(),
                         ),
@@ -1530,7 +1533,7 @@ impl Content for SettingsPanel {
                 style::CAPTURE_KEYS.set(!style::CAPTURE_KEYS.get());
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | FIT => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
                     ISLAND_FOLD => &style::ISLAND_THIN,
@@ -1538,6 +1541,7 @@ impl Content for SettingsPanel {
                     DISCORD => &style::DISCORD_COUNT,
                     ATT_DOT => &style::ATTENTION_DOT,
                     NET => &style::NET_WIDGET,
+                    GPU => &style::GPU_WIDGET,
                     _ => &style::FIT_CONTENT,
                 };
                 f.set(!f.get());

@@ -35,6 +35,8 @@ pub struct Row {
 pub struct Data {
     /// The processor's card, not the memory's.
     pub cpu: bool,
+    /// The graphics adapter's card: its sub text is the video memory in use.
+    pub gpu: bool,
     /// The network's card: its pill says the connection ("Wi-Fi", "Ethernet", "Offline"); it has no rows of programs.
     pub net: Option<String>,
     pub pct: i32,
@@ -109,6 +111,8 @@ impl Content for LoadCard {
             t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络")
         } else if d.cpu {
             t!("Процессор", "Processor", ja: "プロセッサ", pt: "Processador", zh: "处理器")
+        } else if d.gpu {
+            t!("Видеокарта", "Graphics", ja: "グラフィックス", pt: "Placa de vídeo", zh: "显卡")
         } else {
             t!("Память", "Memory", ja: "メモリ", pt: "Memória", zh: "内存")
         };
@@ -187,7 +191,7 @@ mod tests {
     use super::*;
 
     fn data(cpu: bool) -> Data {
-        Data { cpu, net: None, pct: if cpu { 92 } else { 48 }, big: "92".into(), unit: "%".into(), sub: String::new(), hist: [0.5; 24], rows: Vec::new() }
+        Data { cpu, gpu: false, net: None, pct: if cpu { 92 } else { 48 }, big: "92".into(), unit: "%".into(), sub: String::new(), hist: [0.5; 24], rows: Vec::new() }
     }
 
     #[test]
