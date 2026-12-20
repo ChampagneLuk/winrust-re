@@ -461,5 +461,6 @@ pub(crate) unsafe fn create_window(inst: HINSTANCE, bg: windows_sys::Win32::Grap
             let d = CreateWindowExW(WS_EX_TOOLWINDOW, pm.as_ptr(), w("rs-desktop").as_ptr(), WS_POPUP, vx, vy, vw, vh, 0 as _, 0 as _, inst, ptr::null());
             ChangeWindowMessageFilterEx(d, deskmenu::cmd_msg(), MSGFLT_ALLOW, ptr::null_mut()); // the bar may run elevated, we do not: UIPI would drop its choice
             SetWindowPos(d, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            classic::start(d); // explorer.exe /select windows of other programs come to us (#869)
             start_resident(); // only now, with the window up: nothing the shell does can keep the desktop from being shown
 }

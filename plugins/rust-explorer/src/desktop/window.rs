@@ -757,6 +757,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             desk::SPAWN_WORKERW => { desk::spawn_workerw(h); 0 }
             WM_TIMER if wp == shellmenu::TIMER => { shellmenu::tick(h); 0 }
             WM_DESKWATCH => { desk_changed(h); 0 }
+            WM_TIMER if wp == classic::TIMER => { if !classic::tick() { KillTimer(h, classic::TIMER); } 0 }
             WM_TIMER if wp == 9 => { KillTimer(h, 9); desk_changed(h); 0 }
             WM_TIMER if wp == 7 => {
                 desk::check_live(ST.with_borrow(|st| st.list));
