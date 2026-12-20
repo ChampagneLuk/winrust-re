@@ -357,6 +357,10 @@ impl Os for Demo {
     fn programs(&self) -> Vec<ext::App> {
         self.with(|s| s.programs.clone())
     }
+    fn app_icon(&self, _src: &[crate::appicon::Src]) -> Option<isize> {
+        None // the demo draws the plain tile
+    }
+    fn app_icons_load(&self, _want: Vec<Vec<crate::appicon::Src>>, _done: Ping) {}
     fn uninstall(&self, program: &ext::App) -> bool {
         self.note(format!("uninstall {}", program.uninstall));
         true

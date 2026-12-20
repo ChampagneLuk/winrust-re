@@ -614,7 +614,13 @@ impl Settings {
         let mut lx = r.x + 16.0;
         if l.tile != Tile::None {
             let t = Rect::new(lx, r.cy() - 15.0, 30.0, 30.0);
-            paint_tile(c, t, l.tile);
+            if l.icon != 0 {
+                // a program's own icon on a quiet plate
+                c.fill(t, 8.0, ink(0.06));
+                c.hicon(windows::Win32::UI::WindowsAndMessaging::HICON(l.icon as *mut _), t.inset(3.0), 1.0);
+            } else {
+                paint_tile(c, t, l.tile);
+            }
             if l.lock {
                 lock_badge(c, t);
             }

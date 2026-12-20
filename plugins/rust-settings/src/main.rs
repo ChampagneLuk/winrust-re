@@ -35,6 +35,7 @@
 #[macro_use]
 extern crate winrust_common;
 mod app;
+mod appicon;
 mod audio;
 mod bt;
 mod demo;
@@ -255,6 +256,9 @@ pub struct Line {
     pub dis: bool,
     /// A height of its own, DIPs.
     pub h: Option<f32>,
+    /// Where a program's icon may be (the Apps page), best first, and the `HICON` once it has been loaded (0: not yet).
+    pub icon_src: Vec<appicon::Src>,
+    pub icon: isize,
 }
 
 impl Line {
@@ -280,6 +284,8 @@ impl Line {
             cur: None,
             dis: false,
             h: None,
+            icon_src: Vec::new(),
+            icon: 0,
         };
         match &l.row {
             Row::Cycle(_, value, op) => {

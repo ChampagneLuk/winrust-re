@@ -411,7 +411,10 @@ pub(crate) fn apps_rows(q: &str) -> Vec<Group> {
             let sub = if a.publisher.is_empty() { a.version.clone() } else { format!("{} · {}", a.publisher, a.version) };
             // "612 MB · 21 Jul" at the right, as the design has it
             let val = [Some(size_text(a.size_kb)).filter(|s| !s.is_empty()), a.date.map(|(_, m, d)| format!("{d} {}", more::month_name(m as u8)))].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
-            Line::new(Row::Item(a.name.clone(), val, Cmd::Uninstall(Box::new((*a).clone())))).subtitle(sub).tile(Tile::Solid(look::APP_GRID, 0x6b7187))
+            let mut line = Line::new(Row::Item(a.name.clone(), val, Cmd::Uninstall(Box::new((*a).clone())))).subtitle(sub).tile(Tile::Solid(look::APP_GRID, 0x6b7187));
+            line.icon_src = appicon::sources(&a.icon, &a.uninstall);
+            line.icon = os().app_icon(&line.icon_src).unwrap_or(0);
+            line
         })
         .collect();
     let count = if q.is_empty() { String::new() } else { tf!("{} из {}", "{} of {}", ja: "{} / {}", pt: "{} de {}", zh: "{} / {}", shown.len(), list.len()) };

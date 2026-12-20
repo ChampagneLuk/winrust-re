@@ -314,6 +314,11 @@ impl Settings {
         let (wu, extra) = (os().wu_state(), os().wu_extra());
         self.wu_badge = if wu.phase == crate::wu::Phase::Idle { wu.found.as_ref().map_or(0, |f| f.iter().filter(|u| !u.optional).count()) + usize::from(extra.restart || wu.failed.is_some()) } else { 0 };
         self.sig = format!("{}|{}", page_sig(&self.pg), self.wu_badge);
+        // the icons of the programs in view that are not loaded yet are loaded off this thread; each batch asks for a new reading
+        let want: Vec<_> = self.pg.groups.iter().flat_map(|g| &g.rows).filter(|l| l.icon == 0 && !l.icon_src.is_empty()).map(|l| l.icon_src.clone()).collect();
+        if !want.is_empty() {
+            os().app_icons_load(want, ping());
+        }
     }
 
     /// Opens page `i` (the pages that change by themselves are read fresh; what a page needs started starts now).
@@ -1146,6 +1151,9 @@ pub fn page_sig(pg: &Page) -> String {
         }
         for l in &g.rows {
             let _ = write!(s, "{{{}|{}|{}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{}", l.key, l.sub, l.val, l.on, l.vol, l.busy, l.bars, l.row.label(), l.cur, l.badge, l.dis);
+            if l.icon != 0 {
+                s.push('i'); // a program's icon arrived
+            }
             if let Row::Adapter(a, open) = &l.row {
                 let _ = write!(s, "|{}{open}", a.summary());
             }

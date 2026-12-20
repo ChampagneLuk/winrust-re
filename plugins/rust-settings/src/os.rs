@@ -139,6 +139,10 @@ pub trait Os {
 
     // ---- apps, update
     fn programs(&self) -> Vec<ext::App>;
+    /// A program's icon (an `HICON`) once it has been loaded; None while it has not, or when the program has none.
+    fn app_icon(&self, src: &[crate::appicon::Src]) -> Option<isize>;
+    /// Loads the icons of these programs that are not loaded yet, off the window's thread, a batch at a time; `done` says a batch is in.
+    fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping);
     fn uninstall(&self, program: &ext::App) -> bool;
     fn wu_state(&self) -> wu::State;
     fn wu_extra(&self) -> WuExtra;
@@ -509,6 +513,12 @@ impl Os for Live {
 
     fn programs(&self) -> Vec<ext::App> {
         ext::programs()
+    }
+    fn app_icon(&self, src: &[crate::appicon::Src]) -> Option<isize> {
+        crate::appicon::get(src)
+    }
+    fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping) {
+        crate::appicon::load(want, done);
     }
     fn uninstall(&self, program: &ext::App) -> bool {
         ext::uninstall(program)
