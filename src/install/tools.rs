@@ -78,7 +78,18 @@ pub(crate) fn wz_installed() -> bool {
 }
 
 pub(crate) fn st_install() -> Result<(), String> {
-    tool_install("rust-settings.exe", &st_dir(), Some("WinRust Settings"))
+    let r = tool_install("rust-settings.exe", &st_dir(), Some("WinRust Settings"));
+    // replacing the exe ended the night-light helper (same exe), and the filter then went away for good at the next game or
+    // sleep. Only while it is on: a helper started with the filter off puts neutral colours over a calibrated screen
+    // (#797, after upstream v0.8.7). With the desktop user's token, not this elevated one.
+    let exe = st_dir().join("rust-settings.exe");
+    if exe.is_file() && reg_dword(r"HKCU\Software\WinRust\NightLight", "Kelvin").is_some_and(|k| k > 0) {
+        use std::os::windows::process::CommandExt;
+        if !winrust_common::launch::start_as_session_user(&format!("\"{}\" --nightlight", exe.display())) {
+            let _ = Command::new(&exe).arg("--nightlight").creation_flags(0x0800_0000).spawn(); // not elevated: this token is the user's
+        }
+    }
+    r
 }
 
 pub(crate) fn st_uninstall() -> Result<(), String> {
