@@ -173,7 +173,7 @@ pub fn can_fast_copy(from: &[PathBuf], to: &Path) -> bool {
 }
 
 /// `p` is the very item sitting at `dst` (the same folder, maybe spelled differently: the clipboard and the address bar can differ).
-fn is_itself(p: &Path, dst: &Path) -> bool {
+pub fn is_itself(p: &Path, dst: &Path) -> bool {
     fs::canonicalize(p).ok().zip(fs::canonicalize(dst).ok()).is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
 }
 
@@ -279,6 +279,19 @@ fn copy_file(src: &Path, dst: &Path, size: u64, p: &Progress) -> std::io::Result
     let ok = unsafe { CopyFileExW(w(src).as_ptr(), w(dst).as_ptr(), Some(cb), &mut state as *mut _ as _, std::ptr::null_mut(), flags) } != 0;
     p.bytes.fetch_add(size.saturating_sub(state.1), Relaxed); // empty files and anything the callback did not report
     if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// Moves `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own boxes ask about every
+/// clash): the window keeps answering, and the end comes as WM_JOB like the copier's. A cancelled move is an error, so a cut stays.
+pub fn shell_move(h: isize, from: Vec<PathBuf>, to: PathBuf) -> bool {
+    use windows::Win32::{Foundation::E_ABORT, System::Ole::{OleInitialize, OleUninitialize}};
+    let what = t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动").to_string();
+    spawn(h, what, move |_| {
+        unsafe { OleInitialize(None) }.map_err(|e| e.message())?; // the shell's boxes want a COM apartment of their own
+        let r = crate::sh::fileop(h as _, crate::sh::Op::Move, &from, &to);
+        unsafe { OleUninitialize() };
+        r.map_err(|e| if e.code() == E_ABORT { t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string() } else { e.message() })
+    })
 }
 
 /// Copies `from` into `to` (names that exist there get " (2)"); `then_delete` = a move across drives: the sources go away

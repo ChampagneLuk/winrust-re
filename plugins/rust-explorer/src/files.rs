@@ -104,6 +104,13 @@ pub(crate) fn paste(h: HWND, dir: &PathBuf) {
         let _ = sh::paste_items(h, dir);
         return;
     };
+    // A move on the same drive is a rename, quick on the calling thread; only a taken folder name makes it a merge, which the shell does
+    // file by file: that goes to a worker (the shell's own boxes and undo stay), and the window keeps answering (#842)
+    if cut && folder_merge(&paths, dir) && !jobs::busy() {
+        *PENDING_CUT.lock().unwrap() = paths.clone();
+        if jobs::shell_move(h as isize, paths.clone(), dir.clone()) { return; }
+        PENDING_CUT.lock().unwrap().clear();
+    }
     // a name taken by another item in `dir` goes to the shell, which asks what to do with it (replace, skip, decide for each); our copier
     // would only rename (#433). A copy into the folder the item is already in is not a clash: our copier makes "name (2)" (#831)
     let fast = jobs::can_fast_copy(&paths, dir) && !(cut && paths.iter().all(|p| jobs::same_volume(p, dir))) && !jobs::clashes(&paths, dir) && jobs::writable(dir);
@@ -114,6 +121,12 @@ pub(crate) fn paste(h: HWND, dir: &PathBuf) {
     } else if sh::fileop(h, if cut { sh::Op::Move } else { sh::Op::Copy }, &paths, dir).is_ok() && cut {
         sh::clip_clear();
     }
+}
+
+/// A move into `dir` that merges: every source is on the drive of `dir` and one of them has the name of a folder already there.
+pub(crate) fn folder_merge(paths: &[PathBuf], dir: &Path) -> bool {
+    dir.has_root() && !paths.is_empty() && paths.iter().all(|p| p.has_root() && jobs::same_volume(p, dir))
+        && paths.iter().any(|p| p.file_name().is_some_and(|n| dir.join(n).is_dir() && !jobs::is_itself(p, &dir.join(n))))
 }
 
 /// What a cut handed to our own copier: the clipboard is emptied only when that job ended well and still holds the same cut.
@@ -249,6 +262,23 @@ mod tests {
         assert!(!super::clears_cut(&pending, true, Some((vec![p(r"C:\a"), p(r"C:\b")], false))), "it was copied again meanwhile");
         assert!(!super::clears_cut(&pending, true, Some((vec![p(r"C:\z")], true))), "something else was cut meanwhile");
         assert!(!super::clears_cut(&pending, true, None));
+    }
+
+    #[test]
+    fn only_a_move_onto_a_taken_folder_name_is_a_merge_for_the_worker() {
+        let d = env::temp_dir().join(format!("rx-merge-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (src, dst) = (d.join("src"), d.join("dst"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir_all(src.join("fresh")).unwrap();
+        fs::create_dir_all(dst.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), "").unwrap();
+        fs::write(dst.join("b.txt"), "").unwrap();
+        assert!(!folder_merge(&[src.join("a.txt"), src.join("fresh")], &dst), "no name is taken: a plain rename");
+        assert!(folder_merge(&[src.join("a.txt"), src.join("sub")], &dst), "the folder name is taken");
+        assert!(!folder_merge(&[dst.join("b.txt")], &dst) && !folder_merge(&[dst.join("sub")], &dst), "a move into its own folder is nothing");
+        assert!(!folder_merge(&[], &dst) && !folder_merge(&[src.join("sub")], Path::new(r"Portable devices\phone")));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
