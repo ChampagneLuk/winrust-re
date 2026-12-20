@@ -123,6 +123,10 @@ pub enum Do {
     /// Shift+Del, after the window's question was answered: deleted for good, past the Recycle Bin.
     Purge { paths: Vec<PathBuf>, dir: PathBuf },
     Props(PathBuf),
+    /// Ctrl+Z / Ctrl+Y: the last file operation of this program is undone, or done again (`crate::undo`). The window is told what came
+    /// of it (`MSG_SAY`) and lists the folder again.
+    Undo,
+    Redo,
     /// The bar's menu for these (the shell's items drawn by the bar); the window shows its own when there is none.
     ItemMenu { dir: PathBuf, paths: Vec<PathBuf>, at: Option<(f32, f32)> },
     /// Starts an OLE drag of the paths (the window sees the drop on itself as a drop).
@@ -333,7 +337,10 @@ impl Backend for Real {
     }
 
     fn rename(&self, dir: &Path, old: &str, new: &str) -> Result<(), String> {
-        std::fs::rename(dir.join(old), dir.join(new)).map_err(|e| e.to_string())
+        let (from, to) = (dir.join(old), dir.join(new));
+        std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+        crate::undo::record_rename(&from, &to);
+        Ok(())
     }
 
     fn real_paths(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {

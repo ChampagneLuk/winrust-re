@@ -182,6 +182,8 @@ const T_: u32 = 0x54;
 const V: u32 = 0x56;
 const W: u32 = 0x57;
 const X: u32 = 0x58;
+const Y: u32 = 0x59;
+const Z: u32 = 0x5A;
 
 #[test]
 fn enter_opens_a_folder_backspace_and_alt_arrows_walk_the_history() {
@@ -247,6 +249,23 @@ fn delete_cut_copy_paste_go_to_the_machine_as_the_shell_would_get_them() {
     t.press(VK_DELETE);
     t.ctrl(C);
     assert!(t.calls().is_empty());
+}
+
+#[test]
+fn ctrl_z_and_ctrl_y_ask_the_machine_to_undo_and_redo_and_leave_a_text_box_its_own_keys() {
+    let mut t = T::new("folder");
+    assert!(t.ctrl(Z));
+    assert!(t.ctrl(Y));
+    assert_eq!(t.calls(), ["Undo", "Redo"]);
+    // with Shift they are not these keys, and in the address box they belong to its text
+    t.key(Z, true, true, false);
+    t.key(Y, true, true, false);
+    assert!(t.calls().is_empty());
+    t.fm.addr_begin(&mut Cx::default());
+    t.focus = Some(ID_ADDR);
+    t.ctrl(Z);
+    t.ctrl(Y);
+    assert!(t.calls().is_empty(), "the box undoes its own typing");
 }
 
 #[test]

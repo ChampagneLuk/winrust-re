@@ -526,7 +526,7 @@ pub fn drag_end(h: HWND, list: HWND) -> bool {
         let paths = without_bin(&paths); // the Recycle Bin itself goes nowhere but along with the pointer
         if let (Some(t), false) = (target, paths.is_empty()) {
             // onto the Recycle Bin: into the bin; onto a folder: into the folder
-            let _ = sh::fileop(h as _, if recycle::is_bin(&t) { sh::Op::Delete } else { sh::Op::Move }, &paths, &t);
+            if recycle::is_bin(&t) { let _ = undo::recycle(h as _, &paths); } else { let _ = undo::shell_paste(h as _, true, &paths, &t); }
             let _ = dir;
             unsafe { PostMessageW(h, WM_APP, 0, 0) }; // reload: the moved icons are gone from here
             return true;

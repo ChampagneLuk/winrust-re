@@ -3,7 +3,7 @@
 use std::{ffi::c_void, path::PathBuf};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDataObject}, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::{Shell::{CLSID_DragDropHelper, IDropTargetHelper}, WindowsAndMessaging::*}}};
 
-use crate::sh::{Op, fileop, hdrop_paths};
+use crate::sh::hdrop_paths;
 
 #[implement(IDropTarget)]
 struct DropT { main: isize, own: isize, dragged: std::cell::RefCell<Vec<PathBuf>>, lit: std::cell::Cell<isize>, from_bin: std::cell::Cell<bool>, helper: Option<IDropTargetHelper> }
@@ -164,7 +164,7 @@ impl IDropTarget_Impl for DropT_Impl {
             // the shell's own confirmation and undo; the source is told it was a move only when the files did go to the bin (it
             // removes its originals on a move: a cancelled or failed delete must not cost it them)
             self.dropped(&o, pt, DROPEFFECT_MOVE);
-            let done = fileop(self.main as *mut c_void, Op::Delete, &paths, &to).is_ok();
+            let done = crate::undo::recycle(self.main as *mut c_void, &paths).is_ok();
             unsafe { *e = bin_drop_effect(done) };
             unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), WM_APP, WPARAM(0), LPARAM(0)); }
             return Ok(());
@@ -180,7 +180,7 @@ impl IDropTarget_Impl for DropT_Impl {
         let effect = if copy { DROPEFFECT_COPY } else { DROPEFFECT_MOVE };
         unsafe { *e = effect };
         self.dropped(&o, pt, effect);
-        let _ = fileop(self.main as *mut c_void, if copy { Op::Copy } else { Op::Move }, &paths, &to);
+        let _ = crate::undo::shell_paste(self.main as *mut c_void, !copy, &paths, &to);
         unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), WM_APP, WPARAM(0), LPARAM(0)); }
         Ok(())
     }

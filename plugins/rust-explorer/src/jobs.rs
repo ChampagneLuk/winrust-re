@@ -289,6 +289,7 @@ pub fn shell_move(h: isize, from: Vec<PathBuf>, to: PathBuf) -> bool {
     spawn(h, what, move |_| {
         unsafe { OleInitialize(None) }.map_err(|e| e.message())?; // the shell's boxes want a COM apartment of their own
         let r = crate::sh::fileop(h as _, crate::sh::Op::Move, &from, &to);
+        crate::undo::record_unsupported(); // it merges folders: file by file, with the shell's own answers; no way back from here
         unsafe { OleUninitialize() };
         r.map_err(|e| if e.code() == E_ABORT { t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string() } else { e.message() })
     })
@@ -298,15 +299,33 @@ pub fn shell_move(h: isize, from: Vec<PathBuf>, to: PathBuf) -> bool {
 /// only when every file arrived.
 pub fn copy(h: isize, from: Vec<PathBuf>, to: PathBuf, then_delete: bool) -> bool {
     let what = if then_delete { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制") }.to_string();
-    spawn(h, what, move |p| copy_now(&from, &to, then_delete, p))
+    spawn(h, what, move |p| match copy_placed(&from, &to, then_delete, p) {
+        // what it made is remembered for Ctrl+Z; one that failed or was cancelled may have left half of it: no undo past that
+        Ok(placed) => {
+            if then_delete { crate::undo::record_moved(placed) } else { crate::undo::record_copied(placed) }
+            Ok(())
+        }
+        Err(e) => {
+            crate::undo::record_unsupported();
+            Err(e)
+        }
+    })
 }
 
+#[cfg(test)]
 fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Result<(), String> {
+    copy_placed(from, to, then_delete, p).map(drop)
+}
+
+/// [`copy_now`] that says where each of `from` went (source, the path it got in `to`).
+fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     let mut entries = vec![];
     let mut links = vec![];
+    let mut placed = vec![];
     for src in from {
         let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?.to_string_lossy().into_owned();
         let top = free_name(to, &name, src.is_dir());
+        placed.push((src.clone(), top.clone()));
         walk_links(src, PathBuf::from(top.file_name().unwrap()), &mut entries, &mut links).map_err(|e| format!("{}: {e}", src.display()))?;
     }
     // A move deletes the source tree, and the folder links in it are not copied (a link may point anywhere): refuse before anything is touched.
@@ -359,7 +378,7 @@ fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Res
             return Err(tf!("Скопировано, но в источнике осталось объектов: {} (изменены или добавлены после начала переноса либо не удалились):\n{}{}", "Copied, but {} item(s) stayed in the source (changed or added after the move began, or could not be removed):\n{}{}", ja: "コピーしましたが、{} 個の項目がコピー元に残りました (移動開始後に変更・追加されたか、削除できませんでした):\n{}{}", pt: "Copiado, mas {} item(ns) ficaram na origem (alterados ou adicionados após o início da movimentação, ou não puderam ser removidos):\n{}{}", zh: "已复制，但有 {} 个项目留在源位置（移动开始后被更改或添加，或无法删除）：\n{}{}", stayed.len(), stayed[..stayed.len().min(5)].join("\n"), more));
         }
     }
-    Ok(())
+    Ok(placed)
 }
 
 /// After a move across drives: deletes from the source only what was scanned and copied (a file whose size changed since the scan was
@@ -386,7 +405,7 @@ const PAR_MAX: u64 = 64 << 20;
 
 pub fn zip(h: isize, from: Vec<PathBuf>, dest: PathBuf) -> bool {
     let what = tf!("Упаковка {}", "Packing {}", ja: "{} を圧縮中", pt: "Compactando {}", zh: "正在压缩 {}", dest.file_name().unwrap_or_default().to_string_lossy());
-    spawn(h, what, move |p| zip_now(&from, &dest, p).or_else(|e| if p.cancelled() { Ok(()) } else { Err(e) }))
+    spawn(h, what, move |p| { crate::undo::record_unsupported(); zip_now(&from, &dest, p).or_else(|e| if p.cancelled() { Ok(()) } else { Err(e) }) })
 }
 
 /// Archive name of an entry: forward slashes, as ZIP wants.
@@ -466,7 +485,7 @@ pub fn is_archive(p: &Path) -> bool {
 /// Unpacks each archive into a new folder named after it, next to it.
 pub fn extract(h: isize, archives: Vec<PathBuf>, dir: PathBuf) -> bool {
     let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", archives.iter().map(|a| a.file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "));
-    spawn(h, what, move |p| extract_now(&archives, &dir, p))
+    spawn(h, what, move |p| { crate::undo::record_unsupported(); extract_now(&archives, &dir, p) })
 }
 
 fn extract_now(archives: &[PathBuf], dir: &Path, p: &Progress) -> Result<(), String> {
@@ -490,7 +509,7 @@ fn extract_now(archives: &[PathBuf], dir: &Path, p: &Progress) -> Result<(), Str
 /// its end, with any error, reaches the window like any other job's.
 pub fn extract_selected(h: isize, archive: PathBuf, names: Vec<String>, want: PathBuf) -> bool {
     let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", archive.file_name().unwrap_or_default().to_string_lossy());
-    spawn(h, what, move |_| extract_selected_now(&archive, &names, &want))
+    spawn(h, what, move |_| { crate::undo::record_unsupported(); extract_selected_now(&archive, &names, &want) })
 }
 
 fn extract_selected_now(archive: &Path, names: &[String], want: &Path) -> Result<(), String> {

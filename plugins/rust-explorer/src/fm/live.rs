@@ -330,17 +330,20 @@ pub fn run(owner: isize, d: Do) {
             crate::paste(hw(owner), &dir);
             post(owner, MSG_RELOAD);
         }),
-        Do::Delete { paths, dir } => defer(move || {
+        Do::Delete { paths, .. } => defer(move || {
             // the shell's own confirmation and undo
-            let _ = crate::sh::fileop(hw(owner), crate::sh::Op::Delete, &paths, &dir);
+            let _ = crate::undo::recycle(hw(owner), &paths);
             post(owner, MSG_RELOAD);
         }),
         Do::Purge { paths, dir } => defer(move || {
             // the window asked already; what cannot be deleted the shell says itself
             let _ = crate::sh::fileop(hw(owner), crate::sh::Op::Purge { ask: false }, &paths, &dir);
+            crate::undo::purged(&paths); // what is gone for good is not coming back, and no Ctrl+Z may skip over it
             post(owner, MSG_RELOAD);
         }),
         Do::Props(p) => crate::properties(&p),
+        Do::Undo => defer(move || undo_redo(owner, true)),
+        Do::Redo => defer(move || undo_redo(owner, false)),
         Do::ItemMenu { dir, paths, at } => defer(move || {
             let at = at.map(|p| screen_of(owner, p));
             if !crate::shellmenu::offer(hw(owner), &dir, &paths, at) {
@@ -367,7 +370,7 @@ pub fn run(owner: isize, d: Do) {
             }
         }),
         Do::DropOn { paths, to, copy } => defer(move || {
-            let _ = crate::sh::fileop(hw(owner), if copy { crate::sh::Op::Copy } else { crate::sh::Op::Move }, &paths, &to);
+            let _ = crate::undo::shell_paste(hw(owner), !copy, &paths, &to);
             post(owner, MSG_RELOAD);
         }),
         Do::Zip { dir, paths } => {
@@ -476,6 +479,13 @@ fn bin_left(owner: isize, data: Vec<PathBuf>) {
             }
         }
     });
+}
+
+/// Ctrl+Z / Ctrl+Y: what came of it is said to the window (a refusal says why), and the folder is listed again.
+fn undo_redo(owner: isize, undo: bool) {
+    let r = if undo { crate::undo::undo(hw(owner)) } else { crate::undo::redo(hw(owner)) };
+    post_boxed(owner, MSG_SAY, r.unwrap_or_else(|e| e));
+    post(owner, MSG_RELOAD);
 }
 
 /// The Recycle Bin's work (restoring, deleting for good) on a worker: a bin of thousands of files takes seconds, and the window keeps

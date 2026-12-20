@@ -3,6 +3,7 @@
 // tiles, preview pane). The shell does what it did: IFileOperation (recycle bin / undo / elevation prompts), the bar's menu for files
 // and folders (the shell's own items, drawn by the bar), OLE drag and drop, copy / pack / unpack jobs with progress, archives as folders.
 // Keys: Enter open, Backspace up, F2 rename, Del recycle, Shift+Del delete for good (asks first), Ctrl+C/X/V copy/cut/paste, Ctrl+Shift+N new folder,
+// Ctrl+Z / Ctrl+Y undo / redo of rename, move, copy, new folder and delete to the bin (src/undo.rs; it refuses rather than overwrite),
 // Ctrl+N or Ctrl+T new tab, Ctrl+W/Tab tabs (Ctrl+W on the last tab closes the window), Ctrl+M thumbnails, Ctrl+L/F4 address bar, Ctrl+F or "? terms" in the bar = instant search through the rs service, right click / Menu key = shell context menu.
 // Clipboard is the system one (Ctrl+C/X/V interoperate with Explorer). Also: Alt+Left/Right back/forward, Alt+Up up,
 // Alt+Enter properties, F5 refresh, Ctrl+H hidden files, click a column header to sort, right click on empty space = folder menu,
@@ -46,6 +47,7 @@ mod search; // the rust-search services, or a walk of the folder
 mod sh; // the shell through COM: file operations, the clipboard, drag and drop
 mod pins; // the folders pinned to Quick access
 mod recycle; // the Recycle Bin: what is in it, restoring, deleting for good (the file manager's place and the desktop's icon)
+mod undo; // Ctrl+Z / Ctrl+Y: rename, move, copy, new folder and delete to the bin, undone and redone (never over anything)
 use rows::*;
 use files::*;
 use search::*;
