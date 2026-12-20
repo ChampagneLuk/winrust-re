@@ -720,6 +720,12 @@ fn quit(code: u32) -> ! {
 
 fn run() {
     unsafe {
+        // `topbar --activate <app id>`: the short-lived helper of an elevated bar (see launch::activate_app); no bar, no hooks
+        let argv: Vec<String> = std::env::args().collect();
+        if let Some(id) = activate_request(&argv) {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            quit(if activate_here(id) { 0 } else { 1 }); // the exit code tells whether the app started
+        }
         if std::env::args().any(|a| a == "--restore") {
             // the windows a killed bar had hidden for its desktops: shown when the bar ends for good (uninstall, the give-back to
             // Explorer); a plain --restore (an update, the watchdog's restart) leaves them to the bar that starts next

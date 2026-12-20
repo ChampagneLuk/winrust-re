@@ -90,7 +90,30 @@ fn is_windows_settings(aumid: &str) -> bool {
 }
 
 /// Starts a Store app by its app id. false = it did not start (the caller falls back to explorer).
+/// The activation manager starts the app with the CALLER's token. The bar runs elevated (the logon task), so a Store app opened from
+/// it (Terminal, Notepad) came up as administrator, and an elevated app cannot receive files dragged in from normal windows (UIPI).
+/// Elevated, the bar therefore has `topbar --activate <id>` do it with the desktop user's token, and never with its own admin one:
+/// when that helper cannot start, false lets the caller's fallback run (after upstream #910). Waits for the helper: a thread of its own.
 unsafe fn activate_app(aumid: &str) -> bool {
+    if winrust_common::proc::elevated() {
+        let Ok(exe) = std::env::current_exe() else { return false };
+        AllowSetForegroundWindow(ASFW_ANY); // the helper's app has to come to the front
+        return match winrust_common::proc::spawn_as_user(&exe, &["--activate".to_string(), aumid.to_string()]) {
+            Ok(helper) => !helper.wait_for(15_000) || helper.exit_code() == 0, // still working after 15 s: the app is slow, not failed
+            Err(_) => false,
+        };
+    }
+    activate_here(aumid)
+}
+
+/// `topbar --activate <app id>`: the app id after the flag, None without one.
+pub(crate) fn activate_request(args: &[String]) -> Option<&str> {
+    let i = args.iter().position(|a| a == "--activate")?;
+    args.get(i + 1).map(String::as_str).filter(|id| !id.trim().is_empty())
+}
+
+/// Starts a Store app with this process's own token.
+pub(crate) unsafe fn activate_here(aumid: &str) -> bool {
     use windows::Win32::UI::Shell::{ACTIVATEOPTIONS, ApplicationActivationManager, IApplicationActivationManager};
     CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_ALL)
         .and_then(|m| m.ActivateApplication(PCWSTR(wide(aumid).as_ptr()), PCWSTR::null(), ACTIVATEOPTIONS(0)))
@@ -448,6 +471,17 @@ pub(crate) unsafe fn start_menu() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_activation_helper_gets_the_app_id_after_its_flag() {
+        use super::activate_request;
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(activate_request(&args(&["topbar.exe", "--activate", "Pkg_8wekyb3d8bbwe!App"])), Some("Pkg_8wekyb3d8bbwe!App"));
+        assert_eq!(activate_request(&args(&["topbar.exe", "--activate"])), None);
+        assert_eq!(activate_request(&args(&["topbar.exe", "--activate", " "])), None);
+        assert_eq!(activate_request(&args(&["topbar.exe"])), None);
+        assert_eq!(activate_request(&args(&["topbar.exe", "--render", "a.png"])), None);
+    }
+
     #[test]
     fn explorer_gets_its_target_whole_in_quotes() {
         use super::{explorer_arg, web_scheme};
