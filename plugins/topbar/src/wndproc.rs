@@ -365,7 +365,8 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         ALT_UP if wp == 2 => alt_close(),
         ALT_UP => alt_done(wp == 1),
         SNIP if wp == 1 && i18n::style::PRTSC_REGION.get() => snip::open(ui::snip::Kind::Shot), // PrtSc picks a region
-        SNIP if wp == 1 => screenshot_notice(hwnd),
+        SNIP if wp == 1 => screenshot_notice(hwnd, false),
+        SNIP if wp == SNIP_WINDOW => screenshot_notice(hwnd, true), // Alt+PrtSc: the window in front, never a region picker
         SNIP if wp == 2 => clip_notice(hwnd),
         SNIP if wp == 4 => _ = InvalidateRect(hwnd, null(), 0), // the recording's time and dot move
         SNIP => {

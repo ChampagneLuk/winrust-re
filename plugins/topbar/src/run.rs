@@ -71,6 +71,18 @@ static ALT_SPACE_HELD: AtomicBool = AtomicBool::new(false);
 static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 static TERM_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 
+/// `SNIP`'s `wp` for Alt+PrtSc: a picture of the window in front (0 Win+Shift+S, 1 PrtSc, 2 / 4 the snip tool's own, 3 the recording).
+pub(crate) const SNIP_WINDOW: WPARAM = 5;
+
+/// The `wp` of `SNIP` for a capture key: Win+Shift+S (not `prtsc`) is 0, PrtSc is 1, Alt+PrtSc is `SNIP_WINDOW`.
+fn snip_wp(prtsc: bool, alt: bool) -> WPARAM {
+    match (prtsc, alt) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => SNIP_WINDOW,
+    }
+}
+
 /// What the hook's Ctrl+Alt keys ask the bar for: the `wp` of `TILE_WINDOWS`.
 pub(crate) const CTRL_ALT_W: WPARAM = 0;
 pub(crate) const CTRL_ALT_T: WPARAM = 1;
@@ -166,7 +178,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             if k.vkCode == VK_SNAPSHOT as u32 && k.flags & LLKHF_INJECTED != 0 && winrust_common::style::CAPTURE_KEYS.get() {
                 if down0 {
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 1, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_wp(true, GetAsyncKeyState(VK_MENU as i32) < 0), 0);
                 }
                 return 1;
             }
@@ -221,7 +233,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                         keybd_event(0xE8, 0, 0, 0);
                         keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
                     }
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_key as usize, 0); // wp 1: PrtSc, 0: Win+Shift+S
+                    let alt = snip_key && held(VK_MENU);
+                    if alt {
+                        keybd_event(0xE8, 0, 0, 0); // a key between Alt down and up: the window does not take the lone Alt as "open the menu bar"
+                        keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    }
+                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_wp(snip_key, alt), 0); // wp 1: PrtSc, 0: Win+Shift+S, SNIP_WINDOW: Alt+PrtSc
                 }
                 return 1;
             }
@@ -439,6 +456,15 @@ mod tests {
         assert!(!win_i_ours(false, 0x49, true, true, false, false) && !win_i_ours(false, 0x49, true, false, true, false) && !win_i_ours(false, 0x49, true, false, false, true));
         assert!(!win_i_ours(false, 0x4F, true, false, false, false), "another key");
     }
+    #[test]
+    fn alt_prtsc_asks_for_the_window_and_the_other_capture_keys_as_before() {
+        assert_eq!(snip_wp(true, false), 1);
+        assert_eq!(snip_wp(true, true), SNIP_WINDOW);
+        assert_eq!(snip_wp(false, false), 0);
+        assert_eq!(snip_wp(false, true), 0, "Win+Shift+S has no Alt form");
+        assert!(![0, 1, 2, 3, 4].contains(&SNIP_WINDOW), "not a message the snip tool already sends");
+    }
+
     #[test]
     fn win_arrows_m_and_home_are_ours_only_without_explorer_and_without_ctrl_or_alt() {
         let key = |up: bool, vk: u16, ctrl: bool, alt: bool, shift: bool| win_nav_key(up, vk as u32, true, ctrl, alt, shift);
