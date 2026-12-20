@@ -345,6 +345,7 @@ pub(crate) mod desk;
 pub(crate) mod gdi; // the old GDI look: the system scale, rounded fills and text for the menu below, dark system menus
 mod menu; // the desktop's own menu (when the bar does not draw it), painted in our colours
 mod droptarget; // files dropped onto the desktop or one of its folder icons
+mod layouts; // saved layouts of the desktop's icons (save, restore, undo)
 mod icons; // the icons at the size the screen needs, sharp, and the picture of an icon drag
 mod window; // the window itself: the icon list, keys, menus, renames, drags
 pub(crate) use window::*;

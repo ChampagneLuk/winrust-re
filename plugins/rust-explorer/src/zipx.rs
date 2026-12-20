@@ -8,7 +8,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-mod deflate; // CRC-32, deflate and the shared tables
+pub(crate) mod deflate; // CRC-32, deflate and the shared tables
 mod inflate;
 use deflate::*;
 use inflate::*;

@@ -217,6 +217,8 @@ pub(crate) unsafe fn bg_menu(h: HWND) {
         let lbl = if icons_hidden() { t!("Показать значки рабочего стола", "Show desktop icons", ja: "デスクトップ アイコンを表示", pt: "Mostrar ícones da área de trabalho", zh: "显示桌面图标") } else { t!("Скрыть значки рабочего стола", "Hide desktop icons", ja: "デスクトップ アイコンを非表示", pt: "Ocultar ícones da área de trabalho", zh: "隐藏桌面图标") };
         menu::item(m, 7, "\u{E7B3}", lbl, false);
     }
+    let mut layouts = layouts::Menu::default();
+    if desk() { layouts.append(m); }
     menu::sep(m);
     menu::item(m, 4, "\u{E72C}", t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新"), false);
     let disk = tool("winrust-disk");
@@ -226,6 +228,7 @@ pub(crate) unsafe fn bg_menu(h: HWND) {
     let dir = cur_dir();
     if desk() && matches!(id, 1..=3) { desk::want_near_click(); } // new icons where the menu was opened
     match id {
+        90 | 91 | 1000.. => return layouts.run(h, id), // the icons were moved by the layout itself: no reload
         7 => return set_icons_hidden(!icons_hidden()), // the list is still filled: shown at once, no reload (as the bar's menu does)
         12 => { // the grid changes with the size: icons are laid out again
             set_view(view().toggled_small());
