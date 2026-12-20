@@ -28,6 +28,43 @@ pub(crate) unsafe fn run_box() {
     PostMessageW(h, WM_HOTKEY, 2, 0); // id 2: Run mode (1 is its Alt+Space)
 }
 
+/// The window in front is a remote desktop or VM client that takes Win and Alt+Tab for the other machine (#778). Set on the bar's
+/// thread (`update_remote_fg`), read by the hook, which must never ask the system about windows.
+pub(crate) static REMOTE_FG: AtomicBool = AtomicBool::new(false);
+
+/// Is this window a live remote desktop / VM session? `class` is its window class, `exe_file` the file name of its program.
+fn is_remote_desktop_window(class: &str, exe_file: &str) -> bool {
+    if matches!(class, "#32770" | "#32768" | "tooltips_class32") {
+        return false; // standard dialogs, menus, tooltips (mstsc's connection dialog)
+    }
+    if matches!(class, "TscShellContainerClass" | "TSSHELLWND" | "VMUIFrame" | "VMPlayerFrame") {
+        return true;
+    }
+    let file = exe_file.to_ascii_lowercase();
+    matches!(
+        file.as_str(),
+        "sunloginclient.exe" | "orayremote.exe" | "todesk.exe" | "anydesk.exe" | "rustdesk.exe" | "teamviewer.exe" | "parsecd.exe" | "moonlight.exe"
+            | "vncviewer.exe" | "tvnviewer.exe" | "vmware-vmrc.exe" | "virtualboxvm.exe" | "vmconnect.exe" | "nxplayer.exe"
+    ) || file.starts_with("qemu-system-")
+}
+
+/// Looks at the window in front and sets `REMOTE_FG`. On the bar's thread: the hook only reads the flag.
+pub(crate) unsafe fn update_remote_fg(fg: HWND) {
+    let mut pid = 0u32;
+    if !fg.is_null() {
+        GetWindowThreadProcessId(fg, &mut pid);
+    }
+    if fg.is_null() || IsWindowVisible(fg) == 0 || IsIconic(fg) != 0 || pid == std::process::id() {
+        REMOTE_FG.store(false, Relaxed);
+        return;
+    }
+    let mut cls = [0u16; 64];
+    let n = GetClassNameW(fg, cls.as_mut_ptr(), 64).max(0) as usize;
+    let exe = exe_of(fg);
+    let remote = is_remote_desktop_window(&String::from_utf16_lossy(&cls[..n]), exe.rsplit('\\').next().unwrap_or(""));
+    REMOTE_FG.store(remote, Relaxed);
+}
+
 /// Alt+Space is down (the hook swallowed it): its key repeat must not toggle the panel again.
 static ALT_SPACE_HELD: AtomicBool = AtomicBool::new(false);
 /// Ctrl+Alt+W / Ctrl+Alt+T was taken: its key repeat must not tile or open a terminal again, and its release is swallowed too.
@@ -114,6 +151,11 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             WIN_ALONE.store(false, Relaxed);
         }
         if k.flags & LLKHF_INJECTED == 0 {
+            // A remote desktop or VM client in front gets Win, Win+key and Alt+Tab itself (#778); our own switcher, when open, keeps its keys
+            if REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed) {
+                WIN_ALONE.store(false, Relaxed); // the lone Win is the other machine's Start, not ours
+                return CallNextHookEx(null_mut(), n, w, l);
+            }
             // Win+Shift+S is our own screenshot picker (also under Explorer); without explorer nobody opens the screen
             // capture either: PrtSc (when Windows is set to snip with it; otherwise it copies the screen by itself) does it here
             let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
@@ -347,6 +389,18 @@ mod tests {
         assert!(!win_i_ours(false, 0x49, true, true, false, false) && !win_i_ours(false, 0x49, true, false, true, false) && !win_i_ours(false, 0x49, true, false, false, true));
         assert!(!win_i_ours(false, 0x4F, true, false, false, false), "another key");
     }
+    #[test]
+    fn remote_desktop_and_vm_windows_are_told_from_dialogs_and_local_apps() {
+        assert!(is_remote_desktop_window("TscShellContainerClass", "mstsc.exe"));
+        assert!(!is_remote_desktop_window("#32770", "mstsc.exe"), "mstsc's connection dialog is local");
+        for (cls, exe) in [("VMUIFrame", "vmware.exe"), ("Qt", "AnyDesk.exe"), ("x", "TeamViewer.EXE"), ("SDL_app", "qemu-system-x86_64.exe"), ("x", "vmconnect.exe")] {
+            assert!(is_remote_desktop_window(cls, exe), "{cls} / {exe}");
+        }
+        assert!(!is_remote_desktop_window("#32768", "ToDesk.exe"), "its menu");
+        assert!(!is_remote_desktop_window("Chrome_WidgetWin_1", "chrome.exe"));
+        assert!(!is_remote_desktop_window("CabinetWClass", "explorer.exe"));
+    }
+
     #[test]
     fn the_desktop_keys() {
         assert_eq!(desk_key(0x25, false), Some(desks_win::KEY_LEFT));
