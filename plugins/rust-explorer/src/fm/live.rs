@@ -585,6 +585,12 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
     static TX: OnceLock<Sender<ThumbReq>> = OnceLock::new();
     TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<ThumbReq>();
+        // Four workers: a folder seen for the first time has its pictures made one by one by their handlers (3D models, videos, folders
+        // made of their contents), and with one worker the last picture waited for all the others. They share the queue; the one that
+        // waits for work holds its lock while it does, and the others wait behind it (#757).
+        let shared = std::sync::Arc::new(std::sync::Mutex::new((rx, super::thumbcache::Pending::default())));
+        for _ in 0..4 {
+        let shared = shared.clone();
         std::thread::spawn(move || {
             use std::os::windows::ffi::OsStrExt;
             use windows::{
@@ -600,15 +606,19 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 // what was asked while a picture was being made is a new burst, and the newest burst goes first: after a fast scroll
                 // the rows in view now are done before the ones that were in view a moment ago (see thumbcache::Pending)
-                let mut pending = super::thumbcache::Pending::default();
                 loop {
-                    if pending.is_empty() {
-                        let Ok(first) = rx.recv() else { break };
-                        pending.push_burst(std::iter::once(first).chain(rx.try_iter()));
-                    } else {
-                        pending.push_burst(rx.try_iter());
-                    }
-                    let Some(r) = pending.pop() else { continue };
+                    let next = {
+                        let mut g = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let (rx, pending) = &mut *g;
+                        if pending.is_empty() {
+                            let Ok(first) = rx.recv() else { break };
+                            pending.push_burst(std::iter::once(first).chain(rx.try_iter()));
+                        } else {
+                            pending.push_burst(rx.try_iter());
+                        }
+                        pending.pop()
+                    };
+                    let Some(r) = next else { continue };
                     if r.era != crate::GEN.load(std::sync::atomic::Ordering::Relaxed) {
                         continue;
                     }
@@ -623,6 +633,7 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
                 }
             }
         });
+        }
         tx
     })
 }
