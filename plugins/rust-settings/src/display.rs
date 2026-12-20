@@ -18,6 +18,7 @@ pub struct Mode {
 thread_local! {
     static SEL: Cell<usize> = const { Cell::new(0) }; // which attached display the rows act on
     static PREV_TOPO: Cell<Option<i32>> = const { Cell::new(None) }; // the screen mode before a change that is not confirmed yet
+    static PREV_SCALE: Cell<Option<i32>> = const { Cell::new(None) }; // the scale step before a scale change that is not confirmed yet
 }
 
 type Name = [u16; 32];
@@ -189,7 +190,7 @@ pub fn apply(m: Mode, save: bool) -> bool {
     change(&d, save)
 }
 
-/// Back to the saved mode (and the screen mode from before an unconfirmed change).
+/// Back to the saved mode (and the screen mode and scale from before an unconfirmed change).
 pub fn revert() {
     // a null name is the main display only: a temporary mode of another display (`change`) is taken back under its own name
     unsafe { ChangeDisplaySettingsExW(null(), null(), null_mut(), 0, null()) };
@@ -201,6 +202,21 @@ pub fn revert() {
     if let Some(t) = PREV_TOPO.take() {
         set_topology(t);
     }
+    if let Some(rel) = PREV_SCALE.take() {
+        set_scale_rel(rel);
+    }
+}
+
+/// Keeps the scale of a change the user confirmed: `revert` no longer puts it back.
+pub fn keep_scale() {
+    PREV_SCALE.set(None);
+}
+
+/// Sets the scale of the selected display to the raw step `rel` (relative to the recommended scale).
+fn set_scale_rel(rel: i32) -> bool {
+    let Some(p) = selected_path() else { return false };
+    let s = DpiSet { h: header(-4, size_of::<DpiSet>(), &p, false), rel };
+    unsafe { DisplayConfigSetDeviceInfo(&s.h) == 0 }
 }
 
 /// Makes the selected display the main one: the others move so that it sits at (0, 0), as Windows' own Settings does.
@@ -395,12 +411,19 @@ pub fn scales() -> Option<(Vec<u32>, usize)> {
     Some(((min..=max).filter_map(|r| percent(min, r)).collect(), (cur - min).max(0) as usize))
 }
 
-/// Sets the scale to entry `i` of `scales()`. Windows applies it to open windows by itself.
+/// Sets the scale to entry `i` of `scales()`. Windows applies it to open windows by itself. False when the scale already is
+/// `i` or Windows refuses it. The step in use before is remembered, so a choice that is not confirmed can be undone (`revert`).
 pub fn set_scale_index(i: usize) -> bool {
     let Some(p) = selected_path() else { return false };
-    let Some((min, _, max)) = dpi_steps(&p) else { return false };
-    let s = DpiSet { h: header(-4, size_of::<DpiSet>(), &p, false), rel: (min + i as i32).min(max) };
-    unsafe { DisplayConfigSetDeviceInfo(&s.h) == 0 }
+    let Some((min, cur, max)) = dpi_steps(&p) else { return false };
+    let rel = (min + i as i32).min(max);
+    if rel == cur || !set_scale_rel(rel) {
+        return false;
+    }
+    if PREV_SCALE.get().is_none() {
+        PREV_SCALE.set(Some(cur)); // changed again during the countdown: the first step is the one to go back to
+    }
+    true
 }
 
 #[repr(C)]

@@ -703,7 +703,7 @@ pub fn choose(op: Op, i: usize) -> Done {
             }
         }
         (Op::Orient, _) if o.display_orientation() != Some(i as u32) && o.display_set_orientation(i as u32, false) => done = Done::Confirm,
-        (Op::Scale, _) => drop(o.display_set_scale_index(i)),
+        (Op::Scale, _) if o.display_set_scale_index(i) => done = Done::Confirm,
         (Op::Monitor, _) => o.display_select(i),
         (Op::UiLang, _) => {
             if let Some(&l) = LANGS.get(i)
@@ -954,6 +954,9 @@ pub fn slider_value(x: i32, l: i32, r: i32) -> f32 {
 /// Ends the confirmation of a display change: `keep` saves the mode, otherwise the saved one comes back.
 pub fn finish_confirm(keep: bool) {
     let o = os();
+    if keep {
+        o.display_keep_scale();
+    }
     match (keep, o.display_current()) {
         (true, Some(m)) => {
             o.display_apply(m, true);

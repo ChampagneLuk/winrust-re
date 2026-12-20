@@ -58,6 +58,8 @@ pub trait Os {
     fn display_scales(&self) -> Option<(Vec<u32>, usize)>;
     fn display_scale(&self) -> Option<u32>;
     fn display_set_scale_index(&self, i: usize) -> bool;
+    /// The scale chosen last is confirmed: a revert no longer takes it back.
+    fn display_keep_scale(&self);
     fn display_hdr(&self) -> Option<bool>;
     fn display_set_hdr(&self, on: bool) -> bool;
     fn display_layout(&self) -> Vec<display::Mon>;
@@ -311,6 +313,9 @@ impl Os for Live {
     }
     fn display_scale(&self) -> Option<u32> {
         display::scale()
+    }
+    fn display_keep_scale(&self) {
+        display::keep_scale();
     }
     fn display_set_scale_index(&self, i: usize) -> bool {
         display::set_scale_index(i)

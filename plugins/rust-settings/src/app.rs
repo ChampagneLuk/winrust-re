@@ -427,6 +427,7 @@ impl Settings {
             Op::Res => tf!("Разрешение: {}", "Resolution: {}", crate::res_text().replace(" x ", " \u{d7} ")),
             Op::Hz => tf!("Частота обновления: {}", "Refresh rate: {}", crate::hz_text()),
             Op::Orient => tf!("Ориентация: {}", "Orientation: {}", crate::orient_text()),
+            Op::Scale => tf!("Масштаб: {}", "Scale: {}", crate::scale_text()),
             _ => tf!("Экраны: {}", "Displays: {}", crate::topo_text()),
         };
         self.confirm = Some(Confirm { left: CONFIRM_SECS, what, since: anim::now_ms() });

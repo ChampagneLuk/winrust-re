@@ -41,6 +41,9 @@ impl Os for Demo {
             if let Some((cur, orient, topo)) = s.prev.take() {
                 (s.cur, s.orient, s.topo) = (cur, orient, topo);
             }
+            if let Some(sc) = s.prev_scale.take() {
+                s.scales = sc;
+            }
         });
     }
     fn display_make_primary(&self) -> bool {
@@ -75,9 +78,16 @@ impl Os for Demo {
         self.note(format!("display_set_scale_index {i}"));
         self.with(|s| {
             let k = s.sel;
+            if s.scales[k] == i.min(4) {
+                return false;
+            }
+            s.prev_scale.get_or_insert_with(|| s.scales.clone());
             s.scales[k] = i.min(4);
-        });
-        true
+            true
+        })
+    }
+    fn display_keep_scale(&self) {
+        self.with(|s| s.prev_scale = None);
     }
     fn display_hdr(&self) -> Option<bool> {
         self.with(|s| s.hdr.get(s.sel).copied().flatten())
