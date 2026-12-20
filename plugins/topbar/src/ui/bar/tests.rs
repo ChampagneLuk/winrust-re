@@ -9,6 +9,9 @@ fn view(apps: usize) -> View {
         fit: false,
         start_left: false,
         buttons: [true; 6],
+        recycle: false,
+        app_gap: 0.0,
+        tray_px: 18.0,
         icon: 0,
         screen: (1440.0, 900.0),
         full: true,
@@ -71,6 +74,34 @@ fn the_clock_makes_room_for_its_badge_and_the_rest_of_the_bar_gives_way() {
     assert!((a.x + a.w - (b.x + b.w)).abs() < 1e-3, "the clock stays at the bar's end");
     let (qs_a, qs_b) = (plain.rect_of(SYS_GRP).unwrap(), wide.rect_of(SYS_GRP).unwrap());
     assert!((qs_a.x - qs_b.x - 24.0).abs() < 1e-3, "the group before it moves left by the same");
+}
+
+/// The Recycle Bin button, the space between the icons and the tray icons' size (#956, #866, #615).
+#[test]
+fn the_recycle_bin_the_icon_space_and_the_tray_size_change_the_layout() {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).expect("direct2d");
+    let sh = |v: &View| shape(v.style, v.side, v.size);
+    let mut lay = |v: &View| layout(&mut g, v, &sh(v), sh(v).thick, Some(1440.0), 0.0);
+    let base = view(4);
+    let plain = lay(&base);
+    assert!(plain.rect_of(TRASH).is_none(), "off by default");
+    // the Recycle Bin stands after Task view, before Start, and is as wide as it
+    let with = lay(&View { recycle: true, ..view(4) });
+    let (tv, bin) = (with.rect_of(TASKVIEW).unwrap(), with.rect_of(TRASH).unwrap());
+    assert_eq!((bin.w, bin.h), (tv.w, tv.h));
+    assert!((bin.x - (tv.x + tv.w + 4.0)).abs() < 1e-3, "{bin:?} after {tv:?}");
+    assert!(with.rect_of(0).unwrap().x > bin.x, "Start comes after it");
+    // the app buttons are as far apart as the row says: 8 px less and 12 px more than the design's 42
+    for (gap, w) in [(-8.0, 34.0), (-4.0, 38.0), (0.0, 42.0), (6.0, 48.0), (12.0, 54.0)] {
+        let l = lay(&View { app_gap: gap, ..view(4) });
+        assert!((l.rect_of(1).unwrap().w - w).abs() < 1e-3, "{gap}: {:?}", l.rect_of(1));
+    }
+    // a bigger tray icon has a bigger button, the design's own 18 keeps the 32
+    let mut tray = |px: f32| lay(&View { tray_px: px, tray: vec![HICON(std::ptr::null_mut())], ..view(4) }).rect_of(TAPP + 1).unwrap().w;
+    assert_eq!((tray(18.0), tray(24.0)), (32.0, 38.0));
 }
 
 fn live(now: u64) -> Live {

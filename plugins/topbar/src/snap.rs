@@ -115,8 +115,6 @@ pub(crate) fn drag_snap() -> bool {
     DRAG_SNAP.load(Relaxed) == 1
 }
 
-/// (no row of the settings panel calls it yet: its Windows page is full, the switch's row goes with the panel's next rework)
-#[allow(dead_code)]
 pub(crate) fn set_drag_snap(on: bool) {
     DRAG_SNAP.store(on as u8, Relaxed);
     let _ = std::fs::write(drag_snap_file(), if on { "0" } else { "1" });

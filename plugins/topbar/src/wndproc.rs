@@ -41,6 +41,13 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
         SEARCH if left => search_toggle(),
         // Task view: our own (`ui::taskview`): the windows of the desktop live, the virtual desktops in a row (#83, #120)
         TASKVIEW if left => taskview_toggle(),
+        // the Recycle Bin (#956): a click opens it, a right click offers to empty it
+        TRASH if left => open(&wide("shell:RecycleBinFolder")),
+        TRASH => {
+            if let Some(a) = anchor(TRASH) {
+                menus::trash_menu(a);
+            }
+        }
         // left: the language picker; right: straight to the next one (Win+Space is explorer's, gone under rs-shell)
         LANG if left => lang_toggle(),
         LANG => next_lang(BAR.load(Relaxed) as HWND, false),
@@ -411,6 +418,9 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 refresh_windows(); // safety net for a window event the hook did not report
             }
             fs_update(hwnd); // style switches (auto-hide, dock) take effect without a window event
+            if bars::of(hwnd).is_some_and(|b| b.main) {
+                bars::follow_hidden(); // the displays without a bar (#691), when something else changed the list
+            }
             load::tick(); // the processor and memory widgets, while one is on
             island::tick(); // the Dynamic Island, while it is on: the clock, the battery, the volume
             drag_hover::arm(); // the left button down: a drag from another window may be coming over the bar (#265)

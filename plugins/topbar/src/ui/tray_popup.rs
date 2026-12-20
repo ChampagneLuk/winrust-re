@@ -84,7 +84,8 @@ impl Content for TrayPanel {
             let r = Self::cell_rect(i);
             let t = f.hover(i as i32, 250, EASE);
             c.fill(r, 10.0, Rgba::white(0.1 * t));
-            c.hicon(cell.icon, Rect::new(r.cx() - 9.0, r.cy() - 9.0, 18.0, 18.0), 1.0);
+            let px = winrust_common::style::tray_icon_dips(); // the size the bar's tray icons have (#615)
+            c.hicon(cell.icon, Rect::new(r.cx() - px / 2.0, r.cy() - px / 2.0, px, px), 1.0);
         }
     }
 

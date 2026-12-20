@@ -17,6 +17,8 @@ pub(crate) struct Mon {
     pub rect: R4,
     pub primary: bool,
     pub dpi: u32,
+    /// The settings list this display as one without a bar (`winrust_common::bar_displays`, #691): the main display never is.
+    pub hidden: bool,
 }
 
 impl Mon {
@@ -35,7 +37,8 @@ impl Mon {
 // ---------------------------------------------------------------------------------------------------------------------
 // the rules
 
-/// The monitors that get a bar, the primary one first (it always has one): the others only with "all displays" on.
+/// The monitors that get a bar, the primary one first (it always has one): the others only with "all displays" on, and not the
+/// ones the settings leave without.
 pub(crate) fn bar_monitors(mons: &[Mon], all: bool) -> Vec<Mon> {
     let mut v: Vec<Mon> = mons.iter().copied().filter(|m| m.primary).take(1).collect();
     if v.is_empty() {
@@ -43,7 +46,7 @@ pub(crate) fn bar_monitors(mons: &[Mon], all: bool) -> Vec<Mon> {
     }
     if all {
         let main = v.first().map(|m| m.id);
-        v.extend(mons.iter().copied().filter(|m| Some(m.id) != main));
+        v.extend(mons.iter().copied().filter(|m| Some(m.id) != main && !m.hidden));
     }
     v
 }
@@ -337,22 +340,64 @@ pub(crate) unsafe fn invalidate_all() {
 // ---------------------------------------------------------------------------------------------------------------------
 // the monitors
 
-/// The monitors now, in the order Windows lists them.
-pub(crate) unsafe fn monitors() -> Vec<Mon> {
+/// The monitors now, in the order Windows lists them, each with its GDI name (`\\.\DISPLAY2`, NUL-terminated).
+unsafe fn monitors_named() -> Vec<(Mon, [u16; 32])> {
+    use windows_sys::Win32::Graphics::Gdi::MONITORINFOEXW;
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> i32 {
-        let mut mi: MONITORINFO = zeroed();
-        mi.cbSize = size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(m, &mut mi) != 0 {
+        let mut mi: MONITORINFOEXW = zeroed();
+        mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(m, &mut mi as *mut MONITORINFOEXW as *mut MONITORINFO) != 0 {
             let (mut dx, mut dy) = (0u32, 0u32);
             let dpi = if windows_sys::Win32::UI::HiDpi::GetDpiForMonitor(m, 0, &mut dx, &mut dy) == 0 && dx > 0 { dx } else { 96 };
-            let r = mi.rcMonitor;
-            (*(lp as *mut Vec<Mon>)).push(Mon { id: m as isize, rect: (r.left, r.top, r.right, r.bottom), primary: mi.dwFlags & 1 != 0, dpi });
+            let r = mi.monitorInfo.rcMonitor;
+            let mon = Mon { id: m as isize, rect: (r.left, r.top, r.right, r.bottom), primary: mi.monitorInfo.dwFlags & 1 != 0, dpi, hidden: false };
+            (*(lp as *mut Vec<(Mon, [u16; 32])>)).push((mon, mi.szDevice));
         }
         1
     }
-    let mut v: Vec<Mon> = Vec::new();
+    let mut v: Vec<(Mon, [u16; 32])> = Vec::new();
     EnumDisplayMonitors(null_mut(), null(), Some(each), &mut v as *mut _ as LPARAM);
     v
+}
+
+/// The monitors now, in the order Windows lists them; those the settings leave without a bar are marked.
+pub(crate) unsafe fn monitors() -> Vec<Mon> {
+    let list = winrust_common::bar_displays::list();
+    monitors_named()
+        .into_iter()
+        .map(|(m, gdi)| Mon { hidden: !m.primary && !list.is_empty() && winrust_common::bar_displays::monitor_key(&gdi).is_some_and(|k| winrust_common::bar_displays::listed(&list, &k)), ..m })
+        .collect()
+}
+
+/// The displays for the settings page: the main one first, then the others by their number.
+pub(crate) unsafe fn displays() -> Vec<ui::settings_panel::Display> {
+    use winrust_common::bar_displays::{display_number, listed, monitor_key, monitor_name};
+    let list = winrust_common::bar_displays::list();
+    let mut v: Vec<(bool, u32, ui::settings_panel::Display)> = monitors_named()
+        .into_iter()
+        .filter_map(|(m, gdi)| {
+            let key = monitor_key(&gdi)?;
+            let name = monitor_name(&gdi);
+            let n = display_number(&gdi).unwrap_or(0);
+            let name = if name.is_empty() { format!("{n}") } else { format!("{n} · {name}") };
+            Some((!m.primary, n, ui::settings_panel::Display { on: m.primary || !listed(&list, &key), main: m.primary, name: format!("{name} · {}×{}", m.w(), m.h()), key }))
+        })
+        .collect();
+    v.sort_by_key(|d| (d.0, d.1));
+    v.into_iter().map(|d| d.2).collect()
+}
+
+thread_local! {
+    static HIDDEN_SEEN: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The list of displays without a bar was changed by something else (rust-settings, a hand edit): the bars follow. Once a second,
+/// from the main bar's timer.
+pub(crate) unsafe fn follow_hidden() {
+    let now = winrust_common::bar_displays::list();
+    if HIDDEN_SEEN.with_borrow_mut(|s| std::mem::replace(s, now.clone()) != now) {
+        sync();
+    }
 }
 
 /// The monitor of a window (the nearest one when it is between two).
@@ -428,7 +473,7 @@ unsafe fn create(mon: Mon, main: bool) -> Option<Rc<BarCx>> {
 /// The main bar's window, made at start for the primary monitor.
 pub(crate) unsafe fn create_main() -> Option<Rc<BarCx>> {
     let mons = monitors();
-    let mon = bar_monitors(&mons, false).first().copied().unwrap_or(Mon { id: 0, rect: (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)), primary: true, dpi: 96 });
+    let mon = bar_monitors(&mons, false).first().copied().unwrap_or(Mon { id: 0, rect: (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)), primary: true, dpi: 96, hidden: false });
     create(mon, true)
 }
 
@@ -557,8 +602,14 @@ pub(crate) unsafe fn sync() {
 pub(crate) unsafe fn rebuild_buttons() {
     let apps = i18n::style::apps_on();
     let bars = all();
+    // a window on a display without a bar (#691) has its button on the main bar
+    let main = main_bar().map_or(0, |b| b.mon.get().id);
+    let home = |w: HWND| {
+        let m = monitor_of(w);
+        if bars.iter().any(|b| b.mon.get().id == m) { m } else { main }
+    };
     let btns: Vec<(Option<usize>, Vec<(HWND, isize)>)> = BTNS.with_borrow(|b| {
-        b.iter().skip(1).map(|b| (b.pin, b.wins.iter().map(|&w| (w, if apps == AppsOn::Here && bars.len() > 1 { monitor_of(w) } else { 0 })).collect())).collect()
+        b.iter().skip(1).map(|b| (b.pin, b.wins.iter().map(|&w| (w, if apps == AppsOn::Here && bars.len() > 1 { home(w) } else { 0 })).collect())).collect()
     });
     for b in bars {
         let list = bar_buttons(&btns, b.mon.get().id, if bars_count() > 1 { apps } else { AppsOn::All });
@@ -575,7 +626,7 @@ mod tests {
     use super::*;
 
     fn mon(id: isize, rect: R4, primary: bool) -> Mon {
-        Mon { id, rect, primary, dpi: 96 }
+        Mon { id, rect, primary, dpi: 96, hidden: false }
     }
 
     /// The user's setup: 2560x1440 primary and 1920x1080 to its left at negative x.
@@ -593,6 +644,11 @@ mod tests {
         let three = vec![mon(5, (1920, 0, 3840, 1080), false), mon(3, (0, 0, 1920, 1080), true), mon(4, (-1280, 0, 0, 1024), false)];
         assert_eq!(ids(bar_monitors(&three, true)), [3, 5, 4]);
         assert!(bar_monitors(&[], true).is_empty());
+        // a display the settings leave without a bar gets none; the main one always has its bar
+        let mut hid = three.clone();
+        hid[0].hidden = true;
+        hid[1].hidden = true;
+        assert_eq!(ids(bar_monitors(&hid, true)), [3, 4]);
         assert_eq!(bar_monitors(&[mon(9, (0, 0, 800, 600), false)], true)[0].id, 9, "no primary flag: the first monitor is the main one");
     }
 
@@ -672,8 +728,8 @@ mod tests {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, lpszClassName: class.as_ptr(), ..zeroed() });
             ui::gfx::compose_windows();
             SCALE.set(1.0);
-            let left = Mon { id: 21, rect: (-30_000, 0, -28_080, 1080), primary: false, dpi: 96 };
-            let main = Mon { id: 22, rect: (-27_000, 0, -24_440, 1440), primary: true, dpi: 96 };
+            let left = Mon { id: 21, rect: (-30_000, 0, -28_080, 1080), primary: false, dpi: 96, hidden: false };
+            let main = Mon { id: 22, rect: (-27_000, 0, -24_440, 1440), primary: true, dpi: 96, hidden: false };
             let (m, l) = (create(main, true).expect("main bar"), create(left, false).expect("second bar"));
             assert_eq!(all().len(), 2);
             assert!(Rc::ptr_eq(&main_bar().unwrap(), &m), "the main bar comes first");

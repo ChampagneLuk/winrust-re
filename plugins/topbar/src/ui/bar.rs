@@ -24,6 +24,8 @@ pub mod keys {
     pub const NONE: i32 = -1;
     pub const SEARCH: i32 = -10;
     pub const TASKVIEW: i32 = -14;
+    /// The Recycle Bin button, after Task view.
+    pub const TRASH: i32 = -40;
     pub const CLOCK: i32 = -4;
     pub const LANG: i32 = -6;
     pub const WIFI_I: i32 = -7;
@@ -243,6 +245,12 @@ pub struct View {
     pub buttons: [bool; 6],
     /// The size of the app icons, in dips (the "App icons" row); 0: the design's own, 30 and the dock's 40.
     pub icon: u8,
+    /// The Recycle Bin button after Task view (#956).
+    pub recycle: bool,
+    /// How many dips wider than the design's own the app buttons are (negative: closer together, #866).
+    pub app_gap: f32,
+    /// The side of a tray icon, dips (#615): the design's 18, or the one the "Tray icons" row picked.
+    pub tray_px: f32,
     /// The monitor the bar stands on, in DIPs.
     pub screen: (f32, f32),
     /// The whole bar (the main one, or an other bar set to be "the same"): with the settings gear, the tray, the language, quick
@@ -321,6 +329,8 @@ pub enum Kind {
     Gear,
     Search,
     TaskView,
+    /// The Recycle Bin button.
+    Trash,
     Start,
     App,
     Chevron,
@@ -420,7 +430,7 @@ fn start_left(v: &View, dock: bool) -> bool {
 /// The cells of the centre group that come before the app buttons: search, Task view, Start (unless it stands at the end) and
 /// the separator.
 fn mid_head(v: &View, dock: bool) -> usize {
-    usize::from(v.buttons[1]) + usize::from(v.buttons[2]) + if start_left(v, dock) { 1 } else { 2 }
+    usize::from(v.buttons[1]) + usize::from(v.buttons[2]) + usize::from(v.recycle) + if start_left(v, dock) { 1 } else { 2 }
 }
 
 /// The three groups of the bar (settings, centre, right), as flex boxes along its length.
@@ -428,6 +438,8 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     let (vert, dock) = (sh.vert, sh.dock);
     let bw = sh.thick - 8.0; // a vertical bar's buttons are the bar less 4 px each side
     let app_w = if dock { 52.0 } else { 42.0 };
+    // the "Space between icons" row (#866): the app buttons are wider or narrower along the bar, not across it
+    let gap = v.app_gap;
     // (main, cross) of a button in a horizontal bar; vertical bars swap to (cross, main) below
     let b = |kind, key, idx, w: f32, h: f32, vh: f32| {
         if vert { Cell::btn(kind, key, idx, vh, bw) } else { Cell::btn(kind, key, idx, w, h) }
@@ -446,6 +458,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     let mut mid = Vec::new();
     if v.buttons[1] { mid.push(b(Kind::Search, SEARCH, 0, 42.0, 42.0, 36.0)); }
     if v.buttons[2] { mid.push(b(Kind::TaskView, TASKVIEW, 0, 42.0, 42.0, 36.0)); }
+    if v.recycle { mid.push(b(Kind::Trash, TRASH, 0, 42.0, 42.0, 36.0)); }
     if !start_left(v, dock) {
         mid.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
     }
@@ -453,12 +466,14 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     for i in 0..v.apps.len() {
         let key = i as i32 + 1;
         mid.push(if vert {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { 44.0 } else { 38.0 }), if dock { app_w } else { bw })
+            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { 44.0 } else { 38.0 } + gap), if dock { app_w } else { bw })
         } else {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w), if dock { 56.0 } else { 42.0 })
+            Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w + gap), if dock { 56.0 } else { 42.0 })
         });
     }
 
+    // a tray icon's button: 7 px of room each side of the icon, the design's 32 at its 18 px
+    let tray_w = (v.tray_px + 14.0).max(32.0);
     let lang_w = g.measure(&v.lang, if vert { FONT_LANG_V } else { FONT_LANG });
     let n_qs = 2 + usize::from(v.battery.is_some());
     let rsep = || {
@@ -490,7 +505,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     if !v.full && v.tray2 {
         // a lighter bar with the other monitors' tray: the chosen icons (`.ti`, 34 wide), the arrow, a rule, then the clock
         for i in 0..v.tray.len() {
-            right.push(b(Kind::Tray, TAPP2 + i as i32 + 1, i, 34.0, 40.0, 36.0));
+            right.push(b(Kind::Tray, TAPP2 + i as i32 + 1, i, tray_w + 2.0, 40.0, tray_w + 4.0));
         }
         right.push(b(Kind::Chevron, TAPP2, 0, 32.0, 40.0, 36.0));
         right.push(rsep());
@@ -500,7 +515,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
             right.push(b(Kind::Chevron, TAPP, 0, 32.0, 40.0, 36.0));
         }
         for i in 0..v.tray.len() {
-            right.push(b(Kind::Tray, TAPP + i as i32 + 1, i, 32.0, 40.0, 36.0));
+            right.push(b(Kind::Tray, TAPP + i as i32 + 1, i, tray_w, 40.0, tray_w + 4.0));
         }
         if v.buttons[3] { right.push(b(Kind::Lang, LANG, 0, (lang_w + 20.0).max(46.0), 40.0, 36.0)); }
         right.push(rsep());

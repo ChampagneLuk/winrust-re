@@ -91,6 +91,15 @@ pub(crate) fn bar_menu_items(kind: &str) -> (Vec<Item>, f32) {
             vec![
                 Item::new(CALENDAR, t!("Настройка даты и времени", "Adjust date and time", ja: "日付と時刻を調整する", pt: "Ajustar data e hora", zh: "调整日期和时间")),
                 Item::new(BELL, t!("Параметры уведомлений", "Notification settings", ja: "通知の設定", pt: "Configurações de notificação", zh: "通知设置")),
+                // the row says what a click does, as the opacity row does (#822)
+                Item::new(
+                    ui::icons::TIMER,
+                    if i18n::style::CLOCK_SECONDS.get() {
+                        t!("Скрыть секунды", "Hide seconds", ja: "秒を隠す", pt: "Ocultar segundos", zh: "隐藏秒")
+                    } else {
+                        t!("Показывать секунды", "Show seconds", ja: "秒を表示", pt: "Mostrar segundos", zh: "显示秒")
+                    },
+                ),
             ],
             272.0,
         ),
@@ -103,6 +112,10 @@ unsafe fn pick_clock(i: usize) {
     if i == 0 {
         // the classic applet opens at once with or without Explorer; the Settings page needs Explorer started first
         let _ = Command::new("control.exe").arg("timedate.cpl").creation_flags(NO_WINDOW).spawn();
+    } else if i == 2 {
+        let f = &i18n::style::CLOCK_SECONDS;
+        f.set(!f.get());
+        relook();
     } else {
         open(&wide("ms-settings:notifications"));
     }
@@ -211,6 +224,30 @@ pub(crate) fn close_bar() {
 
 thread_local! {
     static OPEN: Cell<&'static str> = const { Cell::new("") };
+}
+
+/// The Recycle Bin button's right-click menu (#956): open it, or empty it.
+pub(crate) unsafe fn trash_menu(a: panel::Anchor) {
+    if panel::is_open(Id::Menu) && OPEN.get() == "trash" {
+        return panel::close();
+    }
+    let items = vec![
+        Item::new(ui::icons::TRASH, t!("Открыть корзину", "Open Recycle Bin", ja: "ごみ箱を開く", pt: "Abrir a Lixeira", zh: "打开回收站")),
+        Item::new(ui::icons::TRASH, t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar a Lixeira", zh: "清空回收站")).danger(),
+    ];
+    menu_at(items, 240.0, a, |i| {
+        if i == 0 {
+            // SAFETY: on the bar's thread, from its menu.
+            unsafe { open(&wide("shell:RecycleBinFolder")) }
+        } else {
+            // Windows asks first (and shows the progress); the call waits for that, so not on the bar's thread
+            thread::spawn(|| {
+                // SAFETY: no window, no volume (all of them), no flags: the shell's own confirmation.
+                unsafe { windows_sys::Win32::UI::Shell::SHEmptyRecycleBinW(null_mut(), null(), 0) };
+            });
+        }
+    });
+    OPEN.set("trash");
 }
 
 /// Opens the menu `kind` on the bar anchored at `a`; the same menu again closes it.

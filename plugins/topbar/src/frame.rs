@@ -36,6 +36,7 @@ unsafe fn view_sig() -> u64 {
     {
         use i18n::style::{ATTENTION_DOT, DISCORD_COUNT, FIT_CONTENT, GPU_WIDGET, NET_WIDGET};
         (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), GPU_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
+        (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon()).hash(&mut h);
     }
     TAPPS.with_borrow(|t| t.iter().for_each(|x| (x.hwnd as usize, x.uid, x.icon as usize, x.hidden, &x.tip).hash(&mut h)));
     // the widgets and the other monitors' tray: their switches, and the programs chosen for that tray
@@ -100,9 +101,11 @@ pub(crate) unsafe fn display_now() -> SYSTEMTIME {
 pub(crate) unsafe fn clock_texts() -> (String, String) {
     let t = display_now();
     let (mut a, mut b) = ([0u16; 40], [0u16; 40]);
-    let hhmm = wide("HH:mm");
+    // seconds (#822): the 24-hour text gets `:ss`, the locale's own format brings them when the flag is dropped
+    let secs = i18n::style::CLOCK_SECONDS.get();
+    let hhmm = wide(if secs { "HH:mm:ss" } else { "HH:mm" });
     let fmt = if clock_prefs().1 { hhmm.as_ptr() } else { null() };
-    let n = GetTimeFormatW(0x0400, 2, &t, fmt, a.as_mut_ptr(), 40).max(1) as usize - 1; // LOCALE_USER_DEFAULT, TIME_NOSECONDS
+    let n = GetTimeFormatW(0x0400, if secs { 0 } else { 2 }, &t, fmt, a.as_mut_ptr(), 40).max(1) as usize - 1; // LOCALE_USER_DEFAULT, TIME_NOSECONDS
     let m = GetDateFormatW(0x0400, 1, &t, null(), b.as_mut_ptr(), 40).max(1) as usize - 1; // DATE_SHORTDATE
     (String::from_utf16_lossy(&a[..n]), String::from_utf16_lossy(&b[..m]))
 }
@@ -153,6 +156,9 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         start_left: i18n::style::start_left(),
         buttons: i18n::style::BAR_BUTTONS.map(|f| f.get()),
         icon: i18n::style::app_icon(),
+        recycle: i18n::style::SHOW_RECYCLE.get(),
+        app_gap: f32::from(i18n::style::icon_gap()),
+        tray_px: i18n::style::tray_icon_dips(),
         screen: (mon.w() as f32 / s, mon.h() as f32 / s),
         full,
         op: i18n::style::bar_opacity() as f32 / 100.0,
