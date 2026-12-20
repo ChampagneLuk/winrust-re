@@ -33,7 +33,7 @@ pub(crate) unsafe fn island_settings() {
 
 /// What the panel needs to know about the program around it.
 fn info() -> Info {
-    Info { version: version(), auto: auto_update, act, system, wallpaper }
+    Info { version: version(), auto: auto_update, act, system, wallpaper, displays: || unsafe { bars::displays() } }
 }
 
 /// The desktop wallpaper's file, for the previews.

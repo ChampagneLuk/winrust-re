@@ -1,7 +1,7 @@
 use super::*;
 
 fn panel(page: Page, themes: usize) -> SettingsPanel {
-    let info = Info { version: "0.5.9".into(), auto: || None, act: |_| {}, system: System::default, wallpaper: String::new };
+    let info = Info { version: "0.5.9".into(), auto: || None, act: |_| {}, system: System::default, wallpaper: String::new, displays: Vec::new };
     let themes = (0..themes).map(|i| Theme { name: format!("T{i}"), style: Style::Classic, colors: [u32::MAX; 7], opacity: 85, accent: Accent::Blue }).collect();
     SettingsPanel::new(info, themes, page).following("", "") // not the machine's own pair
 }
@@ -84,13 +84,15 @@ fn ids(groups: &[Grp]) -> Vec<i32> {
 fn every_setting_of_the_old_pages_is_on_a_page() {
     let p = panel(Page::Main, 0);
     let cats = p.cats();
-    assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons]);
+    assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Displays, Page::AppButtons]);
     let on = |page: Page| ids(&cats.iter().find(|c| c.page == page).unwrap().groups);
     // (a switch that the dock or a vertical bar greys out answers 0, so the count is what is asserted for those)
-    assert_eq!(on(Page::Layout).len(), 9); // position, size; hide, buttons left, Start left; all displays, apps on, other bars
-    for id in [SIDE, SIZE, AUTOHIDE, SHOW_ALL, APPS_ON, OTHER_BARS] {
+    assert_eq!(on(Page::Layout).len(), 7); // position, size; hide, buttons left, Start left; the links to the buttons' page and the displays'
+    for id in [SIDE, SIZE, AUTOHIDE, GO_BUTTONS, GO_DISPLAYS] {
         assert!(on(Page::Layout).contains(&id), "{id}");
     }
+    // the displays page: all displays, apps on, other bars, then the other monitors' tray (and a switch per display, see below)
+    assert_eq!(on(Page::Displays), [SHOW_ALL, APPS_ON, OTHER_BARS, BEHAVIOR + 11]);
     // auto-hide is a choice of three now (Off, Under windows, Always) in place of the switch
     let mut g = gfx();
     let mut p = panel(Page::Layout, 0);
@@ -100,22 +102,50 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     // and the page still fits a 900 px screen over its 54 px bar and the 12 px between them (16 more: the notes under the two
     // switches that a dock or a vertical bar greys out)
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
-    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([APP_ICON, FIT]).collect::<Vec<_>>()); // the buttons, then the app icons' size and the bar's length
+    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock and the bar's length
     assert_eq!(on(Page::Widgets)[..9], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph and the other monitors' tray
-    assert_eq!((on(Page::Widgets).len(), on(Page::Widgets)[10]), (11, BEHAVIOR + 11));
-    assert_eq!(on(Page::Windows), [BEHAVIOR + 4, TILE, BEHAVIOR + 3, BEHAVIOR + 5, MARK, DISCORD, ATT_DOT, BEHAVIOR + 6, BEHAVIOR + 18, BEHAVIOR + 19, ANIM]); // + 18: never combine, + 19: End process
+    assert_eq!(on(Page::Widgets).len(), 10);
+    assert_eq!(on(Page::Windows), [BEHAVIOR + 4, DRAG_SNAP, TILE, BEHAVIOR + 3, BEHAVIOR + 5, GO_APPBTN, ANIM]);
+    assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19]); // + 18: never combine, + 19: End process
     assert_eq!(on(Page::Keys), [ALT_SPACE, 0, 0, 0, CAPTURE_KEYS, BEHAVIOR + 7]); // Ctrl+Shift+Esc and Win+V are the installer's, Win+. the bar's own; the capture keys can be let go (#611)
     assert_eq!(on(Page::System), [0; 4]);
     assert_eq!(on(Page::Help), [OPEN_LOG, RESTART, GO_RESET]);
     // every page with the rows of v0.8.4 still fits a 900 px screen
-    for page in [Page::Layout, Page::Widgets, Page::Windows, Page::Buttons] {
+    // (the displays and the app buttons have pages of their own: with a switch for each of two displays, and the drag-snap
+    // and group-click rows, the layout, widgets and windows pages would not)
+    for page in [Page::Layout, Page::Widgets, Page::Windows, Page::Buttons, Page::Displays, Page::AppButtons] {
         let mut p = panel(page, 0);
         let h = p.size(&mut g).1;
-        // the widgets page holds the graphics card's switch (44 px) since the card was added: 867 px, which a 900 px screen over
-        // its bar no longer quite holds (it takes a 934 px one); the rest are as they were
-        let more = if page == Page::Widgets { 44.0 } else { 0.0 };
-        assert!(h <= 900.0 - 54.0 - 12.0 + 16.0 + more, "{page:?} {h}");
+        assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{page:?} {h}");
     }
+}
+
+/// The displays page has a switch for each display, once there are two; one display has none (#691).
+#[test]
+fn each_display_has_its_switch_once_there_are_two() {
+    let two = || {
+        vec![
+            Display { key: "a".into(), name: "1 · Main".into(), main: true, on: true },
+            Display { key: "b".into(), name: "2 · Side".into(), main: false, on: false },
+        ]
+    };
+    let rows = |displays: fn() -> Vec<Display>| {
+        let mut p = panel(Page::Displays, 0);
+        p.displays = displays();
+        p.cats().iter().find(|c| c.page == Page::Displays).map(|c| c.groups.iter().flat_map(|g| g.rows.iter()).filter_map(|r| match r { R::Sw { id, label, on, .. } if label.contains("Main") || label.contains("Side") => Some((*id, *on)), _ => None }).collect::<Vec<_>>()).unwrap()
+    };
+    assert!(rows(Vec::new).is_empty());
+    // the main one is greyed (its bar is always there); the other's switch is live only with "all displays" on (the file of the
+    // machine this runs on decides that, so only the greyed state is asserted for both)
+    let r = rows(two);
+    assert_eq!(r.len(), 2);
+    assert_eq!(r[0], (0, true));
+    assert!(r[1] == (BAR_MON + 1, false) || r[1] == (0, false), "{r:?}");
+    // a desk with four displays still has its page on a 900 px screen
+    let mut p = panel(Page::Displays, 0);
+    p.displays = (0..4).map(|i| Display { key: i.to_string(), name: format!("{i} · Monitor · 2560×1440"), main: i == 0, on: true }).collect();
+    let h = p.size(&mut gfx()).1;
+    assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
 }
 
 #[test]
@@ -163,7 +193,7 @@ fn a_page_change_resizes_the_panel_and_keeps_its_bottom_against_the_bar() {
 #[test]
 fn every_page_has_its_own_ids() {
     let mut g = gfx();
-    let pages = [Page::Main, Page::Colors, Page::Templates, Page::Lang, Page::Layout, Page::Buttons, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Reset, Page::Upd, Page::Rollback];
+    let pages = [Page::Main, Page::Colors, Page::Templates, Page::Lang, Page::Layout, Page::Buttons, Page::Displays, Page::AppButtons, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Reset, Page::Upd, Page::Rollback];
     // and the main page with a search that finds rows of every page at once
     for (page, q) in pages.into_iter().map(|p| (p, "")).chain([(Page::Main, "a"), (Page::Main, "o")]) {
         let mut p = panel(page, 2).typed(q);
@@ -197,7 +227,7 @@ fn words_wrap_at_the_width() {
 #[test]
 fn pages_parse_by_name() {
     assert_eq!(Page::parse("rollback"), Some(Page::Rollback));
-    assert_eq!(["layout", "buttons", "widgets", "windows", "keys", "system", "help"].map(Page::parse), [Page::Layout, Page::Buttons, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help].map(Some));
+    assert_eq!(["layout", "buttons", "displays", "apps", "widgets", "windows", "keys", "system", "help"].map(Page::parse), [Page::Layout, Page::Buttons, Page::Displays, Page::AppButtons, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help].map(Some));
     assert_eq!(Page::parse("nope"), None);
     assert_eq!(colorref(0x62a0ea), 0xea_a0_62);
 }

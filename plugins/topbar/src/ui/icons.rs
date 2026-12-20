@@ -7,6 +7,8 @@ pub const GEAR: &str = "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25
 pub const SEARCH: &str = "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4";
 /// Task view, 19 px, stroke 1.9.
 pub const TASK_VIEW: &str = "M3.5 8.5h11v9h-11zM8 5.5h11v9";
+/// The Recycle Bin button: a bin with its lid.
+pub const TRASH: &str = "M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2l.9-12.5M10 10.5v5.5M14 10.5v5.5";
 /// Hidden icons chevron, 15 px, stroke 2.2.
 pub const CHEVRON: &str = "M6 14l6-6 6 6";
 /// Restart, 18 px, stroke 1.9.

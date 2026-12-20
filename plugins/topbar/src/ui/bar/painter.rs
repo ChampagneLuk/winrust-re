@@ -213,9 +213,9 @@ fn mon(c: &mut Canvas<'_>, it: &Item, seg: &MonSeg, v: &View, m: &Motion, now: u
     c.text(match seg.key { MON_CPU => "CPU", MON_GPU => "GPU", _ => "RAM" }, Rect::new(tx, top + nh + 1.0, d.text + 8.0, lh), label, T3, Align::Start);
 }
 
-/// A tray icon on a lighter bar (`.ti`): 19 px. A blinking one flickers with a period of a second (whole, 35 % for the middle
+/// A tray icon on a lighter bar (`.ti`): 19 px (one more than the tray's size, `px`). A blinking one flickers with a period of a second (whole, 35 % for the middle
 /// half, whole again: `steps(2, jump-none)`) over a soft glow of the accent that breathes with it.
-fn tray2_icon(c: &mut Canvas<'_>, r: Rect, icon: HICON, blink: bool, pal: &Palette, now: u64) {
+fn tray2_icon(c: &mut Canvas<'_>, r: Rect, icon: HICON, (blink, px): (bool, f32), pal: &Palette, now: u64) {
     let mut op = 1.0;
     if blink {
         c.fill(Rect::new(r.x + 3.0, r.y + 6.0, r.w - 6.0, r.h - 12.0), 9.0, pal.accent.alpha(0.26 * breathe(now, 1000, 0.0)));
@@ -223,7 +223,7 @@ fn tray2_icon(c: &mut Canvas<'_>, r: Rect, icon: HICON, blink: bool, pal: &Palet
             op = 0.35;
         }
     }
-    c.hicon(icon, Rect::new(r.cx() - 9.5, r.cy() - 9.5, 19.0, 19.0), op);
+    c.hicon(icon, Rect::new(r.cx() - px / 2.0, r.cy() - px / 2.0, px, px), op);
 }
 
 /// The show-desktop button (`.shd`): a glow from the outer edge (ink 13 %, or the accent's 24 % while "on") and, in the middle, a
@@ -273,6 +273,7 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
         Kind::Gear => c.icon(icons::GEAR, (cx, cy), 19.0, 1.8, ink, m.val(it.key, TURN, now)),
         Kind::Search => c.icon(icons::SEARCH, (cx, cy), 19.0, 1.9, ink, 0.0),
         Kind::TaskView => c.icon(icons::TASK_VIEW, (cx, cy), 19.0, 1.9, ink, 0.0),
+        Kind::Trash => c.icon(icons::TRASH, (cx, cy), 19.0, 1.9, ink, 0.0),
         Kind::Start => {
             let k = {
                 let t = m.val(it.key, SQ, now);
@@ -290,9 +291,9 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
         Kind::Tray => {
             if let Some(&i) = v.tray.get(it.idx) {
                 if v.tray2 && !v.full {
-                    tray2_icon(c, r, i, v.blink.get(it.idx).copied().unwrap_or(false), pal, now);
+                    tray2_icon(c, r, i, (v.blink.get(it.idx).copied().unwrap_or(false), v.tray_px + 1.0), pal, now);
                 } else {
-                    c.hicon(i, Rect::new(cx - 9.0, cy - 9.0, 18.0, 18.0), 1.0);
+                    c.hicon(i, Rect::new(cx - v.tray_px / 2.0, cy - v.tray_px / 2.0, v.tray_px, v.tray_px), 1.0);
                 }
             }
         }

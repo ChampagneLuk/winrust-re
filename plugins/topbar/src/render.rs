@@ -310,6 +310,9 @@ pub(crate) unsafe fn render(args: &[String]) {
         fit: args.iter().any(|a| a == "fit"),
         start_left: args.iter().any(|a| a == "startl"),
         buttons: [true; 6],
+        recycle: false,
+        app_gap: 0.0,
+        tray_px: 18.0,
         icon: icon_px,
         screen,
         full: !second || same,
@@ -424,7 +427,7 @@ pub(crate) unsafe fn render(args: &[String]) {
 /// `state=rem|done|typing|past|edit` (the mockup's reminders, in a state of their card; without it there are none); `ring` takes
 /// `state=timer|reminder|missed`.
 ///
-/// `settings` takes a page (main, colors, templates, lang, layout, buttons, widgets, windows, keys, system, help, reset, upd, rollback) and, besides
+/// `settings` takes a page (main, colors, templates, lang, layout, buttons, displays, apps, widgets, windows, keys, system, help, reset, upd, rollback) and, besides
 /// the above, `q=<text>` (typed in the main page's search), `lang=<en|ru|ja|pt|zh>`,
 /// `open=<colour row>`, `upd=busy|done`, `tpl=<n>` sample templates, `follow=<n>,<n>` (the light and the dark one of them that follow Windows), `tiled`, `del`, `size=<0|1|2>`, `op=<percent>`, `hide`, `hidesmart` (auto-hide: always, under windows),
 /// `alignl`, `appicon=<16|20|24|28|32>`, `accent=<blue|teal|lilac|amber|rose>`, `dir=fwd|bwd` (the page has just arrived: `t` is the time since); `toast` takes `text=<words>`. Both run on a scratch `%ProgramData%`: the
@@ -611,6 +614,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         fit: false,
         start_left: false,
         buttons: [true; 6],
+        recycle: false,
+        app_gap: 0.0,
+        tray_px: 18.0,
         icon: 0,
         screen: (screen_w, screen_h),
         full: what != "tray2",
@@ -889,6 +895,10 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 act: |_| {},
                 wallpaper: || r"C:\Windows\Web\Wallpaper\Windows\img19.jpg".into(),
                 system: || System { shell: false, tray: None, search_key: true, taskmgr_key: true, clipboard: true, wsearch_off: Some(true), taskbar_hidden: true },
+                displays: || vec![
+                    ui::settings_panel::Display { key: "main".into(), name: "1 · DELL U2723QE · 2560×1440".into(), main: true, on: true },
+                    ui::settings_panel::Display { key: "second".into(), name: "2 · Generic PnP Monitor · 1920×1080".into(), main: false, on: true },
+                ],
             };
             let named = |k: usize| follow.split(',').nth(k).and_then(|n| n.parse::<usize>().ok()).filter(|&n| n > 0).map(|n| format!("Template {n}")).unwrap_or_default();
             let mut panel = SettingsPanel::new(info, themes, page).typed(&query).following(&named(0), &named(1));

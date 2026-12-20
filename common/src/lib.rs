@@ -9,6 +9,7 @@ use std::{
     sync::atomic::{AtomicU8, Ordering::Relaxed},
 };
 
+pub mod bar_displays;
 pub mod crash;
 pub mod deskmenu;
 pub mod deskwall;
