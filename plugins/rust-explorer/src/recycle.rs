@@ -162,6 +162,55 @@ pub fn list_in(dir: &Path) -> Vec<Item> {
     rd.flatten().filter_map(|e| item_at(&e.path())).collect()
 }
 
+/// The bin folder of the drive `p` is on (`X:\$Recycle.Bin\<SID>`); None for a path with no drive letter or a drive with no bin
+/// (network, optical): what the undo asks before it sends anything to the bin.
+#[must_use]
+pub fn bin_folder_of(p: &Path) -> Option<PathBuf> {
+    let Some(Component::Prefix(pre)) = p.components().next() else { return None };
+    let Prefix::Disk(letter) = pre.kind() else { return None };
+    let root = format!("{}:\\", (letter as char).to_ascii_uppercase());
+    let sid = user_sid()?;
+    drives().contains(&root).then(|| PathBuf::from(format!(r"{root}$Recycle.Bin\{sid}")))
+}
+
+/// The items that went into `bin` (one `$Recycle.Bin\<SID>` folder) at or after `since` with exactly these original paths, the newest
+/// for each path. The shell's delete hands nobody the items it made, so the undo finds them here: only `$I` files younger than `since`
+/// are read, not the thousands an old bin holds.
+#[must_use]
+pub fn fresh_in(bin: &Path, paths: &[PathBuf], since: std::time::SystemTime) -> Vec<Item> {
+    let Ok(rd) = fs::read_dir(bin) else { return Vec::new() };
+    let mut found: Vec<Item> = Vec::new();
+    for e in rd.flatten() {
+        if !e.file_name().to_string_lossy().starts_with("$I") {
+            continue;
+        }
+        let young = e.metadata().is_ok_and(|m| m.modified().into_iter().chain(m.created()).any(|t| t >= since));
+        let Some(it) = young.then(|| item_at(&e.path())).flatten() else { continue };
+        let same = |a: &Path, b: &Path| a.as_os_str().to_string_lossy().eq_ignore_ascii_case(&b.as_os_str().to_string_lossy());
+        if !paths.iter().any(|p| same(p, &it.orig)) {
+            continue;
+        }
+        match found.iter_mut().find(|f| same(&f.orig, &it.orig)) {
+            Some(old) if old.deleted < it.deleted => *old = it,
+            Some(_) => {}
+            None => found.push(it),
+        }
+    }
+    found
+}
+
+/// [`fresh_in`] over the bins of every drive the paths are on.
+#[must_use]
+pub fn fresh_for(paths: &[PathBuf], since: std::time::SystemTime) -> Vec<Item> {
+    let mut bins: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        if let Some(b) = bin_folder_of(p).filter(|b| !bins.contains(b)) {
+            bins.push(b);
+        }
+    }
+    bins.iter().flat_map(|b| fresh_in(b, paths, since)).collect()
+}
+
 /// The item whose `$I` file is `info` (None: not a `$I` file, one left without its `$R`, or one that cannot be read).
 #[must_use]
 pub fn item_at(info: &Path) -> Option<Item> {
