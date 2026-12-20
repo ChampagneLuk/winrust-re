@@ -21,7 +21,7 @@ pub struct Opts {
     pub hidden: bool,
     pub group: bool,
     pub folders_first: bool,
-    /// The icons view: its rows carry no date headings.
+    /// The icons view (its tiles are asked for thumbnails; the date headings stand over them as over the rows of the list).
     pub icons: bool,
 }
 
@@ -249,7 +249,6 @@ impl Backend for Real {
         crate::SORT_COL.store(o.col, Relaxed);
         crate::SORT_ASC.store(o.asc, Relaxed);
         crate::SHOW_HIDDEN.store(o.hidden, Relaxed);
-        crate::THUMBS.store(o.icons, Relaxed);
         crate::rows_of(dir)
     }
 

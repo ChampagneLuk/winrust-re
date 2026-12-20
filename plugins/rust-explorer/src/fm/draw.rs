@@ -10,7 +10,7 @@ use winrust_ui::{
     widgets::{
         caption::window_buttons,
         field::{FieldStyle, field_with},
-        list::{ListLook, columns, grid, list_grouped},
+        list::{ListLook, columns, grid_grouped, list_grouped},
         scroll::scroll,
     },
 };
@@ -140,6 +140,14 @@ fn cover(c: &mut Canvas<'_>, pic: &Picture, r: Rect, radius: f32) {
     let (w, h) = (pic.w * k, pic.h * k);
     let dst = Rect::new(r.cx() - w / 2.0, r.cy() - h / 2.0, w, h);
     c.masked(r, radius, Xf::NONE, |c| c.picture_in(pic, dst, 0.0, 1.0, winrust_ui::gfx::Sample::Smooth));
+}
+
+/// A date heading ("Today  12") of the list or the icons, in the box `rect` the widget gives it.
+fn head_text(c: &mut Canvas<'_>, rect: Rect, label: &str, count: usize) {
+    let font = Font::new(12.0, 600);
+    let lw = c.measure(label, font).ceil();
+    c.text(label, Rect::new(rect.x + 14.0, rect.y + 10.0, lw + 2.0, 15.0), font, T2, Align::Start);
+    c.text(&count.to_string(), Rect::new(rect.x + 14.0 + lw + 8.0, rect.y + 10.0, 60.0, 15.0), Font::new(12.0, 400), T3, Align::Start);
 }
 
 /// What a toolbar button looks like: its icon, hint and ink, and the plate it keeps while it is on.
@@ -645,13 +653,7 @@ impl Fm {
                 GROUP_H,
                 &heads,
                 &ListLook::ROWS,
-                |c, _f, k, rect| {
-                    let (label, count) = &head_info[k];
-                    let font = Font::new(12.0, 600);
-                    let lw = c.measure(label, font).ceil();
-                    c.text(label, Rect::new(rect.x + 14.0, rect.y + 10.0, lw + 2.0, 15.0), font, T2, Align::Start);
-                    c.text(&count.to_string(), Rect::new(rect.x + 14.0 + lw + 8.0, rect.y + 10.0, 60.0, 15.0), Font::new(12.0, 400), T3, Align::Start);
-                },
+                |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1),
                 |c, f, i, rect, st| {
                     let row = &rows[i];
                     let x0 = rect.x + 6.0;
@@ -780,10 +782,12 @@ impl Fm {
         let single = list.sel.len() == 1;
         // the size of the tiles (Ctrl+wheel): everything in a tile grows with it, the type of the name does not
         let k = super::zoom::SCALE[self.tile];
+        let heads = self.headings();
+        let head_info: Vec<(String, usize)> = self.heads.iter().map(|h| (h.label.clone(), h.count)).collect();
         let cols = {
             let Fm { rows, drives, bin, places, thumbs, ren, launch, .. } = self;
             let starting = launch.starting(f.now);
-            grid(c, f, ID_LIST, r, &mut list, n, 112.0 * k, 124.0 * k, |c, f, i, rect, st| {
+            grid_grouped(c, f, ID_LIST, r, &mut list, n, 112.0 * k, 124.0 * k, GROUP_H, &heads, &ListLook::TILES, |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1), |c, f, i, rect, st| {
                 let row = &rows[i];
                 vis.push((rect, i));
                 if starting {

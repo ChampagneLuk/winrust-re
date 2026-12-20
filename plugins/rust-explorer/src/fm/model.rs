@@ -421,7 +421,7 @@ impl Fm {
 
     #[must_use]
     pub fn opts(&self) -> Opts {
-        Opts { col: self.sort.0, asc: self.sort.1, hidden: self.hidden, group: self.group && !self.searching() && self.view == View::List, folders_first: self.folders_first, icons: self.view == View::Icons }
+        Opts { col: self.sort.0, asc: self.sort.1, hidden: self.hidden, group: self.group && !self.searching(), folders_first: self.folders_first, icons: self.view == View::Icons }
     }
 
     #[must_use]
@@ -665,7 +665,7 @@ impl Fm {
         } else {
             self.clock = self.be.clock();
             let mut o = self.opts();
-            o.group = self.group && self.view == View::List;
+            o.group = self.group;
             let Some(r) = self.be.list(&dir, &o) else {
                 cx.toast(tf!("Не удаётся открыть «{}»", "Can\u{2019}t open \u{201C}{}\u{201D}", ja: "「{}」を開けません", pt: "Não foi possível abrir \u{201C}{}\u{201D}", zh: "无法打开「{}」", self.label_of(&dir)), None);
                 return;
@@ -977,7 +977,7 @@ impl Fm {
             self.heads.clear();
             self.set_rows(rows);
         } else {
-            let o = Opts { group: self.group && !self.searching() && self.view == View::List, ..self.opts() };
+            let o = Opts { group: self.group && !self.searching(), ..self.opts() };
             self.be.sort(&mut rows, &o);
             self.set_rows(rows);
         }
@@ -996,7 +996,7 @@ impl Fm {
         self.view = v;
         self.thumbs.clear();
         self.asked.clear();
-        // the icons view has no date headings: the rows are listed again
+        // the thumbnails are asked for in the icons view only: the rows are listed again
         self.reload(cx);
     }
 

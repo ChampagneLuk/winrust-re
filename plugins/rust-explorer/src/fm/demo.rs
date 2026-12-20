@@ -450,7 +450,8 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
             go(&mut fm, &pics, &mut cx);
             fm.select_names(&["mountains.jpg".to_string()]);
         }
-        "grouped" => {
+        "grouped" | "grouped-icons" => {
+            fm.view = if state == "grouped" { View::List } else { View::Icons };
             fm.group = true;
             fm.sort = (1, false);
             go(&mut fm, r"C:\", &mut cx);

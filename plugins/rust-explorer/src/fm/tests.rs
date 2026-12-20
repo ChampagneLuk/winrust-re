@@ -628,9 +628,18 @@ fn group_by_date_makes_headings_that_are_no_rows() {
     t.press(VK_HOME);
     t.press(VK_DOWN);
     assert_eq!(t.fm.list.cursor, Some(1));
-    // the icons view has no headings
+    // the icons view has the same headings (#790), and its keys go by lines that never mix two groups
     t.ctrl(M);
-    assert!(t.fm.heads.is_empty());
+    assert_eq!((t.fm.view, t.fm.rows.len(), t.fm.heads.len()), (View::Icons, 10, 7));
+    t.fm.list.cols = 4;
+    t.fm.geo.lines_per_page = 3;
+    t.press(VK_HOME);
+    t.press(VK_DOWN);
+    let (heads, lines) = (t.fm.headings(), winrust_ui::widgets::list::grid_lines(10, 4, &t.fm.headings()));
+    assert!(lines.len() >= heads.len(), "every group has a line of its own: {lines:?}");
+    let cursor = t.fm.list.cursor.unwrap();
+    assert_eq!(cursor, lines[1].first, "down from the first tile is the first tile of the next line");
+    assert!(lines.iter().all(|l| heads.iter().all(|h| h.before <= l.first || h.before >= l.end)), "no line has a heading inside it: {lines:?}");
 }
 
 #[test]

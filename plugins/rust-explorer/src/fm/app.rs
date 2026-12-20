@@ -11,7 +11,7 @@ use winrust_ui::{
     widgets::{
         field,
         field_model::Ev,
-        list::{ColItem, col_of, grid_key, list_key, row_of},
+        list::{ColItem, col_of, grid_key_grouped, list_key, row_of},
         overlay::TOAST_UNDO,
         scroll::{bar_down, bar_drag, bar_id, bar_up, wheel},
     },
@@ -138,7 +138,8 @@ impl Fm {
             _ => {
                 let used = if self.view == View::Icons {
                     let lines = self.geo.lines_per_page;
-                    grid_key(&mut self.list, vk, shift, ctrl, n, lines)
+                    let heads = self.headings();
+                    grid_key_grouped(&mut self.list, vk, shift, ctrl, n, lines, &heads)
                 } else {
                     let per = self.rows_in_view();
                     list_key(&mut self.list, vk, shift, ctrl, n, per)
