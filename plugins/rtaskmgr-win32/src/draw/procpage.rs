@@ -117,6 +117,7 @@ impl Tm {
         grips(c, f, ID_COLS, Rect::new(head.x, head.y + 26.0, head.w, 34.0), &self.cols, 16.0);
         // the rows
         let list = Rect::new(area.x, area.y + head.h + 1.0, area.w, area.h - head.h - 1.0);
+        self.list_hit = Some(list);
         let n = self.rows.len();
         let mut offs = Vec::with_capacity(n + 1);
         let mut yy = 6.0f32;

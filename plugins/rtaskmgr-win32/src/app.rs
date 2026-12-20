@@ -230,6 +230,10 @@ pub struct Tm {
     pub away: bool,
     /// The row the keys moved to last, that the next frame brings into view.
     pub reveal: Option<usize>,
+    /// Where the table's rows were in the last frame (none: no table is on screen).
+    pub list_hit: Option<Rect>,
+    /// The pointer is over that table: a tick refreshes the numbers but leaves the order as it is (#772).
+    pub hover_list: bool,
 }
 
 /// The clock as the page says when it looked: `17:02`.
@@ -329,6 +333,8 @@ impl Tm {
             head_rects: Vec::new(),
             away: hidden_start,
             reveal: None,
+            list_hit: None,
+            hover_list: false,
         };
         me.enter_page();
         me
@@ -465,8 +471,14 @@ impl Tm {
         self.m.window_hidden(self.hwnd)
     }
 
-    /// One tick of the numbers (the window's, and the tray's every 5 s).
+    /// One tick of the numbers (the window's, and the tray's every 5 s). While the pointer is over the table or a row is
+    /// picked, the rows stay where they are and only their numbers change, so a process cannot slip away as it is clicked.
     pub fn tick(&mut self) {
+        self.tick_with(true);
+    }
+
+    /// `keep`: hold the order of the rows (see `tick`); F5 asks for the list sorted afresh.
+    pub fn tick_with(&mut self, keep: bool) {
         self.d.want_gpu_temp = self.page == Page::Performance && matches!(self.perf_sel, PerfKind::Gpu(_));
         let mut notes = self.m.refresh(&mut self.d);
         notes.extend(self.m.boost_done());
@@ -487,7 +499,11 @@ impl Tm {
         if self.page == Page::History && ticks.is_multiple_of(30) {
             self.m.load_history(&mut self.d);
         }
+        let held: Option<Vec<String>> = (keep && self.page_has_search() && (self.hover_list || self.sel.is_some())).then(|| self.rows.iter().map(|r| r.key.clone()).collect());
         self.rebuild();
+        if let Some(order) = held {
+            self.rows = crate::model::keep_order(std::mem::take(&mut self.rows), &order);
+        }
     }
 
     /// "Check again": the startup entries are read again and the page waits a moment.

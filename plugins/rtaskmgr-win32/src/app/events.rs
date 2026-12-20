@@ -198,7 +198,7 @@ impl App for Tm {
             ESC => self.sel.take().is_some(),
             DEL => self.delete_key(cx),
             F5 => {
-                self.tick();
+                self.tick_with(false);
                 true
             }
             LEFT | RIGHT if self.page == Page::Processes => {
@@ -316,6 +316,7 @@ impl App for Tm {
     fn wake(&mut self, cx: &mut Cx) {
         // a window shown from outside (not by us) is not "away" any more; one that was hidden or minimized is
         self.away = self.hidden();
+        self.hover_list = matches!((self.list_hit, cx.pointer), (Some(r), Some((x, y))) if r.contains(x, y));
         self.tick();
         if !self.away {
             cx.invalidate();

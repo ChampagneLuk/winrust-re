@@ -24,6 +24,7 @@ impl Tm {
         let head = Rect::new(area.x, area.y, area.w, 36.0);
         header(c, f, ID_COLS, head, &self.cols, 22.0);
         let list = Rect::new(area.x, area.y + 37.0, area.w, area.h - 37.0);
+        self.list_hit = Some(list);
         let lay = self.cols.layout(area.w - 44.0);
         let n = self.rows.len();
         let look = ListLook { gap: 2.0, radius: 10.0, inset: 10.0, top: 6.0, bottom: 6.0 };

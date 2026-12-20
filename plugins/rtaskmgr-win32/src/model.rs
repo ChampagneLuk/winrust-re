@@ -487,6 +487,32 @@ fn sort_pairs(v: &mut [(Row, Vec<Row>)], sort: (usize, bool)) {
     }
 }
 
+/// Keeps the rows in the order the user is looking at (and pointing at) while the numbers keep refreshing, so the list does not
+/// jump under the pointer every tick. A row that appeared meanwhile goes right after its group head (keys are `group#pid`) or,
+/// for a brand-new group, at the end. After upstream v0.8.7 (#772).
+pub fn keep_order(rows: Vec<Row>, order: &[String]) -> Vec<Row> {
+    let pos: HashMap<&str, usize> = order.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
+    let tail = (order.len() * 2) as f64 + 2.0;
+    let mut ranked: Vec<(f64, usize, Row)> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let rank = if let Some(&p) = pos.get(r.key.as_str()) {
+                p as f64 * 2.0
+            } else if let Some((parent, _)) = r.key.split_once('#')
+                && let Some(&p) = pos.get(parent)
+            {
+                p as f64 * 2.0 + 1.0
+            } else {
+                tail
+            };
+            (rank, i, r)
+        })
+        .collect();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    ranked.into_iter().map(|(_, _, r)| r).collect()
+}
+
 /// Путь к исполняемому файлу из команды автозагрузки (в кавычках или до первого пробела после «.exe»).
 pub fn exe_from_command(cmd: &str) -> Option<String> {
     let c = cmd.trim();
@@ -505,6 +531,23 @@ pub fn exe_from_command(cmd: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row_keyed(key: &str) -> Row {
+        Row { key: key.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn keep_order_stabilises_rows_while_the_list_refreshes() {
+        let keys = |v: Vec<Row>| v.into_iter().map(|r| r.key).collect::<Vec<_>>();
+        let old: Vec<String> = ["b", "a", "c"].iter().map(|s| s.to_string()).collect();
+        let rows = vec![row_keyed("a"), row_keyed("c"), row_keyed("b")];
+        assert_eq!(keys(keep_order(rows, &old)), ["b", "a", "c"]);
+        // an expanded group inserts its new child right under the head, not at the bottom; a new group goes last
+        let rows = vec![row_keyed("a"), row_keyed("a#2"), row_keyed("c"), row_keyed("b"), row_keyed("new"), row_keyed("new2")];
+        assert_eq!(keys(keep_order(rows, &old)), ["b", "a", "a#2", "c", "new", "new2"]);
+        // a row that left drops out without moving the others
+        assert_eq!(keys(keep_order(vec![row_keyed("c"), row_keyed("b")], &old)), ["b", "c"]);
+    }
 
     #[test]
     fn exe_extraction() {

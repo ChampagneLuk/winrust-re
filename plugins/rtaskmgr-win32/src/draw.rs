@@ -213,6 +213,7 @@ impl Tm {
         let mw = w - SIDE_W;
         self.head(c, f, SIDE_W, mw);
         let body = Rect::new(SIDE_W, HEAD_H, mw, h - HEAD_H);
+        self.list_hit = None;
         match self.page {
             Page::Processes => self.page_processes(c, f, body),
             Page::Performance => self.page_perf(c, f, body),
