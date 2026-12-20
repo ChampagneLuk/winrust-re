@@ -72,6 +72,11 @@ impl Tm {
                         self.d.want_gpu_temp = matches!(k, PerfKind::Gpu(_)); // the temperature at once, not at the next tick
                     }
                 }
+                // a right click on a device or on its card: the menu of the page
+                if b == Button::Right && ((ID_PERF..ID_PERF + 32).contains(&id) || id == ID_CHART || id == ID_PERF_CARD) {
+                    let items = self.perf_menu();
+                    cx.menu(TAG_ROW_MENU, items, Rect::new(x, y, 1.0, 0.0));
+                }
             }
             Page::Users => self.click_users(id, cx),
             Page::Boost => self.click_speed(id, cx),

@@ -53,6 +53,8 @@ pub const ID_SCROLL_SET: Id = 130;
 pub const ID_SCROLL_INS: Id = 140;
 pub const ID_COLS: Id = 150;
 pub const ID_CHART: Id = 160;
+/// The card of the chosen device on the Performance page: it takes the right click and the double click that the chart does not.
+pub const ID_PERF_CARD: Id = 161;
 pub const ID_UMET: Id = 200;
 pub const ID_USER: Id = 210;
 pub const ID_UEND: Id = 20_000; // "End task" of the Users page's apps: one id each (+ 10 000 for the row's hover), however many apps there are
@@ -134,6 +136,11 @@ pub enum Act {
     Exit,
     Toggle,
     Go(Page),
+    /// Performance page, right-click menu: the list of devices away and the chart on the whole page, or back (#946).
+    PerfSummary,
+    PerfRefresh,
+    /// The chosen device's numbers as text on the clipboard.
+    PerfCopy,
 }
 
 /// What a button of the head does.

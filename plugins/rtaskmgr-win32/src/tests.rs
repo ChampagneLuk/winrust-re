@@ -302,6 +302,34 @@ fn a_tweak_that_is_already_set_by_something_else_shows_on_and_is_not_switched() 
 }
 
 #[test]
+fn the_performance_page_has_a_menu_a_summary_view_and_copies_the_device() {
+    let (mut tm, fake) = window("performance");
+    assert!(!tm.d.cfg.summary);
+    // a right click on the card opens the menu of the page, nothing else happens
+    let mut cx = Cx::default();
+    tm.click(ID_PERF_CARD, Button::Right, 10.0, 10.0, &mut cx);
+    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Menu { tag, items, .. } if *tag == TAG_ROW_MENU && items.len() == 4)));
+    assert_eq!(tm.menu_acts, [Act::PerfSummary, Act::PerfRefresh, Act::PerfCopy]);
+    let mut cx = Cx::default();
+    tm.click(ID_CHART, Button::Left, 10.0, 10.0, &mut cx);
+    assert!(!cx.reqs.iter().any(|r| matches!(r, Req::Menu { .. })), "a left click opens no menu");
+    // the summary view: from the menu, saved; a double click on the chart takes it back
+    let mut cx = Cx::default();
+    tm.command(TAG_ROW_MENU, 0, &mut cx);
+    assert!(tm.d.cfg.summary && fake.changes().iter().any(|l| l.starts_with("save settings")));
+    tm.double(ID_CHART, &mut cx);
+    assert!(!tm.d.cfg.summary);
+    // Ctrl+C: the title, the device and the numbers of the chosen device, tab-separated
+    let mut cx = Cx::default();
+    assert!(tm.key(0x43, Mods { ctrl: true, shift: false }, &mut cx));
+    let text = cx.reqs.iter().find_map(|r| if let Req::Clipboard(t) = r { Some(t.clone()) } else { None }).expect("the clipboard");
+    assert!(text.lines().count() > 3 && text.contains('\t'), "{text}");
+    // on another page Ctrl+C is not taken
+    let (mut tm, _) = window("processes");
+    assert!(!tm.key(0x43, Mods { ctrl: true, shift: false }, &mut Cx::default()));
+}
+
+#[test]
 fn rules_come_from_the_menu_and_go_with_delete() {
     let (mut tm, _) = window("processes");
     pick(&mut tm, "winhelper.exe");

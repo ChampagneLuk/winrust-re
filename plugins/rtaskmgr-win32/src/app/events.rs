@@ -120,7 +120,12 @@ impl App for Tm {
         cx.invalidate();
     }
 
-    fn double(&mut self, id: Id, _cx: &mut Cx) {
+    fn double(&mut self, id: Id, cx: &mut Cx) {
+        // a double click on the chart or the card: the graph summary view, as in Windows' Task Manager
+        if self.page == Page::Performance && self.run.is_none() && (id == ID_CHART || id == ID_PERF_CARD) {
+            self.do_act(Act::PerfSummary, cx);
+            cx.invalidate();
+        }
         if self.page == Page::Processes
             && (ID_PROW..ID_PROW + 20_000).contains(&id)
             && let Some(k) = self.rows.get((id - ID_PROW) as usize).filter(|r| r.expandable).map(|r| r.key.clone())
@@ -186,6 +191,12 @@ impl App for Tm {
             if vk == 0x08 { t.pop(); } else { t.clear(); }
             self.search.set_text(&t);
             self.on_search_edited();
+            cx.invalidate();
+            return true;
+        }
+        // Ctrl+C on the Performance page copies the chosen device, as in Windows' Task Manager
+        if m.ctrl && vk == 0x43 && self.page == Page::Performance {
+            self.do_act(Act::PerfCopy, cx);
             cx.invalidate();
             return true;
         }
