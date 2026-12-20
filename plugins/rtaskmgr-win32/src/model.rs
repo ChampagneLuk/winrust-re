@@ -119,6 +119,7 @@ pub struct Row {
     pub sev: u8,
     pub tip: String,
     pub pids: Vec<u32>,
+    pub header: bool, // a heading of a section ("Current windows" / "Background processes", upstream #680): not selectable, only cells[0] is shown
     pub aux: String, // служебное: имя службы, ключ автозагрузки и т.п.
 }
 
@@ -243,6 +244,7 @@ fn proc_row(d: &Data, key: String, depth: u8, name: String, members: &[&Proc], e
         sev,
         tip: tip_for(members, members.len() > 1),
         pids: members.iter().map(|p| p.pid).collect(),
+        header: false,
         aux: String::new(),
     }
 }
@@ -467,6 +469,41 @@ pub fn rule_action(r: &crate::store::Rule) -> String {
     if r.enabled { what } else { tf!("Выкл. · {}", "Off · {}", ja: "オフ · {}", pt: "Desl. · {}", zh: "关 · {}", what) }
 }
 
+/// A section of the Processes page: its heading (with the number of processes) and then its rows; nothing when the section is empty.
+fn section(title: &str, key: &str, n: usize, rows: Vec<Row>) -> Vec<Row> {
+    if rows.is_empty() {
+        return vec![];
+    }
+    let head = Row { key: key.into(), header: true, cells: vec![format!("{title} ({n})")], ..Default::default() };
+    std::iter::once(head).chain(rows).collect()
+}
+
+/// The Processes page's rows in two sections: the processes with a visible window first ("Current windows", as Apps in
+/// Windows 11), then the rest ("Background processes"); each keeps the order it had, and a group keeps its children. A section
+/// with no rows has no heading. (Upstream #680.) Not for the made-up rows of a render, which follow the mockup.
+pub fn in_sections(d: &Data, rows: Vec<Row>) -> Vec<Row> {
+    let titled: HashSet<u32> = d.procs.iter().filter(|p| p.title.is_some()).map(|p| p.pid).collect();
+    let mut groups: Vec<Vec<Row>> = vec![];
+    for r in rows {
+        match groups.last_mut() {
+            Some(g) if r.depth > 0 => g.push(r),
+            _ => groups.push(vec![r]),
+        }
+    }
+    let (windows, background): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g[0].pids.iter().any(|pid| titled.contains(pid)));
+    let (nw, nb) = (windows.len(), background.len());
+    let (windows, background) = (windows.into_iter().flatten().collect(), background.into_iter().flatten().collect());
+    let mut out = section(t!("Текущие окна", "Current windows", ja: "現在のウィンドウ", pt: "Janelas atuais", zh: "当前窗口"), "section:windows", nw, windows);
+    out.extend(section(t!("Фоновые процессы", "Background processes", ja: "バックグラウンド プロセス", pt: "Processos em segundo plano", zh: "后台进程"), "section:background", nb, background));
+    out
+}
+/// The row to land on when the keys point at `t`: `t` itself, or the nearest one that is not a heading (in the direction
+/// of travel, else the other way). `t` stays when every row is a heading.
+pub fn skip_header(rows: &[Row], t: usize, down: bool) -> usize {
+    let ahead = if down { (t..rows.len()).find(|&i| !rows[i].header) } else { (0..=t.min(rows.len().saturating_sub(1))).rev().find(|&i| !rows[i].header) };
+    ahead.or_else(|| if down { (0..t).rev().find(|&i| !rows[i].header) } else { (t + 1..rows.len()).find(|&i| !rows[i].header) }).unwrap_or(t)
+}
+
 fn cmp_cells(a: &Row, b: &Row, ci: usize) -> std::cmp::Ordering {
     let (x, y) = (a.sortv.get(ci).copied().unwrap_or(f64::NAN), b.sortv.get(ci).copied().unwrap_or(f64::NAN));
     if x.is_nan() || y.is_nan() {
@@ -657,6 +694,46 @@ mod tests {
         // a search for the app finds its WebView2 processes with it
         let found = build_rows(&d, &BuildCtx { page: Page::Processes, search: "notes", expanded: &HashSet::new(), sort: default_sort(Page::Processes) });
         assert!(found.iter().any(|r| r.key == "notes.exe" && r.pids.len() == 7));
+    }
+
+    fn made_up(pid: u32, name: &str, cpu: f32, window: bool) -> Proc {
+        Proc { pid, ppid: 0, name: name.into(), exe: None, cpu, avg: cpu, mem: 1 << 20, commit: 0, disk: 0.0, net: 0.0, gpu: 0.0, reasons: vec![], title: window.then(|| "w".into()), user: String::new(), started: 0 }
+    }
+
+    #[test]
+    fn sections_have_a_heading_only_when_they_have_rows() {
+        assert!(section("S", "s", 0, vec![]).is_empty());
+        let rows = section("Current windows", "section:windows", 2, vec![row_keyed("a"), row_keyed("b")]);
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].header && !rows[1].header && !rows[2].header);
+        assert_eq!(rows[0].cells[0], "Current windows (2)");
+    }
+
+    #[test]
+    fn keys_skip_the_section_headings() {
+        let head = |k: &str| Row { key: k.into(), header: true, ..Default::default() };
+        // 0 heading, 1 a, 2 b, 3 heading, 4 c
+        let rows = vec![head("h1"), row_keyed("a"), row_keyed("b"), head("h2"), row_keyed("c")];
+        assert_eq!(skip_header(&rows, 0, true), 1, "Home lands on the first process");
+        assert_eq!(skip_header(&rows, 0, false), 1, "Up from the first process stays on it");
+        assert_eq!(skip_header(&rows, 3, true), 4, "Down over the second heading");
+        assert_eq!(skip_header(&rows, 3, false), 2, "Up over the second heading");
+        assert_eq!((skip_header(&rows, 2, true), skip_header(&rows, 4, true)), (2, 4));
+        assert_eq!(skip_header(&[head("h")], 0, true), 0);
+    }
+
+    #[test]
+    fn processes_with_a_window_go_first_and_each_section_is_sorted() {
+        let mut d = Data::blank(crate::store::Settings::default());
+        d.procs = vec![made_up(1, "bg-low.exe", 1.0, false), made_up(2, "win-low.exe", 2.0, true), made_up(3, "bg-high.exe", 9.0, false), made_up(4, "win-high.exe", 5.0, true)];
+        let exp = HashSet::new();
+        let ctx = |q| BuildCtx { page: Page::Processes, search: q, expanded: &exp, sort: default_sort(Page::Processes) };
+        let keys = |v: &[Row]| v.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+        let rows = in_sections(&d, build_rows(&d, &ctx("")));
+        assert_eq!(keys(&rows), ["section:windows", "win-high.exe", "win-low.exe", "section:background", "bg-high.exe", "bg-low.exe"]);
+        assert!(rows[0].cells[0].ends_with("(2)") && rows[3].cells[0].ends_with("(2)"), "the headings say how many");
+        // a search that only matches a background process leaves just that section
+        assert_eq!(keys(&in_sections(&d, build_rows(&d, &ctx("bg-low")))), ["section:background", "bg-low.exe"]);
     }
 
     #[test]

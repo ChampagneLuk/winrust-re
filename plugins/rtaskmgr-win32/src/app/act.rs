@@ -502,7 +502,7 @@ impl Tm {
         let esc = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         let mut out = String::from("\u{feff}");
         out += &columns(self.page).iter().map(|c| esc(c.title)).collect::<Vec<_>>().join(";");
-        for r in &self.rows {
+        for r in self.rows.iter().filter(|r| !r.header) {
             out += "\r\n";
             out += &r.cells.iter().map(|c| esc(c)).collect::<Vec<_>>().join(";");
         }

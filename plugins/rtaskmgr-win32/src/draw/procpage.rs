@@ -123,13 +123,13 @@ impl Tm {
         let mut yy = 6.0f32;
         for r in &self.rows {
             offs.push(yy);
-            yy += if r.depth > 0 { KID_H } else { ROW_H } + 2.0;
+            yy += Self::row_h(r) + 2.0;
         }
         let content = yy + 4.0;
         if let Some(i) = self.reveal.take()
             && let Some(&top) = offs.get(i)
         {
-            let h = if self.rows[i].depth > 0 { KID_H } else { ROW_H };
+            let h = Self::row_h(&self.rows[i]);
             self.proc_sc.set_extent(content, list.h);
             self.proc_sc.ensure_visible(top - 6.0, h + 12.0, f.now);
         }
@@ -140,7 +140,7 @@ impl Tm {
             let first = offs2.partition_point(|&o| o + ROW_H < v.y).min(n);
             for i in first..n {
                 let row = &self.rows[i];
-                let hgt = if row.depth > 0 { KID_H } else { ROW_H };
+                let hgt = Self::row_h(row);
                 let top = v.at(offs2[i]);
                 if top > list.y + list.h {
                     break;
@@ -156,8 +156,18 @@ impl Tm {
         self.proc_sc = sc;
     }
 
+    /// The height of a row of the table: a child, a process, or the heading of a section.
+    fn row_h(r: &Row) -> f32 {
+        if r.header { HEAD_ROW_H } else if r.depth > 0 { KID_H } else { ROW_H }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_proc_row(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, i: usize, row: &Row, rr: Rect, xs: &[f32], sel: bool) {
+        if row.header {
+            // a heading: the section's name and the number of its processes over the whole row, nothing to pick
+            c.text(&row.cells[0], Rect::new(xs[0] + 6.0, rr.y + 8.0, rr.w, rr.h - 8.0), F12M, T3, Align::Start);
+            return;
+        }
         let kid = row.depth > 0;
         let id = ID_PROW + i as Id;
         let hot = f.item(id, rr);

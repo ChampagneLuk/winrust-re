@@ -85,6 +85,8 @@ pub const NAV_PAGES: [Page; 11] = [Page::Processes, Page::Performance, Page::His
 
 pub const ROW_H: f32 = 40.0;
 pub const KID_H: f32 = 36.0;
+/// The heading of a section of the Processes page ("Current windows", "Background processes").
+pub const HEAD_ROW_H: f32 = 32.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UMetric {
@@ -397,6 +399,9 @@ impl Tm {
             let ctx = BuildCtx { page: self.page, search: &self.search.text, expanded: &self.expanded, sort: self.sort_of(self.page) };
             build_rows(&self.d, &ctx)
         };
+        if self.page == Page::Processes && self.demo.is_none() {
+            self.rows = crate::model::in_sections(&self.d, std::mem::take(&mut self.rows));
+        }
         if let Some(dm) = &self.demo {
             dm.post_rows(self.page, &mut self.rows);
         }
@@ -593,7 +598,7 @@ impl Tm {
 
     /// Selects row `i` and asks for it to be brought into view.
     pub fn select_at(&mut self, i: usize) {
-        if let Some(r) = self.rows.get(i) {
+        if let Some(r) = self.rows.get(i).filter(|r| !r.header) {
             self.sel = Some(r.key.clone());
             self.list.cursor = Some(i);
             self.reveal = Some(i);
@@ -616,6 +621,8 @@ impl Tm {
             0x23 => n - 1,
             _ => return false,
         };
+        // the section headings are no rows to land on
+        let to = crate::model::skip_header(&self.rows, to, !matches!(vk, 0x26 | 0x21));
         self.select_at(to);
         true
     }
