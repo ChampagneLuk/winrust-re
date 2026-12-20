@@ -211,6 +211,7 @@ struct TIcon {
     hwnd: HWND, // the app's callback window
     uid: u32,
     guid: [u8; 16], // zero unless the app identifies the icon by GUID
+    pid: u32,       // the process that registered the icon: a GUID icon may only be changed by it
     icon: HICON,    // our own copy
     cb: u32,        // uCallbackMessage
     ver: u32,       // NIM_SETVERSION value; >= 4 means the NOTIFYICON_VERSION_4 message format
