@@ -1027,8 +1027,8 @@ impl Settings {
                 }
             }
             Row::Cycle(_, _, Op::Night) => {
-                // four steps from Low to Maximum
-                let i = 1 + (v * 3.0).round() as usize;
+                // the steps from Low to Maximum
+                let i = 1 + (v * crate::ext::NIGHT_SPAN as f32).round() as usize;
                 if os().night_kelvin() != crate::ext::NIGHT_STEPS[i] {
                     self.pick_value(Op::Night, i, cx);
                 }

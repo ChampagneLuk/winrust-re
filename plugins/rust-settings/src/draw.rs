@@ -877,7 +877,7 @@ impl Settings {
             }
             RItem::Steps(step, label) => {
                 let track = Rect::new(x, r.cy() - 10.0, w - 62.0, 20.0);
-                self.slider(c, f, id(P_CTL), track, *step as f32 / 3.0, true, flat, false);
+                self.slider(c, f, id(P_CTL), track, *step as f32 / crate::ext::NIGHT_SPAN as f32, true, flat, false);
                 let k = label.split(" \u{b7} ").nth(1).unwrap_or(label);
                 c.text(k, Rect::new(x + w - 52.0, r.y, 52.0, r.h), BODY.tabular(), T2, Align::End);
             }

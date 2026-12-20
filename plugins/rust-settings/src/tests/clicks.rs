@@ -207,7 +207,7 @@ fn a_slider_sets_the_volume_where_it_is_pressed_and_dragged() {
 }
 
 #[test]
-fn the_night_light_strength_is_four_steps_that_reach_choose() {
+fn the_night_light_strength_is_five_steps_that_reach_choose() {
     let (mut s, d) = win("display");
     os().night_set(4800);
     d.clear_log();
@@ -216,7 +216,7 @@ fn the_night_light_strength_is_four_steps_that_reach_choose() {
     let flat = s.flat_of(|l| matches!(&l.row, Row::Cycle(_, _, Op::Night))).expect("the strength shows while it is on");
     s.tracks.push((flat, 100.0, 400.0));
     s.down(row_id(flat, P_CTL), Button::Left, 391.0, 0.0, &mut Cx::default());
-    assert_eq!(d.log(), via_choose("display", Op::Night, 4), "the right end is Maximum, entry 4 of choices()");
+    assert_eq!(d.log(), via_choose("display", Op::Night, 5), "the right end is Maximum, entry 5 of choices()");
 }
 
 #[test]
