@@ -121,6 +121,7 @@ const G_NEW_FOLDER: &str = "M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5
 const G_OUT: &str = "M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 8l4 4-4 4M19 12H9";
 const G_UNPACK: &str = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6zM10 7h4M7 10v4M17 10v4M10 17h4";
 const G_SHIELD: &str = "M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z";
+const G_COPY: &str = "M8 8h12v12H8zM4 16V4h12";
 const G_REVEAL: &str = "M3.5 7.5V18h17V9h-9l-2-2h-6z";
 const G_PIN: &str = "M9 4h6l-1 6 3 3H7l3-3zM12 13v7";
 // "Pin to the bar" and "Unpin from the bar": the glyphs of the bar's own menu for its buttons

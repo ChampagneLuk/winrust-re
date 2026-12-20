@@ -213,8 +213,8 @@ fn target_height(s: &St) -> f32 {
     let base = if s.text.is_empty() && s.results.is_empty() { p(INPUT_H) } else { p(INPUT_H + PAD + rows * ROW_H + if s.results.is_empty() { PAD } else { FOOT_H }) };
     if s.purge.is_some() {
         p(INPUT_H + PAD + PANEL_H)
-    } else if s.menu.is_some() {
-        base.max(p(INPUT_H + PAD + MENU_PAD * 2 + menu_len() as i32 * MENU_ITEM_H + 6))
+    } else if let Some(m) = &s.menu {
+        base.max(p(INPUT_H + PAD + MENU_PAD * 2 + m.len as i32 * MENU_ITEM_H + 6))
     } else {
         base
     }
@@ -224,11 +224,29 @@ unsafe fn start_anim(h: HWND) {
     SetTimer(h, T_ANIM, 15, None);
 }
 
-unsafe fn show(h: HWND, run: bool) {
-    if run {
-        let p = run::programs(); // a few thousand names, ~10 ms: fresh on every open, so new installs show up
-        st(|s| s.programs = p);
+const WM_PROGRAMS: u32 = WM_APP + 11;
+static PROGRAMS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+/// Reads what Run can start by name (PATH, App Paths) on a thread of its own: a slow folder on PATH (a network share) must never
+/// delay the card. The suggestions use the previous list until this one is in; at most one scan runs, across reopens.
+fn refresh_programs(h: HWND) {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Relaxed) {
+        return;
     }
+    let hw = h as isize;
+    let started = std::thread::Builder::new().spawn(move || {
+        *PROGRAMS.lock().unwrap() = Some(run::programs());
+        BUSY.store(false, Relaxed);
+        unsafe { PostMessageW(hw as HWND, WM_PROGRAMS, 0, 0) };
+    });
+    if started.is_err() {
+        BUSY.store(false, Relaxed);
+    }
+}
+
+unsafe fn show(h: HWND, run: bool) {
     let (x, y) = {
         let mut pt: POINT = zeroed();
         GetCursorPos(&mut pt);
@@ -261,9 +279,14 @@ unsafe fn show(h: HWND, run: bool) {
     place_ime(h); // before the first keystroke: an IME turned on inside the card must not fall back to (0, 0)
     SetTimer(h, T_CARET, 530, None);
     start_anim(h);
+    if run {
+        refresh_programs(h); // new installs show up a moment after the card
+    }
 }
 
 unsafe fn hide(h: HWND) {
+    QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // stops a content search nobody waits for
+    winrust_common::content::release(); // its cache is hundreds of MB: not kept while the card is hidden
     st(|s| s.ta = 0.0);
     start_anim(h);
 }
@@ -323,6 +346,9 @@ unsafe fn refresh(h: HWND) {
         return apply_results(h, vec![]);
     }
     let hw = h as isize;
+    if q.trim_start().starts_with(winrust_common::content::PREFIX) {
+        return search_text(hw, seq, q);
+    }
     std::thread::spawn(move || {
         let res = ask(&q);
         if QUERY_SEQ.load(SeqCst) == seq {
@@ -332,11 +358,32 @@ unsafe fn refresh(h: HWND) {
     });
 }
 
+/// `text:phrase [*.ext] [C:\folder]`: the files that hold the phrase. Reading files takes seconds (minutes the first time over
+/// cold files), so the matches are shown as they are found, and a query typed past or a card closed stops the reading.
+fn search_text(hw: isize, seq: u64, q: String) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let Some(query) = winrust_common::content::parse(&q) else { return unsafe { apply_results(hw as HWND, vec![]) } };
+    std::thread::spawn(move || {
+        let post = |res: Vec<String>| {
+            if QUERY_SEQ.load(SeqCst) == seq {
+                *ANSWER.lock().unwrap() = Some((seq, res));
+                unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
+            }
+        };
+        let res = winrust_common::content::search(&query, || QUERY_SEQ.load(SeqCst) == seq, |sofar| post(sofar.to_vec()));
+        post(res.unwrap_or_default());
+    });
+}
+
 unsafe fn apply_results(h: HWND, res: Vec<String>) {
     st(|s| {
+        // a content search adds rows under the old ones: the selection must not jump back
+        let grown = !s.results.is_empty() && res.starts_with(&s.results);
         s.results = res;
-        s.menu = None;
-        (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
+        if !grown {
+            s.menu = None;
+            (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
+        }
         s.th = target_height(s);
     });
     start_anim(h);
@@ -344,7 +391,8 @@ unsafe fn apply_results(h: HWND, res: Vec<String>) {
 
 unsafe fn open(h: HWND, reveal: bool) {
     if st(|s| s.run) {
-        return run_selected(h, reveal && GetKeyState(VK_SHIFT as i32) < 0); // Ctrl+Shift+Enter: as administrator
+        let Some(line) = st(|s| s.results.get(s.sel).cloned()) else { return };
+        return run_selected(h, &line, reveal && GetKeyState(VK_SHIFT as i32) < 0); // Ctrl+Shift+Enter: as administrator
     }
     let Some(p) = st(|s| if s.rename.is_some() { None } else { s.results.get(s.sel).cloned() }) else { return };
     AllowSetForegroundWindow(ASFW_ANY); // while we are still in front: what opens may take the foreground (#272)
@@ -352,6 +400,9 @@ unsafe fn open(h: HWND, reveal: bool) {
     if reveal {
         winrust_common::reveal(&p);
     } else {
+        // what is opened from here ranks higher in every search next time (#960); the file is replaced off the UI thread
+        let key = winrust_common::usage::key(&p);
+        std::thread::spawn(move || winrust_common::usage::bump(&key));
         open_path(p);
     }
 }
@@ -388,10 +439,12 @@ fn open_path(p: String) {
 
 /// Run mode: starts the selected row (the typed text unless another row was picked), from the user's folder
 /// like the Windows Run box. Only what started goes into the history.
-unsafe fn run_selected(h: HWND, admin: bool) {
+unsafe fn run_selected(h: HWND, line: &str, admin: bool) {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
-    let Some(line) = st(|s| s.results.get(s.sel).cloned()) else { return };
-    let (file, args) = run::split_cmd(&run::expand(&line), |p| std::path::Path::new(p).exists());
+    let (file, args) = run::split_cmd(&run::expand(line), |p| std::path::Path::new(p).exists());
+    if admin && !run::can_admin(&file) {
+        return; // a URL, a folder or a document has nothing to elevate: the card stays
+    }
     AllowSetForegroundWindow(ASFW_ANY); // what starts may come to the front (#272)
     hide(h);
     let (verb, file_w, args_w, dir_w) = (wide(if admin { "runas" } else { "open" }), wide(&file), wide(&args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
@@ -404,7 +457,10 @@ unsafe fn run_selected(h: HWND, admin: bool) {
     ei.lpDirectory = dir_w.as_ptr();
     ei.nShow = SW_SHOWNORMAL;
     if ShellExecuteExW(&mut ei) != 0 {
-        run::remember(&line);
+        run::remember(line);
+    } else if admin && GetLastError() != ERROR_CANCELLED {
+        // elevation failed for a reason of its own (not "the name is wrong"): say what Windows says
+        note(&format!("{file}\n{}", std::io::Error::from_raw_os_error(GetLastError() as i32)), MB_ICONERROR);
     } else if GetLastError() != ERROR_CANCELLED {
         note(&winrust_common::tf!("Не удалось найти «{}». Проверьте имя и попробуйте ещё раз.", "Windows cannot find '{}'. Make sure you typed the name correctly, and then try again.", ja: "Windows が '{}' を見つけられません。名前が正しいか確認して、もう一度お試しください。", pt: "O Windows não encontrou '{}'. Verifique se digitou o nome corretamente e tente novamente.", zh: "Windows 找不到“{}”。请检查名称拼写是否正确，然后重试。", file), MB_ICONERROR);
     }
@@ -539,6 +595,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             0
         }
         WM_KEYDOWN => {
+            // a held Enter must not start the command again, nor open a second elevation prompt after a cancelled one
+            if wp == VK_RETURN as usize && lp & (1 << 30) != 0 && st(|s| s.run) {
+                return 0;
+            }
             if st(|s| s.purge.is_some()) {
                 let idle = st(|s| matches!(s.purge, Some(Purge::Confirm { .. } | Purge::Done { .. })));
                 match wp as u16 {
@@ -564,11 +624,15 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             if st(|s| s.menu.is_some()) {
                 match wp as u16 {
                     VK_ESCAPE => close_menu(h),
-                    VK_RETURN => run_menu(h, st(|s| s.menu.as_ref().map_or(0, |m| m.hot))),
+                    VK_RETURN => {
+                        // Ctrl+Shift+Enter over a Run row's menu is the second action, wherever the highlight is
+                        let admin = st(|s| s.run && s.menu.as_ref().is_some_and(|m| m.len > 1)) && GetKeyState(VK_CONTROL as i32) < 0 && GetKeyState(VK_SHIFT as i32) < 0;
+                        run_menu(h, if admin { 1 } else { st(|s| s.menu.as_ref().map_or(0, |m| m.hot)) });
+                    }
                     k @ (VK_UP | VK_DOWN) => {
                         st(|s| {
                             if let Some(m) = s.menu.as_mut() {
-                                m.hot = if k == VK_DOWN { (m.hot + 1) % menu_len() } else { (m.hot + menu_len() - 1) % menu_len() };
+                                m.hot = if k == VK_DOWN { (m.hot + 1) % m.len } else { (m.hot + m.len - 1) % m.len };
                             }
                         });
                         InvalidateRect(h, null(), 0);
@@ -700,8 +764,22 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_RBUTTONUP => {
             let (x, y) = ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
             match row_at(y) {
-                Some(i) if st(|s| s.rename.is_none() && s.purge.is_none() && !s.run) => open_menu(h, i, x, y),
+                Some(i) if st(|s| s.rename.is_none() && s.purge.is_none()) => open_menu(h, i, x, y),
                 _ => close_menu(h),
+            }
+            0
+        }
+        WM_PROGRAMS => {
+            let names = PROGRAMS.lock().unwrap().take();
+            if let Some(names) = names {
+                let update = st(|s| {
+                    s.programs = names;
+                    // never move a selection or change the command under an open menu
+                    s.run && s.ta > 0.0 && s.menu.is_none() && s.sel == 0 && !s.all && !s.text.is_empty()
+                });
+                if update {
+                    text_changed(h);
+                }
             }
             0
         }
@@ -844,6 +922,9 @@ fn combo_parses_the_hotkey_file() {
 }
 
 fn main() {
+    if winrust_common::extract::serve_filter() {
+        return; // started to read one document for a content search
+    }
     if std::env::args().nth(1).as_deref() == Some("--autostart") {
         let exe = std::env::current_exe().unwrap();
         let ok = std::process::Command::new("reg")

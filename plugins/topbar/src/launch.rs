@@ -125,7 +125,7 @@ pub(crate) unsafe fn activate_here(aumid: &str) -> bool {
 pub(crate) unsafe fn open(path: &[u16]) {
     let n = path.iter().position(|&c| c == 0).unwrap_or(path.len());
     let p = String::from_utf16_lossy(&path[..n]);
-    if p.to_lowercase().ends_with(".lnk") {
+    if p.to_lowercase().ends_with(".lnk") || p.to_lowercase().ends_with(".appref-ms") {
         bump(&p);
         // the pin of a Steam game is started by Steam, as its Start entry is: the game's own exe often fails outside it
         if let Some(id) = pins::steam_pin_game(&p) {

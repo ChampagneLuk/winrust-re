@@ -55,6 +55,17 @@ fn choose(p: &mut StartPanel, icon: &str) -> Cx {
 }
 
 #[test]
+fn a_file_as_the_top_hit_has_its_folder_and_a_copy_of_its_path_as_quick_buttons() {
+    let mut p = panel();
+    type_in(&mut p, "invoice-november.pdf");
+    assert!(p.found.top && matches!(p.found.flat[0].what.what, results::Do::File { .. }), "the file is the top hit");
+    assert_eq!(p.quick().iter().map(|q| (q.0, q.1)).collect::<Vec<_>>(), [(G_FOLDER, results::How::Second), (G_COPY, results::How::Copy)]);
+    let v = p.list_view();
+    let go = 1080.0 - 16.0 - p.go_w - 6.0;
+    assert_eq!(p.hit(go - 16.0, v.y + 46.0), Some(QUICK + 1), "the copy button is the one next to the main button");
+}
+
+#[test]
 fn everything_stands_where_the_design_has_it_on_its_own_screen() {
     let l = Lay::new((1440.0, 900.0), Side::Bottom, 56.0, true);
     assert_eq!((l.area.w, l.area.h, l.cx), (1440.0, 844.0, 720.0));

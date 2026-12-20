@@ -40,6 +40,12 @@ pub fn pinned_load() {
 
 // ---------- the app list ----------
 
+/// A file of the Start menu's folders that is an app: a shortcut, or a ClickOnce app's `.appref-ms` (it has no .lnk, and the
+/// Apps folder's ids skip it, #707).
+fn is_start_entry(p: &std::path::Path) -> bool {
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk") || x.eq_ignore_ascii_case("appref-ms"))
+}
+
 /// Background: collects the Start menu shortcuts and the Store apps, then warms the icons of what is pinned.
 pub fn load() {
     fn walk(dir: &std::path::Path, depth: u8, out: &mut Vec<(String, Vec<u16>)>) {
@@ -47,7 +53,7 @@ pub fn load() {
             let p = e.path();
             if p.is_dir() && depth < 4 {
                 walk(&p, depth + 1, out);
-            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+            } else if is_start_entry(&p) {
                 let name = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
                 if !name.to_lowercase().contains("uninstall") {
                     out.push((name, wide(&p.to_string_lossy())));
@@ -1368,6 +1374,17 @@ pub fn add_demo_builtins() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clickonce_entry_is_an_app_of_the_start_menu_like_a_shortcut() {
+        use std::path::Path;
+        for yes in [r"C:\Start Menu\Programs\Tool.lnk", r"C:\Start Menu\Programs\Vendor\Tool.APPREF-MS", r"C:\Start Menu\Tool.appref-ms"] {
+            assert!(is_start_entry(Path::new(yes)), "{yes}");
+        }
+        for no in [r"C:\Start Menu\Programs\Tool.url", r"C:\Start Menu\Programs\desktop.ini", r"C:\Start Menu\Programs\appref-ms"] {
+            assert!(!is_start_entry(Path::new(no)), "{no}");
+        }
+    }
 
     #[test]
     fn search_finds_the_classic_panels_the_machine_has_once() {

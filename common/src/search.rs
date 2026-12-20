@@ -89,7 +89,7 @@ fn strip_app_ext(file: &str) -> &str {
     without_lnk.strip_suffix(".exe").unwrap_or(without_lnk)
 }
 
-fn rank_key(path: &str, full_q: &str, first: &str) -> (u8, u8, u8, usize, usize, String) {
+fn rank_key(path: &str, full_q: &str, first: &str, uses: u32) -> (u8, u8, u8, u32, usize, usize, String) {
     let l = path.to_lowercase();
     let file = l.rsplit('\\').next().unwrap_or(&l);
     let stem = strip_app_ext(file);
@@ -122,16 +122,27 @@ fn rank_key(path: &str, full_q: &str, first: &str) -> (u8, u8, u8, usize, usize,
         3
     };
 
-    (tier, junk, rank, stem.len(), l.len(), l)
+    // how often it was opened breaks ties between equally good matches (more first); it never moves a result over a better match
+    (tier, junk, rank, u32::MAX - uses, stem.len(), l.len(), l)
 }
 
 /// Re-ranks merged cross-drive paths: Start Menu apps first, then other shortcuts, programs, the rest; junk last in a tier,
 /// then the closer name match (after upstream #426).
 pub fn sort_paths(paths: &mut [String], q: &str) {
+    sort_paths_by(paths, q, |_| 0);
+}
+
+/// sort_paths, and among equally good matches the ones opened more often (uses of a result's usage::key) first.
+pub fn sort_paths_by(paths: &mut [String], q: &str, uses: impl Fn(&str) -> u32) {
     let terms: Vec<String> = q.split_whitespace().map(|t| t.to_lowercase()).collect();
     let full_q = terms.join(" ");
     let first = terms.first().map(String::as_str).unwrap_or("");
-    paths.sort_by_cached_key(|p| rank_key(p, &full_q, first));
+    paths.sort_by_cached_key(|p| rank_key(p, &full_q, first, uses(&crate::usage::key(p))));
+}
+
+/// sort_paths by what the user opened from search so far (the shared usage file).
+pub fn sort_paths_used(paths: &mut [String], q: &str) {
+    crate::usage::with(|m| sort_paths_by(paths, q, |k| m.get(k).copied().unwrap_or(0)));
 }
 
 /// One line of `%APPDATA%\WinRust\search-exclude.txt`. `D:\Builds` hides that folder and everything in it, `W:` the whole
@@ -306,7 +317,7 @@ pub fn ask_all(q: &str) -> Vec<String> {
         .filter_map(|d| ask_excluding(d, q, &rules)?.ok())
         .flat_map(|s| s.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from).collect::<Vec<_>>())
         .collect();
-    sort_paths(&mut out, q);
+    sort_paths_used(&mut out, q);
     pin_first(&mut out, q, &pins(), |p| std::path::Path::new(p).exists());
     out
 }
@@ -390,6 +401,28 @@ mod tests {
         assert_eq!(edge_paths[0], r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk");
     }
 
+    #[test]
+    fn opened_more_often_comes_first_among_equal_matches_but_never_over_a_better_name() {
+        let sm = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\";
+        let (code, codec, notes) = (format!("{sm}Code.lnk"), format!("{sm}Codecs.lnk"), format!("{sm}Notes Code.lnk"));
+        let uses = |k: &str| match k {
+            "codecs" => 50,
+            "notes code" => 9,
+            _ => 0,
+        };
+        let mut v = vec![notes.clone(), codec.clone(), code.clone()];
+        sort_paths_by(&mut v, "code", uses);
+        assert_eq!(v, [code, codec, notes], "the exact name first, then a prefix, then a word, whatever the counts");
+        let (a, b) = (format!("{sm}Alpha Edit.lnk"), format!("{sm}Bravo Edit.lnk"));
+        let mut v = vec![a.clone(), b.clone()];
+        sort_paths_by(&mut v, "edit", |k| if k == "bravo edit" { 3 } else { 0 });
+        assert_eq!(v, [b.clone(), a.clone()], "equal matches: the more opened one leads");
+        sort_paths_by(&mut v, "edit", |_| 0);
+        assert_eq!(v, [a, b], "no counts: the old order");
+        let mut files = vec![r"C:\a\notes.txt".to_string(), r"C:\b\notes.txt".to_string()];
+        sort_paths_by(&mut files, "notes", |k| if k == r"c:\b\notes.txt" { 2 } else { 0 });
+        assert_eq!(files[0], r"C:\b\notes.txt", "a file is counted by its path");
+    }
     #[test]
     fn junk_paths_rank_last_within_tier() {
         let mut exes = vec![

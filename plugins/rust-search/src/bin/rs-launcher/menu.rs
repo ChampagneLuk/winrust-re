@@ -3,12 +3,13 @@
 
 use super::*;
 
-// item 3 is "Add to Start" / "Remove from Start" (the label is picked when drawing)
-pub(crate) fn menu_labels() -> [&'static str; 7] {
+// item 4 is "Add to Start" / "Remove from Start" (the label is picked when drawing)
+pub(crate) fn menu_labels() -> [&'static str; 8] {
     [
         winrust_common::t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开"),
         winrust_common::t!("Запуск от имени администратора", "Run as administrator", ja: "管理者として実行", pt: "Executar como administrador", zh: "以管理员身份运行"),
         winrust_common::t!("Показать в папке", "Show in folder", ja: "フォルダーで表示", pt: "Mostrar na pasta", zh: "在文件夹中显示"),
+        winrust_common::t!("Копировать как путь", "Copy as path", ja: "パスとしてコピー", pt: "Copiar como caminho", zh: "复制文件地址"),
         winrust_common::t!("Добавить в Пуск", "Add to Start", ja: "スタートに追加", pt: "Adicionar ao Iniciar", zh: "添加到开始菜单"),
         winrust_common::t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名"),
         winrust_common::t!("В корзину", "Move to Recycle Bin", ja: "ごみ箱に移動", pt: "Mover para a Lixeira", zh: "移动到回收站"),
@@ -16,9 +17,6 @@ pub(crate) fn menu_labels() -> [&'static str; 7] {
     ]
 }
 
-pub(crate) fn menu_len() -> usize {
-    7
-}
 
 /// topbar's Start list: one path per line (the same file topbar reads when its Start panel opens).
 pub(crate) fn start_file() -> std::path::PathBuf {
@@ -47,6 +45,7 @@ pub(crate) const MENU_PAD: i32 = 6;
 pub(crate) const DANGER: Rgb = (248, 113, 113);
 
 pub(crate) struct MenuSt {
+    pub(super) len: usize, // how many of menu_labels() it offers: Run mode has Run and Run as administrator only
     x: i32,
     y: i32,
     pub(super) hot: usize,
@@ -81,7 +80,7 @@ pub(crate) fn protected(p: &str) -> bool {
 // stalls the animation timers). x/y are client pixels of the click.
 pub(crate) fn menu_rect(s: &St, m: &MenuSt) -> (i32, i32, i32, i32) {
     let p = |v: i32| (v as f32 * s.scale).round() as i32;
-    let (w, h) = (p(MENU_W), p(MENU_PAD) * 2 + menu_len() as i32 * p(MENU_ITEM_H));
+    let (w, h) = (p(MENU_W), p(MENU_PAD) * 2 + m.len as i32 * p(MENU_ITEM_H));
     let l = m.x.min(p(W) - w - p(6)).max(p(6));
     let t = m.y.min(s.height.round() as i32 - h - p(6)).max(0);
     (l, t, l + w, t + h)
@@ -93,7 +92,7 @@ pub(crate) fn menu_hit(x: i32, y: i32) -> Option<Option<usize>> {
         let m = s.menu.as_ref()?;
         let (l, t, r, b) = menu_rect(s, m);
         let p = |v: i32| (v as f32 * s.scale).round() as i32;
-        Some((x >= l && x < r && y >= t && y < b).then(|| (((y - t - p(MENU_PAD)) / p(MENU_ITEM_H)).max(0) as usize).min(menu_len() - 1)))
+        Some((x >= l && x < r && y >= t && y < b).then(|| (((y - t - p(MENU_PAD)) / p(MENU_ITEM_H)).max(0) as usize).min(m.len - 1)))
     })
 }
 
@@ -101,7 +100,8 @@ pub(crate) unsafe fn open_menu(h: HWND, row: usize, x: i32, y: i32) {
     st(|s| {
         if let Some(path) = s.results.get(row).cloned() {
             s.sel = row;
-            s.menu = Some(MenuSt { x, y, hot: 0, path });
+            let len = if s.run { run::menu_len(&path) } else { menu_labels().len() };
+            s.menu = Some(MenuSt { x, y, hot: 0, path, len });
             s.th = target_height(s); // room for the menu even under a single result
         }
     });
@@ -119,8 +119,11 @@ pub(crate) unsafe fn close_menu(h: HWND) {
 }
 
 pub(crate) unsafe fn run_menu(h: HWND, i: usize) {
-    let Some(p) = st(|s| s.menu.as_ref().map(|m| m.path.clone())) else { return };
+    let Some(p) = st(|s| s.menu.as_ref().filter(|m| i < m.len).map(|m| m.path.clone())) else { return };
     close_menu(h);
+    if st(|s| s.run) {
+        return run_selected(h, &p, i == 1);
+    }
     match i {
         0 => open(h, false),
         1 => {
@@ -129,9 +132,10 @@ pub(crate) unsafe fn run_menu(h: HWND, i: usize) {
             ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&p).as_ptr(), null(), null(), SW_SHOWNORMAL);
         }
         2 => open(h, true),
-        3 => start_toggle(&p),
-        4 => begin_rename(h, &p),
-        _ => remove(h, &p, i == 6),
+        3 => _ = clip::set(h, &format!("\"{p}\"")), // quoted, as Explorer writes it (#847)
+        4 => start_toggle(&p),
+        5 => begin_rename(h, &p),
+        _ => remove(h, &p, i == 7),
     }
 }
 

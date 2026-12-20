@@ -10,12 +10,14 @@ use std::{
 };
 
 pub mod bar_displays;
+pub mod content;
 pub mod crash;
 pub mod deskmenu;
 pub mod deskwall;
 pub mod desktop;
 pub mod disk;
 pub mod eco;
+pub mod extract;
 pub mod fg;
 pub mod filemenu;
 pub mod files;
@@ -35,6 +37,7 @@ pub mod svc;
 pub mod terminal;
 pub mod tweaks;
 pub mod uninstall;
+pub mod usage;
 
 /// Console programs print the UI language, and Rust writes UTF-8: a console decodes those bytes with its output code page,
 /// which is 936 on a Chinese Windows, so every non-ASCII line would come out as noise. Switch this window's output code

@@ -90,9 +90,9 @@ static PINS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The files of an answer in the order the box lists them: the service's ranking, pins whose file name holds every word first
 /// (upstream's rule), the pins that are gone before them. `meta` says whether a path is there and a folder.
-fn arrange(q: &str, mut paths: Vec<String>, pins: &[String], meta: impl Fn(&str) -> Option<bool>) -> Vec<FileHit> {
-    use winrust_common::search::{pin_first, sort_paths};
-    sort_paths(&mut paths, q);
+fn arrange(q: &str, mut paths: Vec<String>, pins: &[String], meta: impl Fn(&str) -> Option<bool>, uses: impl Fn(&str) -> u32) -> Vec<FileHit> {
+    use winrust_common::search::{pin_first, sort_paths_by};
+    sort_paths_by(&mut paths, q, uses); // among equally good names the ones opened more often lead
     pin_first(&mut paths, q, pins, |p| meta(p).is_some());
     let mut matching = Vec::new();
     pin_first(&mut matching, q, pins, |_| true);
@@ -111,6 +111,14 @@ pub(super) fn ask_files(q: &str) {
     use std::sync::atomic::Ordering::Relaxed;
     let q = q.trim().to_string();
     let gen_ = FILE_GEN.fetch_add(1, Relaxed) + 1;
+    stop_text(); // a content search nobody waits for any more
+    if q.to_lowercase().starts_with(winrust_common::content::PREFIX) {
+        *FILES.lock().unwrap() = (String::new(), Vec::new());
+        if winrust_common::content::parse(&q).is_some() {
+            ask_text(q, gen_);
+        }
+        return;
+    }
     if q.chars().count() < 2 {
         *FILES.lock().unwrap() = (String::new(), Vec::new());
         return;
@@ -121,13 +129,151 @@ pub(super) fn ask_files(q: &str) {
             return;
         }
         let pins = winrust_common::search::pins();
-        let hits = arrange(&q, winrust_common::search::ask_all(&q), &pins, |p| std::fs::metadata(p).ok().map(|m| m.is_dir()));
+        let hits = arrange(&q, winrust_common::search::ask_all(&q), &pins, |p| std::fs::metadata(p).ok().map(|m| m.is_dir()), winrust_common::usage::count);
         if FILE_GEN.load(Relaxed) == gen_ {
             *PINS.lock().unwrap() = pins;
             *FILES.lock().unwrap() = (q.to_lowercase(), hits);
             super::panel::refresh();
         }
     });
+}
+
+/// The content search (`text:phrase *.rs C:\folder`, see `winrust_common::content`) runs as `rs.exe` of the search plugin, never in
+/// this process: it reads and parses the user's files, and a parser that panics must not take the bar down (the bar aborts on a
+/// panic). Its answer stands in `FILES` under the query plus a tag, `\u{1}`, the state (`r` reading, `d` done, `x` the service did not
+/// answer) and the number of hits, so a growing list counts as a new answer.
+static TEXT_CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
+/// A content search is cut off after this long, with what it has found.
+const TEXT_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Ends the content search that runs, if one does.
+fn stop_text() {
+    let child = TEXT_CHILD.lock().unwrap().take();
+    if let Some(mut c) = child {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+/// Is `stored` (what `FILES` was last set for) the answer to `q`?
+fn answers(stored: &str, q: &str) -> bool {
+    stored.strip_prefix(q).is_some_and(|rest| rest.is_empty() || rest.starts_with('\u{1}'))
+}
+
+/// The state of the content search `stored` is the answer of (`r`, `d`, `x`), or None for a name search.
+fn text_state(stored: &str) -> Option<char> {
+    stored.split_once('\u{1}').and_then(|(_, tag)| tag.chars().next())
+}
+
+/// What the content search of `q` is doing (the lower-case query): the state of its answer, `r` while there is none yet.
+pub(super) fn text_status(q: &str) -> Option<char> {
+    let f = FILES.lock().unwrap();
+    q.starts_with(winrust_common::content::PREFIX).then(|| if answers(&f.0, q) { text_state(&f.0).unwrap_or('d') } else { 'r' })
+}
+
+fn ask_text(q: String, gen_: u32) {
+    use std::{io::BufRead, os::windows::process::CommandExt, process::{Command, Stdio}, sync::atomic::Ordering::Relaxed, time::{Duration, Instant}};
+    std::thread::spawn(move || {
+        // reading files is dear: typing on must not start one search per letter
+        std::thread::sleep(Duration::from_millis(400));
+        if FILE_GEN.load(Relaxed) != gen_ {
+            return;
+        }
+        let key = q.to_lowercase();
+        let put = |state: char, hits: &[FileHit]| {
+            if FILE_GEN.load(Relaxed) == gen_ {
+                *FILES.lock().unwrap() = (format!("{key}\u{1}{state}{}", hits.len()), hits.to_vec());
+                super::panel::refresh();
+            }
+        };
+        let rs = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"rs-search\rs.exe");
+        let mut cmd = Command::new(&rs);
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: the user keeps working while it reads
+        cmd.arg(&q).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000 | 0x0000_4000);
+        let Some(mut child) = rs.is_file().then(|| cmd.spawn().ok()).flatten() else { return put('x', &[]) };
+        let Some(out) = child.stdout.take() else { return put('x', &[]) };
+        *TEXT_CHILD.lock().unwrap() = Some(child);
+        put('r', &[]);
+        std::thread::spawn(move || {
+            std::thread::sleep(TEXT_LIMIT);
+            if FILE_GEN.load(Relaxed) == gen_ {
+                stop_text(); // what it found so far stays
+            }
+        });
+        let (mut hits, mut shown) = (Vec::<FileHit>::new(), Instant::now());
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if FILE_GEN.load(Relaxed) != gen_ {
+                return; // typed on: the new search has killed this one
+            }
+            if !line.is_empty() && !hits.iter().any(|h| h.path == line) {
+                hits.push(FileHit { path: line, dir: false, gone: false });
+                if shown.elapsed() >= Duration::from_millis(150) {
+                    put('r', &hits);
+                    shown = Instant::now();
+                }
+            }
+        }
+        if FILE_GEN.load(Relaxed) != gen_ {
+            return;
+        }
+        let child = TEXT_CHILD.lock().unwrap().take();
+        let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
+        // exit code 1 and nothing found: the service of the drive is not running (or is too old to list files)
+        put(if code == Some(1) && hits.is_empty() { 'x' } else { 'd' }, &hits);
+    });
+}
+
+/// The rows of a content search in the box: what it found so far, and a line saying what it is doing or why it found nothing.
+fn text_rows(q: &str) -> Vec<Row> {
+    let hint = |name: &str, sub: &str| Row { name: name.to_string(), sub: sub.to_string(), action: "", glyph: Glyph::Path(FILE), run: Run::Cmd(String::new()) };
+    let how = r"text:phrase *.rs C:\folder";
+    if winrust_common::content::parse(q).is_none() {
+        return vec![hint(t!("Введите текст для поиска в файлах", "Type the text to find inside files", ja: "ファイル内で探すテキストを入力", pt: "Digite o texto a procurar nos arquivos", zh: "输入要在文件中查找的文字"), how)];
+    }
+    let (stored, hits) = {
+        let f = FILES.lock().unwrap();
+        (f.0.clone(), f.1.clone())
+    };
+    text_rows_of(q, &stored, hits)
+}
+
+/// `text_rows` for the answer `stored` (see `answers`) with `hits`.
+fn text_rows_of(q: &str, stored: &str, hits: Vec<FileHit>) -> Vec<Row> {
+    let hint = |name: &str, sub: &str| Row { name: name.to_string(), sub: sub.to_string(), action: "", glyph: Glyph::Path(FILE), run: Run::Cmd(String::new()) };
+    let how = r"text:phrase *.rs C:\folder";
+    let (hits, state) = if answers(stored, q) { (hits, text_state(stored).unwrap_or('d')) } else { (Vec::new(), 'r') };
+    let open = t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开");
+    let mut rows: Vec<Row> = hits
+        .into_iter()
+        .map(|h| {
+            let name = std::path::Path::new(&h.path).file_name().map_or_else(|| h.path.clone(), |n| n.to_string_lossy().to_string());
+            Row { name, sub: parent_of(&h.path), action: open, glyph: Glyph::Shell(h.path.clone()), run: Run::Open(h.path) }
+        })
+        .collect();
+    match (state, rows.is_empty()) {
+        ('x', true) => rows.push(hint(t!("Служба поиска не отвечает", "The search service does not answer", ja: "検索サービスが応答しません", pt: "O serviço de busca não responde", zh: "搜索服务无响应"), "")),
+        ('d', true) => rows.push(hint(t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容"), how)),
+        ('r', _) => rows.push(hint(t!("Читаю файлы…", "Reading files…", ja: "ファイルを読み取り中…", pt: "Lendo arquivos…", zh: "正在读取文件…"), "")),
+        _ => {}
+    }
+    rows
+}
+
+/// The title and the line under it that a panel shows in place of "nothing found" for a content search that is reading, found
+/// nothing, or has no phrase yet (`q`: the lower-case query).
+pub(super) fn text_note(q: &str) -> Option<(&'static str, &'static str)> {
+    let how = r"text:phrase *.rs C:\folder";
+    if !q.starts_with(winrust_common::content::PREFIX) {
+        return None;
+    }
+    if winrust_common::content::parse(q).is_none() {
+        return Some((t!("Введите текст для поиска в файлах", "Type the text to find inside files", ja: "ファイル内で探すテキストを入力", pt: "Digite o texto a procurar nos arquivos", zh: "输入要在文件中查找的文字"), how));
+    }
+    Some(match text_status(q) {
+        Some('x') => (t!("Служба поиска не отвечает", "The search service does not answer", ja: "検索サービスが応答しません", pt: "O serviço de busca não responde", zh: "搜索服务无响应"), ""),
+        Some('d') => (t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容"), how),
+        _ => (t!("Читаю файлы…", "Reading files…", ja: "ファイルを読み取り中…", pt: "Lendo arquivos…", zh: "正在读取文件…"), ""),
+    })
 }
 
 /// The file search has answered something other than what `seen` was built from: the list is due again.
@@ -139,7 +285,7 @@ pub(super) fn files_changed(seen: &str) -> bool {
 /// Start launcher lists them in its own cards (see `start_panel::results`).
 pub(super) fn files(q: &str) -> (Vec<(String, bool)>, String) {
     let f = FILES.lock().unwrap();
-    (if f.0 == q { f.1.iter().filter(|h| !h.gone).map(|h| (h.path.clone(), h.dir)).collect() } else { Vec::new() }, f.0.clone())
+    (if answers(&f.0, q) { f.1.iter().filter(|h| !h.gone).map(|h| (h.path.clone(), h.dir)).collect() } else { Vec::new() }, f.0.clone())
 }
 
 /// Makes up what the file search answered for `q` (the renderer of previews: the service is not asked).
@@ -151,7 +297,7 @@ pub(crate) fn set_files(q: &str, files: Vec<(String, bool)>) {
 pub(crate) fn set_files_pinned(q: &str, files: Vec<(String, bool)>, pins: Vec<String>, gone: &[String]) {
     let q = q.trim().to_lowercase();
     let meta = |p: &str| if gone.iter().any(|g| g.eq_ignore_ascii_case(p)) { None } else { Some(files.iter().find(|f| f.0.eq_ignore_ascii_case(p)).is_some_and(|f| f.1)) };
-    let hits = arrange(&q, files.iter().map(|f| f.0.clone()).collect(), &pins, meta);
+    let hits = arrange(&q, files.iter().map(|f| f.0.clone()).collect(), &pins, meta, |_| 0);
     *PINS.lock().unwrap() = pins;
     *FILES.lock().unwrap() = (q, hits);
 }
@@ -164,7 +310,7 @@ fn toggle_pin(path: &str) {
     let had: Vec<(String, bool)> = f.1.iter().filter(|h| !h.gone).map(|h| (h.path.clone(), h.dir)).collect();
     let meta = |p: &str| had.iter().find(|h| h.0.eq_ignore_ascii_case(p)).map(|h| h.1).or_else(|| std::fs::metadata(p).ok().map(|m| m.is_dir()));
     let q = f.0.clone();
-    f.1 = arrange(&q, had.iter().map(|h| h.0.clone()).collect(), &pins, meta);
+    f.1 = arrange(&q, had.iter().map(|h| h.0.clone()).collect(), &pins, meta, winrust_common::usage::count);
     *PINS.lock().unwrap() = pins;
 }
 
@@ -179,6 +325,13 @@ fn pinned_word() -> &'static str {
 pub(super) fn find(q: &str, max_rows: usize) -> (Vec<Group>, String) {
     let sub_app = t!("Приложение", "App", ja: "アプリ", pt: "App", zh: "应用");
     let open = t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开");
+    if q.starts_with(winrust_common::content::PREFIX) {
+        // `text:phrase`: what is inside the files, nothing else (apps, commands and settings have no text to match)
+        let seen = FILES.lock().unwrap().0.clone();
+        let mut rows = text_rows(q);
+        rows.truncate(max_rows);
+        return (vec![Group { title: t!("В файлах", "In files", ja: "ファイル内", pt: "Nos arquivos", zh: "文件内容"), rows }], seen);
+    }
     let mut groups: Vec<Group> = Vec::new();
     let found = apps::search(q).into_iter().take(PER_GROUP);
     let rows = found.map(|a| Row { name: a.name.clone(), sub: if apps::steam_id(&a.path).is_some() { apps::steam_game_label() } else { sub_app }.to_string(), action: open, glyph: Glyph::App(a.path.clone()), run: Run::App(a) }).collect();
@@ -186,7 +339,7 @@ pub(super) fn find(q: &str, max_rows: usize) -> (Vec<Group>, String) {
     groups.push(Group { title: t!("Команды", "Commands", ja: "コマンド", pt: "Comandos", zh: "命令"), rows: commands(q).into_iter().take(PER_GROUP).collect() });
     let (seen, files) = {
         let f = FILES.lock().unwrap();
-        (f.0.clone(), if f.0 == q { f.1.clone() } else { Vec::new() })
+        (f.0.clone(), if answers(&f.0, q) { f.1.clone() } else { Vec::new() })
     };
     let pins = PINS.lock().unwrap().clone();
     let rows = files
@@ -240,12 +393,16 @@ pub(super) fn run_row(row: Row, admin: bool, cx: &mut Cx) -> bool {
             cx.close_then(move || if admin && apps::is_file(&a) { apps::launch_admin(&a) } else { apps::launch(&a) });
             false
         }
+        Run::Cmd(c) if c.is_empty() => false, // a line that only tells something (a content search reading)
         Run::Cmd(c) => {
             cx.close_then(move || run_command(&c, admin));
             false
         }
         Run::Open(p) => {
-            cx.close_then(move || open_str(&p));
+            cx.close_then(move || {
+                winrust_common::usage::bump(&winrust_common::usage::key(&p)); // search ranks what is opened more often higher
+                open_str(&p);
+            });
             false
         }
         Run::Uri(u) => {
@@ -325,6 +482,12 @@ pub struct SearchPanel {
     /// A toggle was pressed: its row reads the new state a moment later.
     reread_at: u64,
     recent_files: Vec<apps::Recent>,
+}
+
+impl Drop for SearchPanel {
+    fn drop(&mut self) {
+        stop_text(); // the box is closed: nobody waits for what a content search would find
+    }
 }
 
 impl SearchPanel {
@@ -1076,10 +1239,35 @@ mod tests {
         let files = vec![r"D:\Docs\Budget 2027.xlsx".to_string(),r"C:\a\Plan 2027.docx".to_string()];
         let pins = vec![r"D:\Docs\Budget 2027.xlsx".to_string(), r"E:\Old\Taxes 2027.pdf".to_string(), r"E:\Old\Other.pdf".to_string()];
         let there = |p: &str| (!p.starts_with('E')).then_some(false);
-        let hits = arrange("2027", files, &pins, there);
+        let hits = arrange("2027", files, &pins, there, |_| 0);
         let got: Vec<(&str, bool)> = hits.iter().map(|h| (h.path.as_str(), h.gone)).collect();
         // the gone pin first (its name matches), then the pinned file, then the rest as ranked; a pin that does not match stays out
         assert_eq!(got, [(r"E:\Old\Taxes 2027.pdf", true), (r"D:\Docs\Budget 2027.xlsx", false), (r"C:\a\Plan 2027.docx", false)]);
+    }
+
+    #[test]
+    fn a_content_search_stands_in_files_under_its_query_and_a_growing_list_is_a_new_answer() {
+        let hit = |p: &str| FileHit { path: p.into(), dir: false, gone: false };
+        assert!(answers("text:needle", "text:needle") && answers("text:needle\u{1}r2", "text:needle"));
+        assert!(!answers("text:needle2\u{1}r2", "text:needle") && !answers("", "text:needle"), "another query's answer is not this one's");
+        assert_eq!((text_state("text:a\u{1}d3"), text_state("text:a")), (Some('d'), None));
+        let on = |stored: &str, hits: Vec<FileHit>| text_rows_of("text:needle", stored, hits);
+        // reading, nothing yet: one line that says so, and Enter on it does nothing
+        let rows = on("", vec![]);
+        assert!(matches!(&rows[..], [r] if matches!(&r.run, Run::Cmd(c) if c.is_empty())));
+        // reading, two found: the files, then the line that it goes on
+        let rows = on("text:needle\u{1}r2", vec![hit(r"C:\a\x.txt"), hit(r"C:\b\y.docx")]);
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).take(2).collect::<Vec<_>>(), ["x.txt", "y.docx"]);
+        assert!(matches!(&rows[0].run, Run::Open(p) if p == r"C:\a\x.txt") && matches!(&rows[2].run, Run::Cmd(c) if c.is_empty()) && rows.len() == 3);
+        // done: just the files; done with none, or no service: a line
+        assert_eq!(on("text:needle\u{1}d1", vec![hit(r"C:\a\x.txt")]).len(), 1);
+        assert!(matches!(&on("text:needle\u{1}d0", vec![])[..], [r] if matches!(&r.run, Run::Cmd(_))));
+        assert!(matches!(&on("text:needle\u{1}x0", vec![])[..], [r] if r.sub.is_empty()), "no service: no hint of how to type it");
+        // no phrase yet: how to type one, in the box and in Start
+        assert!(winrust_common::content::parse("text:").is_none());
+        assert_eq!(text_rows("text:").len(), 1);
+        assert_eq!(text_note("text:").map(|n| n.1), Some(r"text:phrase *.rs C:\folder"));
+        assert_eq!(text_note("notes"), None);
     }
 
     #[test]
