@@ -33,6 +33,7 @@ mod listing; // a folder listed in one pass with FindFirstFileExW (large fetch)
 mod longpath; // the \\?\ form of a path past MAX_PATH, for the Win32 calls that take a plain path
 mod zipx; // our own ZIP engine (deflate, inflate, container)
 mod jobs; // our own copier, ZIP packer, ZIP/7z unpacker (background, progress in the status line)
+mod classic; // the desktop hands Explorer's own folder windows (explorer.exe /select) over to us (#869)
 mod shellwin; // registers the window as a shell window: "Show in folder" from other apps selects the file
 mod shellmenu; // the bar's menu for files and folders: the shell's items offered to it, what it chooses run here
 mod power; // the desktop's Alt+F4: shut down, restart, sleep, sign out

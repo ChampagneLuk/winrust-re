@@ -18,7 +18,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, ClientToScreen, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::{ChangeWindowMessageFilterEx, IsIconic, IsWindow, KillTimer, MSGFLT_ALLOW, PostMessageW, SW_RESTORE, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow, WM_APP, WM_APPCOMMAND, WM_COPYDATA, WM_DEVICECHANGE, WM_LBUTTONUP, WM_NCDESTROY, WM_TIMER},
+        WindowsAndMessaging::{ChangeWindowMessageFilterEx, IsIconic, IsWindow, KillTimer, MSGFLT_ALLOW, PostMessageW, SW_RESTORE, SendMessageW, SetTimer, ShowWindow, WM_APP, WM_APPCOMMAND, WM_COPYDATA, WM_DEVICECHANGE, WM_LBUTTONUP, WM_NCDESTROY, WM_TIMER},
     },
 };
 use winrust_common::{deskmenu, filemenu, t, tf};
@@ -253,7 +253,8 @@ pub fn raise(hwnd: isize) {
         if IsIconic(hw(hwnd)) != 0 {
             ShowWindow(hw(hwnd), SW_RESTORE);
         }
-        SetForegroundWindow(hw(hwnd));
+        // a plain SetForegroundWindow is refused when the asking app is not in front: the window opened behind it (#792)
+        winrust_common::fg::force(hw(hwnd));
     }
 }
 
@@ -288,7 +289,11 @@ pub fn run(owner: isize, d: Do) {
         Do::TabHop(i) => winrust_ui::window::post(owner, MSG_TAB_HOP, i, 0),
         Do::NetConnect(p) => {
             std::thread::spawn(move || {
-                let ok = crate::files::net_connect(hw(owner), &p);
+                // a bare \\server asks for its login through IPC$ and lists the shares; a share or a folder in it opens the share
+                let ok = match crate::files::unc_server(&p) {
+                    Some(server) => crate::files::net_list_shares(hw(owner), &server),
+                    None => crate::files::net_connect(hw(owner), &p),
+                };
                 post_boxed(owner, MSG_NET, (p, ok));
             });
         }
@@ -492,9 +497,12 @@ pub fn places() -> Places {
     ];
     let dirs = crate::pins::known_dirs();
     for p in crate::pins::pins() {
-        if p.is_dir() {
+        // a pinned network folder stays in the list while its server is away (asking a share whether it is a folder would stall the window)
+        let net = p.to_string_lossy().starts_with(r"\\") && !p.to_string_lossy().starts_with(r"\\?\");
+        if net || p.is_dir() {
             let (title, icon) = match dirs.iter().position(|d| d.as_ref() == Some(&p)) {
                 Some(i) => (known[i].0.to_string(), IconKind::Folder(Some(known[i].1))),
+                None if net => (p.to_string_lossy().trim_end_matches('\\').rsplit('\\').next().unwrap_or_default().to_string(), IconKind::Drive(DriveKind::Net)),
                 None => (p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()), IconKind::Folder(None)),
             };
             quick.push(Place { title, path: p, icon, pinned: true });
@@ -578,6 +586,12 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
     static TX: OnceLock<Sender<ThumbReq>> = OnceLock::new();
     TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<ThumbReq>();
+        // Four workers: a folder seen for the first time has its pictures made one by one by their handlers (3D models, videos, folders
+        // made of their contents), and with one worker the last picture waited for all the others. They share the queue; the one that
+        // waits for work holds its lock while it does, and the others wait behind it (#757).
+        let shared = std::sync::Arc::new(std::sync::Mutex::new((rx, super::thumbcache::Pending::default())));
+        for _ in 0..4 {
+        let shared = shared.clone();
         std::thread::spawn(move || {
             use std::os::windows::ffi::OsStrExt;
             use windows::{
@@ -593,15 +607,19 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 // what was asked while a picture was being made is a new burst, and the newest burst goes first: after a fast scroll
                 // the rows in view now are done before the ones that were in view a moment ago (see thumbcache::Pending)
-                let mut pending = super::thumbcache::Pending::default();
                 loop {
-                    if pending.is_empty() {
-                        let Ok(first) = rx.recv() else { break };
-                        pending.push_burst(std::iter::once(first).chain(rx.try_iter()));
-                    } else {
-                        pending.push_burst(rx.try_iter());
-                    }
-                    let Some(r) = pending.pop() else { continue };
+                    let next = {
+                        let mut g = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let (rx, pending) = &mut *g;
+                        if pending.is_empty() {
+                            let Ok(first) = rx.recv() else { break };
+                            pending.push_burst(std::iter::once(first).chain(rx.try_iter()));
+                        } else {
+                            pending.push_burst(rx.try_iter());
+                        }
+                        pending.pop()
+                    };
+                    let Some(r) = next else { continue };
                     if r.era != crate::GEN.load(std::sync::atomic::Ordering::Relaxed) {
                         continue;
                     }
@@ -616,6 +634,7 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
                 }
             }
         });
+        }
         tx
     })
 }

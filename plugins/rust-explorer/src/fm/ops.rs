@@ -217,7 +217,7 @@ impl Fm {
         if new.is_empty() || new == old {
             return self.rename_cancel(cx);
         }
-        if new.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+        if crate::jobs::has_invalid_name_chars(&new) {
             r.bad += 1;
             cx.toast(t!("В имени не может быть \\ / : * ? \" < > |", "A name can\u{2019}t contain \\ / : * ? \" < > |"), None);
             cx.invalidate();
@@ -617,6 +617,9 @@ impl Fm {
             self.addr_edit = false;
             self.go(bin_dir(), cx);
             cx.focus(ID_LIST);
+        } else if crate::files::unc_server(&p).is_some() {
+            // a bare \\server: the login and the list of its shares come from a worker; the folder is not asked about (it may wait for the network)
+            self.be.run(self.hwnd, Do::NetConnect(p));
         } else if !text.is_empty() && self.be.is_target(&p) {
             self.addr_edit = false;
             self.go(p, cx);

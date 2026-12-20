@@ -123,6 +123,11 @@ fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<Pa
     Ok(())
 }
 
+/// True when `name` cannot be a file name: one of \ / : * ? " < > | or a control character (a rename to it is refused, #683).
+pub fn has_invalid_name_chars(name: &str) -> bool {
+    name.chars().any(|c| c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+}
+
 /// `name`, or "name (2).ext", "name (3).ext"... the first that does not exist in `dir`.
 pub fn free_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
     let (stem, ext) = match name.rsplit_once('.') {
@@ -167,9 +172,20 @@ pub fn can_fast_copy(from: &[PathBuf], to: &Path) -> bool {
     to.is_dir() && to.has_root() && !from.is_empty() && from.iter().all(|p| p.has_root() && fs::symlink_metadata(p).is_ok() && !to.starts_with(p))
 }
 
-/// Some source's name is already taken in `to` (its own folder included). Only "not found" means free, as in `free_name`.
+/// `p` is the very item sitting at `dst` (the same folder, maybe spelled differently: the clipboard and the address bar can differ).
+pub fn is_itself(p: &Path, dst: &Path) -> bool {
+    fs::canonicalize(p).ok().zip(fs::canonicalize(dst).ok()).is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+}
+
+/// Some source's name is already taken in `to` by another item. Only "not found" means free, as in `free_name`. A paste into the folder
+/// the item sits in is no clash: our copier gives the new one " (2)", while the shell refuses with "source and destination names are the
+/// same" (#831). A file from elsewhere with a taken name still goes to the shell, which asks what to do (#433).
 pub fn clashes(from: &[PathBuf], to: &Path) -> bool {
-    from.iter().any(|p| p.file_name().is_some_and(|n| !fs::symlink_metadata(to.join(n)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)))
+    from.iter().any(|p| {
+        let Some(name) = p.file_name() else { return false };
+        let dst = to.join(name);
+        !fs::symlink_metadata(&dst).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && !is_itself(p, &dst)
+    })
 }
 
 /// The destination accepts new files without elevation (otherwise the shell copy asks for it).
@@ -263,6 +279,19 @@ fn copy_file(src: &Path, dst: &Path, size: u64, p: &Progress) -> std::io::Result
     let ok = unsafe { CopyFileExW(w(src).as_ptr(), w(dst).as_ptr(), Some(cb), &mut state as *mut _ as _, std::ptr::null_mut(), flags) } != 0;
     p.bytes.fetch_add(size.saturating_sub(state.1), Relaxed); // empty files and anything the callback did not report
     if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// Moves `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own boxes ask about every
+/// clash): the window keeps answering, and the end comes as WM_JOB like the copier's. A cancelled move is an error, so a cut stays.
+pub fn shell_move(h: isize, from: Vec<PathBuf>, to: PathBuf) -> bool {
+    use windows::Win32::{Foundation::E_ABORT, System::Ole::{OleInitialize, OleUninitialize}};
+    let what = t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动").to_string();
+    spawn(h, what, move |_| {
+        unsafe { OleInitialize(None) }.map_err(|e| e.message())?; // the shell's boxes want a COM apartment of their own
+        let r = crate::sh::fileop(h as _, crate::sh::Op::Move, &from, &to);
+        unsafe { OleUninitialize() };
+        r.map_err(|e| if e.code() == E_ABORT { t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string() } else { e.message() })
+    })
 }
 
 /// Copies `from` into `to` (names that exist there get " (2)"); `then_delete` = a move across drives: the sources go away
@@ -506,6 +535,14 @@ mod tests {
     }
 
     #[test]
+    fn names_with_reserved_characters_are_refused() {
+        for bad in ["a\\b", "a/b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "a\tb", "a\u{1f}b"] {
+            assert!(has_invalid_name_chars(bad), "{bad:?}");
+        }
+        assert!(!has_invalid_name_chars("a file (copy) [1].txt") && !has_invalid_name_chars("新建文档.txt") && !has_invalid_name_chars(""));
+    }
+
+    #[test]
     fn free_names() {
         let d = tmp("names");
         fs::write(d.join("x.txt"), "").unwrap();
@@ -533,8 +570,22 @@ mod tests {
         assert!(!clashes(&[src.join("b.txt")], &dst));
         fs::create_dir(dst.join("sub")).unwrap();
         assert!(clashes(&[src.join("sub")], &dst), "a folder of the same name");
-        assert!(clashes(&[src.join("b.txt")], &src), "a paste into the folder it came from");
+        assert!(!clashes(&[src.join("b.txt"), src.join("sub")], &src), "a paste into the folder it came from is not a clash");
+        assert!(clashes(&[dst.join("A.TXT")], &src), "another folder's file of a taken name is");
         let _ = (fs::remove_dir_all(&src), fs::remove_dir_all(&dst));
+    }
+
+    #[test]
+    fn a_copy_in_its_own_folder_gets_a_free_name() {
+        let d = tmp("in-place");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        fs::create_dir(d.join("sub")).unwrap();
+        let from = vec![d.join("a.txt"), d.join("sub")];
+        assert!(!clashes(&from, &d));
+        copy_now(&from, &d, false, &Progress::new(String::new())).unwrap();
+        assert_eq!(fs::read_to_string(d.join("a (2).txt")).unwrap(), "x");
+        assert!(d.join("sub (2)").is_dir());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
