@@ -482,6 +482,8 @@ pub(crate) fn about_rows() -> Vec<Group> {
         push(&if i == 0 { label.to_string() } else { format!("{label} {}", i + 1) }, g.clone());
     }
     push(t!("Тип системы", "System type", ja: "システムの種類", pt: "Tipo de sistema", zh: "系统类型"), a.sys_type.clone());
+    // one row per fixed drive: how much of it is used (the Power page shows the same drives by their free space)
+    let storage: Vec<Line> = o.power_drives().into_iter().map(|(l, free, total)| info(&tf!("Диск {}:", "Drive {}:", ja: "ドライブ {}:", pt: "Unidade {}:", zh: "驱动器 {}:", l), drive_used(free, total))).collect();
     let mut windows = vec![
         info(t!("Выпуск", "Edition", ja: "エディション", pt: "Edição", zh: "发行版"), os_name(&reg("ProductName"), build)),
         info(t!("Версия", "Version", ja: "バージョン", pt: "Versão", zh: "版本"), reg("DisplayVersion")),
@@ -494,5 +496,15 @@ pub(crate) fn about_rows() -> Vec<Group> {
     if o.flag(&more::Flag::AutoUpdate).is_some() {
         windows.push(Line::new(Row::Flag(t!("Обновлять автоматически", "Update automatically", ja: "自動的に更新する", pt: "Atualizar automaticamente", zh: "自动更新").into(), more::Flag::AutoUpdate)));
     }
-    vec![Group::new(t!("Устройство", "Device", ja: "デバイス", pt: "Dispositivo", zh: "设备")).act(t!("Копировать", "Copy"), false, GAct::Copy).rows(device), Group::new("Windows").rows(windows)]
+    let mut gs = vec![Group::new(t!("Устройство", "Device", ja: "デバイス", pt: "Dispositivo", zh: "设备")).act(t!("Копировать", "Copy"), false, GAct::Copy).rows(device)];
+    if !storage.is_empty() {
+        gs.push(Group::new(t!("Хранилище", "Storage", ja: "ストレージ", pt: "Armazenamento", zh: "存储")).rows(storage));
+    }
+    gs.push(Group::new("Windows").rows(windows));
+    gs
+}
+
+/// "300.0 GB из 500.0 GB занято" for one fixed drive.
+pub(crate) fn drive_used(free: u64, total: u64) -> String {
+    tf!("{} из {} занято", "{} of {} used", ja: "{} 中 {} を使用", pt: "{} de {} usado", zh: "已用 {} / 共 {}", power::size(total.saturating_sub(free)), power::size(total))
 }

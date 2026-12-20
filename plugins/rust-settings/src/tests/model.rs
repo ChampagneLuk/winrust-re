@@ -81,3 +81,13 @@ fn the_battery_card_words() {
     let (_, _, low) = draw::battery_words(&on(14, true, true, None));
     assert!(!low, "plugged in is never low");
 }
+
+#[test]
+fn about_lists_each_drive_with_how_much_of_it_is_used() {
+    assert_eq!(page_rows::drive_used(200 << 30, 500 << 30), "300.0 GB из 500.0 GB занято");
+    assert_eq!(page_rows::drive_used(600 << 30, 500 << 30), "0.0 GB из 500.0 GB занято", "more free than the whole: nothing used, not a wrap-around");
+    let (s, _d) = win("about");
+    let g = s.pg.groups.iter().find(|g| g.title == "Хранилище").expect("a Storage group");
+    assert_eq!(g.rows.iter().map(|l| l.row.label().to_string()).collect::<Vec<_>>(), ["Диск C:", "Диск D:"]);
+    assert_eq!(g.rows[0].val, "604.0 GB из 953.0 GB занято", "349 GB of 953 GB are free");
+}

@@ -629,6 +629,58 @@ fn gpus() -> Vec<String> {
     .clone()
 }
 
+/// The processor records among the relationships of a GetLogicalProcessorInformationEx buffer.
+fn core_records(rels: &[i32]) -> u32 {
+    use windows_sys::Win32::System::SystemInformation::RelationProcessorCore;
+    rels.iter().filter(|&&r| r == RelationProcessorCore).count() as u32
+}
+
+/// Physical cores, counted from the RelationProcessorCore records (0 when the call fails).
+fn cpu_cores() -> u32 {
+    use windows_sys::Win32::System::SystemInformation::{GetLogicalProcessorInformationEx, RelationProcessorCore};
+    let mut len = 0u32;
+    // SAFETY: the first call only asks for the size of the buffer.
+    unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, std::ptr::null_mut(), &mut len) };
+    if len == 0 {
+        return 0;
+    }
+    let mut buf = vec![0u8; len as usize];
+    // SAFETY: the buffer is `len` bytes, as Windows asked.
+    if unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, buf.as_mut_ptr().cast(), &mut len) } == 0 {
+        return 0;
+    }
+    // the records are as long as their Size says, shorter than the struct: only the Relationship and the Size at the head of each are read
+    let (mut rels, mut off) = (vec![], 0usize);
+    let field = |o: usize| u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
+    while off + 8 <= len as usize {
+        let size = field(off + 4) as usize;
+        if size < 8 || off + size > len as usize {
+            break;
+        }
+        rels.push(field(off) as i32);
+        off += size;
+    }
+    core_records(&rels)
+}
+
+/// Logical processors on the machine, across all processor groups (0 when the call fails).
+fn logical_processors() -> u32 {
+    use windows_sys::Win32::System::Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount};
+    // SAFETY: a plain query.
+    unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }
+}
+
+/// "Intel Core i7 (ядер: 8, логических процессоров: 16)"; a count the system did not give is left out.
+pub fn cpu_text(name: &str, cores: u32, logical: u32) -> String {
+    match (cores, logical) {
+        _ if name.is_empty() => String::new(),
+        (0, 0) => name.to_string(),
+        (c, 0) => tf!("{} (ядер: {})", "{} (cores: {})", ja: "{} (コア: {})", pt: "{} (núcleos: {})", zh: "{}（核心：{}）", name, c),
+        (0, l) => tf!("{} (логических процессоров: {})", "{} (logical processors: {})", ja: "{} (論理プロセッサ: {})", pt: "{} (processadores lógicos: {})", zh: "{}（逻辑处理器：{}）", name, l),
+        (c, l) => tf!("{} (ядер: {}, логических процессоров: {})", "{} (cores: {}, logical processors: {})", ja: "{} (コア: {}、論理プロセッサ: {})", pt: "{} (núcleos: {}, processadores lógicos: {})", zh: "{}（核心：{}，逻辑处理器：{}）", name, c, l),
+    }
+}
+
 fn computer_name_ex(kind: i32) -> String {
     use windows_sys::Win32::System::SystemInformation::GetComputerNameExW;
     let mut buf = [0u16; 260];
@@ -653,6 +705,7 @@ pub fn about_info() -> AboutInfo {
         Some(mhz) if !name.is_empty() => format!("{name} \u{b7} {:.1} GHz", f64::from(mhz) / 1000.0),
         _ => name,
     };
+    let cpu = cpu_text(&cpu, cpu_cores(), logical_processors());
     // SAFETY: plain queries into locals.
     let (ram, arch) = unsafe {
         let mut kb = 0u64;
@@ -813,4 +866,25 @@ pub fn open_link(target: &str) {
     }
     // SAFETY: a documented call with an address that was just checked.
     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null(), null(), SW_SHOWNORMAL) };
+}
+
+#[cfg(test)]
+mod about_tests {
+    use super::*;
+
+    #[test]
+    fn cpu_text_shows_the_counts_that_are_known() {
+        assert_eq!(cpu_text("Intel Core i7", 8, 16), "Intel Core i7 (ядер: 8, логических процессоров: 16)");
+        assert_eq!(cpu_text("Intel Core i7", 8, 0), "Intel Core i7 (ядер: 8)");
+        assert_eq!(cpu_text("Intel Core i7", 0, 16), "Intel Core i7 (логических процессоров: 16)");
+        assert_eq!(cpu_text("Intel Core i7", 0, 0), "Intel Core i7");
+        assert_eq!(cpu_text("", 8, 16), "", "no name, no row");
+    }
+
+    #[test]
+    fn core_records_count_only_processor_cores() {
+        use windows_sys::Win32::System::SystemInformation::RelationProcessorCore;
+        assert_eq!(core_records(&[RelationProcessorCore, RelationProcessorCore, 2, RelationProcessorCore]), 3);
+        assert_eq!(core_records(&[]), 0);
+    }
 }
