@@ -342,6 +342,8 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         ALT_TAB => alt_tab(wp == 1),
         WIN_NUM => win_num(wp),
+        WIN_ARROW => win_arrow(wp, lp == 1),
+        WIN_MIN => min_windows(wp),
         WIN_X => start_menu(),
         WIN_V => {
             let (x, _, w, _) = bar_win();

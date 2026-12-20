@@ -99,6 +99,27 @@ fn win_q_ours(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shif
     !explorer_up && vk == b'Q' as u32 && win && !ctrl && !alt && !shift
 }
 
+/// The bar's own Win+arrow / Win+M / Win+Home while Explorer (which has them) is not running (#907): the message to post and its
+/// `wp` / `lp`. Arrows: `WIN_ARROW`, wp 0 left, 1 right, 2 up, 3 down, lp 1 with Shift (only Left and Right take Shift: to the next
+/// monitor). `WIN_MIN`: wp 0 Win+M, 1 Win+Shift+M, 2 Win+Home. With Ctrl (the desktops' keys) or Alt: not ours.
+fn win_nav_key(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shift: bool) -> Option<(u32, usize, isize)> {
+    if explorer_up || !win || ctrl || alt {
+        return None;
+    }
+    match vk as u16 {
+        VK_LEFT => Some((WIN_ARROW, 0, shift as isize)),
+        VK_RIGHT => Some((WIN_ARROW, 1, shift as isize)),
+        VK_UP if !shift => Some((WIN_ARROW, 2, 0)),
+        VK_DOWN if !shift => Some((WIN_ARROW, 3, 0)),
+        0x4D => Some((WIN_MIN, shift as usize, 0)), // M
+        VK_HOME if !shift => Some((WIN_MIN, 2, 0)),
+        _ => None,
+    }
+}
+
+/// The key of Win+arrow / M / Home that was acted on and is still down: its key repeat must not throw the window over every slot.
+static WIN_NAV_HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Win+Ctrl+D or F4 was taken: its key repeat must not make or delete more desktops.
 static DESK_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -265,6 +286,20 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 1;
             }
+            // Win+arrows (snap, maximize, minimize; with Shift Left/Right: to the next monitor), Win+M, Win+Shift+M, Win+Home: Explorer's,
+            // so ours without it. Win+Ctrl+arrows are the desktops' keys above.
+            if !down0 && WIN_NAV_HELD.load(Relaxed) == k.vkCode {
+                WIN_NAV_HELD.store(0, Relaxed); // also when Win was let go first
+            }
+            if let Some((msg, wp, lp)) = win_nav_key(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) {
+                if down0 && WIN_NAV_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, msg, wp, lp);
+                }
+                return 1;
+            }
             // Win+Q: our search panel (see `win_q_ours`); the switch of the search key on the advanced page turns it off, as for Alt+Space
             if win_q_ours(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) && alt_space() {
                 if down0 {
@@ -404,6 +439,23 @@ mod tests {
         assert!(!win_i_ours(false, 0x49, true, true, false, false) && !win_i_ours(false, 0x49, true, false, true, false) && !win_i_ours(false, 0x49, true, false, false, true));
         assert!(!win_i_ours(false, 0x4F, true, false, false, false), "another key");
     }
+    #[test]
+    fn win_arrows_m_and_home_are_ours_only_without_explorer_and_without_ctrl_or_alt() {
+        let key = |up: bool, vk: u16, ctrl: bool, alt: bool, shift: bool| win_nav_key(up, vk as u32, true, ctrl, alt, shift);
+        assert_eq!(key(false, VK_LEFT, false, false, false), Some((WIN_ARROW, 0, 0)));
+        assert_eq!(key(false, VK_RIGHT, false, false, true), Some((WIN_ARROW, 1, 1)), "Shift: to the next monitor");
+        assert_eq!(key(false, VK_UP, false, false, false), Some((WIN_ARROW, 2, 0)));
+        assert_eq!(key(false, VK_DOWN, false, false, true), None, "Win+Shift+Down is Windows' own");
+        assert_eq!(key(false, 0x4D, false, false, false), Some((WIN_MIN, 0, 0)));
+        assert_eq!(key(false, 0x4D, false, false, true), Some((WIN_MIN, 1, 0)), "Win+Shift+M brings them back");
+        assert_eq!(key(false, VK_HOME, false, false, false), Some((WIN_MIN, 2, 0)));
+        assert_eq!(key(true, VK_LEFT, false, false, false), None, "Explorer does it");
+        assert_eq!(key(false, VK_LEFT, true, false, false), None, "Win+Ctrl+Left is the desktops' key");
+        assert_eq!(key(false, VK_LEFT, false, true, false), None);
+        assert_eq!(win_nav_key(false, VK_LEFT as u32, false, false, false, false), None, "no Win");
+        assert_eq!(key(false, 0x4E, false, false, false), None, "another key");
+    }
+
     #[test]
     fn win_q_is_taken_only_without_explorer_and_only_as_the_plain_chord() {
         assert!(win_q_ours(false, 0x51, true, false, false, false));

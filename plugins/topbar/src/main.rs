@@ -76,6 +76,7 @@ mod appid;
 mod fullscreen;
 mod drag_hover;
 mod snap;
+mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
 mod launch;
 mod jumplist;
 mod wndproc;
@@ -179,6 +180,8 @@ const WIN_X: u32 = WM_APP + 17; // posted by the keyboard hook: Win+X = our powe
 const IME_MODE_CHANGED: u32 = WM_APP + 27; // posted by lang's worker: the input method of a Chinese layout went to another mode
 const NEXT_LANG: u32 = WM_APP + 16; // posted by the keyboard hook: Win+Space with no explorer (wp 1 = Shift held: previous layout)
 const VOLKEY: u32 = WM_APP + 14; // posted by the keyboard hook: a volume key (wp 0 up, 1 down, 2 mute)
+const WIN_ARROW: u32 = WM_APP + 28; // posted by the keyboard hook: Win+arrow with no explorer (wp 0 left, 1 right, 2 up, 3 down; lp 1 = Shift) (snap::win_arrow)
+const WIN_MIN: u32 = WM_APP + 31; // posted by the keyboard hook with no explorer: wp 0 Win+M, 1 Win+Shift+M, 2 Win+Home (snap::min_windows)
 const WIN_V: u32 = WM_APP + 18; // posted by the keyboard hook: Win+V with no explorer (our clipboard history, #171)
 const WIN_EMOJI: u32 = WM_APP + 29; // posted by the keyboard hook: Win+. or Win+; with no explorer (our emoji picker, #581)
 const ALT_SPACE: u32 = WM_APP + 19; // posted by the keyboard hook: Alt+Space = our search panel (not rs-launcher's card)
