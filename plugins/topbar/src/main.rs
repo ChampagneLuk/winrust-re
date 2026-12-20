@@ -75,6 +75,7 @@ mod file_manager;
 mod appid;
 mod fullscreen;
 mod drag_hover;
+mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod snap;
 mod launch;
 mod jumplist;

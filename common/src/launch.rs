@@ -74,6 +74,101 @@ pub fn program(target: &str) -> bool {
     shell_execute(target)
 }
 
+/// The longest command line CreateProcess takes is 32767 UTF-16 units with its closing NUL; this leaves room.
+const MAX_CMDLINE: usize = 32_000;
+
+fn units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// One argument as CreateProcess reads it back: in quotes, backslashes doubled before a quote and before the closing one.
+fn quoted_arg(arg: &str) -> String {
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+            }
+            c => {
+                out.push_str(&"\\".repeat(slashes));
+                out.push(c);
+                slashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(slashes * 2));
+    out.push('"');
+    out
+}
+
+/// `"exe"` and `args` (kept as written: a shortcut's or a jump list task's own, such as `--profile-directory="Profile 1"`).
+fn exe_line(exe: &str, args: &str) -> String {
+    let mut line = quoted_arg(exe);
+    if !args.trim().is_empty() {
+        line.push(' ');
+        line.push_str(args.trim());
+    }
+    line
+}
+
+/// The command lines that start `exe` with `args` on each of `files`, the way Windows opens what is dropped on a program's
+/// button. A long drop is split into several lines so none goes over the limit; one file is never split. No files, no line.
+#[must_use]
+pub fn file_command_lines(exe: &str, args: &str, files: &[String]) -> Vec<String> {
+    let head = exe_line(exe, args);
+    let mut lines = Vec::new();
+    let (mut line, mut n) = (head.clone(), 0);
+    for file in files {
+        let q = quoted_arg(file);
+        if n > 0 && units(&line) + 1 + units(&q) > MAX_CMDLINE {
+            lines.push(std::mem::replace(&mut line, head.clone()));
+            n = 0;
+        }
+        line.push(' ');
+        line.push_str(&q);
+        n += 1;
+    }
+    if n > 0 {
+        lines.push(line);
+    }
+    lines
+}
+
+/// What follows the program in a line made by [`file_command_lines`] or [`exe_line`].
+fn line_params(line: &str) -> String {
+    line.strip_prefix('"').and_then(|r| r.find('"').map(|i| r[i + 1..].trim().to_string())).unwrap_or_default()
+}
+
+/// Starts the line `exe` + `params` with the desktop user's normal token: from an elevated caller a program must not come up
+/// elevated with a file that was dragged in from a normal window (or with a task of its own jump list).
+fn start_line(line: &str, exe: &str, params: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    if elevated() {
+        return as_session_user(line).is_some() || Command::new("runas").args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok();
+    }
+    Command::new(exe).raw_arg(params).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok()
+}
+
+/// Opens `files` with the program `exe` (and the `args` its shortcut passes), as a drop on its taskbar button does. True when
+/// something was started.
+pub fn open_files_with(exe: &str, args: &str, files: &[String]) -> bool {
+    let mut started = false;
+    for line in file_command_lines(exe, args, files) {
+        started |= start_line(&line, exe, &line_params(&line));
+    }
+    started
+}
+
+/// Starts `exe` with `args` as one command line, as written (a jump list task's own), with the desktop user's normal token.
+pub fn start_with_args(exe: &str, args: &str) -> bool {
+    let line = exe_line(exe, args);
+    start_line(&line, exe, &line_params(&line))
+}
+
 /// [`as_session_user`] for the rest of the crate: a command line started with the session's normal token from an elevated caller
 /// (false when nothing was started, as when the caller is not elevated).
 pub fn start_as_session_user(cmdline: &str) -> bool {
@@ -182,7 +277,28 @@ fn shell_execute(target: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_program;
+    use super::{file_command_lines, is_program, line_params};
+
+    #[test]
+    fn dropped_files_follow_the_program_and_its_arguments() {
+        let files = vec![r"C:\Users\me\a b.txt".to_string(), r"D:\x\".to_string()];
+        let lines = file_command_lines(r"c:\app\app.exe", r#"--profile-directory="Profile 1""#, &files);
+        assert_eq!(lines, vec![r#""c:\app\app.exe" --profile-directory="Profile 1" "C:\Users\me\a b.txt" "D:\x\\""#.to_string()]);
+        assert_eq!(line_params(&lines[0]), r#"--profile-directory="Profile 1" "C:\Users\me\a b.txt" "D:\x\\""#);
+        assert!(file_command_lines(r"c:\app\app.exe", "", &[]).is_empty(), "no files, no line");
+    }
+
+    #[test]
+    fn a_long_drop_is_split_below_the_limit_and_loses_no_file() {
+        let files: Vec<String> = (0..2000).map(|i| format!(r"C:\some\folder\with\a\long\path\file number {i}.txt")).collect();
+        let lines = file_command_lines(r"c:\app\app.exe", "", &files);
+        assert!(lines.len() > 1, "2000 files cannot fit one command line");
+        assert!(lines.iter().all(|l| l.encode_utf16().count() <= 32_000));
+        assert_eq!(lines.iter().map(|l| l.matches("file number").count()).sum::<usize>(), files.len());
+        // one huge name is not split: each of the two goes on its own line
+        let file = format!(r"C:\{}.txt", "x".repeat(33_000));
+        assert_eq!(file_command_lines(r"c:\app\app.exe", "", &[file, "second.txt".to_string()]).len(), 2);
+    }
 
     #[test]
     fn programs_are_told_from_shell_targets() {
