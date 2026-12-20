@@ -45,7 +45,12 @@ impl QuickPanel {
     }
 
     pub(super) fn geo(&self) -> Geo {
-        geo(self.sheet(), self.bright, self.device_w, self.lines().shown())
+        geo(self.sheet(), self.bright, self.device_w, self.lines().shown(), self.count())
+    }
+
+    /// Whether tile `i` has a chevron in its corner: Wi-Fi's page and what the host gives a tile (`Tile::more`).
+    pub(super) fn has_more(&self, i: usize) -> bool {
+        i == 0 || self.st.tiles.get(i).is_some_and(|t| t.more)
     }
 
     /// The output Windows plays through now: the name on the Sound card's button.
@@ -70,8 +75,8 @@ impl QuickPanel {
             c.ring(slot, 16.0, 1.5, accent.alpha(0.7 * dim));
         }
         // the tile that was moved last is drawn last: it passes over the others, carried and on its way into the slot
-        let last = self.top.filter(|&i| i < 9);
-        for i in (0..9).filter(|&i| Some(i) != last).chain(last) {
+        let last = self.top.filter(|&i| i < NT);
+        for i in (0..NT).filter(|&i| Some(i) != last).chain(last) {
             let r = &g.tiles[i];
             let Some(tile) = self.st.tiles.get(i).filter(|t| !t.hidden) else { continue };
             let id = i as i32;
@@ -97,7 +102,7 @@ impl QuickPanel {
                 c.fill(*r, radius, Rgba::white(0.07 + 0.025 * hot));
                 // `.fill`: a circle of the accent that grows from the chip, `clip-path` .35s spring, opacity .4 to 1; in the row
                 // it is `circle(30px at 18px 18px)`, enough to fill the whole 36 px square
-                let origin = (r.x + anim::lerp(27.0, 18.0, t), r.y + anim::lerp(26.0, 18.0, t));
+                let origin = (r.x + anim::lerp(27.0, 18.0f32.min(r.w / 2.0), t), r.y + anim::lerp(26.0, 18.0f32.min(r.h / 2.0), t));
                 c.fill_disc_in(*r, radius, origin, anim::lerp(140.0, 30.0, t) * reveal, brighter(accent.accent_fill(), 1.0 + 0.12 * hot).alpha(0.4 + 0.6 * op_t));
                 // the chip: in the grid at the left, in the row the icon alone in the middle (its plate goes at once)
                 let chip = (if compact { r.cx() } else { r.x + 11.0 + 16.0 }, r.y + g.pad_top[i] + 16.0);
@@ -120,8 +125,8 @@ impl QuickPanel {
                 if shown > 0.01 {
                     c.faded(shown, |c| {
                         c.transformed(0.0, 0.0, 1.0, 0.0, 6.0 * (1.0 - shown), |c| {
-                            if i == 0 {
-                                let h = f.hover(MORE, 160, EASE);
+                            if self.has_more(i) {
+                                let h = f.hover(if i == 0 { MORE } else { CORNER + i as i32 }, 160, EASE);
                                 let at = (r.x + r.w - 11.0 - 7.0, chip.1);
                                 c.circle(at.0, at.1, 12.0, Rgba::css(11, 18, 32, 0.12).mix(Rgba::white(0.12), 1.0 - fg_t).fade(h));
                                 c.icon(CHEVRON_RIGHT, at, 14.0, 2.4, fg, 0.0);
@@ -167,6 +172,9 @@ impl QuickPanel {
         c.fill(g.mute, 8.0, Rgba::white(0.08 * hot));
         let icon = if shown == 0 { SPEAKER_0 } else if shown < 40 { SPEAKER_1 } else { SPEAKER_2 };
         c.icon(icon, (g.mute.cx(), g.mute.cy()), 19.0, 2.0, INK.mix(MUTED, mute_t), 0.0);
+        let hot = f.hover(MIXER, 300, EASE);
+        c.fill(g.mixer, 8.0, Rgba::white(0.08 * hot));
+        c.icon(MIXER_ICON, (g.mixer.cx(), g.mixer.cy()), 18.0, 2.0, DIM.mix(INK, hot), 0.0);
         let fill = accent.accent_fill().mix(Rgba::white(0.18), mute_t);
         slider(c, f, VOL, g.vol, shown as f32 / 100.0, fill);
         let num = if muted { t!("Выкл.", "Muted", ja: "ミュート", pt: "Mudo", zh: "静音").to_string() } else { format!("{vol}%") };

@@ -38,13 +38,18 @@ const TILE_H: f32 = 86.0;
 const INNER: f32 = W - 2.0 * PAD;
 
 // the ids of what can be hit
-const MORE: i32 = 9;
+const MORE: i32 = 30; // the chevron of the Wi-Fi tile
+const CORNER: i32 = 100; // 100.. the chevron of the tile (CORNER + n) that has one besides Wi-Fi (night light strengths, the VPN client)
+
+/// How many tiles there are.
+const NT: usize = qs_order::N;
 const MUTE: i32 = 20;
 const VOL: i32 = 21;
 const BRIGHT: i32 = 22;
 const DEVICE: i32 = 23;
 const MEDIA: i32 = 24; // 24 previous, 25 play / pause, 26 next
 const GEAR: i32 = 27;
+const MIXER: i32 = 28; // the volume mixer button after the volume slider
 /// Not an item: the key of the tweens that belong to a drag as a whole (the dimming of everything but the dragged tile).
 const DRAG_FX: i32 = 60;
 // The devices and networks come in any number, so each has a range of its own (a row's id is its place in the list): the outputs from
@@ -86,6 +91,7 @@ const REFRESH: &str = "M20 11a8 8 0 0 0-14.2-4.2L4 9M4 4v5h5M4 13a8 8 0 0 0 14.2
 const LOCK: &str = "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z";
 const GLOBE: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z";
 const SUN: &str = "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4";
+const MIXER_ICON: &str = "M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM17 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z";
 const SPEAKER_0: &str = "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM16 9.5l5 5M21 9.5l-5 5";
 const SPEAKER_1: &str = "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4 4 0 0 1 0 6";
 const SPEAKER_2: &str = "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11";
@@ -113,8 +119,9 @@ const DARK: &str = "M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z";
 const HOTSPOT: &str = "M12 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM8.5 16a5 5 0 0 1 0-8M15.5 8a5 5 0 0 1 0 8M5.5 18.5a9 9 0 0 1 0-13M18.5 5.5a9 9 0 0 1 0 13";
 const MOON: &str = "M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7zM16.5 3.2l.55 1.25 1.25.55-1.25.55-.55 1.25-.55-1.25L14.7 5l1.25-.55zM20 8.2l.4.9.9.4-.9.4-.4.9-.4-.9-.9-.4.9-.4z";
 const PROJECT: &str = "M3 5h18v11H3zM8 20h8M12 16v4";
+const VPN: &str = "M12 3l8 3v5.5c0 4.7-3.2 8.2-8 9.5-4.8-1.3-8-4.8-8-9.5V6zM9 12l2.2 2.2L15.5 10";
 
-const ICONS: [Icon; 9] = [
+const ICONS: [Icon; NT] = [
     Icon { on: WIFI, off: WIFI, filled: false },
     Icon { on: BLUETOOTH, off: BLUETOOTH, filled: false },
     Icon { on: AIRPLANE, off: AIRPLANE, filled: false },
@@ -124,6 +131,7 @@ const ICONS: [Icon; 9] = [
     Icon { on: HOTSPOT, off: HOTSPOT, filled: false },
     Icon { on: MOON, off: SUN, filled: true },
     Icon { on: PROJECT, off: PROJECT, filled: false },
+    Icon { on: VPN, off: VPN, filled: false },
 ];
 
 fn label(i: usize) -> &'static str {
@@ -137,6 +145,7 @@ fn label(i: usize) -> &'static str {
         t!("Точка доступа", "Mobile hotspot", ja: "モバイル ホットスポット", pt: "Hotspot móvel", zh: "移动热点"),
         t!("Ночной свет", "Night light", ja: "夜間モード", pt: "Luz noturna", zh: "夜间模式"),
         t!("Проецировать", "Project", ja: "表示", pt: "Projetar", zh: "投影"),
+        "VPN",
     ][i]
 }
 
@@ -149,6 +158,8 @@ pub struct Tile {
     pub on: bool,
     /// This machine has nothing for the tile to switch: it is not shown, and keeps its place in the order for the day it is.
     pub hidden: bool,
+    /// A chevron in its corner opens something of its own (`Host::tile_more`); Wi-Fi's always has one, for its page.
+    pub more: bool,
 }
 
 /// What plays now.
@@ -277,6 +288,10 @@ pub trait Host {
     fn reorder(&mut self, _order: &Order) {}
     fn volume(&mut self, percent: i32);
     fn mute(&mut self);
+    /// A click on the chevron in the corner of tile `i` (Wi-Fi's is the page itself): the night light's strengths, the VPN client.
+    fn tile_more(&mut self, _i: usize, _cx: &mut Cx) {}
+    /// The volume mixer (per-app levels), as Windows' own; the panel closes.
+    fn mixer(&mut self, _cx: &mut Cx) {}
     /// Makes device `id` the one Windows plays through (`input` false) or records with.
     fn audio_set(&mut self, input: bool, id: &str);
     /// Brightness follows the knob; `done` once it is let go (the screen is set then).
@@ -307,17 +322,17 @@ pub trait Host {
 #[derive(Clone, Copy)]
 struct Sheet {
     grid: f32,
-    tiles: [f32; 9],
+    tiles: [f32; NT],
     list: f32,
-    at: [(f32, f32); 9],
+    at: [(f32, f32); NT],
 }
 
 /// Every tile in the slot the design gives it.
-const HOME: [(f32, f32); 9] = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (0.0, 2.0), (1.0, 2.0), (2.0, 2.0)];
+const HOME: [(f32, f32); NT] = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (0.0, 2.0), (1.0, 2.0), (2.0, 2.0), (0.0, 3.0)];
 
 impl Sheet {
-    const CLOSED: Self = Self { grid: 0.0, tiles: [0.0; 9], list: 0.0, at: HOME };
-    const OPEN: Self = Self { grid: 1.0, tiles: [1.0; 9], list: 1.0, at: HOME };
+    const CLOSED: Self = Self { grid: 0.0, tiles: [0.0; NT], list: 0.0, at: HOME };
+    const OPEN: Self = Self { grid: 1.0, tiles: [1.0; NT], list: 1.0, at: HOME };
 }
 
 /// A tile's width, and how far it is from one tile of the grid to the next, across and down.
@@ -336,10 +351,10 @@ fn grid_rect((col, row): (f32, f32)) -> Rect {
 
 /// The rectangles of the first page.
 struct Geo {
-    tiles: [Rect; 9],
+    tiles: [Rect; NT],
     /// The corner radius and the top padding of each tile (they follow the sheet: 16 and 10 in the grid, 11 and 2 in the row).
-    radius: [f32; 9],
-    pad_top: [f32; 9],
+    radius: [f32; NT],
+    pad_top: [f32; NT],
     sound: Rect,
     /// The part of the list that shows (its box grows from nothing, `grid-template-rows: 0fr` to `1fr`).
     wrap: Rect,
@@ -347,6 +362,7 @@ struct Geo {
     mute: Rect,
     vol: Rect,
     vol_num: Rect,
+    mixer: Rect,
     bright_icon: Rect,
     bright: Rect,
     bright_num: Rect,
@@ -357,18 +373,30 @@ struct Geo {
     height: f32,
 }
 
-/// `list_h` is the height of the list when it is all shown (`Lines::height`).
-fn geo(sh: Sheet, has_bright: bool, device_w: f32, list_h: f32) -> Geo {
+/// How many rows the grid has for `n` shown tiles: three, and one more for the tenth (the VPN tile, only on a machine that has one).
+fn rows_of(n: usize) -> usize {
+    n.div_ceil(3).max(3)
+}
+
+/// The tile's width and its pitch in the row of icons: ten of them are a little narrower so they still fit the panel.
+fn strip_of(n: usize) -> (f32, f32) {
+    if n > 9 { (32.0, 36.0) } else { (36.0, 40.0) }
+}
+
+/// `list_h` is the height of the list when it is all shown (`Lines::height`); `n` the tiles shown.
+fn geo(sh: Sheet, has_bright: bool, device_w: f32, list_h: f32, n: usize) -> Geo {
+    let (tw, pitch) = strip_of(n);
     let tiles = std::array::from_fn(|i| {
         // in the row a tile stands at its slot's number, which is what its column and row add up to
-        let (grid, row) = (grid_rect(sh.at[i]), Rect::new(PAD + (sh.at[i].0 + 3.0 * sh.at[i].1) * 40.0, PAD, 36.0, 36.0));
+        let (grid, row) = (grid_rect(sh.at[i]), Rect::new(PAD + (sh.at[i].0 + 3.0 * sh.at[i].1) * pitch, PAD + (36.0 - tw) / 2.0, tw, tw));
         let t = sh.tiles[i];
         Rect::new(anim::lerp(grid.x, row.x, t), anim::lerp(grid.y, row.y, t), anim::lerp(grid.w, row.w, t), anim::lerp(grid.h, row.h, t))
     });
     let radius = std::array::from_fn(|i| anim::lerp(16.0, 11.0, sh.tiles[i]));
-    let pad_top = std::array::from_fn(|i| anim::lerp(10.0, 2.0, sh.tiles[i]));
+    let pad_top = std::array::from_fn(|i| anim::lerp(10.0, (tw - 32.0) / 2.0, sh.tiles[i]));
     // the strip is 274 high as a grid and 36 as a row; the card follows it, 8 below
-    let y = PAD + anim::lerp(3.0 * TILE_H + 2.0 * GAP, 36.0, sh.grid) + GAP;
+    let rows = rows_of(n) as f32;
+    let y = PAD + anim::lerp(rows * TILE_H + (rows - 1.0) * GAP, 36.0, sh.grid) + GAP;
     // the card: padding 10 12 12 and 8 between; the list's box takes its height and cancels its 8 of margin while it is empty
     let shown = (list_h + GAP) * sh.list;
     let sound_y = y + 10.0 + shown;
@@ -378,17 +406,19 @@ fn geo(sh: Sheet, has_bright: bool, device_w: f32, list_h: f32) -> Geo {
     let wrap = Rect::new(x0, y + 10.0, x1 - x0, list_h * sh.list);
     let device = Rect::new(x1 + 6.0 - device_w, sound_y - 1.0, device_w, 28.0);
     // a row is 32 high (the mute button); the 28 px track and the value are centred in it
-    let row = |top: f32| {
-        let track = Rect::new(x0 - 4.0 + 32.0 + 10.0, top + 2.0, (x1 - 40.0 - 10.0) - (x0 - 4.0 + 32.0 + 10.0), 28.0);
+    let row = |top: f32, end: f32| {
+        let track = Rect::new(x0 - 4.0 + 32.0 + 10.0, top + 2.0, end - (x0 - 4.0 + 32.0 + 10.0), 28.0);
         (Rect::new(x0 - 4.0, top, 32.0, 32.0), track, Rect::new(x1 - 40.0, top, 40.0, 32.0))
     };
-    let (mute, vol, vol_num) = row(sound_y + 26.0 + GAP);
-    let (bright_icon, bright, bright_num) = row(sound_y + 26.0 + GAP + 32.0 + GAP);
+    // the volume row has the mixer button between the slider and the value, so its slider ends 38 sooner than brightness's
+    let (mute, vol, vol_num) = row(sound_y + 26.0 + GAP, x1 - 40.0 - 10.0 - 38.0);
+    let mixer = Rect::new(x1 - 40.0 - 10.0 - 32.0, vol_num.y, 32.0, 32.0);
+    let (bright_icon, bright, bright_num) = row(sound_y + 26.0 + GAP + 32.0 + GAP, x1 - 40.0 - 10.0);
     let media = Rect::new(PAD, y + h + GAP, INNER, 58.0);
     let buttons = std::array::from_fn(|i| Rect::new(media.x + media.w - 8.0 - 40.0 * (3 - i) as f32, media.cy() - 20.0, 40.0, 40.0));
     let foot = Rect::new(PAD, media.y + media.h + GAP, INNER, 40.0);
     let gear = Rect::new(foot.x + foot.w - 40.0, foot.y, 40.0, 40.0);
-    Geo { tiles, radius, pad_top, sound, wrap, device, mute, vol, vol_num, bright_icon, bright, bright_num, media, buttons, foot, gear, height: foot.y + foot.h + PAD }
+    Geo { tiles, radius, pad_top, sound, wrap, device, mute, vol, vol_num, mixer, bright_icon, bright, bright_num, media, buttons, foot, gear, height: foot.y + foot.h + PAD }
 }
 
 /// One line of the list in the sound card.
@@ -456,14 +486,14 @@ fn slider_value(track: Rect, x: f32) -> f32 {
 struct Slide {
     open: bool,
     grid: Transition,
-    tiles: [Transition; 9],
-    labels: [Transition; 9],
+    tiles: [Transition; NT],
+    labels: [Transition; NT],
     list: Transition,
     fade: Transition,
     items: Transition,
     shift: Transition,
     /// The slot each tile stands in: they set off one after another by where they are, not by which they are.
-    rank: [u32; 9],
+    rank: [u32; NT],
 }
 
 impl Slide {
@@ -471,13 +501,13 @@ impl Slide {
         Self {
             open: false,
             grid: Transition::new(0.0),
-            tiles: [Transition::new(0.0); 9],
-            labels: [Transition::new(1.0); 9],
+            tiles: [Transition::new(0.0); NT],
+            labels: [Transition::new(1.0); NT],
             list: Transition::new(0.0),
             fade: Transition::new(0.0),
             items: Transition::new(0.0),
             shift: Transition::new(0.0),
-            rank: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+            rank: std::array::from_fn(|i| i as u32),
         }
     }
 
@@ -494,9 +524,9 @@ impl Slide {
             }
         };
         go(&mut self.grid, to, 500, 0, SHEET);
-        for i in 0..9 {
+        for i in 0..NT {
             // `--dl`: the row's icons set off one after another from the left, the grid's tiles from the bottom right
-            let dl = if open { 16 * self.rank[i] } else { 12 * (8 - self.rank[i]) };
+            let dl = if open { 16 * self.rank[i] } else { 12 * (NT as u32 - 1 - self.rank[i]) };
             go(&mut self.tiles[i], to, 500, dl, SHEET);
             // the labels leave at once and come back last
             if open { go(&mut self.labels[i], 0.0, 120, 0, EASE) } else { go(&mut self.labels[i], 1.0, 280, dl + 200, EASE) }
@@ -589,9 +619,9 @@ pub struct QuickPanel {
     /// The tiles by place, as saved.
     order: Order,
     /// Which tiles this machine shows; when that changes the others close the gap.
-    present: [bool; 9],
+    present: [bool; NT],
     /// The column and the row each tile is at or on its way to.
-    pos: [(Transition, Transition); 9],
+    pos: [(Transition, Transition); NT],
     held: Option<Held>,
     /// The tile that was moved last: it is drawn over the others while it glides into its slot.
     top: Option<usize>,
@@ -631,8 +661,8 @@ impl QuickPanel {
             scroll: Cell::new(0),
             max_scroll: Cell::new(0),
             order,
-            present: [true; 9],
-            pos: [(Transition::new(0.0), Transition::new(0.0)); 9],
+            present: [true; NT],
+            pos: [(Transition::new(0.0), Transition::new(0.0)); NT],
             held: None,
             top: None,
             ghost: 0,
@@ -647,7 +677,7 @@ impl QuickPanel {
     #[must_use]
     pub fn dragging(mut self, tile: usize, to: usize, t: f32) -> Self {
         let Some(from) = qs_order::slot_of(&self.order, &self.present, tile) else { return self };
-        let (a, b) = (grid_rect(cell(from)), grid_rect(cell(to.min(8))));
+        let (a, b) = (grid_rect(cell(from)), grid_rect(cell(to.min(NT - 1))));
         if self.grab(tile as i32, a.cx(), a.cy()) {
             self.drag(tile as i32, anim::lerp(a.cx(), b.cx(), t), anim::lerp(a.cy(), b.cy(), t));
         }
@@ -734,7 +764,7 @@ impl Content for QuickPanel {
     /// when the panel opens.
     fn max_size(&mut self, _g: &mut Gfx) -> Option<(f32, f32)> {
         let lines = self.lines();
-        Some((W, geo(Sheet::OPEN, self.bright, self.device_w, lines.shown()).height.max(self.geo().height)))
+        Some((W, geo(Sheet::OPEN, self.bright, self.device_w, lines.shown(), self.count()).height.max(self.geo().height)))
     }
 
     /// The panel takes the height the strip and the list have got to: the list opens and closes here, at the time of the frame.
@@ -798,10 +828,13 @@ impl Content for QuickPanel {
         match self.page {
             Page::Main => {
                 let g = self.geo();
-                if let Some(i) = (0..9).find(|&i| self.present[i] && g.tiles[i].contains(x, y)) {
-                    // the chevron of the Wi-Fi tile is only there while the tile is a tile
-                    let more = Rect::new(g.tiles[0].x + g.tiles[0].w - 11.0 - 14.0 - 10.0, g.tiles[0].y + 10.0, 34.0, 32.0);
-                    return Some(if i == 0 && self.sheet().tiles[0] < 0.5 && more.contains(x, y) { MORE } else { i as i32 });
+                if let Some(i) = (0..NT).find(|&i| self.present[i] && g.tiles[i].contains(x, y)) {
+                    // the chevron of a tile is only there while the tile is a tile
+                    let more = Rect::new(g.tiles[i].x + g.tiles[i].w - 11.0 - 14.0 - 10.0, g.tiles[i].y + 10.0, 34.0, 32.0);
+                    if self.has_more(i) && self.sheet().tiles[i] < 0.5 && more.contains(x, y) {
+                        return Some(if i == 0 { MORE } else { CORNER + i as i32 });
+                    }
+                    return Some(i as i32);
                 }
                 // the devices (a line that is not yet, or no longer, in the box of the list is not there to be pointed at)
                 if g.wrap.contains(x, y) {
@@ -814,6 +847,7 @@ impl Content for QuickPanel {
                 let list = [
                     (g.device, DEVICE),
                     (g.mute, MUTE),
+                    (g.mixer, MIXER),
                     (slider(g.vol), VOL),
                     (g.buttons[0], MEDIA),
                     (g.buttons[1], MEDIA + 1),
@@ -881,9 +915,11 @@ impl Content for QuickPanel {
             return;
         }
         match id {
-            0..=8 => self.host.tile(id as usize, cx),
+            0..=9 => self.host.tile(id as usize, cx),
             MORE => self.go(Page::Wifi),
+            c if (CORNER + 1..CORNER + NT as i32).contains(&c) => self.host.tile_more((c - CORNER) as usize, cx),
             MUTE => self.host.mute(),
+            MIXER => self.host.mixer(cx),
             DEVICE => self.toggle = true,
             SOUND_MORE => self.host.settings("ms-settings:sound", cx),
             d if (DEV..DEV + 2 * IN_AT).contains(&d) => {
@@ -922,7 +958,7 @@ impl Content for QuickPanel {
 
     /// A tile is not clicked when the button goes down on it: it may be on its way to another slot.
     fn grab(&mut self, id: i32, x: f32, y: f32) -> bool {
-        let Some(tile) = usize::try_from(id).ok().filter(|&i| i < 9 && self.page == Page::Main) else { return false };
+        let Some(tile) = usize::try_from(id).ok().filter(|&i| i < NT && self.page == Page::Main) else { return false };
         let Some(from) = qs_order::slot_of(&self.order, &self.present, tile) else { return false };
         self.held = Some(Held { tile, press: (x, y), at: (x, y), from, to: from, live: false, over: false });
         true
@@ -931,7 +967,7 @@ impl Content for QuickPanel {
     fn drag(&mut self, id: i32, x: f32, y: f32) {
         let g = self.geo();
         match id {
-            0..=8 => self.carry(id as usize, x, y),
+            0..=9 => self.carry(id as usize, x, y),
             VOL => self.host.volume((slider_value(g.vol, x) * 100.0).round() as i32),
             BRIGHT => {
                 self.bright_v = ((slider_value(g.bright, x) * 100.0).round() as i32).max(1);
@@ -950,7 +986,7 @@ impl Content for QuickPanel {
 
     /// Alt and an arrow move the focused tile one slot that way: what a drag does, for the keyboard.
     fn alt_arrow(&mut self, hover: Option<i32>, dir: Dir, _cx: &mut Cx) -> bool {
-        let Some(tile) = hover.and_then(|id| usize::try_from(id).ok()).filter(|&i| i < 9 && self.page == Page::Main) else { return false };
+        let Some(tile) = hover.and_then(|id| usize::try_from(id).ok()).filter(|&i| i < NT && self.page == Page::Main) else { return false };
         let Some(slot) = qs_order::slot_of(&self.order, &self.present, tile) else { return false };
         if self.held.is_some_and(|h| h.live) {
             return true; // the pointer has a tile: one hand at a time
@@ -1035,7 +1071,7 @@ impl Content for QuickPanel {
         if id == RESCAN && self.page == Page::Wifi {
             return Some((t!("Искать сети заново", "Search for networks again", ja: "ネットワークを再検索", pt: "Procurar redes novamente", zh: "重新搜索网络").to_string(), Self::rescan_rect()));
         }
-        let i = usize::try_from(id).ok().filter(|&i| i < 9 && self.page == Page::Main && self.sheet().tiles[i] > 0.9)?;
+        let i = usize::try_from(id).ok().filter(|&i| i < NT && self.page == Page::Main && self.sheet().tiles[i] > 0.9)?;
         Some((label(i).to_string(), self.geo().tiles[i]))
     }
 
@@ -1044,7 +1080,7 @@ impl Content for QuickPanel {
             Page::Main => {
                 let devices = self.lines().lines.into_iter().map(|(l, ..)| l.id()).filter(|&id| id >= 0 && self.slide.open);
                 // the tiles in the order they stand in, so the arrows go where the eye goes
-                qs_order::visible(&self.order, &self.present).into_iter().map(|i| i as i32).chain([MORE, DEVICE]).chain(devices).chain([MUTE, VOL]).chain(self.bright.then_some(BRIGHT)).chain([MEDIA, MEDIA + 1, MEDIA + 2, GEAR]).collect()
+                qs_order::visible(&self.order, &self.present).into_iter().map(|i| i as i32).chain([MORE, DEVICE]).chain(devices).chain([MUTE, VOL, MIXER]).chain(self.bright.then_some(BRIGHT)).chain([MEDIA, MEDIA + 1, MEDIA + 2, GEAR]).collect()
             }
             Page::Wifi => {
                 let (card, _, rows) = self.layout();

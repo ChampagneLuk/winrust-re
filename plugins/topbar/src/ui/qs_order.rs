@@ -1,7 +1,7 @@
 //! The order of the quick settings tiles: the user drags them (or moves them with Alt and the arrows) and the panel keeps
 //! what they chose.
 //!
-//! The order is a list of all nine tiles by place, whether this machine shows them or not: a tile that is hidden today (no
+//! The order is a list of all ten tiles by place, whether this machine shows them or not: a tile that is hidden today (no
 //! hotspot, no battery) keeps its place in the list and stands there again the day it comes back. It is saved to
 //! `%APPDATA%\topbar-qs-order.txt`, one tile name per line, next to the bar's other user files. Names and not numbers, so
 //! that a version that adds or drops a tile reads an older file without putting anything in the wrong place.
@@ -10,16 +10,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// How many tiles there are.
-pub const N: usize = 9;
+pub const N: usize = 10;
 
 /// The name each tile has in the file, by its number in the panel.
-pub const IDS: [&str; N] = ["wifi", "bluetooth", "airplane", "accessibility", "saver", "dark", "hotspot", "night", "project"];
+pub const IDS: [&str; N] = ["wifi", "bluetooth", "airplane", "accessibility", "saver", "dark", "hotspot", "night", "project", "vpn"];
 
 /// The tiles by place: `order[0]` is the number of the tile in the first slot.
 pub type Order = [usize; N];
 
 /// The design's order.
-pub const DEFAULT: Order = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+pub const DEFAULT: Order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /// How far (DIPs) the pointer goes from where the button went down before the press is a drag and not a click.
 pub const THRESHOLD: f32 = 5.0;
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_saved_order_comes_back_as_it_was_written() {
-        let o: Order = [8, 0, 1, 2, 3, 4, 5, 6, 7];
+        let o: Order = [8, 0, 1, 2, 3, 4, 5, 6, 7, 9];
         assert_eq!(text(&o).lines().next(), Some("project"));
         assert_eq!(text(&o).lines().count(), N);
         assert_eq!(parse(&text(&o)), o);
@@ -153,7 +153,7 @@ mod tests {
     fn unknown_and_repeated_names_are_skipped_and_the_tiles_not_named_follow() {
         // an older version's file that knew only three tiles, with a name from a future one and a repeat
         let o = parse("night\r\n  Dark \nteleport\nnight\nwifi\n");
-        assert_eq!(o, [7, 5, 0, 1, 2, 3, 4, 6, 8]);
+        assert_eq!(o, [7, 5, 0, 1, 2, 3, 4, 6, 8, 9]);
         // every tile is there exactly once, whatever the file said
         let mut sorted = o;
         sorted.sort_unstable();
@@ -162,10 +162,10 @@ mod tests {
 
     #[test]
     fn a_moved_tile_takes_the_slot_and_the_ones_between_move_up() {
-        assert_eq!(moved(&DEFAULT, &ALL, 0, 2), [1, 2, 0, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(moved(&DEFAULT, &ALL, 7, 1), [0, 7, 1, 2, 3, 4, 5, 6, 8]);
+        assert_eq!(moved(&DEFAULT, &ALL, 0, 2), [1, 2, 0, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(moved(&DEFAULT, &ALL, 7, 1), [0, 7, 1, 2, 3, 4, 5, 6, 8, 9]);
         assert_eq!(moved(&DEFAULT, &ALL, 4, 4), DEFAULT);
-        assert_eq!(moved(&DEFAULT, &ALL, 0, 99), [1, 2, 3, 4, 5, 6, 7, 8, 0]); // past the end is the end
+        assert_eq!(moved(&DEFAULT, &ALL, 0, 99), [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]); // past the end is the end
     }
 
     #[test]
@@ -173,16 +173,24 @@ mod tests {
         // no hotspot on this machine: eight tiles are shown, and the slots count only them
         let mut present = ALL;
         present[6] = false;
-        assert_eq!(visible(&DEFAULT, &present), [0, 1, 2, 3, 4, 5, 7, 8]);
+        assert_eq!(visible(&DEFAULT, &present), [0, 1, 2, 3, 4, 5, 7, 8, 9]);
         assert_eq!(slot_of(&DEFAULT, &present, 7), Some(6));
         assert_eq!(slot_of(&DEFAULT, &present, 6), None);
         // Project goes first; the hotspot is still the seventh of the list, where it will stand when it is back
         let o = moved(&DEFAULT, &present, 8, 0);
-        assert_eq!(o, [8, 0, 1, 2, 3, 4, 6, 5, 7]);
+        assert_eq!(o, [8, 0, 1, 2, 3, 4, 6, 5, 7, 9]);
         assert_eq!(o[6], 6);
-        assert_eq!(visible(&o, &present), [8, 0, 1, 2, 3, 4, 5, 7]);
+        assert_eq!(visible(&o, &present), [8, 0, 1, 2, 3, 4, 5, 7, 9]);
         // a hidden tile cannot be moved: there is nothing to drag
         assert_eq!(moved(&o, &present, 6, 0), o);
+    }
+
+    #[test]
+    fn a_file_of_nine_names_gets_the_vpn_tile_at_the_end() {
+        // what a version without the VPN tile saved: the new tile follows the others
+        let old = "night\nwifi\nbluetooth\nairplane\naccessibility\nsaver\ndark\nhotspot\nproject\n";
+        assert_eq!(parse(old), [7, 0, 1, 2, 3, 4, 5, 6, 8, 9]);
+        assert_eq!(IDS[9], "vpn");
     }
 
     #[test]
