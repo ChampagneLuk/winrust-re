@@ -288,7 +288,11 @@ pub fn run(owner: isize, d: Do) {
         Do::TabHop(i) => winrust_ui::window::post(owner, MSG_TAB_HOP, i, 0),
         Do::NetConnect(p) => {
             std::thread::spawn(move || {
-                let ok = crate::files::net_connect(hw(owner), &p);
+                // a bare \\server asks for its login through IPC$ and lists the shares; a share or a folder in it opens the share
+                let ok = match crate::files::unc_server(&p) {
+                    Some(server) => crate::files::net_list_shares(hw(owner), &server),
+                    None => crate::files::net_connect(hw(owner), &p),
+                };
                 post_boxed(owner, MSG_NET, (p, ok));
             });
         }
@@ -492,9 +496,12 @@ pub fn places() -> Places {
     ];
     let dirs = crate::pins::known_dirs();
     for p in crate::pins::pins() {
-        if p.is_dir() {
+        // a pinned network folder stays in the list while its server is away (asking a share whether it is a folder would stall the window)
+        let net = p.to_string_lossy().starts_with(r"\\") && !p.to_string_lossy().starts_with(r"\\?\");
+        if net || p.is_dir() {
             let (title, icon) = match dirs.iter().position(|d| d.as_ref() == Some(&p)) {
                 Some(i) => (known[i].0.to_string(), IconKind::Folder(Some(known[i].1))),
+                None if net => (p.to_string_lossy().trim_end_matches('\\').rsplit('\\').next().unwrap_or_default().to_string(), IconKind::Drive(DriveKind::Net)),
                 None => (p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()), IconKind::Folder(None)),
             };
             quick.push(Place { title, path: p, icon, pinned: true });

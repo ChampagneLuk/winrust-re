@@ -44,6 +44,96 @@ pub(crate) fn net_connect(h: HWND, p: &Path) -> bool {
     p.is_dir()
 }
 
+/// Server of a bare `\\server` (or `\\server\`): no share part. Such a path lists the server's shares (#764).
+pub(crate) fn unc_server(p: &Path) -> Option<String> {
+    let s = p.to_string_lossy();
+    let rest = s.strip_prefix(r"\\")?;
+    if rest.starts_with('?') || rest.starts_with('.') { return None; }
+    let rest = rest.trim_end_matches('\\');
+    if rest.is_empty() || rest.contains(['\\', '/']) { return None; }
+    Some(rest.to_string())
+}
+
+/// Server of a `\\server\share` root (not a folder inside the share): the folder above such a root is `\\server`.
+pub(crate) fn unc_root_server(p: &Path) -> Option<String> {
+    let s = p.to_string_lossy();
+    let rest = s.trim_end_matches('\\').strip_prefix(r"\\")?;
+    if rest.starts_with('?') || rest.starts_with('.') { return None; }
+    let (server, share) = rest.split_once('\\')?;
+    if server.is_empty() || share.is_empty() || share.contains(['\\', '/']) { return None; }
+    Some(server.to_string())
+}
+
+/// The disk shares of `server` (hidden and admin shares left out), sorted. None = the server did not answer.
+pub(crate) fn shares_of(server: &str) -> Option<Vec<String>> {
+    use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
+    use windows_sys::Win32::NetworkManagement::NetManagement::{MAX_PREFERRED_LENGTH, NetApiBufferFree};
+    use windows_sys::Win32::Storage::FileSystem::{NetShareEnum, SHARE_INFO_1, STYPE_DISKTREE, STYPE_MASK, STYPE_SPECIAL};
+    let name = w(&format!(r"\\{server}"));
+    let (mut out, mut resume) = (Vec::new(), 0u32);
+    loop {
+        let mut buf: *mut u8 = ptr::null_mut();
+        let (mut read, mut total) = (0u32, 0u32);
+        // SAFETY: the server name is NUL-terminated; the buffer the call allocates is read for `read` items and freed with NetApiBufferFree.
+        let rc = unsafe { NetShareEnum(name.as_ptr(), 1, &mut buf, MAX_PREFERRED_LENGTH, &mut read, &mut total, &mut resume) };
+        if !buf.is_null() {
+            if rc == 0 || rc == ERROR_MORE_DATA {
+                for it in unsafe { std::slice::from_raw_parts(buf as *const SHARE_INFO_1, read as usize) } {
+                    let ty = it.shi1_type;
+                    if ty & STYPE_MASK != STYPE_DISKTREE || ty & STYPE_SPECIAL != 0 || it.shi1_netname.is_null() { continue; }
+                    let n = wstr(it.shi1_netname);
+                    if !n.is_empty() && !n.ends_with('$') { out.push(n); }
+                }
+            }
+            unsafe { NetApiBufferFree(buf as _) };
+        }
+        if rc == 0 { break; }
+        if rc != ERROR_MORE_DATA { return None; }
+    }
+    out.sort_by_key(|a| a.to_lowercase());
+    Some(out)
+}
+
+/// The last share list asked for, and when: `\\server` is listed again on a reload and when going up from a share, and that must not
+/// wait on the network (the list a connect just made is used for a little while).
+static SHARES: std::sync::Mutex<Option<(String, std::time::Instant, Vec<String>)>> = std::sync::Mutex::new(None);
+
+fn remember_shares(server: &str, v: &[String]) {
+    if let Ok(mut g) = SHARES.lock() { *g = Some((server.to_string(), std::time::Instant::now(), v.to_vec())); }
+}
+
+/// [`shares_of`], but what the connect (or the last listing) found a few seconds ago is taken as it is.
+pub(crate) fn shares_of_cached(server: &str) -> Option<Vec<String>> {
+    if let Ok(g) = SHARES.lock()
+        && let Some((s, at, v)) = g.as_ref()
+        && s.eq_ignore_ascii_case(server) && at.elapsed().as_secs() < 30
+    {
+        return Some(v.clone());
+    }
+    let v = shares_of(server)?;
+    remember_shares(server, &v);
+    Some(v)
+}
+
+/// Connects to `\\server` (its IPC$, which asks for a login when the server wants one) and lists its shares. Blocks while the server
+/// answers and the box is open: call it on a thread of its own. True when the shares could be listed.
+pub(crate) fn net_list_shares(h: HWND, server: &str) -> bool {
+    use windows_sys::Win32::NetworkManagement::WNet::{CONNECT_INTERACTIVE, CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_ANY, WNetAddConnection3W};
+    let mut name = w(&format!(r"\\{server}\IPC$"));
+    // SAFETY: a zeroed NETRESOURCEW with only the type and the remote name set, which stays alive during the call.
+    let rc = unsafe {
+        let mut rn: NETRESOURCEW = std::mem::zeroed();
+        rn.dwType = RESOURCETYPE_ANY;
+        rn.lpRemoteName = name.as_mut_ptr();
+        WNetAddConnection3W(h as _, &rn, ptr::null(), ptr::null(), CONNECT_INTERACTIVE | CONNECT_TEMPORARY)
+    };
+    if rc != 0 && rc != 1219 { return false; } // 1219 = ERROR_SESSION_CREDENTIAL_CONFLICT: an older login may still work
+    match shares_of(server) {
+        Some(v) => { remember_shares(server, &v); true }
+        None => false,
+    }
+}
+
 /// Windows' own "Map Network Drive" dialog, owned by `h` (#23). Blocks until it is closed: call it on a thread of its own.
 /// True when a drive was connected.
 pub(crate) fn map_drive_dialog(h: HWND) -> bool {
@@ -308,6 +398,28 @@ mod tests {
         for e in ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "3gp", "ts", "mpg", "flv", "mp3"] {
             assert_eq!(is_vid(Path::new(&format!("x.{e}"))), exts.contains(&e), ".{e}");
         }
+    }
+
+    #[test]
+    fn a_bare_server_lists_its_shares_and_a_share_root_goes_up_to_the_server() {
+        assert_eq!(unc_server(Path::new(r"\\nas")), Some("nas".into()));
+        assert_eq!(unc_server(Path::new(r"\\192.168.31.248\")), Some("192.168.31.248".into()));
+        for other in [r"\\nas\media", r"\\nas\media\films", r"C:\Users", r"\\?\UNC\nas\media", r"\\.\pipe\x", r"\\", "", r"/nas"] {
+            assert_eq!(unc_server(Path::new(other)), None, "{other}");
+        }
+        assert_eq!(unc_root_server(Path::new(r"\\nas\media")), Some("nas".into()));
+        assert_eq!(unc_root_server(Path::new(r"\\nas\media\")), Some("nas".into()));
+        for other in [r"\\nas", r"\\nas\media\films", r"C:\Users", r"\\?\UNC\nas\media", ""] {
+            assert_eq!(unc_root_server(Path::new(other)), None, "{other}");
+        }
+    }
+
+    /// Asks this machine about itself, which is a server that answers at once. Names that are listed are disk shares only.
+    #[test]
+    fn the_shares_of_this_machine_are_listed_without_the_admin_ones() {
+        let host = env::var("COMPUTERNAME").unwrap_or_default();
+        if host.is_empty() { return; }
+        if let Some(v) = shares_of(&host) { assert!(v.iter().all(|n| !n.is_empty() && !n.ends_with('$')), "{v:?}"); }
     }
 
     #[test]

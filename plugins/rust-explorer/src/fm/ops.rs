@@ -617,6 +617,9 @@ impl Fm {
             self.addr_edit = false;
             self.go(bin_dir(), cx);
             cx.focus(ID_LIST);
+        } else if crate::files::unc_server(&p).is_some() {
+            // a bare \\server: the login and the list of its shares come from a worker; the folder is not asked about (it may wait for the network)
+            self.be.run(self.hwnd, Do::NetConnect(p));
         } else if !text.is_empty() && self.be.is_target(&p) {
             self.addr_edit = false;
             self.go(p, cx);

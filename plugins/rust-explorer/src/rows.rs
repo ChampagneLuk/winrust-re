@@ -166,6 +166,12 @@ pub(crate) fn rows_of(dir: &Path) -> Option<Vec<Row>> {
         add_headers(&mut rows);
         return Some(rows);
     }
+    if !desk() && let Some(server) = files::unc_server(dir) { // a bare \\server: its shares, like Explorer's network computer (#764)
+        let mut rows: Vec<Row> = files::shares_of_cached(&server)?.into_iter().map(|name| Row { name, dir: true, size: 0, time: 0, icon: -1, hdr: false }).collect();
+        sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed));
+        add_headers(&mut rows);
+        return Some(rows);
+    }
     let mut dirs = vec![dir.to_path_buf()];
     if desk() { dirs.extend(desktop::desktop_dirs().into_iter().skip(1)); }
     let mut rows = vec![];

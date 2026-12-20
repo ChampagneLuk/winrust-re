@@ -451,6 +451,32 @@ fn a_share_typed_in_the_address_box_that_is_not_open_asks_for_the_login_on_a_wor
 }
 
 #[test]
+fn a_bare_server_connects_on_a_worker_lists_its_shares_and_goes_up_to_it_from_a_share() {
+    let mut t = T::new("folder");
+    let share = |n: &str| Row { name: n.into(), dir: true, size: 0, time: 0, icon: -1, hdr: false };
+    t.fake.fs.lock().unwrap().insert(PathBuf::from(r"\\nas"), vec![share("media"), share("backup")]);
+    t.fake.fs.lock().unwrap().insert(PathBuf::from(r"\\nas\media"), vec![share("films")]);
+    // typed in the address box: the login and the share list come from a worker, even where the machine knows the server
+    t.ctrl(L);
+    t.fm.addr.set_text(r"\\nas");
+    t.press(VK_RETURN);
+    assert!(t.calls().contains(&r#"NetConnect("\\\\nas")"#.to_string()), "{:?}", t.calls());
+    t.fm.net_done(PathBuf::from(r"\\nas"), true, &mut Cx::default());
+    assert_eq!(t.dir(), r"\\nas");
+    assert_eq!(t.fm.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["backup", "media"]);
+    // the shares are no walk of the network: no sizes are asked for, and the address has the server as one step
+    assert!(t.fake.take_calls().iter().all(|c| !c.starts_with("Sizes {")));
+    assert_eq!(t.fm.crumb_list().iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Этот компьютер", r"\\nas"]);
+    // into a share: the server is a step above it, and up from the server is This PC
+    t.fm.go(PathBuf::from(r"\\nas\media"), &mut Cx::default());
+    assert_eq!(t.fm.crumb_list().iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Этот компьютер", r"\\nas", r"\\nas\media"]);
+    t.fm.up(&mut Cx::default());
+    assert_eq!(t.dir(), r"\\nas");
+    t.fm.up(&mut Cx::default());
+    assert!(t.fm.at_pc());
+}
+
+#[test]
 fn backspace_in_the_address_box_edits_it_and_does_not_go_up() {
     let mut t = T::new("folder");
     t.press(VK_RETURN); // Projects

@@ -395,7 +395,7 @@ impl Fm {
     }
 
     /// The parts of the path: This PC for a drive, then one part for each folder.
-    fn crumb_list(&self) -> Vec<(String, std::path::PathBuf)> {
+    pub(super) fn crumb_list(&self) -> Vec<(String, std::path::PathBuf)> {
         let mut v = Vec::new();
         if self.at_pc() {
             v.push((self.label_of(&pc_dir()), pc_dir()));
@@ -404,6 +404,11 @@ impl Fm {
         if self.at_bin() {
             v.push((self.label_of(&bin_dir()), bin_dir()));
             return v;
+        }
+        // `\\server` has no share, so it is no path with a prefix to take apart: This PC, then the server
+        if let Some(server) = crate::files::unc_server(&self.dir) {
+            let name = format!(r"\\{server}");
+            return vec![(self.label_of(&pc_dir()), pc_dir()), (name, self.dir.clone())];
         }
         let mut acc = std::path::PathBuf::new();
         let mut first = true;
@@ -415,6 +420,11 @@ impl Fm {
                     acc.push("\\");
                     if first {
                         v.push((self.label_of(&pc_dir()), pc_dir()));
+                    }
+                    // a share sits under its server: `\\server` is a step of its own, where the shares are listed (#764)
+                    if let std::path::Prefix::UNC(server, _) = p.kind() {
+                        let name = format!(r"\\{}", server.to_string_lossy());
+                        v.push((name.clone(), std::path::PathBuf::from(name)));
                     }
                     let root = acc.clone();
                     let label = self.places.drives.iter().find(|d| d.root == root).map_or_else(|| p.as_os_str().to_string_lossy().into_owned(), |d| d.label.clone());

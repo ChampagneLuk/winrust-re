@@ -717,7 +717,8 @@ impl Fm {
         } else {
             self.be.run(self.hwnd, Do::Navigated(self.dir.clone()));
             let names: Vec<String> = self.rows.iter().filter(|r| r.dir && !(same && self.quiet && r.size > 0)).map(|r| r.name.clone()).collect();
-            if !names.is_empty() && self.dir.parent().is_some() {
+            // a server's shares are not walked for their sizes: that is the whole network
+            if !names.is_empty() && self.dir.parent().is_some() && crate::files::unc_server(&self.dir).is_none() {
                 self.be.run(self.hwnd, Do::Sizes { dir: self.dir.clone(), names });
             }
         }
@@ -750,6 +751,13 @@ impl Fm {
     pub fn up(&mut self, cx: &mut Cx) {
         if self.virtual_dir() {
             return;
+        }
+        // \\server\share goes up to the server's shares, and \\server to This PC (#764)
+        if crate::files::unc_server(&self.dir).is_some() {
+            return self.go(pc_dir(), cx);
+        }
+        if let Some(server) = crate::files::unc_root_server(&self.dir) {
+            return self.go(PathBuf::from(format!(r"\\{server}")), cx);
         }
         match self.dir.parent().map(Path::to_path_buf) {
             Some(p) if crate::zipx::split_zip(&self.dir).is_some() || !p.as_os_str().is_empty() => self.go(p, cx),
