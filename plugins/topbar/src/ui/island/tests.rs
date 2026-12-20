@@ -70,6 +70,36 @@ fn the_buttons_are_where_they_are_drawn() {
 }
 
 #[test]
+fn the_date_of_the_open_clock_is_a_button_that_opens_the_month() {
+    let mut g = gfx();
+    let mut i = Island::new(Facts { battery: None, ..facts() }, 0);
+    i.wants(0, |w| w.pin = true);
+    assert_eq!(i.zone(222.0, 62.0), None, "there is no date to point at before it is painted");
+    i.frame(&mut g, 5000);
+    let d = i.date.get();
+    assert!(d.w > 20.0 && d.h > 16.0, "the painter says where the date is: {d:?}");
+    assert_eq!(i.zone(d.cx(), d.cy()), Some(Zone::Date));
+    assert_eq!(i.zone(d.x - 2.0, d.y - 20.0), None, "the clock above it is not the button");
+    // a click that goes down and comes up on the date is a date click, and one that began elsewhere is not
+    assert!(i.point(Some(Zone::Date), 5100));
+    i.press(5100);
+    assert_eq!(i.release(5150), Some(None));
+    assert!(i.date_clicked());
+    i.point(None, 5200);
+    i.press(5200);
+    i.point(Some(Zone::Date), 5210);
+    i.release(5250);
+    assert!(!i.date_clicked(), "it went down on the island itself");
+    // a hovered date survives the island being asked again what it wants
+    i.point(Some(Zone::Date), 5300);
+    i.wants(5300, |w| w.peek = false);
+    assert_eq!(i.hot, Some(Zone::Date));
+    // with music the clock is not there: no date button
+    i.set_track(track("A", true, 0), 5400);
+    assert_ne!(i.zone(d.cx(), d.cy()), Some(Zone::Date));
+}
+
+#[test]
 fn a_title_runs_only_when_it_does_not_fit() {
     let mut g = gfx();
     let mut long = |title: &str, open: bool| {

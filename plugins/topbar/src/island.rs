@@ -329,6 +329,19 @@ impl Host {
 
 }
 
+/// The month under the island (a click on its date), centred under it; a second click closes it. The bar's clock does not light
+/// for it (`Id::Month`) and a click on the clock opens the whole calendar in its place.
+unsafe fn month_toggle(s: Spot) {
+    let w = ui::cal_popup::CalPanel::month_width(s.scale);
+    let edge = s.px(8.0);
+    let x = (s.mon.0 + (s.mon.2 - w) / 2).clamp(s.mon.0 + edge, (s.mon.0 + s.mon.2 - w - edge).max(s.mon.0 + edge));
+    // clear of the pill the island is at rest (the menu under it stands 48 below its top as well)
+    let at = (x, s.corner().1 + s.px(48.0));
+    let mx = s.mon.0 + s.mon.2 / 2;
+    let a = ui::panel::Anchor { side: Side::Bottom, button: (mx - 1, at.1, mx + 1, at.1 + 1), bar: (s.mon.0, at.1, s.mon.0 + s.mon.2, at.1 + 1), screen: (s.mon.2, s.mon.3), origin: (s.mon.0, s.mon.1) };
+    ui::panel::toggle(ui::panel::Id::Month, || Some((Box::new(ui::cal_popup::CalPanel::month(ui::cal_popup::system_now, Side::Bottom, at)), a)));
+}
+
 /// The right click's menu under the island: its settings, "Stay open while playing", and "Fold to a line".
 unsafe fn menu(s: Spot) {
         use ui::menu::Item;
@@ -374,6 +387,7 @@ impl Host {
             Some(Zone::Play) => t!("Играть", "Play", ja: "再生", pt: "Reproduzir", zh: "播放"),
             Some(Zone::Pin) => t!("Закреплён: щёлкните, чтобы отпустить", "Pinned: click to release", ja: "固定中：クリックで解除", pt: "Fixado: clique para soltar", zh: "已固定：单击以取消"),
             Some(Zone::Volume) => t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量"),
+            Some(Zone::Date) => t!("Показать календарь месяца", "Show the month", ja: "月のカレンダーを表示", pt: "Mostrar o mês", zh: "显示月历"),
         };
         let (s, b) = (self.spot, self.ui.hit_box());
         // the label keeps its lower edge to the line it is given: 25 px of it and a gap of 8 under the island
@@ -436,19 +450,32 @@ unsafe extern "system" fn catch_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_LBUTTONUP => {
             ui::tip::hide();
-            with(|h| {
-                match h.ui.release(now()) {
+            let month = with(|h| {
+                let released = h.ui.release(now());
+                let date = released == Some(None) && h.ui.date_clicked();
+                match released {
                     Some(Some(b)) => {
                         if b == 1 {
                             h.ui.flip(now());
                         }
                         quick::media(b);
                     }
+                    // the date: the island folds back to what it is at rest and the month opens under it
+                    Some(None) if date => {
+                        KillTimer(hwnd, DWELL);
+                        h.ui.wants(now(), |w| (w.hover, w.pin, w.peek) = (false, false, false));
+                    }
                     Some(None) => h.ui.wants(now(), |w| (w.pin, w.folded) = (!w.pin, false)),
                     None => {}
                 }
                 h.frame();
-            });
+                date.then_some(h.spot)
+            })
+            .flatten();
+            // after the borrow: the panel's own window comes and goes on this thread
+            if let Some(s) = month {
+                month_toggle(s);
+            }
         }
         WM_RBUTTONUP => {
             ui::tip::hide();

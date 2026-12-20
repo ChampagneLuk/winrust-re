@@ -7,10 +7,10 @@
 //! The month changes at once, like in the mockup (it animates nothing but the hover and the fill of the day circles). The
 //! names of days and months and the clock come from Windows' own locale; the panel's own words from the interface language.
 
-use super::anim::EASE;
+use super::anim::{EASE, SNAP};
 use super::gfx::{Align, Canvas, Font, Gfx, Rect, Rgba};
 use super::notice::Centre;
-use super::panel::{Along, Button, Content, Cx, Dir, Entry, Frame, Id, Look, Mods, Origin, Place, Shadow};
+use super::panel::{Along, Button, Content, Cx, Dir, Entry, Frame, Id, Look, Mods, Origin, Place, Pose, Shadow};
 use crate::alarms::days_from_civil;
 use crate::reminders::{self, MAX_TEXT, Reminder, State};
 use winrust_common::style::{Side, pal};
@@ -37,6 +37,10 @@ const ERR_H: f32 = 8.0 + 15.0;
 const KEYS_H: f32 = 8.0 + 20.0;
 /// The calendar's height without a list and without anything under the line.
 const H: f32 = REM_Y + REM_HEAD + LINE_H + 12.0 + PAD;
+/// The island's month alone (`CalPanel::month`): the month card with the panel's padding round it, no clock, no reminders.
+const MONTH_H: f32 = CARD_H + 2.0 * PAD;
+/// How far the month card is moved up when it stands alone: it begins at the padding, not under the clock.
+const MONTH_UP: f32 = CARD_Y - PAD;
 
 /// Ids from here on belong to the notification centre.
 const CENTRE: i32 = 1000;
@@ -277,6 +281,8 @@ pub struct CalPanel {
     chip_w: f32,
     /// The time of the last frame, for what a click needs to know.
     t: u64,
+    /// The month alone, opened from the island's date: where its top left corner is (device pixels), no clock, no reminders, no centre.
+    month: Option<(i32, i32)>,
 }
 
 impl CalPanel {
@@ -309,9 +315,22 @@ impl CalPanel {
             err: None,
             chip_w: 52.0,
             t: 0,
+            month: None,
         };
         me.t = (me.now)().tick;
         me
+    }
+
+    /// The month card alone, its top left corner at `at` (device pixels): what the island's date opens.
+    #[must_use]
+    pub fn month(now: fn() -> Now, side: Side, at: (i32, i32)) -> Self {
+        Self { month: Some(at), ..Self::new(now, side, H + COLUMN_GAP + CENTRE_MIN) }
+    }
+
+    /// The width of the island's month in device pixels at `scale`, for centring it.
+    #[must_use]
+    pub fn month_width(scale: f32) -> i32 {
+        (W * scale).round() as i32
     }
 
     /// The month on show and the picked day (for tests and the renderer).
@@ -370,7 +389,8 @@ impl CalPanel {
 
 impl Content for CalPanel {
     fn id(&self) -> Id {
-        Id::Cal
+        // its own id: the bar's clock does not light for it, and a click on the clock opens the whole calendar in its place
+        if self.month.is_some() { Id::Month } else { Id::Cal }
     }
 
     fn look(&self) -> Look {
@@ -378,31 +398,48 @@ impl Content for CalPanel {
     }
 
     fn entry(&self) -> Entry {
+        if self.month.is_some() {
+            // it hangs under the island: it opens downward from its top middle
+            return Entry { from: Pose { opacity: 0.0, dx: 0.0, dy: -8.0, k: 0.97, clip: None }, dur: 260, ease: SNAP, origin: Origin::Frac(0.5, 0.0) };
+        }
         Entry { origin: if self.side == Side::Bottom { Origin::Frac(1.0, 1.0) } else { Origin::Button }, ..Entry::pop() }
     }
 
     fn place(&self) -> Place {
-        Place { along: Along::ScreenEnd, ..Place::default() }
+        match self.month {
+            Some((x, y)) => Place { along: Along::Abs(x, y), gap: 0.0 },
+            None => Place { along: Along::ScreenEnd, ..Place::default() },
+        }
     }
 
     fn size(&mut self, g: &mut Gfx) -> (f32, f32) {
+        if self.month.is_some() {
+            self.read();
+            return (W, MONTH_H);
+        }
         let now = (self.now)().tick;
         self.lay_out(g, now)
     }
 
     fn max_size(&mut self, _g: &mut Gfx) -> Option<(f32, f32)> {
-        Some((W, self.room))
+        Some(if self.month.is_some() { (W, MONTH_H) } else { (W, self.room) })
     }
 
     /// The column's height follows the notification centre's and the picked day's list.
     fn resized(&mut self, g: &mut Gfx, now: u64) -> Option<(f32, f32)> {
         self.t = now;
+        if self.month.is_some() {
+            return None; // the month never changes its size
+        }
         let before = (self.centre_h, self.h);
         let size = self.lay_out(g, now);
         ((self.centre_h - before.0).abs() > 0.01 || (self.h - before.1).abs() > 0.01).then_some(size)
     }
 
     fn cards(&self) -> Vec<Rect> {
+        if self.month.is_some() {
+            return vec![Rect::new(0.0, 0.0, W, MONTH_H)];
+        }
         vec![Rect::new(0.0, 0.0, W, self.centre_h), Rect::new(0.0, self.centre_h + COLUMN_GAP, W, self.h)]
     }
 
@@ -411,7 +448,7 @@ impl Content for CalPanel {
     }
 
     fn animating(&self, now: u64) -> bool {
-        self.centre.animating(now)
+        self.month.is_none() && self.centre.animating(now)
     }
 
     fn typing(&self) -> bool {
@@ -466,6 +503,9 @@ impl Content for CalPanel {
     }
 
     fn wheel(&mut self, x: f32, y: f32, up: bool) {
+        if self.month.is_some() {
+            return;
+        }
         if y < self.centre_h {
             self.centre.wheel(up);
             return;
@@ -479,6 +519,9 @@ impl Content for CalPanel {
     }
 
     fn tip(&self, id: i32) -> Option<(String, Rect)> {
+        if self.month.is_some() {
+            return None;
+        }
         if !Self::of_centre(id) {
             return self.tip_calendar(id).map(|(s, r)| (s.to_string(), r.shift(0.0, self.centre_h + COLUMN_GAP)));
         }
@@ -496,6 +539,10 @@ impl Content for CalPanel {
         f.mo.hits.clear();
         f.mo.hits.focus = self.focus.then_some(FIELD);
         f.mo.active = true;
+        if self.month.is_some() {
+            c.transformed(0.0, 0.0, 1.0, 0.0, -MONTH_UP, |c| self.draw_calendar(c, f));
+            return;
+        }
         self.centre.draw(c, f, hover, now);
         let top = self.centre_h + COLUMN_GAP;
         c.transformed(0.0, 0.0, 1.0, 0.0, top, |c| self.draw_calendar(c, f));
@@ -503,6 +550,9 @@ impl Content for CalPanel {
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<i32> {
+        if self.month.is_some() {
+            return self.hit_calendar(x, y + MONTH_UP).filter(|&i| i < 42 || [TODAY, PREV, NEXT].contains(&i));
+        }
         if y < self.centre_h {
             return self.centre.hit(x, y).map(|i| i + CENTRE);
         }
@@ -533,7 +583,9 @@ impl Content for CalPanel {
     }
 
     fn nav(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
-        self.nav_calendar(from, dir)
+        let to = self.nav_calendar(from, dir);
+        // the month alone has no list and no line under its days: the arrows stay on the days
+        if self.month.is_some() { to.filter(|&i| i < 42 || [TODAY, PREV, NEXT].contains(&i)).or(from) } else { to }
     }
 }
 
@@ -784,18 +836,20 @@ impl CalPanel {
         let now = (self.now)();
         let today = now.date;
 
-        // the clock and the date
-        let head = Rect::new(PAD + 8.0, PAD + 8.0, W - 2.0 * PAD - 16.0, CLOCK_H);
-        c.text(&now.time, head, Font::new(34.0, 600).tracking(-0.03).tabular(), INK, Align::Start);
-        let dt = match &self.day {
-            Some((d, s)) if *d == today => s.clone(),
-            _ => {
-                let s = locale::day_title(today);
-                self.day = Some((today, s.clone()));
-                s
-            }
-        };
-        c.text(&dt, Rect::new(PAD + 8.0, PAD + 8.0 + CLOCK_H + 2.0, W - 2.0 * PAD - 16.0, 17.0), Font::new(14.0, 400), DIM, Align::Start);
+        // the clock and the date (the island's month alone has them on the island)
+        if self.month.is_none() {
+            let head = Rect::new(PAD + 8.0, PAD + 8.0, W - 2.0 * PAD - 16.0, CLOCK_H);
+            c.text(&now.time, head, Font::new(34.0, 600).tracking(-0.03).tabular(), INK, Align::Start);
+            let dt = match &self.day {
+                Some((d, s)) if *d == today => s.clone(),
+                _ => {
+                    let s = locale::day_title(today);
+                    self.day = Some((today, s.clone()));
+                    s
+                }
+            };
+            c.text(&dt, Rect::new(PAD + 8.0, PAD + 8.0 + CLOCK_H + 2.0, W - 2.0 * PAD - 16.0, 17.0), Font::new(14.0, 400), DIM, Align::Start);
+        }
 
         // the month card
         let card = Rect::new(PAD, CARD_Y, W - 2.0 * PAD, CARD_H);
@@ -853,7 +907,9 @@ impl CalPanel {
                 c.circle(r.cx(), r.y + r.h - 5.0, 2.0, if is_today { ON_ACCENT } else { accent });
             }
         }
-        self.draw_reminders(c, f, self.sel == today);
+        if self.month.is_none() {
+            self.draw_reminders(c, f, self.sel == today);
+        }
     }
 
     fn hit_calendar(&self, x: f32, y: f32) -> Option<i32> {
@@ -999,6 +1055,39 @@ mod tests {
         let mut p = CalPanel::new(now, Side::Bottom, 822.0).pick((2026, 11), sel);
         p.read();
         p
+    }
+
+    #[test]
+    fn the_islands_month_is_the_month_card_alone() {
+        fn now() -> Now {
+            Now { date: (2026, 11, 26), time: "03:57".into(), min: 237, tick: 1_000_000 }
+        }
+        let mut p = CalPanel::month(now, Side::Bottom, (500, 60)).pick((2026, 11), (2026, 11, 26));
+        // SAFETY: COM for WIC on the test thread.
+        unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+        let mut g = Gfx::new(1.0).unwrap();
+        // its own panel (the clock does not light for it), at the place it was given, as high as the card and its padding
+        assert_eq!(p.id(), Id::Month);
+        assert_eq!(p.place().along, Along::Abs(500, 60));
+        assert_eq!(p.size(&mut g), (W, CARD_H + 2.0 * PAD));
+        assert_eq!(p.cards(), vec![Rect::new(0.0, 0.0, W, CARD_H + 2.0 * PAD)]);
+        assert!(p.resized(&mut g, 0).is_none());
+        // the card begins at the padding: the arrows and the days are where the full calendar has them, 
+        // moved up by the clock's head that is not there
+        let up = CARD_Y - PAD;
+        let (prev, next) = (p.button(PREV), p.button(NEXT));
+        assert_eq!(p.hit(prev.cx(), prev.cy() - up), Some(PREV));
+        assert_eq!(p.hit(next.cx(), next.cy() - up), Some(NEXT));
+        let day = CalPanel::day_rect(10);
+        assert_eq!(p.hit(day.cx(), day.cy() - up), Some(10));
+        // nothing of the full calendar's lower half is there: no list, no line for a reminder
+        assert_eq!(p.hit(PAD + 20.0, CARD_H + 2.0 * PAD + 30.0), None);
+        assert_eq!(p.hit(day.cx(), day.cy() + 200.0), None);
+        // the arrows of the keyboard stay on the days
+        assert_eq!(p.nav(Some(38), Dir::Down), Some(38));
+        assert_eq!(p.nav(Some(10), Dir::Right), Some(11));
+        // the whole calendar is the clock's, as before
+        assert_eq!(CalPanel::new(now, Side::Bottom, 822.0).id(), Id::Cal);
     }
 
     #[test]

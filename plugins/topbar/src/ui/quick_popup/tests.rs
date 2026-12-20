@@ -181,7 +181,7 @@ fn the_mixer_button_stands_after_the_volume_slider_and_opens_the_mixer() {
 
 #[test]
 fn without_a_vpn_the_panel_has_nine_tiles_and_three_rows() {
-    let (mut p, _) = panel(qs_order::DEFAULT, &[]);
+    let (p, _) = panel(qs_order::DEFAULT, &[]);
     assert_eq!(p.count(), 9);
     assert_eq!(p.geo().height, 508.0);
     assert_eq!(p.hit(mid(8).0, mid(8).1), Some(8));

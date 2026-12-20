@@ -132,7 +132,14 @@ impl Island {
             let pin = if self.want.pin { 6.0 + 11.0 } else { 0.0 };
             let (tx, dx) = if alone { (o.cx() - time_w / 2.0, o.cx() - (date_w + pin) / 2.0) } else { (x, x) };
             c.text(time, Rect::new(tx, y, time_w + 2.0, 32.0), big, ink(), Align::Start);
-            c.text(date, Rect::new(dx, y + 36.0, date_w + 2.0, 16.0), BODY, dim(), Align::Start);
+            // the date is a button: it opens the month; under the pointer it has a wash behind it and the brighter ink
+            let line = Rect::new(dx, y + 36.0, date_w + 2.0, 16.0);
+            self.date.set(Rect::new(line.x - 8.0, line.y - 4.0, line.w + 16.0, line.h + 8.0));
+            let hot = f32::from(self.hot == Some(Zone::Date));
+            if hot > 0.0 {
+                c.fill(self.date.get(), 12.0, Rgba::white(0.1));
+            }
+            c.text(date, line, BODY, dim().mix(ink(), hot), Align::Start);
             if self.want.pin {
                 c.icon(PIN, (dx + date_w + 6.0 + 5.5, y + 44.0), 11.0, 2.2, T3, 0.0);
             }
