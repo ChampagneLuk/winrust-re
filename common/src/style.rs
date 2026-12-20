@@ -205,12 +205,14 @@ pub static DISCORD_COUNT: Flag = Flag::new("discord-count.txt", true);
 pub static ATTENTION_DOT: Flag = Flag::new("attention-dot.txt", true);
 /// The network's download and upload speed as a segment of the load capsule.
 pub static NET_WIDGET: Flag = Flag::new("widget-net.txt", false);
+/// The graphics adapter's load and video memory as a segment of the load capsule.
+pub static GPU_WIDGET: Flag = Flag::new("widget-gpu.txt", false);
 /// The Dynamic Island stays open while music plays.
 pub static ISLAND_KEEP: Flag = Flag::new("island-keep.txt", true);
 /// The classic and floating bars are as long as their contents (at least 240), centred, instead of the screen's width.
 pub static FIT_CONTENT: Flag = Flag::new("fit-content.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 23] = [&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 24] = [&GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

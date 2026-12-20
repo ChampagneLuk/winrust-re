@@ -210,7 +210,7 @@ fn mon(c: &mut Canvas<'_>, it: &Item, seg: &MonSeg, v: &View, m: &Motion, now: u
     c.text(&text, Rect::new(tx, top, d.text, nh), num, if hot { HOT } else { pal.text }, Align::Start);
     // the sign is smaller and sits on the number's baseline
     c.text("%", Rect::new(tx + w + 1.0, top + d.num * 0.06, d.text, nh), sign, if hot { HOT.fade(0.75) } else { T3 }, Align::Start);
-    c.text(if seg.key == MON_CPU { "CPU" } else { "RAM" }, Rect::new(tx, top + nh + 1.0, d.text + 8.0, lh), label, T3, Align::Start);
+    c.text(match seg.key { MON_CPU => "CPU", MON_GPU => "GPU", _ => "RAM" }, Rect::new(tx, top + nh + 1.0, d.text + 8.0, lh), label, T3, Align::Start);
 }
 
 /// A tray icon on a lighter bar (`.ti`): 19 px. A blinking one flickers with a period of a second (whole, 35 % for the middle

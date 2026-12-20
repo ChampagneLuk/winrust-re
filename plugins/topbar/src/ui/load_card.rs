@@ -13,7 +13,7 @@ use super::panel::{Along, Button, Content, Cx, Entry, Frame, Id, Look, Origin, P
 const W: f32 = 264.0;
 const H: f32 = 268.0;
 const PAD: f32 = 14.0;
-/// The network's card has no three rows (24 each) and loses their room.
+/// The network's and the graphics card's cards have no three rows (24 each) and lose their room.
 const NO_ROWS: f32 = 72.0;
 const T1: Rgba = Rgba::css(236, 238, 244, 1.0);
 const T2: Rgba = Rgba::css(163, 169, 184, 1.0);
@@ -35,6 +35,8 @@ pub struct Row {
 pub struct Data {
     /// The processor's card, not the memory's.
     pub cpu: bool,
+    /// The graphics adapter's card: its sub text is the video memory in use.
+    pub gpu: bool,
     /// The network's card: its pill says the connection ("Wi-Fi", "Ethernet", "Offline"); it has no rows of programs.
     pub net: Option<String>,
     pub pct: i32,
@@ -90,7 +92,7 @@ impl Content for LoadCard {
     }
 
     fn size(&mut self, _g: &mut Gfx) -> (f32, f32) {
-        (W, if self.data.net.is_some() { H - NO_ROWS } else { H })
+        (W, if self.data.net.is_some() || self.data.gpu { H - NO_ROWS } else { H })
     }
 
     fn activates(&self) -> bool {
@@ -109,6 +111,8 @@ impl Content for LoadCard {
             t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络")
         } else if d.cpu {
             t!("Процессор", "Processor", ja: "プロセッサ", pt: "Processador", zh: "处理器")
+        } else if d.gpu {
+            t!("Видеокарта", "Graphics", ja: "グラフィックス", pt: "Placa de vídeo", zh: "显卡")
         } else {
             t!("Память", "Memory", ja: "メモリ", pt: "Memória", zh: "内存")
         };
@@ -157,8 +161,10 @@ impl Content for LoadCard {
             c.text(&r.value, Rect::new(W - PAD - 52.0, y, 52.0, 24.0), row_font.tabular(), T1, Align::End);
         }
 
-        let dy = if d.net.is_some() { NO_ROWS } else { 0.0 };
-        if d.net.is_none() {
+        // the network's and the graphics card's cards have no rows of programs
+        let rowless = d.net.is_some() || d.gpu;
+        let dy = if rowless { NO_ROWS } else { 0.0 };
+        if !rowless {
             c.fill(Rect::new(PAD, 233.0, inner, 1.0), 0.0, Rgba::white(0.08));
         }
         let foot = if d.net.is_some() {
@@ -187,7 +193,7 @@ mod tests {
     use super::*;
 
     fn data(cpu: bool) -> Data {
-        Data { cpu, net: None, pct: if cpu { 92 } else { 48 }, big: "92".into(), unit: "%".into(), sub: String::new(), hist: [0.5; 24], rows: Vec::new() }
+        Data { cpu, gpu: false, net: None, pct: if cpu { 92 } else { 48 }, big: "92".into(), unit: "%".into(), sub: String::new(), hist: [0.5; 24], rows: Vec::new() }
     }
 
     #[test]
@@ -198,6 +204,7 @@ mod tests {
         let mut g = Gfx::new(1.0).expect("direct2d");
         let mut card = LoadCard::new(true, data, Side::Bottom, 3.0, || {});
         assert_eq!(card.size(&mut g), (264.0, H));
+        assert_eq!(LoadCard::new(false, |_| Data { gpu: true, ..data(false) }, Side::Bottom, 3.0, || {}).size(&mut g), (264.0, H - NO_ROWS), "the graphics card's card has no rows, like the network's");
         assert!(!card.activates() && card.id() == Id::Preview, "a hover card, like the previews over an app button");
         assert_eq!((card.place().along, card.place().gap), (Along::Center, 3.0));
         assert_eq!(LoadCard::new(false, data, Side::Left, 8.0, || {}).place().along, Along::End(6.0));
