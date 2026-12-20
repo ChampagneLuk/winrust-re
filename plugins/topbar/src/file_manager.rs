@@ -33,7 +33,7 @@ fn default_rust_link(exe: &str, installed: &std::path::Path) -> bool {
 }
 
 /// The file path a shortcut holds ("" when it has none, as the stock File Explorer pin), not what `lnk_target` falls back to.
-unsafe fn link_path(lnk: &[u16]) -> Option<String> {
+pub(crate) unsafe fn link_path(lnk: &[u16]) -> Option<String> {
     let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
     link.cast::<IPersistFile>().ok()?.Load(PCWSTR(lnk.as_ptr()), STGM(0)).ok()?;
     let mut b = [0u16; 520];

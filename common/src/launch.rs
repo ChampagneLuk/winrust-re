@@ -171,6 +171,90 @@ fn as_session_user(cmdline: &str) -> Option<crate::proc::Started> {
     }
 }
 
+/// `arg` as one argument of a command line: in quotes, a backslash run before a quote (or the closing one) doubled.
+fn quoted_arg(arg: &str) -> String {
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+            }
+            c => {
+                out.push_str(&"\\".repeat(slashes));
+                out.push(c);
+                slashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(slashes * 2));
+    out.push('"');
+    out
+}
+
+/// The command line of a shortcut: its program, quoted, and its arguments as they are (a browser profile's, quoted paths).
+fn shortcut_line(exe: &str, args: &str) -> String {
+    let mut line = quoted_arg(exe);
+    if !args.trim().is_empty() {
+        line.push(' ');
+        line.push_str(args.trim());
+    }
+    line
+}
+
+/// Shift+click on an app's button (#912): starts one more instance of the program, even with no files. `shortcut` is the file of a
+/// shortcut that is no program (a folder, a Store app's): it goes to the shell as itself, never as the exe its icon came from.
+/// An elevated caller does not hand its own rights on: the session's token or runas's restricted one, or nothing.
+pub fn new_instance(exe: &str, args: &str, shortcut: &str) -> bool {
+    if !exe.is_empty() && start_line(&shortcut_line(exe, args), exe, args) {
+        return true;
+    }
+    !shortcut.is_empty() && Command::new("explorer.exe").arg(shortcut).spawn().is_ok()
+}
+
+fn start_line(line: &str, exe: &str, params: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    if elevated() {
+        // never the caller's own rights, and no ShellExecute fallback (it would start an app that wants admin silently elevated)
+        return as_session_user(line).is_some() || Command::new("runas").args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok();
+    }
+    // an app that asks for admin rights cannot be made by CreateProcessW; the shell starts it (and asks UAC)
+    create_process(line) || shell_execute_args(exe, params)
+}
+
+/// CreateProcessW on a complete command line, with the caller's own token.
+fn create_process(line: &str) -> bool {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW},
+    };
+    // SAFETY: plain Win32 calls; the command line is a buffer of our own, the handles of a started process are closed.
+    unsafe {
+        let mut si: STARTUPINFOW = std::mem::zeroed();
+        si.cb = size_of::<STARTUPINFOW>() as u32;
+        let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+        let mut cmd = crate::wide(line);
+        let ok = CreateProcessW(std::ptr::null(), cmd.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0, 0, std::ptr::null(), std::ptr::null(), &si, &mut pi) != 0;
+        if ok {
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
+        ok
+    }
+}
+
+fn shell_execute_args(file: &str, args: &str) -> bool {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL};
+    use crate::wide;
+    let (verb, file, args) = (wide("open"), wide(file), wide(args));
+    // SAFETY: NUL-terminated strings that outlive the call.
+    unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), if args.len() > 1 { args.as_ptr() } else { null() }, null(), SW_SHOWNORMAL) as isize > 32 }
+}
+
 /// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.cpl` / `.bat`.
 fn shell_execute(target: &str) -> bool {
     use std::ptr::{null, null_mut};
@@ -182,7 +266,18 @@ fn shell_execute(target: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_program;
+    use super::{is_program, quoted_arg, shortcut_line};
+
+    #[test]
+    fn a_new_instance_keeps_the_shortcuts_arguments_and_adds_no_empty_file() {
+        let exe = r"C:\Program Files\App\App.exe";
+        assert_eq!(shortcut_line(exe, ""), r#""C:\Program Files\App\App.exe""#);
+        let args = r#"--profile-directory="Profile 1" --new-window"#;
+        assert_eq!(shortcut_line(exe, &format!("  {args} ")), format!(r#""C:\Program Files\App\App.exe" {args}"#));
+        // a quote or a backslash before one in the path is made safe
+        assert_eq!(quoted_arg(r#"a"b"#), r#""a\"b""#);
+        assert_eq!(quoted_arg(r"C:\dir\"), r#""C:\dir\\""#);
+    }
 
     #[test]
     fn programs_are_told_from_shell_targets() {

@@ -14,6 +14,8 @@ pub(crate) struct ButtonDrag {
     pub(crate) hwnd: HWND,
     pub(crate) at: (i32, i32),
     pub(crate) grip: i32,
+    /// Shift was held at the press (#912): the release starts a new instance of the app instead of bringing it up.
+    pub(crate) new_instance: bool,
 }
 
 impl ButtonDrag {

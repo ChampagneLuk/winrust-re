@@ -531,7 +531,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let mid = bar.ui.borrow().as_ref().and_then(|u| u.layout().center_of(h)).map_or(if vert() { py } else { px }, |(cx, cy)| bar.dp(if vert() { cy } else { cx }));
                 let grip = if vert() { py } else { px } - mid;
                 let win = btn_at(h).and_then(|b| b.1.first().copied()).unwrap_or(null_mut());
-                BUTTON_DRAG.set(Some(ButtonDrag { pin, win, start: (px, py), moved: false, hwnd, at: (px, py), grip }));
+                BUTTON_DRAG.set(Some(ButtonDrag { pin, win, start: (px, py), moved: false, hwnd, at: (px, py), grip, new_instance: shift_click(msg, wp) }));
                 SetCapture(hwnd);
                 InvalidateRect(hwnd, null(), 0);
                 return 0;
@@ -543,6 +543,8 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             } else if h >= 1 && msg == WM_RBUTTONDOWN {
                 jump_list(h);
+            } else if h >= 1 && shift_click(msg, wp) {
+                launch_instance(h); // a button with no pin: the press is the click
             } else {
                 click(h, msg == WM_LBUTTONDOWN, msg == WM_MBUTTONDOWN);
             }
@@ -557,7 +559,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     // no drag: the click the press was holding back, if the pointer is still on the same button
                     let h = hit(&bar, (lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
                     if h >= 1 && pin_of_key(h) == Some(drag.pin) {
-                        click(h, true, false);
+                        if drag.new_instance { launch_instance(h) } else { click(h, true, false) }
                     }
                 }
                 InvalidateRect(hwnd, null(), 0);

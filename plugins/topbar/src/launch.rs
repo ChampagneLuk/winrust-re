@@ -570,3 +570,103 @@ mod tests {
         assert_eq!(super::expand_env("100% sure"), "100% sure");
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Shift+click on an app's button: one more instance (#912)
+
+/// Only Shift + the left button, never Ctrl+Shift or a second mouse button. `keys` is the wParam of the mouse message.
+pub(crate) fn instance_click(msg: u32, keys: u32, other_modifier: bool) -> bool {
+    const MK_LBUTTON: u32 = 0x0001;
+    const MK_SHIFT: u32 = 0x0004;
+    msg == WM_LBUTTONDOWN && keys == (MK_LBUTTON | MK_SHIFT) && !other_modifier
+}
+
+/// Read at the press (on a pinned button the action still waits for a release without a drag).
+pub(crate) unsafe fn shift_click(msg: u32, wp: WPARAM) -> bool {
+    instance_click(msg, wp as u32, [VK_MENU, VK_LWIN, VK_RWIN].iter().any(|&vk| GetKeyState(i32::from(vk)) < 0))
+}
+
+/// Only a real program can be started again directly: a shortcut of the shell or a packaged app has its own handler.
+pub(crate) fn direct_app(path: &str) -> bool {
+    let path = path.to_lowercase().replace('/', "\\");
+    let file = path.rsplit('\\').next().unwrap_or_default();
+    file.ends_with(".exe") && !matches!(file, "applicationframehost.exe" | "explorer.exe") && !path.contains(r"\windowsapps\")
+}
+
+/// A Store app by its app id, off the bar's thread (the activation manager can take seconds).
+fn activate_in_thread(id: String) {
+    std::thread::spawn(move || {
+        // SAFETY: COM is initialised for this thread alone and released before it ends.
+        unsafe {
+            let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok();
+            activate_app(&id);
+            if com {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    });
+}
+
+/// Shift+click on app button `h` (of the bar being served): the pin's program starts again with its own arguments, or the program of
+/// the button's window; the file manager opens one more window, a Store app is activated. Single-instance apps may reuse their
+/// window: that is theirs to decide.
+pub(crate) unsafe fn launch_instance(h: i32) {
+    hide_preview();
+    AllowSetForegroundWindow(ASFW_ANY);
+    let Some((pin, wins, _)) = btn_at(h) else { return };
+    let lnk = pin.and_then(|p| PINS.with_borrow(|p2| p2.get(p).map(|x| x.lnk.clone())));
+    if let Some(lnk) = lnk {
+        let path = wstr_of(&lnk);
+        if let Some(rx) = file_manager::replacement()
+            && let Some(target) = file_manager::target(&path, &rx)
+        {
+            target.launch(&rx); // a window of its own, always
+            return;
+        }
+        // the shortcut's own file, not what `lnk_target` falls back to (an icon's)
+        let exe = file_manager::link_path(&lnk).filter(|p| direct_app(p)).unwrap_or_default();
+        if exe.is_empty()
+            && let Some(id) = msix_app_id(&path).or_else(|| store_pin_id(&path))
+        {
+            return activate_in_thread(id);
+        }
+        winrust_common::launch::new_instance(&exe, &lnk_args(&lnk), &path);
+    } else if let Some(&w) = wins.first() {
+        let exe = exe_of(w);
+        if let Some(rx) = file_manager::replacement().filter(|_| file_manager::window(w, &exe)) {
+            winrust_common::files::Target::Default.launch(&rx);
+        } else if direct_app(&exe) && !is_host(&exe) {
+            winrust_common::launch::new_instance(&exe, "", "");
+        } else {
+            let id = win_aumid(w);
+            if id.contains('!') {
+                activate_in_thread(id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_shift_left_click_requests_an_instance() {
+        let keys = 0x0001 | 0x0004; // MK_LBUTTON | MK_SHIFT
+        assert!(instance_click(WM_LBUTTONDOWN, keys, false));
+        for other in [0x0001, 0x0001 | 0x0008, keys | 0x0008, keys | 0x0010] {
+            assert!(!instance_click(WM_LBUTTONDOWN, other, false), "{other:#x}");
+        }
+        assert!(!instance_click(WM_LBUTTONDOWN, keys, true), "Alt or Win held");
+        assert!(!instance_click(WM_MBUTTONDOWN, 0x0010 | 0x0004, false));
+        assert!(!instance_click(WM_RBUTTONDOWN, keys, false));
+    }
+
+    #[test]
+    fn shift_click_does_not_run_the_shell_or_a_store_host_directly() {
+        assert!(direct_app(r"C:\Program Files\App\App.EXE"));
+        for path in ["", "Folder.lnk", "notes.txt", "ApplicationFrameHost.exe", r"C:\Windows\Explorer.exe", r"C:\Program Files\WindowsApps\Package\app.exe"] {
+            assert!(!direct_app(path), "{path}");
+        }
+    }
+}
