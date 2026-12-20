@@ -312,6 +312,40 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// `cargo test --release -p winrust-common --lib bench_grep -- --ignored --nocapture`: the cost of a search over a made-up
+    /// corpus in a temp folder (cold: every file is read; warm: the cache rules out the files that cannot hold the phrase).
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn bench_grep_over_a_temp_corpus() {
+        let dir = std::env::temp_dir().join(format!("winrust-bench-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let n = 5000;
+        let words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"];
+        let paths: Vec<String> = (0..n)
+            .map(|i| {
+                let body: String = (0..1200).map(|j| format!("{} ", words[(i * 7 + j * 13) % words.len()])).collect(); // about 8 KB
+                let body = if i % 1000 == 7 { format!("{body}needle-{i}") } else { body };
+                let p = dir.join(format!("f{i}.txt"));
+                fs::write(&p, body).unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let cache = Mutex::new(Cache::default());
+        let t = std::time::Instant::now();
+        let files = newest_first(&refs, &|| true);
+        let listed = t.elapsed();
+        let t = std::time::Instant::now();
+        let hits = grep(&files, "needle-", &cache, || true, |_| ());
+        let cold = t.elapsed();
+        let t = std::time::Instant::now();
+        let again = grep(&files, "needle-", &cache, || true, |_| ());
+        let warm = t.elapsed();
+        println!("{n} files of 8 KB: stat {listed:?}, cold grep {cold:?} ({} hits), warm grep {warm:?} ({} hits)", hits.len(), again.len());
+        assert_eq!((hits.len(), again.len()), (5, 5));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn grep_reads_newest_first_and_the_cache_skips_the_rest() {
         let dir = std::env::temp_dir().join(format!("winrust-grep-{}", std::process::id()));

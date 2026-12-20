@@ -285,6 +285,8 @@ unsafe fn show(h: HWND, run: bool) {
 }
 
 unsafe fn hide(h: HWND) {
+    QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // stops a content search nobody waits for
+    winrust_common::content::release(); // its cache is hundreds of MB: not kept while the card is hidden
     st(|s| s.ta = 0.0);
     start_anim(h);
 }
@@ -344,6 +346,9 @@ unsafe fn refresh(h: HWND) {
         return apply_results(h, vec![]);
     }
     let hw = h as isize;
+    if q.trim_start().starts_with(winrust_common::content::PREFIX) {
+        return search_text(hw, seq, q);
+    }
     std::thread::spawn(move || {
         let res = ask(&q);
         if QUERY_SEQ.load(SeqCst) == seq {
@@ -353,11 +358,32 @@ unsafe fn refresh(h: HWND) {
     });
 }
 
+/// `text:phrase [*.ext] [C:\folder]`: the files that hold the phrase. Reading files takes seconds (minutes the first time over
+/// cold files), so the matches are shown as they are found, and a query typed past or a card closed stops the reading.
+fn search_text(hw: isize, seq: u64, q: String) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let Some(query) = winrust_common::content::parse(&q) else { return unsafe { apply_results(hw as HWND, vec![]) } };
+    std::thread::spawn(move || {
+        let post = |res: Vec<String>| {
+            if QUERY_SEQ.load(SeqCst) == seq {
+                *ANSWER.lock().unwrap() = Some((seq, res));
+                unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
+            }
+        };
+        let res = winrust_common::content::search(&query, || QUERY_SEQ.load(SeqCst) == seq, |sofar| post(sofar.to_vec()));
+        post(res.unwrap_or_default());
+    });
+}
+
 unsafe fn apply_results(h: HWND, res: Vec<String>) {
     st(|s| {
+        // a content search adds rows under the old ones: the selection must not jump back
+        let grown = !s.results.is_empty() && res.starts_with(&s.results);
         s.results = res;
-        s.menu = None;
-        (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
+        if !grown {
+            s.menu = None;
+            (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
+        }
         s.th = target_height(s);
     });
     start_anim(h);
@@ -374,6 +400,9 @@ unsafe fn open(h: HWND, reveal: bool) {
     if reveal {
         winrust_common::reveal(&p);
     } else {
+        // what is opened from here ranks higher in every search next time (#960); the file is replaced off the UI thread
+        let key = winrust_common::usage::key(&p);
+        std::thread::spawn(move || winrust_common::usage::bump(&key));
         open_path(p);
     }
 }
@@ -893,6 +922,9 @@ fn combo_parses_the_hotkey_file() {
 }
 
 fn main() {
+    if winrust_common::extract::serve_filter() {
+        return; // started to read one document for a content search
+    }
     if std::env::args().nth(1).as_deref() == Some("--autostart") {
         let exe = std::env::current_exe().unwrap();
         let ok = std::process::Command::new("reg")
