@@ -13,12 +13,30 @@ pub fn split_cmd(line: &str, exists: impl Fn(&str) -> bool) -> (String, String) 
         let (file, args) = rest.split_once('"').unwrap_or((rest, ""));
         return (file.to_string(), args.trim().to_string());
     }
-    let scheme = line.split_once(':').is_some_and(|(s, _)| s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-+.".contains(c)));
-    if scheme || exists(line) {
+    if has_scheme(line) || exists(line) {
         return (line.to_string(), String::new());
     }
     let (file, args) = line.split_once(' ').unwrap_or((line, ""));
     (file.to_string(), args.trim().to_string())
+}
+
+fn has_scheme(line: &str) -> bool {
+    line.split_once(':').is_some_and(|(s, _)| s.len() > 1 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-+.".contains(c)))
+}
+
+/// Run offers elevation for programs, shortcuts and bare command names. No URL handlers, folders or documents.
+pub fn can_admin(file: &str) -> bool {
+    !file.is_empty()
+        && !has_scheme(file)
+        && (!file.contains([':', '/', '\\', '.']) || winrust_common::launch::is_program(file) || file.as_bytes().last_chunk::<4>().is_some_and(|ext| ext.eq_ignore_ascii_case(b".lnk")))
+}
+
+/// How many actions the menu of a Run row has: Run, and Run as administrator when the line starts something that can be elevated.
+/// The disk is not probed for it (a network path would stall the menu): a line with a space may be a path that has one.
+pub fn menu_len(line: &str) -> usize {
+    let expanded = expand(line);
+    let (file, _) = split_cmd(&expanded, |_| false);
+    1 + usize::from(can_admin(&file) || (expanded.contains(' ') && can_admin(&expanded)))
 }
 
 /// Expands %VARIABLES% (unknown ones stay as typed).
@@ -149,7 +167,7 @@ pub fn programs() -> Vec<String> {
         .chain(app_paths())
         .filter_map(|n| n.to_lowercase().ends_with(".exe").then(|| n[..n.len() - 4].to_string()))
         .collect();
-    v.sort_by_key(|s| s.to_lowercase());
+    v.sort_by_cached_key(|s| s.to_lowercase());
     v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     v
 }
@@ -264,6 +282,23 @@ mod tests {
         // a drive letter is not a scheme: C:\x y is a program and an argument unless the whole path exists
         assert_eq!(split_cmd(r"C:\tools\x.exe y", none), (r"C:\tools\x.exe".into(), "y".into()));
         assert_eq!(split_cmd(r"C:\Program Files", |p| p == r"C:\Program Files"), (r"C:\Program Files".into(), "".into()));
+    }
+
+    #[test]
+    fn admin_checks_the_program_without_reparsing_arguments() {
+        for line in ["wt -w new", "cmd /k echo hi", "powershell.exe -NoProfile", "taskschd.msc", "test.LNK", r#""C:\Program Files\My App.exe" --title "A B""#] {
+            let (file, args) = split_cmd(line, |_| false);
+            assert!(can_admin(&file), "{line}");
+            if line.starts_with('"') {
+                assert_eq!(args, r#"--title "A B""#);
+            }
+        }
+        assert_eq!(menu_len(r"C:\Program Files\My App.exe"), 2, "a path with a space is asked whole when the split program is not one");
+        assert_eq!(menu_len("cmd /k dir"), 2);
+        for file in ["", r"C:\", r"C:\Users", "readme.txt", "shell:startup", "ms-settings:display", "https://example.com/a.lnk"] {
+            assert!(!can_admin(file), "{file}");
+            assert_eq!(menu_len(file), 1, "{file}");
+        }
     }
 
     #[test]

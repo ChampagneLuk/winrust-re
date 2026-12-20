@@ -16,9 +16,6 @@ pub(crate) fn menu_labels() -> [&'static str; 7] {
     ]
 }
 
-pub(crate) fn menu_len() -> usize {
-    7
-}
 
 /// topbar's Start list: one path per line (the same file topbar reads when its Start panel opens).
 pub(crate) fn start_file() -> std::path::PathBuf {
@@ -47,6 +44,7 @@ pub(crate) const MENU_PAD: i32 = 6;
 pub(crate) const DANGER: Rgb = (248, 113, 113);
 
 pub(crate) struct MenuSt {
+    pub(super) len: usize, // how many of menu_labels() it offers: Run mode has Run and Run as administrator only
     x: i32,
     y: i32,
     pub(super) hot: usize,
@@ -81,7 +79,7 @@ pub(crate) fn protected(p: &str) -> bool {
 // stalls the animation timers). x/y are client pixels of the click.
 pub(crate) fn menu_rect(s: &St, m: &MenuSt) -> (i32, i32, i32, i32) {
     let p = |v: i32| (v as f32 * s.scale).round() as i32;
-    let (w, h) = (p(MENU_W), p(MENU_PAD) * 2 + menu_len() as i32 * p(MENU_ITEM_H));
+    let (w, h) = (p(MENU_W), p(MENU_PAD) * 2 + m.len as i32 * p(MENU_ITEM_H));
     let l = m.x.min(p(W) - w - p(6)).max(p(6));
     let t = m.y.min(s.height.round() as i32 - h - p(6)).max(0);
     (l, t, l + w, t + h)
@@ -93,7 +91,7 @@ pub(crate) fn menu_hit(x: i32, y: i32) -> Option<Option<usize>> {
         let m = s.menu.as_ref()?;
         let (l, t, r, b) = menu_rect(s, m);
         let p = |v: i32| (v as f32 * s.scale).round() as i32;
-        Some((x >= l && x < r && y >= t && y < b).then(|| (((y - t - p(MENU_PAD)) / p(MENU_ITEM_H)).max(0) as usize).min(menu_len() - 1)))
+        Some((x >= l && x < r && y >= t && y < b).then(|| (((y - t - p(MENU_PAD)) / p(MENU_ITEM_H)).max(0) as usize).min(m.len - 1)))
     })
 }
 
@@ -101,7 +99,8 @@ pub(crate) unsafe fn open_menu(h: HWND, row: usize, x: i32, y: i32) {
     st(|s| {
         if let Some(path) = s.results.get(row).cloned() {
             s.sel = row;
-            s.menu = Some(MenuSt { x, y, hot: 0, path });
+            let len = if s.run { run::menu_len(&path) } else { menu_labels().len() };
+            s.menu = Some(MenuSt { x, y, hot: 0, path, len });
             s.th = target_height(s); // room for the menu even under a single result
         }
     });
@@ -119,8 +118,11 @@ pub(crate) unsafe fn close_menu(h: HWND) {
 }
 
 pub(crate) unsafe fn run_menu(h: HWND, i: usize) {
-    let Some(p) = st(|s| s.menu.as_ref().map(|m| m.path.clone())) else { return };
+    let Some(p) = st(|s| s.menu.as_ref().filter(|m| i < m.len).map(|m| m.path.clone())) else { return };
     close_menu(h);
+    if st(|s| s.run) {
+        return run_selected(h, &p, i == 1);
+    }
     match i {
         0 => open(h, false),
         1 => {
