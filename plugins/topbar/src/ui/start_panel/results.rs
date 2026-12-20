@@ -95,6 +95,16 @@ pub(super) enum How {
     Second,
     /// Ctrl+Shift+Enter: as administrator.
     Admin,
+    /// The button of a file's card that copies its path (#879).
+    Copy,
+}
+
+/// Puts `path` on the clipboard, quoted as Explorer's "Copy as path" writes it, and says so.
+fn copy_path(path: &str) {
+    // SAFETY: the bar's own window owns the clipboard for the moment of the write.
+    if unsafe { crate::hist::set_text(crate::BAR.load(std::sync::atomic::Ordering::Relaxed) as _, &format!("\"{path}\"")) } {
+        crate::alarms_live::say(t!("Путь скопирован", "Path copied", ja: "パスをコピーしました", pt: "Caminho copiado", zh: "已复制路径"));
+    }
 }
 
 /// What the list knows of a found thing besides its name.
@@ -620,7 +630,7 @@ impl StartPanel {
         match self.found.flat.first().filter(|_| self.found.top).map(|h| &h.what.what) {
             Some(Do::App(a)) if apps::steam_id(&a.path).is_some() => vec![(G_FOLDER, How::Second)],
             Some(Do::App(a)) if self.fixed || apps::is_file(a) => vec![(G_SHIELD, How::Admin), (G_FOLDER, How::Second)],
-            Some(Do::File { .. }) => vec![(G_FOLDER, How::Second)],
+            Some(Do::File { .. }) => vec![(G_FOLDER, How::Second), (G_COPY, How::Copy)],
             Some(Do::Switch(..)) => vec![(icons::GEAR, How::Second)],
             _ => Vec::new(),
         }
@@ -684,6 +694,7 @@ impl StartPanel {
             (Do::App(a), How::Admin) if apps::is_file(&a) => cx.close_then(move || apps::launch_admin(&a)),
             (Do::App(a), How::Second) if apps::has_place(&a) => cx.close_then(move || apps::reveal(&a)),
             (Do::App(a), _) => cx.close_then(move || apps::launch(&a)),
+            (Do::File { path, .. }, How::Copy) => cx.close_then(move || copy_path(&path)),
             (Do::File { path, .. }, How::Second) => cx.close_then(move || winrust_common::reveal(&path)),
             (Do::File { path, .. }, _) => cx.close_then(move || {
                 winrust_common::usage::bump(&winrust_common::usage::key(&path)); // search ranks what is opened more often higher

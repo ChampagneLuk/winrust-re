@@ -14,7 +14,7 @@ pub(crate) struct View {
     all: bool,
     renaming: bool,
     menu: Option<(i32, i32, usize, usize)>, // left, top, hot item, number of actions
-    menu_pinned: bool, // the menu's file is already in Start: item 3 reads "Remove from Start"
+    menu_pinned: bool, // the menu's file is already in Start: item 4 reads "Remove from Start"
     purge: Option<PView>,
     run: bool,
 }
@@ -351,7 +351,7 @@ pub(crate) unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
         round_rect(g, (l + pad) as f32, (t + pad + hot as i32 * ih) as f32, (mw - 2 * pad) as f32, ih as f32, 7.0 * s, c_menu_hot());
         GdipDeleteGraphics(g);
         for (i, label) in menu_labels()[..len].iter().enumerate() {
-            let label = if i == 3 && v.menu_pinned { winrust_common::t!("Убрать из Пуска", "Remove from Start", ja: "スタートから削除", pt: "Remover do Iniciar", zh: "从开始菜单移除") } else { label };
+            let label = if i == 4 && v.menu_pinned { winrust_common::t!("Убрать из Пуска", "Remove from Start", ja: "スタートから削除", pt: "Remover do Iniciar", zh: "从开始菜单移除") } else { label };
             let y0 = t + pad + i as i32 * ih;
             let c = if !v.run && i == len - 1 { DANGER } else { c_text() };
             text(dc, v.fonts[F_PATH], c, RECT { left: l + pad + p(12), top: y0, right: l + mw - pad, bottom: y0 + ih }, label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
