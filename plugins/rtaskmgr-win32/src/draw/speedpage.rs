@@ -94,6 +94,15 @@ impl Tm {
         let tw_open = self.tw_open.clone();
         let tw_state: Vec<bool> = TWEAKS.iter().map(|t| self.boost_on(t.id)).collect();
         let admin = self.d.is_admin;
+        // what a tweak says of itself apart from on/off: set by something else (nothing to undo here), or not possible on this PC
+        let tw_note: Vec<Option<(bool, String)>> = TWEAKS
+            .iter()
+            .map(|t| match self.speed.iter().find(|s| s.id == t.id).map(|s| &s.state) {
+                Some(boost::State::AlreadySet) => Some((true, t!("Уже настроено не здесь: менять и отменять нечего", "Already set, but not from here: nothing to change or undo", ja: "ここ以外ですでに設定済みです: 変更や取り消しは不要です", pt: "Já definido, mas não por aqui: nada a alterar ou desfazer", zh: "已在别处设置：没有可更改或撤销的内容").to_string())),
+                Some(boost::State::Unavailable(why)) if admin => Some((false, why.clone())),
+                _ => None,
+            })
+            .collect();
         let mut extra = 0.0;
         for &i in &tw_open {
             extra += 16.0 + 18.6 * (TWEAKS[i].desc.chars().count() as f32 * 6.4 / 640.0).ceil().max(1.0);
@@ -215,6 +224,9 @@ impl Tm {
                 }
                 let hot = f.focusable(ID_TWEAK + 2 * i as Id, row);
                 f.hand();
+                if let Some((_, why)) = &tw_note[i] {
+                    f.tip(why.clone());
+                }
                 c.fill(row, if i == 0 { 14.0 } else { 0.0 }, ink(0.03 * hot.hover));
                 let on = tw_state[i];
                 let t = f.tween(ID_TWEAK + 2 * i as Id, 3, f32::from(on), 200, EASE);
@@ -222,6 +234,8 @@ impl Tm {
                 c.fill(tr, 9.0, ink(0.06).mix(accent().alpha(0.2), t));
                 c.icon(tw.icon, (tr.cx(), tr.cy()), 16.0, 1.9, T2.mix(acc_text(), t), 0.0);
                 let tag = match tw.kind {
+                    _ if matches!(tw_note[i], Some((true, _))) => Some((t!("Уже настроено", "Already set", ja: "設定済み", pt: "Já definido", zh: "已设置"), ink(0.07), T2)),
+                    _ if matches!(tw_note[i], Some((false, _))) => Some((t!("Недоступно", "Unavailable", ja: "利用できません", pt: "Indisponível", zh: "不可用"), look::amber_soft(0.12), look::AMBER)),
                     TwKind::Admin if !on && !admin => Some((t!("Нужен администратор", "Needs admin", ja: "管理者が必要", pt: "Requer administrador", zh: "需要管理员"), look::amber_soft(0.12), look::AMBER)),
                     TwKind::Admin if !on => Some((t!("Нужен администратор", "Needs admin", ja: "管理者が必要", pt: "Requer administrador", zh: "需要管理员"), look::amber_soft(0.12), look::AMBER)),
                     TwKind::Reboot if on => Some((t!("После перезагрузки", "After reboot", ja: "再起動後", pt: "Após reiniciar", zh: "重启后生效"), ink(0.07), T2)),

@@ -288,6 +288,20 @@ fn the_speed_page_switches_things_through_the_fake_and_asks_before_the_defender(
 }
 
 #[test]
+fn a_tweak_that_is_already_set_by_something_else_shows_on_and_is_not_switched() {
+    use crate::boost::{Id as B, State};
+    let (mut tm, fake) = window("speed");
+    {
+        let mut m = fake.boost.lock().unwrap();
+        m.insert(B::Ntfs.key(), State::AlreadySet);
+        m.insert(B::Defender.key(), State::Unavailable("Microsoft Defender is not installed".into()));
+    }
+    tm.rebuild();
+    assert!(tm.boost_on(B::Ntfs), "set already counts as on");
+    assert!(!tm.boost_on(B::Defender), "Defender is not installed: nothing is on");
+}
+
+#[test]
 fn rules_come_from_the_menu_and_go_with_delete() {
     let (mut tm, _) = window("processes");
     pick(&mut tm, "winhelper.exe");

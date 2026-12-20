@@ -492,7 +492,7 @@ impl Tm {
     }
 
     pub fn boost_on(&self, id: boost::Id) -> bool {
-        self.speed.iter().find(|s| s.id == id).is_some_and(|s| s.state == boost::State::On)
+        self.speed.iter().find(|s| s.id == id).is_some_and(|s| matches!(s.state, boost::State::On | boost::State::AlreadySet))
     }
 
     fn export(&mut self) {
