@@ -571,6 +571,13 @@ impl Fm {
     pub fn flags_from_backend(&mut self) {
         self.group = self.be.flag(Flag::Group);
         self.folders_first = self.be.flag(Flag::FoldersFirst);
+        // the size the window was left at (#780)
+        if let Some(at) = self.be.setting("view-size").and_then(|s| super::zoom::decode(&s)) {
+            if let Some(i) = at {
+                self.tile = i;
+            }
+            self.view = if at.is_some() { View::Icons } else { View::List };
+        }
     }
 
     /// The preview pane's toggle (the button, and Space with nothing to open).

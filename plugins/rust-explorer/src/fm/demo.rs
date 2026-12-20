@@ -188,11 +188,13 @@ pub struct Fake {
     pub single: AtomicBool,
     /// The clipboard holds nothing Paste can take, as a test sets it.
     pub clip_empty: AtomicBool,
+    /// What the window kept for next time (never a file: a test must not touch the real settings).
+    pub settings: Mutex<HashMap<String, String>>,
 }
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), clip_empty: AtomicBool::new(false) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()) }
     }
 }
 
@@ -286,6 +288,14 @@ impl Backend for Fake {
             Flag::Group => g.0 = on,
             Flag::FoldersFirst => g.1 = on,
         }
+    }
+
+    fn setting(&self, name: &str) -> Option<String> {
+        self.settings.lock().unwrap().get(name).cloned()
+    }
+
+    fn set_setting(&self, name: &str, value: &str) {
+        self.settings.lock().unwrap().insert(name.to_string(), value.to_string());
     }
 
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String> {

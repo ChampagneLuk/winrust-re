@@ -260,6 +260,9 @@ pub struct Fm {
     pub fx_move: std::cell::Cell<bool>,
     /// F11: the window is full screen.
     pub full: bool,
+    /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
+    pub tile: usize,
+    pub zoom_rest: f32,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
@@ -349,6 +352,8 @@ impl Fm {
             fx_shift: std::cell::Cell::new(false),
             fx_move: std::cell::Cell::new(false),
             full: false,
+            tile: super::zoom::DEFAULT,
+            zoom_rest: 0.0,
             tab_drag: None,
             tab_dwell: None,
             nav_at: 0,
@@ -979,6 +984,39 @@ impl Fm {
         self.asked.clear();
         // the icons view has no date headings: the rows are listed again
         self.reload(cx);
+    }
+
+    /// The size of what the folder shows: `None` the details list, else a step of the icons (Ctrl+wheel, Ctrl+Shift+1..4 and 6).
+    #[must_use]
+    pub fn size(&self) -> Option<usize> {
+        (self.view == View::Icons).then_some(self.tile)
+    }
+
+    /// Shows the folder at that size, and keeps it for next time.
+    pub fn set_size(&mut self, at: Option<usize>, cx: &mut Cx) {
+        match at {
+            Some(i) => {
+                if i != self.tile {
+                    // the pictures asked for are of another size
+                    self.tile = i;
+                    self.thumbs.clear();
+                    self.asked.clear();
+                }
+                self.set_view(View::Icons, cx);
+            }
+            None => self.set_view(View::List, cx),
+        }
+        self.be.set_setting("view-size", &super::zoom::encode(at));
+        cx.invalidate();
+    }
+
+    /// Ctrl+wheel: `notches` of the wheel (positive: up, bigger) as steps of the size.
+    pub fn zoom_wheel(&mut self, notches: f32, cx: &mut Cx) {
+        let by = super::zoom::wheel_steps(&mut self.zoom_rest, notches);
+        let to = super::zoom::step(self.size(), by);
+        if by != 0 && to != self.size() {
+            self.set_size(to, cx);
+        }
     }
 
     pub fn toggle_view(&mut self, cx: &mut Cx) {

@@ -937,6 +937,48 @@ fn ctrl_insert_copies_shift_insert_pastes_and_ctrl_d_deletes_but_not_while_typin
 }
 
 #[test]
+fn ctrl_wheel_and_ctrl_shift_numbers_change_the_size_and_it_is_kept_for_next_time() {
+    use super::zoom;
+    let mut t = T::new("folder");
+    let wheel = |t: &mut T, dy: f32| {
+        let mut cx = t.cx(false);
+        t.fm.wheel(None, 0.0, dy, Mods { ctrl: true, shift: false }, &mut cx);
+    };
+    assert_eq!(t.fm.size(), None, "the details list is where it starts");
+    wheel(&mut t, 1.0);
+    assert_eq!(t.fm.size(), Some(0), "one notch up from the details: the smallest icons");
+    wheel(&mut t, 2.0);
+    assert_eq!(t.fm.size(), Some(2));
+    wheel(&mut t, 9.0);
+    assert_eq!(t.fm.size(), Some(3), "nothing is bigger than extra large");
+    wheel(&mut t, -9.0);
+    assert_eq!(t.fm.size(), None, "smaller than the smallest icons is the details");
+    assert_eq!(t.fake.setting("view-size").as_deref(), Some("details"));
+    // without Ctrl the wheel scrolls
+    let mut cx = t.cx(false);
+    t.fm.wheel(None, 0.0, 1.0, Mods::default(), &mut cx);
+    assert_eq!(t.fm.size(), None);
+    // Ctrl+Shift+1..4 are XL, L, M, S and 6 is the details
+    for (vk, want) in [(0x31, Some(3)), (0x32, Some(2)), (0x33, Some(1)), (0x34, Some(0)), (0x36, None)] {
+        assert!(t.key(vk, true, true, false));
+        assert_eq!(t.fm.size(), want, "vk {vk:#x}");
+    }
+    t.key(0x31, true, true, false);
+    assert_eq!(t.fake.setting("view-size").as_deref(), Some("3"));
+    // a window that opens next time takes it up
+    let (mut fm, _) = build("folder");
+    fm.be = t.fake.clone();
+    fm.flags_from_backend();
+    assert_eq!((fm.view, fm.tile), (View::Icons, 3));
+    // a size that is none of ours is ignored
+    t.fake.set_setting("view-size", "17");
+    let (mut fm, _) = build("folder");
+    fm.be = t.fake.clone();
+    fm.flags_from_backend();
+    assert_eq!((fm.view, fm.tile), (View::List, zoom::DEFAULT));
+}
+
+#[test]
 fn up_leaves_the_folder_it_came_from_picked() {
     let mut t = T::new("folder");
     t.select("Projects");

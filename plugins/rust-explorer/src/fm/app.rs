@@ -75,6 +75,8 @@ impl Fm {
             VK_INSERT if ctrl && !in_box => self.copy(false, cx),
             VK_INSERT if shift && !ctrl && !in_box => self.paste(),
             VK_D if ctrl && !shift && !in_box => self.delete_or_purge(false, cx),
+            // Ctrl+Shift+1..4: extra large, large, medium and small icons, 6: the details (the numbers of Explorer's views, #780)
+            0x31..=0x34 | 0x36 if ctrl && shift && !in_box => self.set_size(if vk == 0x36 { None } else { Some(0x34 - vk as usize) }, cx),
             VK_RETURN => {
                 if let Some(i) = self.current() {
                     self.open_row(i, false, cx);
@@ -597,7 +599,12 @@ impl App for Fm {
         self.settle(cx);
     }
 
-    fn wheel(&mut self, _id: Option<Id>, _dx: f32, dy: f32, _m: Mods, cx: &mut Cx) {
+    fn wheel(&mut self, _id: Option<Id>, _dx: f32, dy: f32, m: Mods, cx: &mut Cx) {
+        // Ctrl+wheel makes the things of the folder bigger or smaller, as in Explorer (#780)
+        if m.ctrl && !m.shift {
+            self.zoom_wheel(dy, cx);
+            return;
+        }
         let now = now_ms();
         if !wheel(&mut self.list.scroll, cx.pointer, dy, ROW_STEP, now) {
             wheel(&mut self.side, cx.pointer, dy, 32.0, now);

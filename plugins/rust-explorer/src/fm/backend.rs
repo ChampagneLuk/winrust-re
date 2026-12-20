@@ -181,6 +181,11 @@ pub trait Backend: Send + Sync {
     fn search(&self, dir: &Path, q: &str, o: &Opts) -> Found;
     fn flag(&self, f: Flag) -> bool;
     fn set_flag(&self, f: Flag, on: bool);
+    /// A small setting the window keeps for next time (the size of the icons, the width of the sidebar): its text, if it was ever set.
+    fn setting(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn set_setting(&self, _name: &str, _value: &str) {}
     /// Makes "New folder" / "New text document.txt" in `dir`; the name it got.
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String>;
     fn rename(&self, dir: &Path, old: &str, new: &str) -> Result<(), String>;
@@ -213,6 +218,11 @@ pub trait Backend: Send + Sync {
 // the machine
 
 pub struct Real;
+
+/// `%APPDATA%\rust-explorer\<name>.txt`, where [`Backend::set_setting`] keeps a setting.
+fn setting_file(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("rust-explorer").join(format!("{name}.txt"))
+}
 
 impl Backend for Real {
     fn clock(&self) -> Clock {
@@ -289,6 +299,18 @@ impl Backend for Real {
         } else {
             let _ = std::fs::remove_file(&k);
         }
+    }
+
+    fn setting(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(setting_file(name)).ok()
+    }
+
+    fn set_setting(&self, name: &str, value: &str) {
+        let f = setting_file(name);
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, value);
     }
 
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String> {

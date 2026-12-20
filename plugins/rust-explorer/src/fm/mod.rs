@@ -18,6 +18,7 @@ pub mod model;
 pub mod ops;
 pub mod text;
 pub mod thumbcache;
+pub mod zoom;
 #[cfg(test)]
 mod tests;
 

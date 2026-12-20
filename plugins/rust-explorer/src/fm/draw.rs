@@ -754,10 +754,12 @@ impl Fm {
         let mut want: Vec<usize> = Vec::new();
         let mut vis: Vec<(Rect, usize)> = Vec::new();
         let single = list.sel.len() == 1;
+        // the size of the tiles (Ctrl+wheel): everything in a tile grows with it, the type of the name does not
+        let k = super::zoom::SCALE[self.tile];
         let cols = {
             let Fm { rows, drives, bin, places, thumbs, ren, launch, .. } = self;
             let starting = launch.starting(f.now);
-            grid(c, f, ID_LIST, r, &mut list, n, 112.0, 124.0, |c, f, i, rect, st| {
+            grid(c, f, ID_LIST, r, &mut list, n, 112.0 * k, 124.0 * k, |c, f, i, rect, st| {
                 let row = &rows[i];
                 vis.push((rect, i));
                 if starting {
@@ -788,20 +790,20 @@ impl Fm {
                 let nfont = Font::new(12.0, 500);
                 let name_lines = if renaming { 1 } else { c.lines(&name, nfont, rect.w - 16.0).clamp(1, 2) };
                 let has_pic = !pc && !row.dir && thumbs.contains_key(&path);
-                let pic_h = if has_pic { 54.0 } else { 56.0 };
+                let pic_h = if has_pic { 54.0 * k } else { 56.0 * k };
                 let name_h = if renaming { 22.0 } else { name_lines as f32 * 15.6 };
                 let block = pic_h + 8.0 + name_h + if pc { 8.0 + 3.0 } else { 0.0 };
                 let top = rect.y + ((rect.h - block) / 2.0).max(4.0);
-                let centre = (rect.cx(), top + 28.0 + lift);
+                let centre = (rect.cx(), top + 28.0 * k + lift);
                 let mut shown = false;
                 if !pc && !row.dir {
                     if thumbs.contains_key(&path) {
                         let is_icon = thumbs.get(&path).is_some_and(|t| t.icon);
                         if let Some(pic) = picture_of(c, thumbs, &path) {
                             if is_icon {
-                                show(c, pic, true, Rect::new(rect.cx() - 28.0, top + lift, 56.0, 56.0), 0.0);
+                                show(c, pic, true, Rect::new(rect.cx() - 28.0 * k, top + lift, 56.0 * k, 56.0 * k), 0.0);
                             } else {
-                                let b = Rect::new(rect.cx() - 36.0, top + lift, 72.0, 54.0);
+                                let b = Rect::new(rect.cx() - 36.0 * k, top + lift, 72.0 * k, 54.0 * k);
                                 c.shadow(b, 6.0, 4.0, 12.0, Rgba::css(0, 0, 0, 0.3));
                                 show(c, pic, false, b, 6.0);
                             }
@@ -812,7 +814,7 @@ impl Fm {
                     }
                 }
                 if !shown {
-                    look::icon(c, row_kind(rows, drives, bin, places, &dir, pc, i), centre, 56.0, 1.25, true);
+                    look::icon(c, row_kind(rows, drives, bin, places, &dir, pc, i), centre, 56.0 * k, 1.25, true);
                 }
                 let ty = top + pic_h + 8.0;
                 if renaming {
@@ -840,10 +842,10 @@ impl Fm {
         };
         let _ = cols;
         self.list = list;
-        self.geo.lines_per_page = (((r.h - 12.0) / 130.0).floor() as usize).max(1);
+        self.geo.lines_per_page = (((r.h - 12.0) / (124.0 * k + 6.0)).floor() as usize).max(1);
         self.geo.rows = vis;
         for i in want {
-            self.want_picture(i, 96);
+            self.want_picture(i, super::zoom::thumb_px(self.tile));
         }
     }
 
