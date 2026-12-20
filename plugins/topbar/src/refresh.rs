@@ -326,8 +326,7 @@ pub(crate) fn refresh_status() {
         if gone {
             ui::panel::refresh(); // an open panel of hidden icons kept drawing the dead one until the pointer moved over it (#738)
         }
-        // explorer re-raises its own Shell_TrayWnd now and then; ours must stay in front so apps keep finding it first
-        SetWindowPos(HOST.get(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        sync_host(); // kept in front of explorer's Shell_TrayWnd, over the bar (#804)
     }
 }
 

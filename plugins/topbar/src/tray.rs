@@ -1,6 +1,58 @@
 //! topbar: tray (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
+thread_local! {
+    static NOTIFY: Cell<HWND> = const { Cell::new(null_mut()) }; // the host's "TrayNotifyWnd" child, as in Explorer's taskbar
+}
+
+/// The tray part of the bar in the host window's client coordinates (the host covers the bar): `span` (screen pixels, along the bar)
+/// from the first tray icon to the end of the clock, across the whole bar, like Explorer's TrayNotifyWnd.
+fn notify_rect(span: (i32, i32), bar: (i32, i32, i32, i32), vertical: bool) -> RECT {
+    let (w, h) = (bar.2 - bar.0, bar.3 - bar.1);
+    if vertical {
+        RECT { left: 0, top: span.0 - bar.1, right: w, bottom: span.1 - bar.1 }
+    } else {
+        RECT { left: span.0 - bar.0, top: 0, right: span.1 - bar.0, bottom: h }
+    }
+}
+
+/// From the first tray icon (or the arrow) to the end of the clock, along the bar, in screen pixels: None while the bar has neither.
+unsafe fn tray_span() -> Option<(i32, i32)> {
+    let vertical = vert();
+    let keys = std::iter::once(TAPP).chain((0..bar_idx().len() as i32).map(|s| TAPP + s + 1)).chain([CLOCK]);
+    keys.filter_map(|k| anchor_main(k).map(|a| a.button))
+        .filter(|b| b.2 > b.0 && b.3 > b.1)
+        .map(|b| if vertical { (b.1, b.3) } else { (b.0, b.2) })
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
+/// Apps that place their tray menu by the taskbar window itself (the rectangle of "Shell_TrayWnd" or of its "TrayNotifyWnd" child)
+/// found our hidden 0x0 window in the screen's corner and opened the menu at the top left (Logitech G Hub, upstream #804). The host
+/// stays hidden but takes the main bar's rectangle, and a TrayNotifyWnd child the tray's. Once a second, with the re-raise (explorer
+/// re-raises its own Shell_TrayWnd now and then; ours must stay in front so apps keep finding it first).
+pub(crate) unsafe fn sync_host() {
+    let host = HOST.get();
+    if host.is_null() {
+        return;
+    }
+    let Some(a) = anchor_main(NONE).map(|a| a.bar).filter(|b| b.2 > b.0 && b.3 > b.1) else {
+        SetWindowPos(host, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        return;
+    };
+    SetWindowPos(host, HWND_TOPMOST, a.0, a.1, a.2 - a.0, a.3 - a.1, SWP_NOACTIVATE);
+    if NOTIFY.get().is_null() {
+        let (hi, class) = (GetModuleHandleW(null()), wide("TrayNotifyWnd"));
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: hi, lpszClassName: class.as_ptr(), ..zeroed() });
+        NOTIFY.set(CreateWindowExW(0, class.as_ptr(), null(), WS_CHILD, 0, 0, 0, 0, host, null_mut(), hi, null()));
+        if NOTIFY.get().is_null() {
+            return;
+        }
+    }
+    let Some(span) = tray_span() else { return };
+    let n = notify_rect(span, a, vert());
+    SetWindowPos(NOTIFY.get(), null_mut(), n.left, n.top, n.right - n.left, n.bottom - n.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /// The window belongs to a process called explorer.exe. `--restore` runs in a second process, where HOST is empty and the live
 /// bar's own Shell_TrayWnd host (created topmost, so found first) looks like Explorer's taskbar: restoring that one hid nothing
 /// back and deleted the saved state.
@@ -648,6 +700,16 @@ mod tests {
         let mut d = [sig, corner, 40, 0, 0x1234, 7].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
         d.extend(0..16u8); // the GUID
         d
+    }
+
+    #[test]
+    fn the_notify_window_spans_the_tray_to_the_clock_across_the_bar() {
+        let bar = (100, 1032, 2020, 1080); // a bottom bar on a monitor that starts at x = 100
+        let n = notify_rect((1600, 2000), bar, false);
+        assert_eq!((n.left, n.top, n.right, n.bottom), (1500, 0, 1900, 48));
+        let side = (0, 0, 56, 1080); // a bar on the left or right edge runs downwards
+        let n = notify_rect((700, 1060), side, true);
+        assert_eq!((n.left, n.top, n.right, n.bottom), (0, 700, 56, 1060));
     }
 
     #[test]

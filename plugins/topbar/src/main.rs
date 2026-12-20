@@ -406,7 +406,7 @@ unsafe fn anchor_main(key: i32) -> Option<ui::panel::Anchor> {
 }
 
 unsafe fn anchor_of(bar: &bars::BarCx, key: i32) -> Option<ui::panel::Anchor> {
-    let ui = bar.ui.borrow();
+    let ui = bar.ui.try_borrow().ok()?; // the once-a-second tray host sync asks too (one borrow too many would end the bar)
     let b = ui.as_ref()?;
     let p = b.placement();
     let (dx, dy) = (p.rest.0 - p.bar.0, p.rest.1 - p.bar.1);
