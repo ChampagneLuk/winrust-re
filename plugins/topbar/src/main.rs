@@ -76,6 +76,7 @@ mod appid;
 mod fullscreen;
 mod drag_hover;
 mod snap;
+mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
 mod launch;
 mod jumplist;

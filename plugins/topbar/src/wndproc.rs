@@ -111,6 +111,8 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
                 (Some(&w), false) => close_window(w), // right / middle click
                 // several windows of one app: pick which one (the same list the right-click menu opens with)
                 // or their previews, when the settings say so (the press has closed the ones the pointer brought)
+                // (a group-click mode of the settings raises, minimizes or cycles instead: #897)
+                (Some(_), true) if wins.len() > 1 && groupclick::click_group(&wins) => {}
                 (Some(_), true) if wins.len() > 1 && i18n::style::PREVIEW_ON_CLICK.get() => _ = preview_open(h, false, 0),
                 (Some(_), true) if wins.len() > 1 => jump_list(h),
                 (Some(&w), true) => {

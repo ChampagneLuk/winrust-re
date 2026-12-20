@@ -65,7 +65,7 @@ pub(crate) unsafe fn window_title(w: HWND) -> String {
 
 /// The switcher's order of `wins` (z-order, each with WS_EX_TOPMOST): the active window, the normal ones, then the always-on-top
 /// ones. EnumWindows lists the topmost band first, so an overlay (an FPS meter, a mini player) took Alt+Tab's first pick (#562).
-fn switcher_order<T: Copy + PartialEq>(wins: &[(T, bool)], active: T) -> Vec<T> {
+pub(crate) fn switcher_order<T: Copy + PartialEq>(wins: &[(T, bool)], active: T) -> Vec<T> {
     let mut v: Vec<T> = wins.iter().filter(|w| w.0 == active).map(|w| w.0).collect();
     v.extend(wins.iter().filter(|w| w.0 != active && !w.1).map(|w| w.0));
     v.extend(wins.iter().filter(|w| w.0 != active && w.1).map(|w| w.0));
