@@ -10,12 +10,14 @@ use std::{
 };
 
 pub mod bar_displays;
+pub mod content;
 pub mod crash;
 pub mod deskmenu;
 pub mod deskwall;
 pub mod desktop;
 pub mod disk;
 pub mod eco;
+pub mod extract;
 pub mod fg;
 pub mod filemenu;
 pub mod files;

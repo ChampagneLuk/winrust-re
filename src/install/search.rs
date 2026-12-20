@@ -82,6 +82,12 @@ pub(crate) fn uninstall() -> Result<(), String> {
     let files = with_payload(&["rs.exe"], |src| run(src.join("rs.exe").to_str().unwrap(), &["--uninstall"]));
     // rs.exe --uninstall is what unregisters the boot tasks that run the installed rs.exe: when it failed the folder stays, or
     // they would fail at every boot against a deleted exe, and the plugin would stop showing as installed, so no retry
+    // what the text search remembered about the user's files (the registry backups next to it stay)
+    if files.is_ok()
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        let _ = fs::remove_file(Path::new(&local).join(r"rs-search\content.bin"));
+    }
     finish_uninstall(files, &prog_dir(), || j.remove())
 }
 
