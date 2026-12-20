@@ -198,7 +198,11 @@ pub static SHOW_TASKVIEW: Flag = Flag::new("show-taskview.txt", true);
 pub static SHOW_INPUT_LANGUAGE: Flag = Flag::new("show-input-language.txt", true);
 pub static SHOW_RESTART: Flag = Flag::new("show-restart.txt", true);
 pub static SHOW_SHUTDOWN: Flag = Flag::new("show-shutdown.txt", true);
+/// A Recycle Bin button after Task view (#956).
+pub static SHOW_RECYCLE: Flag = Flag::new("show-recycle.txt", false);
 pub static BAR_BUTTONS: [&Flag; 6] = [&SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN];
+/// The clock shows seconds (#822).
+pub static CLOCK_SECONDS: Flag = Flag::new("clock-seconds.txt", false);
 /// Discord's unread count (read from its window title) as a red badge on its button.
 pub static DISCORD_COUNT: Flag = Flag::new("discord-count.txt", true);
 /// An app asking for attention gets a red dot on its icon instead of the accent over the whole button.
@@ -212,7 +216,7 @@ pub static ISLAND_KEEP: Flag = Flag::new("island-keep.txt", true);
 /// The classic and floating bars are as long as their contents (at least 240), centred, instead of the screen's width.
 pub static FIT_CONTENT: Flag = Flag::new("fit-content.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 24] = [&GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 26] = [&SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -387,6 +391,93 @@ pub fn app_icon() -> u8 {
 pub fn set_app_icon(px: u8) {
     let i = APP_ICON_SIZES.iter().position(|&z| z == px).unwrap_or(0);
     APP_ICON.set(i, &APP_ICON_SIZES[i].to_string());
+}
+
+static ICON_GAP: Choice = Choice::new("icon-gap.txt");
+static TRAY_ICON: Choice = Choice::new("tray-icon.txt");
+static GROUP_CLICK: Choice = Choice::new("group-click.txt");
+
+/// What the "Space between icons" row offers: how many dips an app button is wider (or narrower) than the design's own, from the
+/// tightest to the widest (#866). 0 is the design's own.
+pub const ICON_GAPS: [i8; 5] = [-8, -4, 0, 6, 12];
+
+/// Where icon-gap.txt's text stands in `ICON_GAPS`: a value of the row, else the design's own (no file yet, a hand edit).
+fn icon_gap_index(s: &str) -> usize {
+    s.trim().parse::<i8>().ok().and_then(|v| ICON_GAPS.iter().position(|&z| z == v)).unwrap_or(2)
+}
+
+/// How many dips wider than the design's own the app buttons are (%ProgramData%\WinRust\icon-gap.txt); negative: closer together.
+pub fn icon_gap() -> i8 {
+    ICON_GAPS[ICON_GAP.get(icon_gap_index)]
+}
+
+/// A value that the row does not offer is the design's own.
+pub fn set_icon_gap(d: i8) {
+    let i = icon_gap_index(&d.to_string());
+    ICON_GAP.set(i, &ICON_GAPS[i].to_string());
+}
+
+/// The sizes the "Tray icons" row offers, in dips. 0 is Auto: the design's own 18 (#615).
+pub const TRAY_ICON_SIZES: [u8; 5] = [0, 16, 20, 22, 24];
+
+fn tray_icon_index(s: &str) -> usize {
+    s.trim().parse::<u8>().ok().and_then(|v| TRAY_ICON_SIZES.iter().position(|&z| z == v)).unwrap_or(0)
+}
+
+/// The size of the tray icons on the bar and in its panel, in dips (%ProgramData%\WinRust\tray-icon.txt); 0 is Auto.
+pub fn tray_icon() -> u8 {
+    TRAY_ICON_SIZES[TRAY_ICON.get(tray_icon_index)]
+}
+
+/// The side of a tray icon, dips: the choice, or the design's 18 with Auto.
+pub fn tray_icon_dips() -> f32 {
+    match tray_icon() {
+        0 => 18.0,
+        px => f32::from(px),
+    }
+}
+
+/// A size that the row does not offer is Auto.
+pub fn set_tray_icon(px: u8) {
+    let i = TRAY_ICON_SIZES.iter().position(|&z| z == px).unwrap_or(0);
+    TRAY_ICON.set(i, &TRAY_ICON_SIZES[i].to_string());
+}
+
+/// What a left click on an app button with several windows does (%ProgramData%\WinRust\group-click.txt: `default` / `minimize` /
+/// `cycle`, #897).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum GroupClick {
+    /// The list of the windows, or their previews (the switch of that name).
+    #[default]
+    Default,
+    /// The window used last comes up; a click while one of them is in front minimizes it.
+    Minimize,
+    /// The window used last comes up; each click while one of them is in front moves on to the next.
+    Cycle,
+}
+
+impl GroupClick {
+    pub const ALL: [GroupClick; 3] = [GroupClick::Default, GroupClick::Minimize, GroupClick::Cycle];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GroupClick::Default => "default",
+            GroupClick::Minimize => "minimize",
+            GroupClick::Cycle => "cycle",
+        }
+    }
+    /// Unknown or empty text is `Default`.
+    pub fn parse(s: &str) -> GroupClick {
+        GroupClick::ALL.into_iter().find(|v| v.name().eq_ignore_ascii_case(s.trim())).unwrap_or_default()
+    }
+}
+
+pub fn group_click() -> GroupClick {
+    GroupClick::ALL[GROUP_CLICK.get(|s| GroupClick::parse(s) as usize)]
+}
+
+pub fn set_group_click(g: GroupClick) {
+    GROUP_CLICK.set(g as usize, g.name());
 }
 
 pub fn accent() -> Accent {
@@ -1167,6 +1258,9 @@ pub fn reset_all() {
     set_side(Side::Bottom);
     set_bar_size(1);
     set_app_icon(0);
+    set_icon_gap(0);
+    set_tray_icon(0);
+    set_group_click(GroupClick::Default);
     set_autohide(AutoHide::Off);
     set_align_left(false);
     set_start_left(false);
@@ -1346,6 +1440,32 @@ mod tests {
     #[test]
     fn the_app_icon_size_is_one_of_the_row_or_auto() {
         assert_eq!(["", "24\r\n", "32", "23", "junk", "0"].map(app_icon_index), [0, 3, 5, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_icon_gap_and_tray_icon_rows_read_back_what_they_wrote_and_fall_back_to_the_designs_own() {
+        // the design's own is the middle of the gaps and the first (Auto) of the tray sizes; the order runs tightest to widest
+        assert_eq!(ICON_GAPS[icon_gap_index("")], 0);
+        assert!(ICON_GAPS.windows(2).all(|p| p[0] < p[1]));
+        assert_eq!(["", "-8", " 12\r\n", "5", "junk", "0"].map(icon_gap_index), [2, 0, 4, 2, 2, 2]);
+        assert!(ICON_GAPS.iter().all(|g| ICON_GAPS[icon_gap_index(&g.to_string())] == *g));
+        assert_eq!(["", "16", "24\r\n", "17", "junk", "0"].map(tray_icon_index), [0, 1, 4, 0, 0, 0]);
+        assert!(TRAY_ICON_SIZES.iter().all(|s| TRAY_ICON_SIZES[tray_icon_index(&s.to_string())] == *s));
+    }
+
+    #[test]
+    fn the_group_click_names_round_trip_and_junk_is_the_default() {
+        assert!(GroupClick::ALL.into_iter().all(|g| GroupClick::parse(g.name()) == g));
+        assert_eq!(["", " Cycle\r\n", "MINIMIZE", "junk"].map(GroupClick::parse), [GroupClick::Default, GroupClick::Cycle, GroupClick::Minimize, GroupClick::Default]);
+    }
+
+    #[test]
+    fn the_recycle_bin_button_and_the_seconds_are_off_without_a_file() {
+        // and both are in `FLAGS` for the reset
+        assert!(!SHOW_RECYCLE.default && !CLOCK_SECONDS.default);
+        for f in [&SHOW_RECYCLE, &CLOCK_SECONDS] {
+            assert!(FLAGS.iter().any(|x| std::ptr::eq(*x, f)));
+        }
     }
 
     #[test]
