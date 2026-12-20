@@ -114,7 +114,98 @@ pub(crate) unsafe fn layout_rows() -> Vec<ui::lang_popup::Layout> {
 
 fn pick_layout(id: isize) {
     // SAFETY: asks the app in front to switch to one of the installed layouts.
-    unsafe { set_lang(BAR.load(Relaxed) as HWND, id as HKL) }
+    unsafe { queue_pick(BAR.load(Relaxed) as HWND, id as HKL) }
+}
+
+// ---- a layout picked in the panel (after upstream #846) ----
+// The panel holds the foreground until it is gone. A layout asked for before the app has its keyboard focus back may be taken for
+// a moment, then undone when the app is activated: so the request waits for the app to be in front with its focus in place.
+
+const PICK_TIMER: usize = 26;
+const PICK_TIMEOUT_MS: u64 = 750;
+
+#[derive(Clone, Copy)]
+struct Pick {
+    app: HWND,
+    thread: u32,
+    process: u32,
+    layout: HKL,
+    start: u64,
+}
+
+thread_local! {
+    static PICK: Cell<Option<Pick>> = const { Cell::new(None) };
+}
+
+/// Where the front is while a pick waits.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Front {
+    /// the app the layout is for
+    App,
+    /// one of the bar's own windows (the panel is still going away)
+    Own,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PickStep {
+    Wait,
+    /// ask now
+    Apply,
+    /// give up
+    Stop,
+}
+
+/// What the waiting pick does at its next look: `elapsed` ms since the pick, the app `alive` (the same window, thread and process),
+/// who is `front`, and whether the app's keyboard `focus` is back inside its window.
+fn pick_step(elapsed: u64, alive: bool, front: Front, focus: bool) -> PickStep {
+    match (alive, front) {
+        (false, _) | (_, Front::Other) => PickStep::Stop, // closed, or the user went to another window: not for it any more
+        _ if front == Front::App && focus => PickStep::Apply,
+        _ if elapsed >= PICK_TIMEOUT_MS => if front == Front::App { PickStep::Apply } else { PickStep::Stop }, // as good as it gets: ask anyway
+        _ => PickStep::Wait,
+    }
+}
+
+unsafe fn stop_pick(bar: HWND) {
+    KillTimer(bar, PICK_TIMER);
+    PICK.set(None);
+}
+
+unsafe fn queue_pick(bar: HWND, layout: HKL) {
+    stop_pick(bar);
+    let app = app_window();
+    let mut process = 0;
+    let thread = GetWindowThreadProcessId(app, &mut process);
+    if thread == 0 {
+        return;
+    }
+    KillTimer(bar, 7); // an exact choice replaces any older cycle fallback
+    PICK.set(Some(Pick { app, thread, process, layout, start: now_ms() }));
+    if SetTimer(bar, PICK_TIMER, 15, Some(pick_tick)) == 0 {
+        PICK.set(None);
+        set_lang(bar, layout); // no timer: ask at once, as before
+    }
+}
+
+unsafe extern "system" fn pick_tick(bar: HWND, _: u32, _: usize, _: u32) {
+    let Some(p) = PICK.get() else {
+        return stop_pick(bar);
+    };
+    let (mut process, fg) = (0, GetForegroundWindow());
+    let alive = IsWindow(p.app) != 0 && GetWindowThreadProcessId(p.app, &mut process) == p.thread && process == p.process;
+    let front = if fg == p.app { Front::App } else if fg.is_null() || own_foreground() { Front::Own } else { Front::Other };
+    let mut gi: GUITHREADINFO = zeroed();
+    gi.cbSize = size_of::<GUITHREADINFO>() as u32;
+    let focus = alive && GetGUIThreadInfo(p.thread, &mut gi) != 0 && !gi.hwndFocus.is_null() && GetAncestor(gi.hwndFocus, GA_ROOT) == p.app;
+    match pick_step(now_ms().saturating_sub(p.start), alive, front, focus) {
+        PickStep::Wait => {}
+        PickStep::Stop => stop_pick(bar),
+        PickStep::Apply => {
+            stop_pick(bar);
+            set_lang(bar, p.layout);
+        }
+    }
 }
 
 fn language_settings() {
@@ -308,6 +399,18 @@ mod tests {
         // any other layout is as before, whatever a Chinese one left behind
         assert_eq!(label(0x0419_0419, 1), "CODE");
         assert_eq!(label(0x0411_0411, 2), "CODE"); // Japanese has an IME too: not this feature
+    }
+
+    #[test]
+    fn a_picked_layout_waits_for_the_app_and_its_focus() {
+        use {Front::*, PickStep::*};
+        assert_eq!(pick_step(0, true, Own, false), Wait, "the panel is still in front");
+        assert_eq!(pick_step(30, true, App, false), Wait, "the app is in front, its focus is not back yet");
+        assert_eq!(pick_step(30, true, App, true), Apply);
+        assert_eq!(pick_step(30, true, Other, true), Stop, "the user went to another window");
+        assert_eq!(pick_step(30, false, App, true), Stop, "the app is gone (or the handle is another window's now)");
+        assert_eq!(pick_step(PICK_TIMEOUT_MS, true, App, false), Apply, "an app that never shows its focus is asked anyway");
+        assert_eq!(pick_step(PICK_TIMEOUT_MS, true, Own, false), Stop);
     }
 
     #[test]
