@@ -685,7 +685,10 @@ impl StartPanel {
             (Do::App(a), How::Second) if apps::has_place(&a) => cx.close_then(move || apps::reveal(&a)),
             (Do::App(a), _) => cx.close_then(move || apps::launch(&a)),
             (Do::File { path, .. }, How::Second) => cx.close_then(move || winrust_common::reveal(&path)),
-            (Do::File { path, .. }, _) => cx.close_then(move || open(&path)),
+            (Do::File { path, .. }, _) => cx.close_then(move || {
+                winrust_common::usage::bump(&winrust_common::usage::key(&path)); // search ranks what is opened more often higher
+                open(&path);
+            }),
             (Do::Page(uri) | Do::Switch(_, _, uri), _) => cx.close_then(move || open(uri)),
             (Do::Sys(Sys::Shot), _) => cx.close_then(|| crate::snip::open(crate::ui::snip::Kind::Shot)),
             (Do::Sys(Sys::Lock), _) => cx.close_then(apps::lock),
@@ -1016,7 +1019,9 @@ impl StartPanel {
         c.ring(b, 20.0, 1.0, Rgba::white(0.1));
         c.icon(icons::SEARCH, (b.cx(), b.cy()), 24.0, 2.0, MUTED, 0.0);
         let q = self.query.trim();
+        let note = find::text_note(&q.to_lowercase());
         let (title, sub) = match self.scope {
+            _ if note.is_some() => note.map(|(a, b)| (a.to_string(), b)).unwrap_or_default(),
             None => (
                 tf!("На этом компьютере нет ничего по запросу «{}»", "Nothing on this PC matches “{}”", ja: "この PC に「{}」に一致するものはありません", pt: "Nada neste PC corresponde a “{}”", zh: "此电脑上没有与“{}”匹配的内容", q),
                 t!("Попробуйте ввести меньше букв или поищите в интернете.", "Try fewer letters \u{2014} or ask the web.", ja: "文字を減らすか、ウェブで検索してみてください。", pt: "Tente menos letras \u{2014} ou pesquise na web.", zh: "试试减少字母，或在网上搜索。"),
