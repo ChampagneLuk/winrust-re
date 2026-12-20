@@ -217,7 +217,7 @@ impl Fm {
         if new.is_empty() || new == old {
             return self.rename_cancel(cx);
         }
-        if new.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+        if crate::jobs::has_invalid_name_chars(&new) {
             r.bad += 1;
             cx.toast(t!("В имени не может быть \\ / : * ? \" < > |", "A name can\u{2019}t contain \\ / : * ? \" < > |"), None);
             cx.invalidate();

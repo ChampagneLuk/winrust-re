@@ -123,6 +123,11 @@ fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<Pa
     Ok(())
 }
 
+/// True when `name` cannot be a file name: one of \ / : * ? " < > | or a control character (a rename to it is refused, #683).
+pub fn has_invalid_name_chars(name: &str) -> bool {
+    name.chars().any(|c| c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+}
+
 /// `name`, or "name (2).ext", "name (3).ext"... the first that does not exist in `dir`.
 pub fn free_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
     let (stem, ext) = match name.rsplit_once('.') {
@@ -514,6 +519,14 @@ mod tests {
         fs::write(root.join("src/one.txt"), "hello").unwrap();
         fs::write(root.join("src/a/two.bin"), vec![7u8; 300_000]).unwrap();
         fs::write(root.join("src/a/b/empty"), "").unwrap();
+    }
+
+    #[test]
+    fn names_with_reserved_characters_are_refused() {
+        for bad in ["a\\b", "a/b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "a\tb", "a\u{1f}b"] {
+            assert!(has_invalid_name_chars(bad), "{bad:?}");
+        }
+        assert!(!has_invalid_name_chars("a file (copy) [1].txt") && !has_invalid_name_chars("新建文档.txt") && !has_invalid_name_chars(""));
     }
 
     #[test]

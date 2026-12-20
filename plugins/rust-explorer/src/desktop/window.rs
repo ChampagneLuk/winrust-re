@@ -13,6 +13,7 @@ thread_local! {
 pub(crate) const WM_WALL: u32 = WM_APP + 8; // desktop: rs-shell made the new wallpaper BMP, paint it
 pub(crate) const WM_DESKWATCH: u32 = WM_APP + 30; // desktop: the watcher saw a change in a folder it lists
 pub(crate) const WM_BIN: u32 = WM_APP + 31; // desktop: the Recycle Bin's state (empty or full) was found
+const WM_RETRY: u32 = WM_APP + 32; // desktop: a rename refused for bad characters: say why and reopen its editor (#683)
 
 pub(crate) const MENU_ZIP: u32 = 0x9001;
 pub(crate) const MENU_EXTRACT: u32 = 0x9002;
@@ -48,6 +49,8 @@ thread_local! {
     static MENUS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// What a failed rename has to say, shown once the edit box is gone (see `WM_APP`).
     static RENAME_ERR: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// A rename refused for bad characters: (row, name it was for, typed text) to reopen the editor on (#683).
+    static RETRY: RefCell<Option<(usize, String, String)>> = const { RefCell::new(None) };
 }
 
 /// Marks a menu of ours as open for as long as it lives.
@@ -63,6 +66,17 @@ impl Drop for MenuOpen {
 
 /// A menu is open, ours or the bar's: the rows stay as they are until it is closed.
 pub(crate) fn menu_open() -> bool { MENUS.get() > 0 || shellmenu::menu_open() }
+
+/// A rename typed with bad characters was refused: say why (as Explorer does), then reopen the editor on the same row with the typed
+/// text back in and selected (LVN_BEGINLABELEDIT does that, #683).
+fn retry_rename(h: HWND) {
+    let Some((i, _, _)) = RETRY.with_borrow(|r| r.clone()) else { return };
+    warn(h, t!("Имя файла не может содержать ни один из следующих символов:\n\\ / : * ? \" < > |", "A file name can't contain any of the following characters:\n\\ / : * ? \" < > |", ja: "ファイル名に次の文字を含めることはできません:\n\\ / : * ? \" < > |", pt: "Um nome de arquivo não pode conter nenhum dos seguintes caracteres:\n\\ / : * ? \" < > |", zh: "文件名不能包含以下任何字符:\n\\ / : * ? \" < > |"));
+    let list = ST.with_borrow(|st| st.list);
+    unsafe { SetFocus(list) };
+    put(list, LVM_EDITLABELW, i, 0);
+    RETRY.with_borrow_mut(|r| *r = None); // still there: the editor never opened, so it is not restored on a later rename
+}
 
 /// Opens the name of the row that stands for `p` for editing: found again by its path, since the list may have been rebuilt since
 /// the menu was made (the selection and the indexes are not what they were).
@@ -673,14 +687,29 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                         let hdr = ST.with_borrow(|st| usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok().and_then(|i| st.rows.get(i)).is_some_and(|r| r.hdr || r.name == recycle::NAME));
                         if hdr { return 1; } // a heading cannot be renamed, nor can the Recycle Bin
                         let e = SendMessageW(ST.with_borrow(|st| st.list), LVM_GETEDITCONTROL, 0, 0) as HWND;
-                        if e != 0 as HWND { LABEL_OLD.store(SetWindowLongPtrW(e, GWLP_WNDPROC, label_proc as *const () as isize), std::sync::atomic::Ordering::Relaxed); }
+                        if e != 0 as HWND {
+                            LABEL_OLD.store(SetWindowLongPtrW(e, GWLP_WNDPROC, label_proc as *const () as isize), std::sync::atomic::Ordering::Relaxed);
+                            // a refused rename reopening (#683): the typed text back in, selected to fix (posted: it lands after the box's own selection)
+                            let (at, orig) = ST.with_borrow(|st| { let i = usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok(); (i, i.and_then(|i| st.rows.get(i)).map(|r| r.name.clone())) });
+                            if let Some((i, for_name, typed)) = RETRY.with_borrow_mut(|r| r.take()) && at == Some(i) && orig.as_deref() == Some(for_name.as_str()) {
+                                SetWindowTextW(e, w(&typed).as_ptr());
+                                PostMessageW(e, EM_SETSEL, 0, -1);
+                            }
+                        }
                     }
                     LVN_ENDLABELEDITW => {
                         let it = &(*(lp as *const NMLVDISPINFOW)).item;
                         if !it.pszText.is_null() {
                             let new = wstr(it.pszText);
-                            // reject separators so a rename can never move the item
-                            if !new.is_empty() && !new.contains(['\\', '/', ':']) {
+                            if !new.is_empty() && jobs::has_invalid_name_chars(&new) {
+                                // refused (#683): returning FALSE ends this editor, so WM_RETRY reopens it on the typed text with an explanation;
+                                // the separators alone would also move the item
+                                let orig = usize::try_from(it.iItem).ok().and_then(|i| ST.with_borrow(|st| st.rows.get(i).map(|r| (i, r.name.clone()))));
+                                if let Some((i, orig)) = orig {
+                                    RETRY.with_borrow_mut(|r| *r = Some((i, orig, new)));
+                                    PostMessageW(h, WM_RETRY, 0, 0);
+                                }
+                            } else if !new.is_empty() {
                                 let job = ST.with_borrow(|st| usize::try_from(it.iItem).ok().and_then(|i| st.rows.get(i)).map(|r| (st.dir.join(&r.name), st.dir.join(renamed_row(&r.name, &new, r.dir)), r.name.clone(), renamed_row(&r.name, &new, r.dir))));
                                 if let Some((from, to, old, to_row)) = job {
                                     match rename_keep(&from, &to) {
@@ -698,6 +727,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 0
             }
             WM_SETFOCUS => { SetFocus(ST.with_borrow(|st| st.list)); 0 }
+            WM_RETRY => { retry_rename(h); 0 }
             WM_APP => {
                 reload(h);
                 if let Some(e) = RENAME_ERR.take() { warn(h, &e); }
