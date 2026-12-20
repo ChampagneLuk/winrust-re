@@ -1199,31 +1199,10 @@ pub fn lock() {
     let _ = Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn();
 }
 
-/// Sleep (S3 / modern standby), never hibernate. SetSuspendState needs the shutdown privilege switched on in our token; it
-/// returns only after wake-up, so it runs on its own thread. (Not `rundll32 powrprof.dll,SetSuspendState`: rundll32 passes garbage
-/// arguments and the PC hibernates instead of sleeping whenever hibernation is on.)
+/// Sleep, never hibernate (the work is `winrust_common::power::sleep_now`: Modern Standby aware). It returns only after
+/// wake-up on an S3 PC, so it runs on its own thread.
 pub fn sleep() {
-    std::thread::spawn(sleep_now);
-}
-
-pub fn sleep_now() {
-    use windows_sys::Win32::{
-        Security::{AdjustTokenPrivileges, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES},
-        System::{Power::SetSuspendState, Threading::{GetCurrentProcess, OpenProcessToken}},
-    };
-    unsafe {
-        let mut tok = null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut tok) != 0 {
-            let mut tp: TOKEN_PRIVILEGES = zeroed();
-            tp.PrivilegeCount = 1;
-            tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-            if LookupPrivilegeValueW(null(), wide("SeShutdownPrivilege").as_ptr(), &mut tp.Privileges[0].Luid) != 0 {
-                AdjustTokenPrivileges(tok, 0, &tp, 0, null_mut(), null_mut());
-            }
-            CloseHandle(tok);
-        }
-        SetSuspendState(false, false, false);
-    }
+    std::thread::spawn(winrust_common::power::sleep_now);
 }
 
 // ---------- the design's glyphs for built-in apps ----------

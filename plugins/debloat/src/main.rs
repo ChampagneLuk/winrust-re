@@ -210,7 +210,9 @@ fn run(prog: &str, args: &[&str]) -> (bool, String) {
 }
 
 fn ps(script: &str) -> (bool, String) {
-    run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", script])
+    // -ErrorAction does not cover a missing cmdlet: without this the script goes on and exits 0 (#872, after upstream v0.8.7)
+    let script = format!("$ErrorActionPreference='Stop'; {script}");
+    run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &script])
 }
 
 /// A PowerShell single-quoted string.
@@ -544,7 +546,7 @@ fn apply(g: Group) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| tf!("не удалось создать {}: {e} (запустите от администратора)", "cannot create {}: {e} (run as admin)", ja: "{} を作成できません: {e} (管理者として実行してください)", pt: "não foi possível criar {}: {e} (execute como administrador)", zh: "无法创建 {}：{e}（请以管理员身份运行）", dir.display()))?;
     let f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", path.display()))?;
     let mut log = Log(f);
-    let failed = match g {
+    let result = (|| Ok::<u32, String>(match g {
         Group::Base => apply_services(&services(), &mut log)? + apply_regs(&regs(), &mut log)?,
         Group::Updaters => apply_updaters(&mut log)?,
         Group::Defender => apply_defender(&mut log)?,
@@ -552,12 +554,13 @@ fn apply(g: Group) -> Result<(), String> {
         Group::Dns => apply_dns(&mut log)?,
         Group::Background => apply_regs(&bg_regs(), &mut log)?,
         Group::Vbs => apply_regs(&vbs_regs(), &mut log)?,
-    };
+    }))();
     drop(log);
-    // nothing was changed (all skipped): no undo file, so the group does not show as applied
+    // nothing was changed (all skipped, or an error before the first change): no undo file, so the group does not show as applied
     if fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
         let _ = fs::remove_file(&path);
     }
+    let failed = result?;
     println!("{}", tf!("\nИнформация для отмены сохранена в {}. Некоторые изменения вступят в силу после перезагрузки или выхода из учётной записи.", "\nUndo information saved to {}. Some changes need a reboot or sign-out.", ja: "\n元に戻す情報を {} に保存しました。一部の変更は再起動またはサインアウト後に有効になります。", pt: "\nInformações de desfazer salvas em {}. Algumas alterações exigem reiniciar ou sair da conta.", zh: "\n撤销信息已保存到 {}。部分更改需要重启或注销后生效。", path.display()));
     if failed > 0 { Err(tf!("не удалось применить изменения: {failed} (запустите от администратора)", "{failed} change(s) failed (run as administrator)", ja: "{failed} 件の変更に失敗しました (管理者として実行してください)", pt: "falha em {failed} alteração(ões) (execute como administrador)", zh: "{failed} 项更改失败（请以管理员身份运行）")) } else { Ok(()) }
 }
@@ -649,6 +652,11 @@ fn restore_line(f: &[&str], _line: &str) -> bool {
         ["reg", key, value, old] => old.parse().is_ok_and(|d| reg_set(key, value, d)),
         ["task", name] => run("schtasks.exe", &["/change", "/tn", name, "/enable"]).0 || task_is_missing(name, ps), // uninstalled with its app meanwhile
         ["newtask", name] => run("schtasks.exe", &["/delete", "/tn", name, "/f"]).0 || task_is_missing(name, ps),
+        // Defender was removed from Windows: its cmdlets are gone too, only the registry can still hold the exclusion
+        ["mpx", kind @ ("path" | "proc"), p] if !winrust_common::svc::exists("WinDefend") => {
+            let key = if *kind == "path" { "Paths" } else { "Processes" };
+            reg::delete_value(&format!(r"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\{key}"), p)
+        }
         ["mpx", "path", p] => restore_defender_exclusion("Path", p, ps),
         ["mpx", "proc", p] => restore_defender_exclusion("Process", p, ps),
         ["hosts", "block"] => {
@@ -835,6 +843,12 @@ mod tests {
         assert!(!task_is_missing(task, |_| (true, String::new())), "the query ran and found no 'absent'");
         assert!(!task_is_missing(task, |_| (false, "absent".into())), "the query itself failed");
         assert!(!task_is_missing("Update", |_| (true, "absent".into())), "not a task path");
+    }
+
+    #[test]
+    fn powershell_stops_at_a_missing_cmdlet() {
+        assert!(!ps("$p=Get-NoSuchCmdletWinrust -ErrorAction Stop; $p.ExclusionPath").0);
+        assert!(ps("$p=1; $p").0);
     }
 
     #[test]

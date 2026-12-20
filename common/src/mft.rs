@@ -265,6 +265,13 @@ mod run_tests {
     }
 
     #[test]
+    fn runs_are_decoded_with_signed_offsets() {
+        // 2 clusters at LCN 0x10, a sparse run of 3, then 1 cluster one back (delta -1) (the test of upstream's mft_runs.rs, #656)
+        let b = [0x11, 0x02, 0x10, 0x03, 0x03, 0x00, 0x00, 0x11, 0x01, 0xFF, 0x00];
+        assert_eq!(data_runs(&rec(&b)), Some(vec![(0x10, 2), (0, 3), (0xF, 1)]));
+    }
+
+    #[test]
     fn a_damaged_run_list_is_refused_not_decoded() {
         assert_eq!(data_runs(&rec(&[0x11, 0x08, 0x20, 0x00])).unwrap(), vec![(0x20, 8)]);
         assert!(data_runs(&rec(&[0x91, 0x08, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0])).is_none(), "offset of 9 bytes");
