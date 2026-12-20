@@ -67,6 +67,26 @@ fn a_changed_display_mode_asks_to_be_kept_and_goes_back_on_its_own_after_fifteen
 }
 
 #[test]
+fn a_changed_display_scale_is_kept_only_when_confirmed_and_the_same_scale_asks_nothing() {
+    let (mut s, _) = win("display");
+    let at = id(&s, |l| matches!(&l.row, Row::Cycle(_, _, Op::Scale)), P_CTL);
+    click(&mut s, at);
+    s.command(TAG_PICK, 2, &mut Cx::default()); // 150 %, the one in use
+    assert!(s.confirm.is_none(), "nothing changed, nothing to confirm");
+    for (key, kept) in [(0x1B, false), (0x0D, true)] {
+        let (mut s, _) = win("display");
+        let before = os().display_scale();
+        let at = id(&s, |l| matches!(&l.row, Row::Cycle(_, _, Op::Scale)), P_CTL);
+        click(&mut s, at);
+        s.command(TAG_PICK, 4, &mut Cx::default()); // 200 %
+        assert!(s.confirm.is_some(), "the new scale is on trial");
+        assert_eq!(os().display_scale(), Some(200));
+        assert!(s.key(key, Mods::default(), &mut Cx::default()));
+        assert_eq!(os().display_scale(), if kept { Some(200) } else { before }, "kept={kept}");
+    }
+}
+
+#[test]
 fn enter_keeps_the_display_mode_and_esc_goes_back_and_the_dialogs_buttons_do_the_same() {
     for (how, keep) in [("enter", true), ("esc", false), ("button keep", true), ("button revert", false)] {
         let (mut s, d) = win("display");
@@ -187,7 +207,7 @@ fn a_slider_sets_the_volume_where_it_is_pressed_and_dragged() {
 }
 
 #[test]
-fn the_night_light_strength_is_four_steps_that_reach_choose() {
+fn the_night_light_strength_is_five_steps_that_reach_choose() {
     let (mut s, d) = win("display");
     os().night_set(4800);
     d.clear_log();
@@ -196,7 +216,7 @@ fn the_night_light_strength_is_four_steps_that_reach_choose() {
     let flat = s.flat_of(|l| matches!(&l.row, Row::Cycle(_, _, Op::Night))).expect("the strength shows while it is on");
     s.tracks.push((flat, 100.0, 400.0));
     s.down(row_id(flat, P_CTL), Button::Left, 391.0, 0.0, &mut Cx::default());
-    assert_eq!(d.log(), via_choose("display", Op::Night, 4), "the right end is Maximum, entry 4 of choices()");
+    assert_eq!(d.log(), via_choose("display", Op::Night, 5), "the right end is Maximum, entry 5 of choices()");
 }
 
 #[test]
@@ -299,6 +319,23 @@ fn a_destructive_row_needs_a_second_click_on_the_same_row() {
     assert!(d.log().is_empty(), "first click arms");
     click(&mut s, remove);
     assert_eq!(d.log(), vec!["bt_unpair xm5"]);
+    // a device that is not connected can be connected first; its "Remove" is the button after that
+    let (mut s, d) = win("bt-paired");
+    let row = id(&s, |l| l.row.label() == "Keychron K3", P_BODY_FOR_TEST);
+    click(&mut s, row);
+    s.number_lines();
+    let connect = id(&s, |l| l.row.label() == "Keychron K3", P_ACT);
+    click(&mut s, connect);
+    assert_eq!(d.log(), vec!["bt_connect Keychron K3"]);
+    let (mut s, d) = win("bt-paired");
+    let row = id(&s, |l| l.row.label() == "Keychron K3", P_BODY_FOR_TEST);
+    click(&mut s, row);
+    s.number_lines();
+    let remove = id(&s, |l| l.row.label() == "Keychron K3", P_ACT + 1);
+    click(&mut s, remove);
+    assert!(d.log().is_empty(), "first click arms");
+    click(&mut s, remove);
+    assert_eq!(d.log(), vec!["bt_unpair k3"]);
 }
 
 #[test]

@@ -234,7 +234,13 @@ impl Settings {
             }
             Row::Item(_, _, Cmd::BtUnpair(_)) if open => {
                 let armed = self.armed.as_deref() == Some(l.key.as_str());
-                v.push(ExpItem::Acts(vec![Act { label: if armed { t!("Нажмите ещё раз, чтобы удалить", "Click again to remove").into() } else { t!("Удалить устройство", "Remove device").into() }, kind: BKind::Danger, busy: false }]));
+                let mut acts = vec![];
+                if l.tone != Tone::Good {
+                    // not connected: the first button asks the driver to connect it
+                    acts.push(Act { label: t!("Подключить", "Connect", ja: "接続", pt: "Conectar", zh: "连接").into(), kind: BKind::Primary, busy: false });
+                }
+                acts.push(Act { label: if armed { t!("Нажмите ещё раз, чтобы удалить", "Click again to remove").into() } else { t!("Удалить устройство", "Remove device").into() }, kind: BKind::Danger, busy: false });
+                v.push(ExpItem::Acts(acts));
             }
             _ => {}
         }
@@ -614,7 +620,13 @@ impl Settings {
         let mut lx = r.x + 16.0;
         if l.tile != Tile::None {
             let t = Rect::new(lx, r.cy() - 15.0, 30.0, 30.0);
-            paint_tile(c, t, l.tile);
+            if l.icon != 0 {
+                // a program's own icon on a quiet plate
+                c.fill(t, 8.0, ink(0.06));
+                c.hicon(windows::Win32::UI::WindowsAndMessaging::HICON(l.icon as *mut _), t.inset(3.0), 1.0);
+            } else {
+                paint_tile(c, t, l.tile);
+            }
             if l.lock {
                 lock_badge(c, t);
             }
@@ -877,7 +889,7 @@ impl Settings {
             }
             RItem::Steps(step, label) => {
                 let track = Rect::new(x, r.cy() - 10.0, w - 62.0, 20.0);
-                self.slider(c, f, id(P_CTL), track, *step as f32 / 3.0, true, flat, false);
+                self.slider(c, f, id(P_CTL), track, *step as f32 / crate::ext::NIGHT_SPAN as f32, true, flat, false);
                 let k = label.split(" \u{b7} ").nth(1).unwrap_or(label);
                 c.text(k, Rect::new(x + w - 52.0, r.y, 52.0, r.h), BODY.tabular(), T2, Align::End);
             }

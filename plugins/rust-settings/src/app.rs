@@ -314,6 +314,11 @@ impl Settings {
         let (wu, extra) = (os().wu_state(), os().wu_extra());
         self.wu_badge = if wu.phase == crate::wu::Phase::Idle { wu.found.as_ref().map_or(0, |f| f.iter().filter(|u| !u.optional).count()) + usize::from(extra.restart || wu.failed.is_some()) } else { 0 };
         self.sig = format!("{}|{}", page_sig(&self.pg), self.wu_badge);
+        // the icons of the programs in view that are not loaded yet are loaded off this thread; each batch asks for a new reading
+        let want: Vec<_> = self.pg.groups.iter().flat_map(|g| &g.rows).filter(|l| l.icon == 0 && !l.icon_src.is_empty()).map(|l| l.icon_src.clone()).collect();
+        if !want.is_empty() {
+            os().app_icons_load(want, ping());
+        }
     }
 
     /// Opens page `i` (the pages that change by themselves are read fresh; what a page needs started starts now).
@@ -352,7 +357,12 @@ impl Settings {
             crate::PERSONAL_PAGE => o.wall_prepare(ping()),
             BT_PAGE => o.bt_refresh(ping()),
             SEARCH_PAGE => o.search_probe(ping()),
-            POWER_PAGE if !o.temp_measured() => o.temp_measure(ping()),
+            POWER_PAGE => {
+                if !o.temp_measured() {
+                    o.temp_measure(ping());
+                }
+                o.bin_measure(ping());
+            }
             _ => {}
         }
     }
@@ -427,6 +437,7 @@ impl Settings {
             Op::Res => tf!("Разрешение: {}", "Resolution: {}", crate::res_text().replace(" x ", " \u{d7} ")),
             Op::Hz => tf!("Частота обновления: {}", "Refresh rate: {}", crate::hz_text()),
             Op::Orient => tf!("Ориентация: {}", "Orientation: {}", crate::orient_text()),
+            Op::Scale => tf!("Масштаб: {}", "Scale: {}", crate::scale_text()),
             _ => tf!("Экраны: {}", "Displays: {}", crate::topo_text()),
         };
         self.confirm = Some(Confirm { left: CONFIRM_SECS, what, since: anim::now_ms() });
@@ -619,6 +630,7 @@ impl Settings {
                     }
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
+                    Cmd::BtConnect(name) => o.bt_connect(name, ping()),
                     Cmd::NotifyApp(_) | Cmd::Uninstall(_) | Cmd::BtUnpair(_) => {}
                 }
             }
@@ -920,7 +932,9 @@ impl Settings {
             (Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_)), P_BODY) => Do::Toggle,
             (Row::Item(_, _, Cmd::NotifyApp(id)), p) if p >= P_ACT => Do::Cmd(Cmd::NotifyMode(id.clone(), (p - P_ACT) as usize)),
             (Row::Item(_, _, cmd @ (Cmd::PrivGo(_) | Cmd::OpenSecurity)), P_BODY) => Do::Cmd(cmd.clone()),
-            (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), P_ACT) => Do::Cmd(cmd.clone()),
+            // an unfolded device: "Connect" (when it is not connected) and then "Remove"
+            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.tone != crate::Tone::Good => Do::Cmd(Cmd::BtConnect(label.clone())),
+            (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), p) if p == P_ACT + Id::from(line.tone != crate::Tone::Good) => Do::Cmd(cmd.clone()),
             (Row::Upd(u), P_BODY) if matches!(u.mode, crate::wupage::UMode::Pick(_)) => Do::WuToggle(u.upd.id.clone(), !crate::wupage::selected(&u.upd)),
             (Row::Upd(u), P_CTL) if !u.upd.kb.is_empty() => Do::WuKb(u.upd.kb.clone()),
             (Row::Item(_, _, cmd @ (Cmd::WuUninstall | Cmd::WuAdvanced | Cmd::ExFolder)), P_BODY) => Do::Cmd(cmd.clone()),
@@ -1021,8 +1035,8 @@ impl Settings {
                 }
             }
             Row::Cycle(_, _, Op::Night) => {
-                // four steps from Low to Maximum
-                let i = 1 + (v * 3.0).round() as usize;
+                // the steps from Low to Maximum
+                let i = 1 + (v * crate::ext::NIGHT_SPAN as f32).round() as usize;
                 if os().night_kelvin() != crate::ext::NIGHT_STEPS[i] {
                     self.pick_value(Op::Night, i, cx);
                 }
@@ -1140,6 +1154,9 @@ pub fn page_sig(pg: &Page) -> String {
         }
         for l in &g.rows {
             let _ = write!(s, "{{{}|{}|{}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{}", l.key, l.sub, l.val, l.on, l.vol, l.busy, l.bars, l.row.label(), l.cur, l.badge, l.dis);
+            if l.icon != 0 {
+                s.push('i'); // a program's icon arrived
+            }
             if let Row::Adapter(a, open) = &l.row {
                 let _ = write!(s, "|{}{open}", a.summary());
             }

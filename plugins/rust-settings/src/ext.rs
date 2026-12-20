@@ -167,6 +167,11 @@ pub fn hang_up(name: &str) -> bool {
 /// u64::MAX: not measured yet.
 pub static TEMP_BYTES: AtomicU64 = AtomicU64::new(u64::MAX);
 
+const BIN_UNSET: u64 = u64::MAX;
+const BIN_BUSY: u64 = u64::MAX - 1;
+/// The recycle bin's size; BIN_UNSET: not measured yet, BIN_BUSY: a query is running off the window's thread (#720).
+pub static BIN_BYTES: AtomicU64 = AtomicU64::new(BIN_UNSET);
+
 fn old_enough(m: &std::fs::Metadata, min_age: Duration) -> bool {
     m.modified().ok().and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|a| a >= min_age)
 }
@@ -245,10 +250,45 @@ pub fn bin_bytes() -> u64 {
     if unsafe { SHQueryRecycleBinW(null(), &mut i) } == 0 { i.i64Size.max(0) as u64 } else { 0 }
 }
 
+/// Takes the slot for a query: false while one is running already.
+fn begin_bin(slot: &AtomicU64) -> bool {
+    slot.swap(BIN_BUSY, Relaxed) != BIN_BUSY
+}
+
+/// Stores the answer of the query; false when the bin was emptied meanwhile (the slot is no longer BUSY: the stale size is dropped).
+fn finish_bin(slot: &AtomicU64, bytes: u64) -> bool {
+    slot.compare_exchange(BIN_BUSY, bytes.min(BIN_BUSY - 1), Relaxed, Relaxed).is_ok()
+}
+
+/// Measures the recycle bin in a thread: SHQueryRecycleBinW walks every drive and can stall on an empty card reader, so it must not
+/// run on the window's thread (#720). One query at a time; `done` runs once the size is known.
+pub fn measure_bin(done: impl FnOnce() + Send + 'static) {
+    if !begin_bin(&BIN_BYTES) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if finish_bin(&BIN_BYTES, bin_bytes()) {
+            done();
+        }
+    });
+}
+
+/// The size measured by `measure_bin`; None while it is not known.
+pub fn bin_known() -> Option<u64> {
+    match BIN_BYTES.load(Relaxed) {
+        BIN_UNSET | BIN_BUSY => None,
+        b => Some(b),
+    }
+}
+
 /// Empties the recycle bin; Windows asks for the confirmation itself. Returns false when it was refused or cancelled.
 pub fn empty_bin(hwnd: HWND) -> bool {
     use windows_sys::Win32::UI::Shell::*;
-    unsafe { SHEmptyRecycleBinW(hwnd, null(), SHERB_NOSOUND) == 0 }
+    let ok = unsafe { SHEmptyRecycleBinW(hwnd, null(), SHERB_NOSOUND) == 0 };
+    if ok {
+        BIN_BYTES.store(0, Relaxed);
+    }
+    ok
 }
 
 // ---- night light ----
@@ -259,7 +299,9 @@ const NIGHT: &str = r"Software\WinRust\NightLight";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// The strengths on offer: Kelvin (0 = off).
-pub const NIGHT_STEPS: [u32; 5] = [0, 5500, 4800, 4200, 3600];
+pub const NIGHT_STEPS: [u32; 6] = [0, 5500, 4800, 4200, 3600, 2500];
+/// Steps between the weakest strength and the strongest: what a slider over the strengths spans.
+pub const NIGHT_SPAN: usize = NIGHT_STEPS.len() - 2;
 
 pub fn night_kelvin() -> u32 {
     sys::dword(HKEY_CURRENT_USER, NIGHT, "Kelvin").unwrap_or(0)
@@ -326,7 +368,12 @@ pub fn gains(kelvin: u32) -> [f32; 3] {
 }
 
 fn ramp(k: u32) -> [[u16; 256]; 3] {
-    let g = if k == 0 { [1.0; 3] } else { gains(k) };
+    ramp_toward(k, 1.0)
+}
+
+/// `k`'s ramp taken only `share` (0..=1) of the way from neutral.
+fn ramp_toward(k: u32, share: f32) -> [[u16; 256]; 3] {
+    let g = if k == 0 { [1.0; 3] } else { gains(k).map(|c| 1.0 - share * (1.0 - c)) };
     let mut r = [[0u16; 256]; 3];
     for (c, ch) in r.iter_mut().enumerate() {
         for (i, v) in ch.iter_mut().enumerate() {
@@ -336,9 +383,9 @@ fn ramp(k: u32) -> [[u16; 256]; 3] {
     r
 }
 
-fn apply_ramp(k: u32) {
-    use windows_sys::Win32::{Graphics::Gdi::*, UI::ColorSystem::SetDeviceGammaRamp};
-    let r = ramp(k);
+/// Calls `f` with a device context of each display on the desktop.
+fn each_display(mut f: impl FnMut(windows_sys::Win32::Graphics::Gdi::HDC)) {
+    use windows_sys::Win32::Graphics::Gdi::*;
     for i in 0.. {
         let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
         dd.cb = size_of::<DISPLAY_DEVICEW>() as u32;
@@ -351,15 +398,55 @@ fn apply_ramp(k: u32) {
         unsafe {
             let dc = CreateDCW(wide("DISPLAY").as_ptr(), dd.DeviceName.as_ptr(), null(), null());
             if !dc.is_null() {
-                SetDeviceGammaRamp(dc, r.as_ptr() as _);
+                f(dc);
                 DeleteDC(dc);
             }
         }
     }
 }
 
-/// The helper process: re-applies the filter every few seconds (a mode change or sleep resets it) and leaves, with the colours
-/// back, once the setting is off. A second copy exits at once.
+fn apply_ramp(k: u32) {
+    let r = ramp(k);
+    each_display(|dc| unsafe {
+        use windows_sys::Win32::UI::ColorSystem::SetDeviceGammaRamp;
+        // Windows refuses a ramp far from neutral (warmer than about 3600 K) unless HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM
+        // GdiIcmGammaRange is 256: the warmest ramp it does take is found in 7 halvings, rather than none at all
+        if SetDeviceGammaRamp(dc, r.as_ptr() as _) == 0 && k > 0 {
+            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+            for _ in 0..7 {
+                let mid = (lo + hi) / 2.0;
+                if SetDeviceGammaRamp(dc, ramp_toward(k, mid).as_ptr() as _) != 0 { lo = mid } else { hi = mid }
+            }
+            SetDeviceGammaRamp(dc, ramp_toward(k, lo).as_ptr() as _);
+        }
+    });
+}
+
+/// The ramp each display shows now (zeros for one that cannot be read).
+fn shown_ramps() -> Vec<[[u16; 256]; 3]> {
+    let mut v = vec![];
+    each_display(|dc| unsafe {
+        let mut r = [[0u16; 256]; 3];
+        windows_sys::Win32::UI::ColorSystem::GetDeviceGammaRamp(dc, r.as_mut_ptr() as _);
+        v.push(r);
+    });
+    v
+}
+
+/// How often the helper looks at the displays.
+const NIGHT_LOOK: Duration = Duration::from_millis(250);
+/// The filter is put back at least this often even when the ramps look right (a display whose ramp cannot be read).
+const NIGHT_FORCE: Duration = Duration::from_secs(3);
+
+/// Whether the filter must be put on the displays again: another strength, the time to do it anyway, or ramps that are no longer
+/// what was set.
+fn night_due(applied: Option<u32>, k: u32, since: Duration, ramps_kept: bool) -> bool {
+    applied != Some(k) || since >= NIGHT_FORCE || !ramps_kept
+}
+
+/// The helper process: keeps the filter on and leaves, with the colours back, once the setting is off. A game going fullscreen or
+/// back (Alt+Tab), a mode change or sleep resets the ramps, so they are looked at 4 times a second and put back at once when they
+/// changed (#793). A second copy exits at once.
 pub fn night_helper() {
     use windows_sys::Win32::System::Threading::CreateMutexW;
     unsafe {
@@ -368,13 +455,19 @@ pub fn night_helper() {
             return;
         }
     }
+    let (mut applied, mut at, mut shown) = (None, std::time::Instant::now(), vec![]);
     loop {
         let k = night_kelvin();
-        apply_ramp(k);
+        let now = shown_ramps();
+        if night_due(applied, k, at.elapsed(), now == shown) {
+            apply_ramp(k);
+            // what the displays took, not what was asked: a driver may round it
+            (applied, at, shown) = (Some(k), std::time::Instant::now(), shown_ramps());
+        }
         if k == 0 {
             return;
         }
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(NIGHT_LOOK);
     }
 }
 
@@ -411,6 +504,36 @@ mod tests {
         assert_eq!(r[0][255], 65535);
         assert!(r[2][255] < r[0][255]);
         assert_eq!(ramp(0)[2][255], 65535);
+        // part of the way: between neutral and the full filter
+        let (full, half) = (ramp(2500)[2][255], ramp_toward(2500, 0.5)[2][255]);
+        assert!(full < half && half < 65535);
+        assert_eq!(ramp_toward(2500, 0.0)[2][255], 65535);
+        assert_eq!(ramp_toward(2500, 1.0), ramp(2500));
+    }
+
+    #[test]
+    fn the_bin_is_measured_one_query_at_a_time_and_a_stale_answer_does_not_beat_an_emptied_bin() {
+        let slot = AtomicU64::new(BIN_UNSET);
+        assert!(begin_bin(&slot));
+        assert!(!begin_bin(&slot), "a query is running");
+        assert!(finish_bin(&slot, 4096));
+        assert_eq!(slot.load(Relaxed), 4096);
+        assert!(begin_bin(&slot), "measured again when the page is opened again");
+        // emptied while the slow query is out: the old size is dropped
+        slot.store(0, Relaxed);
+        assert!(!finish_bin(&slot, 999_999));
+        assert_eq!(slot.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn the_night_filter_goes_back_on_at_once_when_a_game_resets_the_ramps() {
+        let s = Duration::from_secs;
+        assert!(night_due(None, 4800, s(0), true), "first pass");
+        assert!(night_due(Some(4800), 3600, s(0), true), "another strength");
+        assert!(!night_due(Some(4800), 4800, s(1), true), "nothing moved");
+        assert!(night_due(Some(4800), 4800, s(1), false), "the ramps changed (a game came or went)");
+        assert!(night_due(Some(4800), 4800, s(3), true), "anyway every few seconds");
+        assert!(NIGHT_LOOK <= Duration::from_millis(250), "4 looks a second");
     }
 
     #[test]
@@ -436,7 +559,9 @@ mod live {
         assert_eq!(night_step(0), 0);
         assert_eq!(night_step(4800), 4800);
         assert_eq!(night_step(4700), 4800);
-        assert_eq!(night_step(1), 3600, "too strong: the strongest step");
+        assert_eq!(night_step(1), 2500, "too strong: the strongest step");
+        assert_eq!(night_step(3000), 2500);
+        assert_eq!(night_arg("2500"), 2500);
         assert_eq!(night_step(99_999), 5500, "too weak: the weakest step");
         assert_eq!(night_arg("4200"), 4200);
         assert_eq!(night_arg("0"), 0);

@@ -58,6 +58,8 @@ pub trait Os {
     fn display_scales(&self) -> Option<(Vec<u32>, usize)>;
     fn display_scale(&self) -> Option<u32>;
     fn display_set_scale_index(&self, i: usize) -> bool;
+    /// The scale chosen last is confirmed: a revert no longer takes it back.
+    fn display_keep_scale(&self);
     fn display_hdr(&self) -> Option<bool>;
     fn display_set_hdr(&self, on: bool) -> bool;
     fn display_layout(&self) -> Vec<display::Mon>;
@@ -93,6 +95,8 @@ pub trait Os {
     /// Lets the request of `session` go unaccepted and cancels the pairing (also when the window closes).
     fn bt_pair_cancel(&self, session: u32);
     fn bt_unpair(&self, id: String, done: Ping);
+    /// Connects a paired device that is in range; the note (`bt_take_note`) says what came of it.
+    fn bt_connect(&self, name: String, done: Ping);
     fn bt_take_note(&self) -> Option<String>;
 
     // ---- power and storage
@@ -108,7 +112,9 @@ pub trait Os {
     fn temp_measured(&self) -> bool;
     fn temp_measure(&self, done: Ping);
     fn temp_clean(&self, done: Note);
-    fn bin_bytes(&self) -> u64;
+    /// The recycle bin's size; None while it is being measured (off the window's thread, see `bin_measure`).
+    fn bin_bytes(&self) -> Option<u64>;
+    fn bin_measure(&self, done: Ping);
     fn bin_empty(&self, owner: isize) -> bool;
 
     // ---- network
@@ -135,6 +141,10 @@ pub trait Os {
 
     // ---- apps, update
     fn programs(&self) -> Vec<ext::App>;
+    /// A program's icon (an `HICON`) once it has been loaded; None while it has not, or when the program has none.
+    fn app_icon(&self, src: &[crate::appicon::Src]) -> Option<isize>;
+    /// Loads the icons of these programs that are not loaded yet, off the window's thread, a batch at a time; `done` says a batch is in.
+    fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping);
     fn uninstall(&self, program: &ext::App) -> bool;
     fn wu_state(&self) -> wu::State;
     fn wu_extra(&self) -> WuExtra;
@@ -312,6 +322,9 @@ impl Os for Live {
     fn display_scale(&self) -> Option<u32> {
         display::scale()
     }
+    fn display_keep_scale(&self) {
+        display::keep_scale();
+    }
     fn display_set_scale_index(&self, i: usize) -> bool {
         display::set_scale_index(i)
     }
@@ -395,6 +408,9 @@ impl Os for Live {
     fn bt_unpair(&self, id: String, done: Ping) {
         bt::unpair(id, done);
     }
+    fn bt_connect(&self, name: String, done: Ping) {
+        bt::connect(name, done);
+    }
     fn bt_take_note(&self) -> Option<String> {
         bt::take_note()
     }
@@ -435,8 +451,11 @@ impl Os for Live {
     fn temp_clean(&self, done: Note) {
         ext::clean_temp(done);
     }
-    fn bin_bytes(&self) -> u64 {
-        ext::bin_bytes()
+    fn bin_bytes(&self) -> Option<u64> {
+        ext::bin_known()
+    }
+    fn bin_measure(&self, done: Ping) {
+        ext::measure_bin(done);
     }
     fn bin_empty(&self, owner: isize) -> bool {
         ext::empty_bin(hw(owner))
@@ -499,6 +518,12 @@ impl Os for Live {
 
     fn programs(&self) -> Vec<ext::App> {
         ext::programs()
+    }
+    fn app_icon(&self, src: &[crate::appicon::Src]) -> Option<isize> {
+        crate::appicon::get(src)
+    }
+    fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping) {
+        crate::appicon::load(want, done);
     }
     fn uninstall(&self, program: &ext::App) -> bool {
         ext::uninstall(program)

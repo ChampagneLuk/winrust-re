@@ -273,7 +273,16 @@ pub(crate) fn power_rows() -> Vec<Group> {
     let temp_ready = o.temp_measured();
     let mut temp = Line::new(Row::Item(t!("Временные файлы (старше суток)", "Temporary files (older than a day)", ja: "一時ファイル (1 日以上前)", pt: "Arquivos temporários (com mais de um dia)", zh: "临时文件（超过一天）").into(), o.temp_text(), Cmd::CleanTemp)).subtitle(t!("Старше суток", "Older than a day"));
     temp.busy = !temp_ready;
-    let recycle = Line::new(Row::Item(t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站").into(), if bin == 0 { t!("пуста", "empty", ja: "空", pt: "vazia", zh: "空").into() } else { power::size(bin) }, Cmd::EmptyBin)).subtitle(if bin == 0 { String::new() } else { power::size(bin) });
+    let bin_text = match bin {
+        None => t!("считаю…", "measuring…", ja: "測定中…", pt: "medindo…", zh: "正在计算…").into(),
+        Some(0) => t!("пуста", "empty", ja: "空", pt: "vazia", zh: "空").into(),
+        Some(b) => power::size(b),
+    };
+    let mut recycle = Line::new(Row::Item(t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站").into(), bin_text, Cmd::EmptyBin)).subtitle(match bin {
+        None | Some(0) => String::new(),
+        Some(b) => power::size(b),
+    });
+    recycle.busy = bin.is_none();
     vec![
         Group::new(if bat.is_some() { t!("Батарея", "Battery", ja: "バッテリー", pt: "Bateria", zh: "电池") } else { t!("Источник питания", "Power source") }).extra(Extra::Battery(bat)),
         Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).rows(vec![
@@ -402,7 +411,10 @@ pub(crate) fn apps_rows(q: &str) -> Vec<Group> {
             let sub = if a.publisher.is_empty() { a.version.clone() } else { format!("{} · {}", a.publisher, a.version) };
             // "612 MB · 21 Jul" at the right, as the design has it
             let val = [Some(size_text(a.size_kb)).filter(|s| !s.is_empty()), a.date.map(|(_, m, d)| format!("{d} {}", more::month_name(m as u8)))].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
-            Line::new(Row::Item(a.name.clone(), val, Cmd::Uninstall(Box::new((*a).clone())))).subtitle(sub).tile(Tile::Solid(look::APP_GRID, 0x6b7187))
+            let mut line = Line::new(Row::Item(a.name.clone(), val, Cmd::Uninstall(Box::new((*a).clone())))).subtitle(sub).tile(Tile::Solid(look::APP_GRID, 0x6b7187));
+            line.icon_src = appicon::sources(&a.icon, &a.uninstall);
+            line.icon = os().app_icon(&line.icon_src).unwrap_or(0);
+            line
         })
         .collect();
     let count = if q.is_empty() { String::new() } else { tf!("{} из {}", "{} of {}", ja: "{} / {}", pt: "{} de {}", zh: "{} / {}", shown.len(), list.len()) };
@@ -470,6 +482,8 @@ pub(crate) fn about_rows() -> Vec<Group> {
         push(&if i == 0 { label.to_string() } else { format!("{label} {}", i + 1) }, g.clone());
     }
     push(t!("Тип системы", "System type", ja: "システムの種類", pt: "Tipo de sistema", zh: "系统类型"), a.sys_type.clone());
+    // one row per fixed drive: how much of it is used (the Power page shows the same drives by their free space)
+    let storage: Vec<Line> = o.power_drives().into_iter().map(|(l, free, total)| info(&tf!("Диск {}:", "Drive {}:", ja: "ドライブ {}:", pt: "Unidade {}:", zh: "驱动器 {}:", l), drive_used(free, total))).collect();
     let mut windows = vec![
         info(t!("Выпуск", "Edition", ja: "エディション", pt: "Edição", zh: "发行版"), os_name(&reg("ProductName"), build)),
         info(t!("Версия", "Version", ja: "バージョン", pt: "Versão", zh: "版本"), reg("DisplayVersion")),
@@ -482,5 +496,15 @@ pub(crate) fn about_rows() -> Vec<Group> {
     if o.flag(&more::Flag::AutoUpdate).is_some() {
         windows.push(Line::new(Row::Flag(t!("Обновлять автоматически", "Update automatically", ja: "自動的に更新する", pt: "Atualizar automaticamente", zh: "自动更新").into(), more::Flag::AutoUpdate)));
     }
-    vec![Group::new(t!("Устройство", "Device", ja: "デバイス", pt: "Dispositivo", zh: "设备")).act(t!("Копировать", "Copy"), false, GAct::Copy).rows(device), Group::new("Windows").rows(windows)]
+    let mut gs = vec![Group::new(t!("Устройство", "Device", ja: "デバイス", pt: "Dispositivo", zh: "设备")).act(t!("Копировать", "Copy"), false, GAct::Copy).rows(device)];
+    if !storage.is_empty() {
+        gs.push(Group::new(t!("Хранилище", "Storage", ja: "ストレージ", pt: "Armazenamento", zh: "存储")).rows(storage));
+    }
+    gs.push(Group::new("Windows").rows(windows));
+    gs
+}
+
+/// "300.0 GB из 500.0 GB занято" for one fixed drive.
+pub(crate) fn drive_used(free: u64, total: u64) -> String {
+    tf!("{} из {} занято", "{} of {} used", ja: "{} 中 {} を使用", pt: "{} de {} usado", zh: "已用 {} / 共 {}", power::size(total.saturating_sub(free)), power::size(total))
 }

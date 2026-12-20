@@ -35,6 +35,7 @@
 #[macro_use]
 extern crate winrust_common;
 mod app;
+mod appicon;
 mod audio;
 mod bt;
 mod demo;
@@ -171,6 +172,8 @@ pub enum Cmd {
     Uninstall(Box<ext::App>),
     BtPair(String),
     BtUnpair(String),
+    /// A paired device that is not connected: asks the Bluetooth audio driver to connect it (the argument is its name).
+    BtConnect(String),
     BtScan,
     Wallpaper,
     /// A notifying app of the Notifications page: a click unfolds its three ways.
@@ -255,6 +258,9 @@ pub struct Line {
     pub dis: bool,
     /// A height of its own, DIPs.
     pub h: Option<f32>,
+    /// Where a program's icon may be (the Apps page), best first, and the `HICON` once it has been loaded (0: not yet).
+    pub icon_src: Vec<appicon::Src>,
+    pub icon: isize,
 }
 
 impl Line {
@@ -280,6 +286,8 @@ impl Line {
             cur: None,
             dis: false,
             h: None,
+            icon_src: Vec::new(),
+            icon: 0,
         };
         match &l.row {
             Row::Cycle(_, value, op) => {
@@ -703,7 +711,7 @@ pub fn choose(op: Op, i: usize) -> Done {
             }
         }
         (Op::Orient, _) if o.display_orientation() != Some(i as u32) && o.display_set_orientation(i as u32, false) => done = Done::Confirm,
-        (Op::Scale, _) => drop(o.display_set_scale_index(i)),
+        (Op::Scale, _) if o.display_set_scale_index(i) => done = Done::Confirm,
         (Op::Monitor, _) => o.display_select(i),
         (Op::UiLang, _) => {
             if let Some(&l) = LANGS.get(i)
@@ -780,6 +788,7 @@ pub fn night_labels() -> Vec<String> {
             5500 => tf!("Слабый · {} K", "Low · {} K", ja: "弱 · {} K", pt: "Fraco · {} K", zh: "弱 · {} K", k),
             4800 => tf!("Средний · {} K", "Medium · {} K", ja: "中 · {} K", pt: "Médio · {} K", zh: "中 · {} K", k),
             4200 => tf!("Сильный · {} K", "Strong · {} K", ja: "強 · {} K", pt: "Forte · {} K", zh: "强 · {} K", k),
+            3600 => tf!("Очень сильный · {} K", "Very strong · {} K", ja: "とても強 · {} K", pt: "Muito forte · {} K", zh: "很强 · {} K", k),
             _ => tf!("Максимальный · {} K", "Maximum · {} K", ja: "最大 · {} K", pt: "Máximo · {} K", zh: "最高 · {} K", k),
         })
         .collect()
@@ -954,6 +963,9 @@ pub fn slider_value(x: i32, l: i32, r: i32) -> f32 {
 /// Ends the confirmation of a display change: `keep` saves the mode, otherwise the saved one comes back.
 pub fn finish_confirm(keep: bool) {
     let o = os();
+    if keep {
+        o.display_keep_scale();
+    }
     match (keep, o.display_current()) {
         (true, Some(m)) => {
             o.display_apply(m, true);

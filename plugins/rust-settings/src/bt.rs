@@ -414,6 +414,73 @@ pub fn pair(id: String, session: u32, notify: Notify) {
     });
 }
 
+/// An audio endpoint's friendly name ("Headphones (WH-1000XM5 Hands-Free)") belongs to the device when it has the device's name in it.
+fn names_device(endpoint: &str, device: &str) -> bool {
+    !device.trim().is_empty() && endpoint.contains(device)
+}
+
+/// Asks the Bluetooth audio driver to connect a paired headset or speaker, as a click in Windows' own list does: every audio
+/// endpoint named after the device leads to a driver filter that takes KSPROPERTY_ONESHOT_RECONNECT. Returns how many accepted;
+/// 0 for a device without audio (a mouse, a keyboard: those connect by themselves).
+unsafe fn reconnect_audio(name: &str) -> windows::core::Result<u32> {
+    use windows::{
+        Win32::{
+            Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
+            Media::{Audio::*, KernelStreaming::*},
+            System::Com::*,
+        },
+        core::{GUID, Interface},
+    };
+    // SAFETY: COM calls on this thread; the id string Windows hands out is freed once it has been used.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let ends = all.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATEMASK_ALL))?;
+        let mut done = 0;
+        for i in 0..ends.GetCount()? {
+            let one = (|| -> windows::core::Result<()> {
+                let end = ends.Item(i)?;
+                let label = end.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?.to_string();
+                if !names_device(&label, name) {
+                    return Err(windows::core::Error::empty());
+                }
+                let topology: IDeviceTopology = end.Activate(CLSCTX_ALL, None)?;
+                let filter: IPart = topology.GetConnector(0)?.GetConnectedTo()?.cast()?;
+                let id = filter.GetTopologyObject()?.GetDeviceId()?;
+                let driver = all.GetDevice(id);
+                CoTaskMemFree(Some(id.0 as _));
+                let control: IKsControl = driver?.Activate(CLSCTX_ALL, None)?;
+                let mut property = KSIDENTIFIER::default();
+                property.Anonymous.Anonymous = KSIDENTIFIER_0_0 {
+                    Set: GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d), // KSPROPSETID_BtAudio
+                    Id: 0,                                                        // KSPROPERTY_ONESHOT_RECONNECT
+                    Flags: 1,                                                     // KSPROPERTY_TYPE_GET
+                };
+                let mut got = 0;
+                control.KsProperty(&property, size_of::<KSIDENTIFIER>() as u32, std::ptr::null_mut(), 0, &mut got)
+            })();
+            done += u32::from(one.is_ok());
+        }
+        Ok(done)
+    }
+}
+
+/// Connects a paired device that is in range (a click on it in Windows' own list does the same); the note says what came of it.
+pub fn connect(name: String, done: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        // SAFETY: see `reconnect_audio`.
+        let msg = if unsafe { reconnect_audio(&name) }.unwrap_or(0) > 0 {
+            tf!("Подключаю «{}»…", "Connecting \"{}\"…", ja: "「{}」に接続しています…", pt: "Conectando \"{}\"…", zh: "正在连接“{}”…", name)
+        } else {
+            tf!("«{}» подключается сам, когда включён", "\"{}\" connects by itself when it is on", ja: "「{}」は電源が入っていると自動で接続されます", pt: "\"{}\" conecta sozinho quando está ligado", zh: "“{}”开启后会自行连接", name)
+        };
+        with(|s| s.note = msg);
+        std::thread::sleep(Duration::from_secs(3)); // the link takes a moment: then the list says Connected
+        refresh(|| {});
+        done();
+    });
+}
+
 /// Removes a paired device.
 pub fn unpair(id: String, done: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
@@ -437,6 +504,14 @@ pub fn take_note() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_endpoint_belongs_to_a_device_by_its_name_and_a_nameless_device_owns_none() {
+        assert!(names_device("Headphones (WH-1000XM5 Hands-Free)", "WH-1000XM5"));
+        assert!(!names_device("Speakers (Realtek Audio)", "WH-1000XM5"));
+        assert!(!names_device("Speakers (Realtek Audio)", ""), "an empty name is in every text");
+        assert!(!names_device("Speakers (Realtek Audio)", "  "));
+    }
 
     #[test]
     fn what_windows_asks_is_told_apart() {

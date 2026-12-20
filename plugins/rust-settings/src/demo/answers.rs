@@ -41,6 +41,9 @@ impl Os for Demo {
             if let Some((cur, orient, topo)) = s.prev.take() {
                 (s.cur, s.orient, s.topo) = (cur, orient, topo);
             }
+            if let Some(sc) = s.prev_scale.take() {
+                s.scales = sc;
+            }
         });
     }
     fn display_make_primary(&self) -> bool {
@@ -75,9 +78,16 @@ impl Os for Demo {
         self.note(format!("display_set_scale_index {i}"));
         self.with(|s| {
             let k = s.sel;
+            if s.scales[k] == i.min(4) {
+                return false;
+            }
+            s.prev_scale.get_or_insert_with(|| s.scales.clone());
             s.scales[k] = i.min(4);
-        });
-        true
+            true
+        })
+    }
+    fn display_keep_scale(&self) {
+        self.with(|s| s.prev_scale = None);
     }
     fn display_hdr(&self) -> Option<bool> {
         self.with(|s| s.hdr.get(s.sel).copied().flatten())
@@ -209,6 +219,10 @@ impl Os for Demo {
         self.note(format!("bt_unpair {id}"));
         self.with(|s| s.bt.paired.retain(|d| d.id != id));
     }
+    fn bt_connect(&self, name: String, _done: Ping) {
+        self.note(format!("bt_connect {name}"));
+        self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = true));
+    }
     fn bt_take_note(&self) -> Option<String> {
         None
     }
@@ -254,9 +268,10 @@ impl Os for Demo {
     fn temp_clean(&self, _done: Note) {
         self.note("temp_clean");
     }
-    fn bin_bytes(&self) -> u64 {
-        self.with(|s| s.bin)
+    fn bin_bytes(&self) -> Option<u64> {
+        Some(self.with(|s| s.bin))
     }
+    fn bin_measure(&self, _done: Ping) {}
     fn bin_empty(&self, _owner: isize) -> bool {
         self.note("bin_empty");
         self.with(|s| s.bin = 0);
@@ -346,6 +361,10 @@ impl Os for Demo {
     fn programs(&self) -> Vec<ext::App> {
         self.with(|s| s.programs.clone())
     }
+    fn app_icon(&self, _src: &[crate::appicon::Src]) -> Option<isize> {
+        None // the demo draws the plain tile
+    }
+    fn app_icons_load(&self, _want: Vec<Vec<crate::appicon::Src>>, _done: Ping) {}
     fn uninstall(&self, program: &ext::App) -> bool {
         self.note(format!("uninstall {}", program.uninstall));
         true
