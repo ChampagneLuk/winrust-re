@@ -9,7 +9,7 @@ use crate::*;
 mod manifest;
 mod swap;
 pub(crate) use manifest::{is_not_found, sha256_hex, ver}; // also the terminal's download (install/terminal.rs)
-use manifest::{own_version, verify};
+use manifest::{marker_outdated, own_version, verify};
 pub(crate) use swap::swap_all; // also the installer's update of the terminal, which must not end the open windows
 
 /// The owner's ed25519 public key (`winrust-sign keygen`). The private half never enters the repository.
@@ -331,6 +331,11 @@ fn enable() -> Result<(), String> {
     let same = me.canonicalize().ok().zip(self_exe().canonicalize().ok()).is_some_and(|(a, b)| a == b);
     if !same {
         put(&me, &self_exe())?;
+        // installed by hand over an older release: the old marker kept About on it (#836); from_self now brings the other plugins
+        let marker = home().join("version.txt");
+        if fs::read_to_string(&marker).is_ok_and(|s| marker_outdated(&s, current())) {
+            soft("version.txt", fs::write(&marker, current()).map_err(|e| e.to_string()));
+        }
     }
     let exe = self_exe().display().to_string();
     let uninstall = format!("\"{exe}\" rollback --yes");
