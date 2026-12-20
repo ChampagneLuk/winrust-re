@@ -508,9 +508,7 @@ impl Tm {
         }
         let (y, mo, d, h, mi, s) = sys::local_time();
         let file = format!("rtaskmgr-{}-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}.csv", page_file(self.page));
-        match self.m.export(&file, &out) {
-            Ok(path) => self.say(&tf!("Сохранено: {}", "Saved: {}", ja: "保存しました: {}", pt: "Salvo: {}", zh: "已保存：{}", path), crate::look::DOT_OK),
-            Err(e) => self.say(&tf!("Не удалось сохранить CSV: {e}", "Could not save CSV: {e}", ja: "CSV を保存できませんでした: {e}", pt: "Não foi possível salvar o CSV: {e}", zh: "无法保存 CSV：{e}"), crate::look::DOT_WARN),
-        }
+        // asks where to save; the answer is `RunEv::Exported`, as the Save dialog runs on a thread of its own
+        self.m.export(self.hwnd, &file, &out);
     }
 }

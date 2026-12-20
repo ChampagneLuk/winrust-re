@@ -459,6 +459,8 @@ fn the_settings_and_the_more_menu_reach_the_fake_not_the_registry() {
     let mut cx = Cx::default();
     tm.do_act(Act::Export, &mut cx);
     assert!(fake.changes().iter().any(|l| l.starts_with("export rtaskmgr-")), "the CSV goes to the fake's Desktop");
+    tm.run_answers(&mut cx); // the Save dialog answers from its own thread: where it went
+    assert!(tm.toast.as_ref().is_some_and(|t| t.text.contains("Desktop\\rtaskmgr-")), "the toast says where the file went");
     let n = fake.changes().len();
     tm.do_act(Act::RunTask, &mut cx);
     assert!(tm.run.is_some() && fake.changes().len() == n, "Run new task is a dialog of our own: nothing is started yet");
