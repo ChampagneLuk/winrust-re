@@ -837,7 +837,7 @@ impl App for View {
     fn drag_over(&mut self, _paths: &[String], _x: f32, _y: f32) -> bool {
         self.ask.is_none()
     }
-    fn drag_effect(&self, _paths: &[String], _ctrl: bool) -> DropFx {
+    fn drag_effect(&self, _paths: &[String], _ctrl: bool, _shift: bool) -> DropFx {
         DropFx::Copy
     }
     fn drop(&mut self, paths: Vec<String>, _x: f32, _y: f32, cx: &mut Cx) {

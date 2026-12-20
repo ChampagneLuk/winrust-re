@@ -128,6 +128,13 @@ impl Fm {
         }
     }
 
+    /// F11: full screen over the monitor the window is on, and back to where it was.
+    pub fn toggle_full(&mut self, cx: &mut Cx) {
+        self.full = !self.full;
+        cx.stand(if self.full { winrust_ui::frame::Stand::Full } else { winrust_ui::frame::Stand::Normal });
+        cx.invalidate();
+    }
+
     pub fn delete(&mut self) {
         let paths = self.sel_paths();
         if paths.is_empty() || self.in_zip() || self.virtual_dir() {

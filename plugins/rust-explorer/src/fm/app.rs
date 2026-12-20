@@ -31,11 +31,15 @@ const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
 const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
+const VK_INSERT: u32 = 0x2D;
 const VK_DELETE: u32 = 0x2E;
+const VK_D: u32 = 0x44;
 const VK_F2: u32 = 0x71;
+const VK_F3: u32 = 0x72;
 const VK_F4: u32 = 0x73;
 const VK_F5: u32 = 0x74;
 const VK_F10: u32 = 0x79;
+const VK_F11: u32 = 0x7A;
 const VK_APPS: u32 = 0x5D;
 /// How long files dragged over a tab wait there before the tab is shown.
 const TAB_DWELL_MS: u64 = 700;
@@ -57,11 +61,20 @@ impl Fm {
                 VK_RIGHT => self.forward(cx),
                 VK_UP => self.up(cx),
                 VK_RETURN => self.props(),
+                VK_D => self.addr_begin(cx), // Alt+D: the address box, as in Explorer (#781)
                 _ => return false,
             }
             return true;
         }
+        // the keys of the list only: a box that has the focus keeps Ctrl+D (and the clipboard's Insert pairs) to itself
+        let in_box = matches!(cx.focus, Some(ID_ADDR | ID_SEARCH | ID_REN));
         match vk {
+            VK_F3 => self.search_focus(cx), // F3: the search box, as in Explorer (#781)
+            VK_F11 => self.toggle_full(cx),
+            // Ctrl+Insert copies and Shift+Insert pastes (#670); Ctrl+D deletes to the Recycle Bin (#678)
+            VK_INSERT if ctrl && !in_box => self.copy(false, cx),
+            VK_INSERT if shift && !ctrl && !in_box => self.paste(),
+            VK_D if ctrl && !shift && !in_box => self.delete_or_purge(false, cx),
             VK_RETURN => {
                 if let Some(i) = self.current() {
                     self.open_row(i, false, cx);
@@ -595,7 +608,7 @@ impl App for Fm {
     fn key(&mut self, vk: u32, m: Mods, cx: &mut Cx) -> bool {
         let now = now_ms();
         // Alt and a key is the history whatever has the focus (the old window took them before any box could)
-        if cx.alt && matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_RETURN) {
+        if cx.alt && matches!(vk, VK_LEFT | VK_RIGHT | VK_UP | VK_RETURN | VK_D) {
             let used = self.list_keys(vk, m, cx);
             self.settle(cx);
             return used;
@@ -845,17 +858,19 @@ impl App for Fm {
         self.tab_dwell = None;
     }
 
-    fn drag_effect(&self, paths: &[String], ctrl: bool) -> DropFx {
+    fn drag_effect(&self, paths: &[String], ctrl: bool, shift: bool) -> DropFx {
         if from_bin(paths) {
             return DropFx::Move; // Ctrl does not copy out of the bin
         }
         self.fx_ctrl.set(ctrl);
-        if ctrl || !self.fx_move.get() { DropFx::Copy } else { DropFx::Move }
+        self.fx_shift.set(shift);
+        // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move (Ctrl wins)
+        if ctrl || !(self.fx_move.get() || shift) { DropFx::Copy } else { DropFx::Move }
     }
 
-    fn drop_effect(&self, paths: &[String], ctrl: bool) -> DropFx {
+    fn drop_effect(&self, paths: &[String], ctrl: bool, shift: bool) -> DropFx {
         // the restore is done later by a worker: the source is told nothing was moved, and takes nothing away
-        if from_bin(paths) { DropFx::Handled } else { self.drag_effect(paths, ctrl) }
+        if from_bin(paths) { DropFx::Handled } else { self.drag_effect(paths, ctrl, shift) }
     }
 
     fn drop(&mut self, paths: Vec<String>, x: f32, y: f32, cx: &mut Cx) {
@@ -874,8 +889,8 @@ impl App for Fm {
         if paths.is_empty() || paths.iter().any(|p| *p == to || to.starts_with(p)) || paths[0].parent() == Some(to.as_path()) {
             return;
         }
-        // like Explorer: the same drive moves, another one copies, Ctrl forces a copy
-        let copy = self.fx_ctrl.get() || paths[0].components().next() != to.components().next();
+        // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move
+        let copy = self.fx_ctrl.get() || (!self.fx_shift.get() && paths[0].components().next() != to.components().next());
         self.be.run(self.hwnd, Do::DropOn { paths, to, copy });
         cx.invalidate();
     }

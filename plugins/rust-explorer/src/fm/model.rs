@@ -255,7 +255,11 @@ pub struct Fm {
     pub dragging: bool,
     pub drop_hl: Option<DropAt>,
     pub fx_ctrl: std::cell::Cell<bool>,
+    /// Shift was held over the last drag: it moves, whatever drive the files are going to (Ctrl wins).
+    pub fx_shift: std::cell::Cell<bool>,
     pub fx_move: std::cell::Cell<bool>,
+    /// F11: the window is full screen.
+    pub full: bool,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
@@ -342,7 +346,9 @@ impl Fm {
             dragging: false,
             drop_hl: None,
             fx_ctrl: std::cell::Cell::new(false),
+            fx_shift: std::cell::Cell::new(false),
             fx_move: std::cell::Cell::new(false),
+            full: false,
             tab_drag: None,
             tab_dwell: None,
             nav_at: 0,
@@ -756,13 +762,19 @@ impl Fm {
         if crate::files::unc_server(&self.dir).is_some() {
             return self.go(pc_dir(), cx);
         }
+        // the folder left stays picked in the one above it (#958): its row's name, or a drive's root as the drives list it
+        let left = self.dir.file_name().map_or_else(|| self.dir.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
         if let Some(server) = crate::files::unc_root_server(&self.dir) {
             return self.go(PathBuf::from(format!(r"\\{server}")), cx);
         }
+        let from = self.dir.clone();
         match self.dir.parent().map(Path::to_path_buf) {
             Some(p) if crate::zipx::split_zip(&self.dir).is_some() || !p.as_os_str().is_empty() => self.go(p, cx),
             // a drive's root: up from it is the list of drives
             _ => self.go(pc_dir(), cx),
+        }
+        if self.dir != from {
+            self.reveal_names(&[left]);
         }
     }
 

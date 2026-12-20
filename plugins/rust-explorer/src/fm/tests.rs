@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use winrust_ui::{
     core::{App, DropFx},
-    frame::{Button, Cx, Id, Mods, Req},
+    frame::{Button, Cx, Id, Mods, Req, Stand},
     gfx::Rect,
     widgets::{list::row_id, overlay::MenuItem},
 };
@@ -34,12 +34,14 @@ struct T {
     closed: usize,
     /// The keys that follow are auto-repeats of a key held down.
     repeat: bool,
+    /// What the window asked of how it stands on the screen (F11).
+    stands: Vec<Stand>,
 }
 
 impl T {
     fn new(state: &str) -> Self {
         let (fm, fake) = build(state);
-        Self { fm, fake, focus: None, menu: None, toasts: Vec::new(), dialog: None, closed: 0, repeat: false }
+        Self { fm, fake, focus: None, menu: None, toasts: Vec::new(), dialog: None, closed: 0, repeat: false, stands: Vec::new() }
     }
 
     fn cx(&self, alt: bool) -> Cx {
@@ -55,6 +57,7 @@ impl T {
                 Req::Toast { text, .. } => self.toasts.push(text),
                 Req::Dialog { tag, dialog } => self.dialog = Some((tag, dialog)),
                 Req::Close => self.closed += 1,
+                Req::Stand(s) => self.stands.push(s),
                 _ => {}
             }
         }
@@ -159,13 +162,17 @@ const VK_LEFT: u32 = 0x25;
 const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
 const VK_DOWN: u32 = 0x28;
+const VK_INSERT: u32 = 0x2D;
 const VK_DELETE: u32 = 0x2E;
 const VK_F2: u32 = 0x71;
+const VK_F3: u32 = 0x72;
 const VK_F4: u32 = 0x73;
 const VK_F5: u32 = 0x74;
+const VK_F11: u32 = 0x7A;
 const VK_APPS: u32 = 0x5D;
 const A: u32 = 0x41;
 const C: u32 = 0x43;
+const D: u32 = 0x44;
 const F: u32 = 0x46;
 const H: u32 = 0x48;
 const L: u32 = 0x4C;
@@ -851,18 +858,18 @@ fn a_drop_on_a_crumb_a_place_or_a_folder_row_moves_on_a_drive_and_copies_across(
     assert!(!t.fm.drag_over(&[r"C:\~x.txt".to_string()], 500.0, 300.0));
     // over a place on the same drive: Move
     assert!(t.fm.drag_over(&from, 20.0, 210.0));
-    assert_eq!(t.fm.drag_effect(&from, false), DropFx::Move);
-    assert_eq!(t.fm.drag_effect(&from, true), DropFx::Copy, "Ctrl copies");
-    t.fm.drag_effect(&from, false);
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Move);
+    assert_eq!(t.fm.drag_effect(&from, true, false), DropFx::Copy, "Ctrl copies");
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 20.0, 210.0, &mut cx);
     // over a crumb that is another drive: Copy
     assert!(t.fm.drag_over(&from, 200.0, 70.0));
-    assert_eq!(t.fm.drag_effect(&from, false), DropFx::Copy);
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Copy);
     t.fm.drop(from.clone(), 200.0, 70.0, &mut cx);
     // over a folder row
     assert!(t.fm.drag_over(&from, 400.0, 410.0));
     assert!(matches!(t.fm.drop_hl, Some(DropAt::Row(..))));
-    t.fm.drag_effect(&from, false);
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 400.0, 410.0, &mut cx);
     // a folder does not go into itself
     assert!(!t.fm.drag_over(&[r"C:\Windows".to_string()], 400.0, 410.0));
@@ -875,6 +882,78 @@ fn a_drop_on_a_crumb_a_place_or_a_folder_row_moves_on_a_drive_and_copies_across(
 }
 
 #[test]
+fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
+    let mut t = T::new("folder");
+    t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];
+    t.fm.geo.places = vec![(Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents"))];
+    let from = vec![r"C:\Temp\winhelper.exe".to_string()];
+    let mut cx = Cx::default();
+    // another drive: a copy, unless Shift
+    assert!(t.fm.drag_over(&from, 200.0, 70.0));
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Copy);
+    assert_eq!(t.fm.drag_effect(&from, false, true), DropFx::Move, "Shift moves across drives");
+    assert_eq!(t.fm.drag_effect(&from, true, true), DropFx::Copy, "Ctrl wins over Shift");
+    t.fm.drag_effect(&from, false, true);
+    t.fm.drop(from.clone(), 200.0, 70.0, &mut cx);
+    // the same drive: a move, unless Ctrl
+    assert!(t.fm.drag_over(&from, 20.0, 210.0));
+    assert_eq!(t.fm.drag_effect(&from, false, true), DropFx::Move);
+    t.fm.drag_effect(&from, true, false);
+    t.fm.drop(from.clone(), 20.0, 210.0, &mut cx);
+    let calls = t.calls();
+    assert_eq!(calls[0], r#"DropOn { paths: ["C:\\Temp\\winhelper.exe"], to: "D:\\", copy: false }"#);
+    assert_eq!(calls[1], r#"DropOn { paths: ["C:\\Temp\\winhelper.exe"], to: "C:\\Users\\Alex\\Documents", copy: true }"#);
+}
+
+#[test]
+fn f3_and_alt_d_focus_the_boxes_and_f11_goes_full_screen_and_back() {
+    let mut t = T::new("folder");
+    assert!(t.press(VK_F3));
+    assert_eq!(t.focus, Some(ID_SEARCH));
+    assert!(t.alt(D));
+    assert_eq!(t.focus, Some(ID_ADDR), "Alt+D works from the search box too");
+    assert!(t.fm.addr_edit);
+    assert!(!t.alt(0x58), "other Alt keys stay the system's");
+    assert!(!t.fm.full && t.stands.is_empty());
+    assert!(t.press(VK_F11) && t.fm.full);
+    assert!(t.press(VK_F11) && !t.fm.full);
+    assert_eq!(t.stands, [Stand::Full, Stand::Normal]);
+}
+
+#[test]
+fn ctrl_insert_copies_shift_insert_pastes_and_ctrl_d_deletes_but_not_while_typing_in_a_box() {
+    let mut t = T::new("folder");
+    t.select("Projects");
+    assert!(t.ctrl(VK_INSERT));
+    assert!(t.key(VK_INSERT, false, true, false));
+    assert!(t.ctrl(D));
+    assert_eq!(t.calls(), [r#"Clip { paths: ["C:\\Projects"], cut: false }"#, r#"Paste("C:\\")"#, r#"Delete { paths: ["C:\\Projects"], dir: "C:\\" }"#]);
+    // a box that has the focus keeps Ctrl+D: it must not delete the file picked behind it
+    t.focus = Some(ID_SEARCH);
+    t.ctrl(D);
+    t.focus = Some(ID_REN);
+    t.ctrl(D);
+    assert_eq!(t.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn up_leaves_the_folder_it_came_from_picked() {
+    let mut t = T::new("folder");
+    t.select("Projects");
+    t.press(VK_RETURN);
+    t.select("WinRust");
+    t.press(VK_RETURN);
+    assert_eq!(t.dir(), r"C:\Projects\WinRust");
+    t.press(VK_BACK);
+    assert_eq!((t.dir(), t.one()), (r"C:\Projects".to_string(), Some("WinRust".to_string())));
+    t.press(VK_BACK);
+    assert_eq!((t.dir(), t.one()), (r"C:\".to_string(), Some("Projects".to_string())));
+    t.press(VK_BACK);
+    assert!(t.fm.at_pc());
+    assert_eq!(t.fm.one().map(|i| t.fm.rows[i].name.clone()), Some(r"C:\".to_string()), "the drive it left");
+}
+
+#[test]
 fn files_dropped_on_a_tab_go_into_that_tabs_folder_and_a_stay_over_another_tab_shows_it_once() {
     let mut t = T::new("folder");
     t.fm.geo.tabs = vec![Rect::new(10.0, 7.0, 160.0, 32.0), Rect::new(172.0, 7.0, 160.0, 32.0)];
@@ -884,12 +963,12 @@ fn files_dropped_on_a_tab_go_into_that_tabs_folder_and_a_stay_over_another_tab_s
     // over the other tab: it is lit, and a drop goes into its folder (another drive: a copy)
     assert!(t.fm.drag_over(&from, 200.0, 20.0));
     assert!(matches!(&t.fm.drop_hl, Some(DropAt::Tab(1, p)) if *p == other), "{:?}", t.fm.drop_hl);
-    t.fm.drag_effect(&from, false);
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 200.0, 20.0, &mut cx);
     // over the shown tab: into the folder shown
     t.fm.drag_leave(&mut cx);
     assert!(t.fm.drag_over(&from, 50.0, 20.0));
-    t.fm.drag_effect(&from, false);
+    t.fm.drag_effect(&from, false, false);
     t.fm.drop(from.clone(), 50.0, 20.0, &mut cx);
     // files already in that folder, and a folder onto its own tab, are no drop
     let inside = vec![other.join("x.txt").to_string_lossy().into_owned()];
@@ -1928,10 +2007,10 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     // a folder of a place on the drive of the bin: a move, whatever Ctrl says; and the drop tells the source nothing was moved (a worker does
     // it later), so that it takes nothing away
     assert!(t.fm.drag_over(&data, 20.0, 210.0));
-    assert_eq!(t.fm.drag_effect(&data, false), DropFx::Move);
-    assert_eq!(t.fm.drag_effect(&data, true), DropFx::Move, "no copy out of the bin");
-    assert_eq!(t.fm.drop_effect(&data, false), DropFx::Handled);
-    assert_eq!(t.fm.drop_effect(&[r"C:\x.txt".to_string()], false), DropFx::Move, "files of the disk are answered as ever");
+    assert_eq!(t.fm.drag_effect(&data, false, false), DropFx::Move);
+    assert_eq!(t.fm.drag_effect(&data, true, false), DropFx::Move, "no copy out of the bin");
+    assert_eq!(t.fm.drop_effect(&data, false, false), DropFx::Handled);
+    assert_eq!(t.fm.drop_effect(&[r"C:\x.txt".to_string()], false, false), DropFx::Move, "files of the disk are answered as ever");
     t.fm.drop(data.clone(), 20.0, 210.0, &mut cx);
     let calls = t.calls();
     assert_eq!(calls, [format!("BinTake {{ ids: {:?}, to: {:?} }}", infos.iter().map(PathBuf::from).collect::<Vec<_>>(), r"C:\Users\Alex\Documents")], "the `$I` files are named: that is what the bin knows items by");

@@ -32,9 +32,9 @@ fn take_from_bin(main: isize, ids: Vec<PathBuf>, to: PathBuf) {
     });
 }
 
-/// Same drive moves, another drive copies, Ctrl forces a copy, like Explorer.
+/// Same drive moves, another drive copies, Ctrl forces a copy, Shift a move, like Explorer.
 fn copies(k: MODIFIERKEYS_FLAGS, from: Option<&PathBuf>, to: &std::path::Path) -> bool {
-    k.0 & 8 != 0 || from.and_then(|p| p.components().next()) != to.components().next() // 8 = MK_CONTROL
+    k.0 & 8 != 0 || (k.0 & 4 == 0 && from.and_then(|p| p.components().next()) != to.components().next()) // 8 = MK_CONTROL, 4 = MK_SHIFT
 }
 
 /// What a drop onto `to` really has to do: nothing for a folder onto itself, or a move into the folder it is in.
@@ -214,6 +214,18 @@ mod drop_tests {
         assert_eq!(super::bin_effect(&data, Some(&p(crate::recycle::NAME))), super::DROPEFFECT_NONE, "onto the bin itself nothing happens");
         assert_eq!(super::bin_effect(&data, Some(&p(&format!(r"C:\Users\x\Desktop\{}", crate::recycle::NAME)))), super::DROPEFFECT_NONE);
         assert_eq!(super::bin_effect(&data, None), super::DROPEFFECT_NONE, "inside an archive");
+    }
+
+    #[test]
+    fn ctrl_copies_and_shift_moves_like_explorer() {
+        use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+        let (c, d) = (PathBuf::from(r"C:\a\x.txt"), PathBuf::from(r"D:\b"));
+        let copies = |keys, to: &PathBuf| super::copies(MODIFIERKEYS_FLAGS(keys), Some(&c), to);
+        assert!(copies(0, &d), "another drive copies");
+        assert!(!copies(0, &PathBuf::from(r"C:\b")), "the same drive moves");
+        assert!(copies(8, &PathBuf::from(r"C:\b")), "Ctrl");
+        assert!(!copies(4, &d), "Shift");
+        assert!(copies(12, &d), "Ctrl wins over Shift");
     }
 
     #[test]
