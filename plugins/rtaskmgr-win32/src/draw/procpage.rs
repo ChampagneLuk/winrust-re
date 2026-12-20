@@ -68,7 +68,7 @@ impl Tm {
             (2usize, t!("ЦП", "CPU", ja: "CPU", pt: "CPU", zh: "CPU"), format!("{:.0}%", self.d.cpu_total)),
             (3, t!("Память", "Memory", ja: "メモリ", pt: "Memória", zh: "内存"), format!("{:.0}%", self.d.mem_pct)),
             (4, t!("Диск", "Disk", ja: "ディスク", pt: "Disco", zh: "磁盘"), format!("{:.0}%", self.d.sample.disk_active)),
-            (5, t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络"), if net_known { format!("{:.0}%", self.d.sample.net_util) } else { "—".into() }),
+            (5, t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络"), crate::model::fmt_net_ru(self.d.sample.net.as_ref().map_or(0.0, |n| n.rx + n.tx), self.d.sample.net.is_some())), // a speed: a share of the link rounds to "0%" for most traffic
             (6, "GPU", format!("{:.0}%", self.d.sample.gpu_total)),
             (7, t!("Подозрительное", "Suspicious", ja: "不審", pt: "Suspeito", zh: "可疑"), sus_n.to_string()),
         ];
@@ -106,7 +106,7 @@ impl Tm {
             let col = T3.mix(acc_text(), t);
             let lw = c.measure(label, F12M).ceil();
             let right = r.x + r.w - 12.0;
-            c.text(total, Rect::new(r.x, head.y + 13.0, r.w - 12.0, 20.0), Font::new(18.0, 600).tracking(-0.01).tabular(), T1, Align::End);
+            c.text_fit(total, Rect::new(r.x, head.y + 13.0, r.w - 12.0, 20.0), Font::new(18.0, 600).tracking(-0.01).tabular(), T1, Align::End);
             let extra = if on { 4.0 + 10.0 } else { 0.0 };
             c.text(label, Rect::new(right - lw - extra, head.y + 35.0, lw + 2.0, 15.0), F12M, col, Align::Start);
             if on {

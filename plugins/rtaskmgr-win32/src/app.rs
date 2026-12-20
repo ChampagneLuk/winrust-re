@@ -279,7 +279,7 @@ pub fn table_spec(p: Page) -> &'static [(usize, f32, f32)] {
         Page::Details => &[(0, 200.0, 120.0), (1, 72.0, 50.0), (2, 110.0, 80.0), (3, 64.0, 44.0), (4, 96.0, 70.0), (5, 96.0, 70.0), (6, 84.0, 60.0), (7, 0.0, 140.0)],
         Page::Rules => &[(0, 290.0, 120.0), (1, 0.0, 140.0), (2, 200.0, 120.0), (3, 140.0, 90.0)],
         // the page draws its own header and rows (procpage.rs): only the widths and the grips come from here
-        Page::Processes => &[(0, 0.0, 120.0), (1, 104.0, 64.0), (2, 88.0, 64.0), (3, 104.0, 64.0), (4, 96.0, 64.0), (5, 88.0, 64.0), (6, 64.0, 64.0), (7, 124.0, 64.0)],
+        Page::Processes => &[(0, 0.0, 120.0), (1, 104.0, 64.0), (2, 88.0, 64.0), (3, 104.0, 64.0), (4, 96.0, 64.0), (5, 120.0, 64.0), (6, 64.0, 64.0), (7, 124.0, 64.0)],
         _ => &[(0, 160.0, 100.0), (2, 0.0, 140.0), (1, 80.0, 50.0), (3, 120.0, 90.0)],
     }
 }
@@ -534,7 +534,7 @@ impl Tm {
         d.cfg.sort = sc;
         d.cfg.desc = sd;
         d.cfg.rules = d.rules.clone();
-        d.cfg.etw = d.etw.is_some();
+        // `cfg.etw` is what the user chose (the switch writes it): a run without administrator rights must not turn it off
         self.m.save_settings(&d.cfg);
     }
 

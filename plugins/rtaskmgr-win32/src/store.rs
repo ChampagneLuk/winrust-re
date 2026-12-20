@@ -55,7 +55,7 @@ pub struct Settings {
     pub to_tray: bool,
     pub tray_asked: bool, // the first close asked "tray or quit?"; until then closing quits, like the stock one
     pub theme: u8, // 0 светлая, 1 тёмная, 2 как в системе
-    pub etw: bool, // сеть по процессам (нужен администратор), по умолчанию выключено
+    pub etw: bool, // сеть по процессам (нужен администратор), по умолчанию включено; в файле — `netproc`: старое `etw=0` писалось по умолчанию
     pub gpu_temp_always: bool, // читать температуру GPU и вне страницы GPU (может будить видеокарту ноутбука)
     /// The column widths the user dragged, by the page's number (as `view`), in logical px; 0 for the column that takes what is left.
     pub colw: BTreeMap<usize, Vec<f32>>,
@@ -66,7 +66,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: false, gpu_temp_always: false, colw: BTreeMap::new(), rules: vec![], run: vec![] }
+        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: true, gpu_temp_always: false, colw: BTreeMap::new(), rules: vec![], run: vec![] }
     }
 }
 
@@ -91,7 +91,7 @@ pub fn dir() -> PathBuf {
 
 pub fn render(s: &Settings) -> String {
     let mut t = format!(
-        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\netw={}\ngputemp={}\n",
+        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\nnetproc={}\ngputemp={}\n",
         s.view, s.sort, s.desc as u8, s.pos.0, s.pos.1, s.size.0, s.size.1, s.to_tray as u8, s.tray_asked as u8, s.theme, s.etw as u8, s.gpu_temp_always as u8
     );
     for (p, ws) in &s.colw {
@@ -129,7 +129,7 @@ pub fn parse(text: &str) -> Settings {
             "to_tray" => s.to_tray = v == "1",
             "tray_asked" => s.tray_asked = v == "1",
             "theme" => s.theme = v.parse().unwrap_or(2).min(2),
-            "etw" => s.etw = v == "1",
+            "netproc" => s.etw = v == "1",
             "gputemp" => s.gpu_temp_always = v == "1",
             "colw" => {
                 // a line with anything but numbers in it is dropped whole: a shorter list would be another page's
@@ -222,12 +222,19 @@ mod tests {
 
     #[test]
     fn settings_roundtrip() {
-        let mut s = Settings { view: 3, sort: 5, theme: 1, etw: true, gpu_temp_always: true, desc: false, to_tray: true, tray_asked: true, ..Default::default() };
+        let mut s = Settings { view: 3, sort: 5, theme: 1, etw: false, gpu_temp_always: true, desc: false, to_tray: true, tray_asked: true, ..Default::default() };
         s.rules.push(Rule { proc: "chrome.exe".into(), cpu: 50.0, secs: 60, act: RuleAct::Lower, hits: 2, enabled: true });
         s.colw.insert(0, vec![0.0, 164.5, 88.0]);
         s.colw.insert(5, vec![200.0]);
         assert_eq!(parse(&render(&s)), s);
         assert!(parse("colw=0:120,wide\ncolw=x:1\ncolw=1:NaN\ncolw=7").colw.is_empty(), "a width line that is not numbers is not read");
+    }
+
+    #[test]
+    fn per_process_network_is_on_unless_the_user_turned_it_off() {
+        assert!(Settings::default().etw && parse("view=1").etw, "on by default");
+        assert!(parse("etw=0\ntheme=1").etw, "the old `etw=0` was written by default, not chosen");
+        assert!(!parse("netproc=0").etw && parse("netproc=1").etw);
     }
 
     #[test]
