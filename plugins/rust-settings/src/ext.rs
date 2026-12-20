@@ -376,9 +376,9 @@ fn ramp(k: u32) -> [[u16; 256]; 3] {
     r
 }
 
-fn apply_ramp(k: u32) {
-    use windows_sys::Win32::{Graphics::Gdi::*, UI::ColorSystem::SetDeviceGammaRamp};
-    let r = ramp(k);
+/// Calls `f` with a device context of each display on the desktop.
+fn each_display(mut f: impl FnMut(windows_sys::Win32::Graphics::Gdi::HDC)) {
+    use windows_sys::Win32::Graphics::Gdi::*;
     for i in 0.. {
         let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
         dd.cb = size_of::<DISPLAY_DEVICEW>() as u32;
@@ -391,15 +391,43 @@ fn apply_ramp(k: u32) {
         unsafe {
             let dc = CreateDCW(wide("DISPLAY").as_ptr(), dd.DeviceName.as_ptr(), null(), null());
             if !dc.is_null() {
-                SetDeviceGammaRamp(dc, r.as_ptr() as _);
+                f(dc);
                 DeleteDC(dc);
             }
         }
     }
 }
 
-/// The helper process: re-applies the filter every few seconds (a mode change or sleep resets it) and leaves, with the colours
-/// back, once the setting is off. A second copy exits at once.
+fn apply_ramp(k: u32) {
+    let r = ramp(k);
+    each_display(|dc| unsafe { _ = windows_sys::Win32::UI::ColorSystem::SetDeviceGammaRamp(dc, r.as_ptr() as _) });
+}
+
+/// The ramp each display shows now (zeros for one that cannot be read).
+fn shown_ramps() -> Vec<[[u16; 256]; 3]> {
+    let mut v = vec![];
+    each_display(|dc| unsafe {
+        let mut r = [[0u16; 256]; 3];
+        windows_sys::Win32::UI::ColorSystem::GetDeviceGammaRamp(dc, r.as_mut_ptr() as _);
+        v.push(r);
+    });
+    v
+}
+
+/// How often the helper looks at the displays.
+const NIGHT_LOOK: Duration = Duration::from_millis(250);
+/// The filter is put back at least this often even when the ramps look right (a display whose ramp cannot be read).
+const NIGHT_FORCE: Duration = Duration::from_secs(3);
+
+/// Whether the filter must be put on the displays again: another strength, the time to do it anyway, or ramps that are no longer
+/// what was set.
+fn night_due(applied: Option<u32>, k: u32, since: Duration, ramps_kept: bool) -> bool {
+    applied != Some(k) || since >= NIGHT_FORCE || !ramps_kept
+}
+
+/// The helper process: keeps the filter on and leaves, with the colours back, once the setting is off. A game going fullscreen or
+/// back (Alt+Tab), a mode change or sleep resets the ramps, so they are looked at 4 times a second and put back at once when they
+/// changed (#793). A second copy exits at once.
 pub fn night_helper() {
     use windows_sys::Win32::System::Threading::CreateMutexW;
     unsafe {
@@ -408,13 +436,19 @@ pub fn night_helper() {
             return;
         }
     }
+    let (mut applied, mut at, mut shown) = (None, std::time::Instant::now(), vec![]);
     loop {
         let k = night_kelvin();
-        apply_ramp(k);
+        let now = shown_ramps();
+        if night_due(applied, k, at.elapsed(), now == shown) {
+            apply_ramp(k);
+            // what the displays took, not what was asked: a driver may round it
+            (applied, at, shown) = (Some(k), std::time::Instant::now(), shown_ramps());
+        }
         if k == 0 {
             return;
         }
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(NIGHT_LOOK);
     }
 }
 
@@ -465,6 +499,17 @@ mod tests {
         slot.store(0, Relaxed);
         assert!(!finish_bin(&slot, 999_999));
         assert_eq!(slot.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn the_night_filter_goes_back_on_at_once_when_a_game_resets_the_ramps() {
+        let s = Duration::from_secs;
+        assert!(night_due(None, 4800, s(0), true), "first pass");
+        assert!(night_due(Some(4800), 3600, s(0), true), "another strength");
+        assert!(!night_due(Some(4800), 4800, s(1), true), "nothing moved");
+        assert!(night_due(Some(4800), 4800, s(1), false), "the ramps changed (a game came or went)");
+        assert!(night_due(Some(4800), 4800, s(3), true), "anyway every few seconds");
+        assert!(NIGHT_LOOK <= Duration::from_millis(250), "4 looks a second");
     }
 
     #[test]
