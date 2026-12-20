@@ -94,6 +94,11 @@ fn win_i_ours(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shif
     !explorer_up && vk == b'I' as u32 && win && !ctrl && !alt && !shift
 }
 
+/// Win+Q is our search panel while Explorer is not the shell: its search went with it (#834). Only the plain chord.
+fn win_q_ours(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shift: bool) -> bool {
+    !explorer_up && vk == b'Q' as u32 && win && !ctrl && !alt && !shift
+}
+
 /// Win+Ctrl+D or F4 was taken: its key repeat must not make or delete more desktops.
 static DESK_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -260,6 +265,16 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 1;
             }
+            // Win+Q: our search panel (see `win_q_ours`); the switch of the search key on the advanced page turns it off, as for Alt+Space
+            if win_q_ours(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) && alt_space() {
+                if down0 {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, ALT_SPACE, 0, 0);
+                }
+                return 1;
+            }
             // Win+V: clipboard history is Explorer's; without it, ours (#171)
             if !EXPLORER_UP.load(Relaxed) && k.vkCode == b'V' as u32 && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
                 if down0 {
@@ -389,6 +404,15 @@ mod tests {
         assert!(!win_i_ours(false, 0x49, true, true, false, false) && !win_i_ours(false, 0x49, true, false, true, false) && !win_i_ours(false, 0x49, true, false, false, true));
         assert!(!win_i_ours(false, 0x4F, true, false, false, false), "another key");
     }
+    #[test]
+    fn win_q_is_taken_only_without_explorer_and_only_as_the_plain_chord() {
+        assert!(win_q_ours(false, 0x51, true, false, false, false));
+        assert!(!win_q_ours(true, 0x51, true, false, false, false), "Explorer is the shell");
+        assert!(!win_q_ours(false, 0x51, false, false, false, false), "Q without Win");
+        assert!(!win_q_ours(false, 0x51, true, true, false, false) && !win_q_ours(false, 0x51, true, false, true, false) && !win_q_ours(false, 0x51, true, false, false, true));
+        assert!(!win_q_ours(false, 0x53, true, false, false, false), "another key");
+    }
+
     #[test]
     fn remote_desktop_and_vm_windows_are_told_from_dialogs_and_local_apps() {
         assert!(is_remote_desktop_window("TscShellContainerClass", "mstsc.exe"));
