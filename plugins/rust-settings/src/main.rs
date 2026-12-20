@@ -172,6 +172,8 @@ pub enum Cmd {
     Uninstall(Box<ext::App>),
     BtPair(String),
     BtUnpair(String),
+    /// A paired device that is not connected: asks the Bluetooth audio driver to connect it (the argument is its name).
+    BtConnect(String),
     BtScan,
     Wallpaper,
     /// A notifying app of the Notifications page: a click unfolds its three ways.

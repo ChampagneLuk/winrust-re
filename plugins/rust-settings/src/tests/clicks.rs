@@ -319,6 +319,23 @@ fn a_destructive_row_needs_a_second_click_on_the_same_row() {
     assert!(d.log().is_empty(), "first click arms");
     click(&mut s, remove);
     assert_eq!(d.log(), vec!["bt_unpair xm5"]);
+    // a device that is not connected can be connected first; its "Remove" is the button after that
+    let (mut s, d) = win("bt-paired");
+    let row = id(&s, |l| l.row.label() == "Keychron K3", P_BODY_FOR_TEST);
+    click(&mut s, row);
+    s.number_lines();
+    let connect = id(&s, |l| l.row.label() == "Keychron K3", P_ACT);
+    click(&mut s, connect);
+    assert_eq!(d.log(), vec!["bt_connect Keychron K3"]);
+    let (mut s, d) = win("bt-paired");
+    let row = id(&s, |l| l.row.label() == "Keychron K3", P_BODY_FOR_TEST);
+    click(&mut s, row);
+    s.number_lines();
+    let remove = id(&s, |l| l.row.label() == "Keychron K3", P_ACT + 1);
+    click(&mut s, remove);
+    assert!(d.log().is_empty(), "first click arms");
+    click(&mut s, remove);
+    assert_eq!(d.log(), vec!["bt_unpair k3"]);
 }
 
 #[test]

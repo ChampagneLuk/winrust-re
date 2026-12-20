@@ -234,7 +234,13 @@ impl Settings {
             }
             Row::Item(_, _, Cmd::BtUnpair(_)) if open => {
                 let armed = self.armed.as_deref() == Some(l.key.as_str());
-                v.push(ExpItem::Acts(vec![Act { label: if armed { t!("Нажмите ещё раз, чтобы удалить", "Click again to remove").into() } else { t!("Удалить устройство", "Remove device").into() }, kind: BKind::Danger, busy: false }]));
+                let mut acts = vec![];
+                if l.tone != Tone::Good {
+                    // not connected: the first button asks the driver to connect it
+                    acts.push(Act { label: t!("Подключить", "Connect", ja: "接続", pt: "Conectar", zh: "连接").into(), kind: BKind::Primary, busy: false });
+                }
+                acts.push(Act { label: if armed { t!("Нажмите ещё раз, чтобы удалить", "Click again to remove").into() } else { t!("Удалить устройство", "Remove device").into() }, kind: BKind::Danger, busy: false });
+                v.push(ExpItem::Acts(acts));
             }
             _ => {}
         }
