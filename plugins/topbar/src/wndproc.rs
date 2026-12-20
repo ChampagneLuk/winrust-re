@@ -270,6 +270,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 bars::appbar_register(&b);
             }
             EXP_TRAY.set(t);
+            watch_explorer(BAR.load(Relaxed) as HWND, t); // the main bar waits for it, whichever bar heard the broadcast first
             hide_taskbar();
             for b in bars::all() {
                 place(b.hwnd);
@@ -305,6 +306,8 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             place_if_moved(hwnd);
         }
         WM_TIMER if wp == 12 => peek_tick(hwnd),
+        EXPLORER_GONE => explorer_gone(hwnd),
+        WM_TIMER if wp == HOST_TIMER => host_back(hwnd),
         WM_TIMER if wp == alarms_live::ALARM_TIMER => alarms_live::tick(),
         WM_TIMER if wp == PULSE_TIMER => _ = InvalidateRect(hwnd, null(), 0),
         WM_TIMER if wp == drag_hover::HOVER_TIMER => drag_hover::tick(),
