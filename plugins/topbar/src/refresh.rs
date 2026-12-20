@@ -312,15 +312,20 @@ pub(crate) fn refresh_status() {
     }
     unsafe {
         // icons of apps that died without NIM_DELETE
-        TAPPS.with_borrow_mut(|t| {
+        let gone = TAPPS.with_borrow_mut(|t| {
+            let n = t.len();
             t.retain(|x| {
                 let alive = IsWindow(x.hwnd) != 0;
                 if !alive {
                     destroy_icon(x.icon);
                 }
                 alive
-            })
+            });
+            t.len() != n
         });
+        if gone {
+            ui::panel::refresh(); // an open panel of hidden icons kept drawing the dead one until the pointer moved over it (#738)
+        }
         // explorer re-raises its own Shell_TrayWnd now and then; ours must stay in front so apps keep finding it first
         SetWindowPos(HOST.get(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
