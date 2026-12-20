@@ -912,7 +912,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             let room = if side == Side::Bottom { p.rest.1 as f32 / scale } else { screen_h } - 24.0;
             Box::new(ui::tray_pick::TrayPick::new(demo_pick_rows, |_| {}, || {}, room))
         } else if what == "jumplist" {
-            demo_jump(side, n_wins, recent, !args.iter().any(|a| a == "nokill"), &icon, at)
+            demo_jump(side, n_wins, recent, !args.iter().any(|a| a == "nokill"), args.iter().any(|a| a == "tasks"), &icon, at)
         } else if what == "preview" {
             demo_preview(n_wins, &icon, at, match fm_state { "playing" => Some(true), "paused" => Some(false), _ => None })
         } else if what == "taskview" && args.iter().any(|a| a == "own") {

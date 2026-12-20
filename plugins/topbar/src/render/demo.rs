@@ -316,8 +316,8 @@ pub(crate) fn demo_icon(icon: &dyn Fn(&str) -> Hi, i: usize) -> Hi {
     if ic.0.is_null() { icon(r"C:\Windows\System32\notepad.exe") } else { ic }
 }
 
-pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, icon: &dyn Fn(&str) -> Hi, at: i32) -> Box<dyn ui::panel::Content> {
-    use ui::jump::{Act, Data, JumpPanel, Recent, Win};
+pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, tasks: bool, icon: &dyn Fn(&str) -> Hi, at: i32) -> Box<dyn ui::panel::Content> {
+    use ui::jump::{Act, Data, JumpPanel, Recent, Task, Tasks, Win};
     let titles = ["Lemxy/WinRust \u{b7} GitHub", "heydamir/unslop \u{b7} GitHub", "New Tab"];
     let wins: Vec<Win> = (0..n_wins.min(3)).map(|i| Win { hwnd: i as isize + 1, title: titles[i].into(), active: i == 0 }).collect();
     let running = !wins.is_empty();
@@ -336,6 +336,16 @@ pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, ico
     } else {
         Vec::new()
     };
+    // `tasks`: the app's own jump list, a category and the tasks (a browser's), their icons the bar's own demo ones
+    let task = |title: &str, n: usize| Task { title: title.into(), icon: demo_icon(icon, n) };
+    let tasks = if tasks {
+        vec![
+            Tasks { caption: "Recently closed".into(), items: vec![task("Lemxy/WinRust \u{b7} Releases", 0), task("Unslop \u{b7} GitHub", 0)] },
+            Tasks { caption: "Tasks".into(), items: vec![task("New window", 1), task("New incognito window", 1)] },
+        ]
+    } else {
+        Vec::new()
+    };
     let d = Data {
         icon: demo_icon(icon, 0),
         name: name.into(),
@@ -343,6 +353,7 @@ pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, ico
         running,
         wins,
         recent,
+        tasks,
         acts,
         close: running.then(|| if n_wins > 1 { "Close all windows".to_string() } else { "Close window".to_string() }),
         kill: (running && kill).then(|| "End process".to_string()),
