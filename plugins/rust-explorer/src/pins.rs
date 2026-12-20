@@ -42,13 +42,43 @@ fn encode(list: &[PathBuf]) -> String {
 /// Pins `p` in `file` (or unpins it when it is pinned). The new list goes into a file beside it that then takes its name, so a reader
 /// sees the whole old list or the whole new one. A file that cannot be read, or is of a newer version, is not written over.
 fn toggle_in(file: &Path, defaults: &[PathBuf], p: &Path) -> io::Result<()> {
+    update_in(file, defaults, |v| {
+        if let Some(i) = v.iter().position(|x| same(x, p)) { v.remove(i); } else { v.push(p.to_path_buf()); }
+        true
+    })
+}
+
+/// Where the pin at `from` stands after a drop into the gap before the pin at `gap` (`len` is the gap after the last): the pin takes
+/// itself out of the list first, so a gap below it is one place less.
+fn drop_place(from: usize, gap: usize) -> usize { if gap > from { gap - 1 } else { gap } }
+
+/// Moves the pin at `from` to the place `to` (last when `to` is past the end). False when it was not there or nothing moved.
+fn reorder(v: &mut Vec<PathBuf>, from: usize, to: usize) -> bool {
+    if from >= v.len() { return false; }
+    let to = to.min(v.len() - 1);
+    if to == from { return false; }
+    let p = v.remove(from);
+    v.insert(to, p);
+    true
+}
+
+/// Moves `p` into the gap before `before` (the end of the list when `before` is None or not a pin). False when nothing moved.
+fn move_before(v: &mut Vec<PathBuf>, p: &Path, before: Option<&Path>) -> bool {
+    let Some(from) = v.iter().position(|x| same(x, p)) else { return false };
+    let gap = before.and_then(|b| v.iter().position(|x| same(x, b))).unwrap_or(v.len());
+    reorder(v, from, drop_place(from, gap))
+}
+
+/// Reads the list in `file`, lets `change` have it (true: it was changed), and writes it back through a file beside it. Nothing is
+/// written when `change` says nothing changed.
+fn update_in(file: &Path, defaults: &[PathBuf], change: impl FnOnce(&mut Vec<PathBuf>) -> bool) -> io::Result<()> {
     let text = match fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
     let mut v = decode(&text, defaults).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a newer Quick access file"))?;
-    if let Some(i) = v.iter().position(|x| same(x, p)) { v.remove(i); } else { v.push(p.to_path_buf()); }
+    if !change(&mut v) { return Ok(()); }
     if let Some(d) = file.parent() { fs::create_dir_all(d)?; }
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, encode(&v)).and_then(|()| fs::rename(&tmp, file)).inspect_err(|_| { let _ = fs::remove_file(&tmp); })
@@ -75,8 +105,17 @@ pub fn changed_msg() -> u32 {
 
 /// Pins `p` (or unpins it when already pinned) and tells the open windows. The error is what to tell the user when it was not saved.
 pub fn toggle_pin(p: &Path) -> Result<(), String> {
+    save_and_tell(|f, defaults| toggle_in(f, defaults, p))
+}
+
+/// Drags the pin `p` into the gap before the pin `before` (the end of the list when None) and tells the open windows (#692).
+pub fn move_pin(p: &Path, before: Option<&Path>) -> Result<(), String> {
+    save_and_tell(|f, defaults| update_in(f, defaults, |v| move_before(v, p, before)))
+}
+
+fn save_and_tell(write: impl FnOnce(&Path, &[PathBuf]) -> io::Result<()>) -> Result<(), String> {
     let defaults: Vec<PathBuf> = known_dirs().into_iter().flatten().collect();
-    let saved = pins_file().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound)).and_then(|f| toggle_in(&f, &defaults, p));
+    let saved = pins_file().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound)).and_then(|f| write(&f, &defaults));
     if saved.is_err() {
         return Err(winrust_common::t!("Не удалось сохранить быстрый доступ", "Couldn\u{2019}t save Quick access", ja: "クイック アクセスを保存できませんでした", pt: "Não foi possível salvar o Acesso rápido", zh: "无法保存快速访问").to_string());
     }
@@ -127,6 +166,40 @@ mod tests {
         fs::write(&g, "# WinRust Quick access v2\nD:\\Work\n").unwrap();
         assert!(toggle_in(&g, &defaults, &p(r"D:\Other")).is_err());
         assert_eq!(fs::read_to_string(&g).unwrap(), "# WinRust Quick access v2\nD:\\Work\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_pin_dropped_in_a_gap_takes_that_place_and_a_drop_where_it_is_changes_nothing() {
+        let list = || "abcd".chars().map(|c| p(&c.to_string())).collect::<Vec<_>>();
+        let word = |v: &[PathBuf]| v.iter().map(|x| x.to_string_lossy().into_owned()).collect::<String>();
+        // (from, gap) -> the list after it: the gap is the one before the pin at that place, 4 the one after the last
+        for (from, gap, want) in [(0, 4, "bcda"), (3, 0, "dabc"), (1, 3, "acbd"), (2, 1, "acbd"), (0, 2, "bacd"), (1, 1, "abcd"), (1, 2, "abcd"), (3, 4, "abcd")] {
+            let mut v = list();
+            assert_eq!(reorder(&mut v, from, drop_place(from, gap)), want != "abcd", "{from} into {gap}");
+            assert_eq!(word(&v), want, "{from} into {gap}");
+        }
+        let mut v = list();
+        assert!(!reorder(&mut v, 9, 0), "no such pin");
+        assert!(reorder(&mut v, 0, 99) && word(&v) == "bcda", "past the end is last");
+        // by name, as the sidebar drops it (the case of a path does not matter; what is no pin is no drop)
+        let mut v = list();
+        assert!(move_before(&mut v, &p("D"), Some(&p("b"))) && word(&v) == "adbc");
+        assert!(move_before(&mut v, &p("a"), None) && word(&v) == "dbca");
+        assert!(!move_before(&mut v, &p("a"), None), "already last");
+        assert!(!move_before(&mut v, &p("zz"), Some(&p("b"))));
+        assert!(move_before(&mut v, &p("c"), Some(&p("not-a-pin"))) && word(&v) == "dbac", "a gap that is no pin is the end");
+        // on disk: written through the file, and an unchanged list is not written at all
+        let d = std::env::temp_dir().join(format!("rx-pins-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let f = d.join("pins.txt");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(&f, encode(&list())).unwrap();
+        update_in(&f, &[], |v| move_before(v, &p("d"), Some(&p("a")))).unwrap();
+        assert_eq!(decode(&fs::read_to_string(&f).unwrap(), &[]).unwrap(), "dabc".chars().map(|c| p(&c.to_string())).collect::<Vec<_>>());
+        let before = fs::metadata(&f).unwrap().modified().unwrap();
+        update_in(&f, &[], |v| move_before(v, &p("d"), Some(&p("a")))).unwrap();
+        assert_eq!(fs::metadata(&f).unwrap().modified().unwrap(), before);
         let _ = fs::remove_dir_all(&d);
     }
 }

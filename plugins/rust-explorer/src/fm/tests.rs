@@ -1013,6 +1013,63 @@ fn the_sidebar_is_dragged_between_its_limits_and_its_width_is_kept() {
 }
 
 #[test]
+fn a_pin_of_quick_access_is_dragged_into_a_gap_and_a_drag_is_no_click() {
+    let mut t = T::new("folder");
+    // the sidebar as it was drawn: Home and seven pins, 33 DIPs apart
+    let n = t.fm.places.quick.len();
+    assert_eq!(n, 8);
+    t.fm.geo.size = (1200.0, 800.0);
+    t.fm.geo.places = t.fm.places.quick.iter().enumerate().map(|(i, p)| (Rect::new(8.0, 100.0 + 33.0 * i as f32, 200.0, 32.0), p.path.clone())).collect();
+    let row_y = |i: usize| 100.0 + 33.0 * i as f32 + 16.0;
+    let paths: Vec<String> = t.fm.places.quick.iter().map(|p| p.path.to_string_lossy().into_owned()).collect();
+    let path = |i: usize| paths[i].clone();
+    let (projects, desktop) = (path(7), path(1));
+    let mut cx = Cx::default();
+    let id = ID_PLACE + 7;
+    // pulled above the first pin, and not above Home: the gap is before Desktop
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    assert!(t.fm.pin_press.is_some());
+    t.fm.drag(id, 100.0, row_y(7) - 2.0, &mut cx);
+    assert_eq!(t.fm.pin_gap, None, "a pointer that has not moved far is still a click");
+    t.fm.drag(id, 100.0, 10.0, &mut cx);
+    assert_eq!(t.fm.pin_gap, Some(1));
+    t.fm.release(id, &mut cx);
+    t.fm.click(id, Button::Left, 100.0, 10.0, &mut cx);
+    assert_eq!(t.calls(), [format!("MovePin {{ path: {projects:?}, before: Some({desktop:?}) }}")], "moved, and it did not open");
+    assert_eq!(t.dir(), r"C:\");
+    // held over the gap it is in, or off the sidebar: nothing happens
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.drag(id, 100.0, row_y(7) + 20.0, &mut cx);
+    assert_eq!(t.fm.pin_gap, Some(8), "below the last: the end of the list");
+    t.fm.release(id, &mut cx);
+    t.fm.click(id, Button::Left, 100.0, row_y(7) + 20.0, &mut cx);
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.drag(id, 600.0, row_y(3), &mut cx);
+    assert_eq!(t.fm.pin_gap, None);
+    t.fm.release(id, &mut cx);
+    assert_eq!(t.calls(), Vec::<String>::new());
+    // into the middle: the gap before Pictures (4), and the pin of the middle is moved down to the end
+    t.fm.down(ID_PLACE + 2, Button::Left, 100.0, row_y(2), &mut cx);
+    t.fm.drag(ID_PLACE + 2, 100.0, row_y(4) - 5.0, &mut cx);
+    t.fm.release(ID_PLACE + 2, &mut cx);
+    assert_eq!(t.calls(), [format!("MovePin {{ path: {:?}, before: Some({:?}) }}", path(2), path(4))]);
+    // a plain click still opens it, and a right click still has its menu after a drag
+    t.click(ID_PLACE + 7, Button::Left);
+    assert_eq!(t.dir(), projects);
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.drag(id, 100.0, 10.0, &mut cx);
+    t.fm.release(id, &mut cx);
+    t.fm.down(id, Button::Right, 100.0, row_y(7), &mut cx);
+    t.fm.click(id, Button::Right, 100.0, row_y(7), &mut cx);
+    t.fm.release(id, &mut cx);
+    t.settle(cx);
+    assert!(t.menu.as_ref().is_some_and(|(tag, _)| *tag == TAG_PLACE));
+    // Home is no pin: it is not held; and with one pin only there is nothing to put in order
+    t.fm.down(ID_PLACE, Button::Left, 100.0, row_y(0), &mut Cx::default());
+    assert!(t.fm.pin_press.is_none());
+}
+
+#[test]
 fn up_leaves_the_folder_it_came_from_picked() {
     let mut t = T::new("folder");
     t.select("Projects");

@@ -226,7 +226,16 @@ unsafe extern "system" fn subclass(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
 /// Pins or unpins a folder of Quick access. The sidebar is listed again (every open window is told the list changed, this one too);
 /// a list that could not be saved is said in a toast.
 fn toggle_pin(owner: isize, p: &std::path::Path) {
-    match crate::pins::toggle_pin(p) {
+    pin_done(owner, crate::pins::toggle_pin(p));
+}
+
+/// A pin dragged to another place of Quick access (#692).
+fn move_pin(owner: isize, p: &std::path::Path, before: Option<&std::path::Path>) {
+    pin_done(owner, crate::pins::move_pin(p, before));
+}
+
+fn pin_done(owner: isize, r: Result<(), String>) {
+    match r {
         Ok(()) => post(owner, MSG_PLACES),
         Err(e) => _ = post_boxed(owner, MSG_SAY, e),
     }
@@ -369,6 +378,7 @@ pub fn run(owner: isize, d: Do) {
         Do::CopyPaths(paths) => crate::shellmenu::copy_paths_text(h, &paths),
         Do::Wallpaper(p) => crate::shellmenu::set_wallpaper(&p),
         Do::Pin(p) => toggle_pin(owner, &p),
+        Do::MovePin { path, before } => move_pin(owner, &path, before.as_deref()),
         Do::Terminal(dir) => crate::shellmenu::terminal(&dir),
         Do::DiskUsage(dir) => {
             // WinRust Disk takes the drive letter and asks for admin rights itself

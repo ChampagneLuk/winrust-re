@@ -134,6 +134,8 @@ pub enum Do {
     /// The picture becomes the desktop background.
     Wallpaper(PathBuf),
     Pin(PathBuf),
+    /// A pin dragged into the gap before another pin of Quick access (the end of the list when `before` is None).
+    MovePin { path: PathBuf, before: Option<PathBuf> },
     Terminal(PathBuf),
     DiskUsage(PathBuf),
     /// Folder sizes for the Size column, one at a time in the background.

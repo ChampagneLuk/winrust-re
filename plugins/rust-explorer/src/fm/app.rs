@@ -363,6 +363,13 @@ impl App for Fm {
             bar_down(&mut self.side, y, now);
         } else if id == ID_SIDE_GRIP {
             self.side_grab = true;
+        } else if (ID_PLACE..ID_PLACE + MAX_PLACES as Id).contains(&id) {
+            // a pin of Quick access may be dragged to another place of the list (#692); the click is the release's, as any
+            self.pin_moved = false;
+            let k = (id - ID_PLACE) as usize;
+            if b == Button::Left && self.place(k).is_some_and(|p| p.pinned) && self.places.quick.iter().filter(|p| p.pinned).count() > 1 {
+                self.pin_press = Some((k, x, y));
+            }
         } else if let Some(ColItem::Grip(k)) = col_of(ID_COLS, id) {
             self.cols.grip_down(k, x);
         } else if id == ID_ADDR {
@@ -402,6 +409,13 @@ impl App for Fm {
             }
         } else if self.tab_drag.is_some() {
             self.drag_tab(x);
+        } else if let Some((k, px, py)) = self.pin_press
+            && id == ID_PLACE + k as Id
+            && (self.pin_moved || winrust_ui::widgets::list_model::drag_threshold(x - px, y - py))
+        {
+            self.pin_moved = true;
+            // over the sidebar the gap shows; off it the drop is cancelled
+            self.pin_gap = if (0.0..super::draw::clamp_side(self.side_w, self.geo.size.0)).contains(&x) { self.pin_gap_at(y) } else { None };
         } else if let (Some((i, px, py)), false) = (self.press, self.dragging)
             && row_of(ID_LIST, id) == Some(i)
             && winrust_ui::widgets::list_model::drag_threshold(x - px, y - py)
@@ -429,6 +443,10 @@ impl App for Fm {
         } else if id == ID_SIDE_GRIP {
             self.side_grab = false;
             self.be.set_setting("nav", &format!("{}", self.side_w.round() as i32));
+        } else if let Some((k, ..)) = self.pin_press
+            && id == ID_PLACE + k as Id
+        {
+            self.pin_drop(k);
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
             self.cols.grip_up();
         } else if id == ID_ADDR {
@@ -529,7 +547,8 @@ impl App for Fm {
             }
             i if (ID_PLACE..ID_PLACE + 90).contains(&i) => {
                 let k = (i - ID_PLACE) as usize;
-                if let Some(p) = self.place(k).map(|p| p.path.clone()) {
+                // a pin that was dragged is no click
+                if let Some(p) = self.place(k).map(|p| p.path.clone()).filter(|_| !std::mem::take(&mut self.pin_moved)) {
                     match b {
                         Button::Left => self.go(p, cx),
                         Button::Middle => self.tab_open(p, cx),

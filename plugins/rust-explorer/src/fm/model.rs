@@ -267,6 +267,11 @@ pub struct Fm {
     /// The width the sidebar was dragged to (#777), and the grip is held.
     pub side_w: f32,
     pub side_grab: bool,
+    /// A pin of Quick access that is held for dragging (#692): its place in the sidebar's list and where the pointer went down; the
+    /// gap (the place before which it would land) while it is over the sidebar; and that it moved, so that the click is none.
+    pub pin_press: Option<(usize, f32, f32)>,
+    pub pin_gap: Option<usize>,
+    pub pin_moved: bool,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
@@ -360,6 +365,9 @@ impl Fm {
             zoom_rest: 0.0,
             side_w: super::draw::SIDE_W,
             side_grab: false,
+            pin_press: None,
+            pin_gap: None,
+            pin_moved: false,
             tab_drag: None,
             tab_dwell: None,
             nav_at: 0,
@@ -1103,6 +1111,27 @@ impl Fm {
     #[must_use]
     pub fn place(&self, i: usize) -> Option<&Place> {
         self.places.quick.get(i)
+    }
+
+    /// The gap of Quick access a pin dropped at height `y` would go into: the place before which it lands (the length of the list is
+    /// the gap after the last), among the pins only (Home is no pin and stays first). `rects` are the places on screen.
+    #[must_use]
+    pub fn pin_gap_at(&self, y: f32) -> Option<usize> {
+        let pins = || self.places.quick.iter().enumerate().filter(|(_, p)| p.pinned).map(|(i, _)| i);
+        let last = pins().last()?;
+        Some(pins().find(|&i| self.geo.places.get(i).is_some_and(|(r, _)| y < r.cy())).unwrap_or(last + 1))
+    }
+
+    /// The pointer went up after dragging pin `k`: it is moved into the gap it was shown in, if that is another place.
+    pub fn pin_drop(&mut self, k: usize) {
+        let gap = self.pin_gap.take();
+        self.pin_press = None;
+        let (Some(gap), Some(p)) = (gap, self.places.quick.get(k)) else { return };
+        if gap == k || gap == k + 1 {
+            return;
+        }
+        let before = self.places.quick.get(gap).map(|b| b.path.clone());
+        self.be.run(self.hwnd, Do::MovePin { path: p.path.clone(), before });
     }
 }
 

@@ -465,6 +465,7 @@ impl Fm {
         let (dir, searching) = (self.dir.clone(), self.searching());
         let hl = self.drop_hl.clone();
         let mut places_geo: Vec<(Rect, std::path::PathBuf)> = Vec::new();
+        let (pin_gap, held) = (self.pin_gap, self.pin_press.filter(|_| self.pin_moved).map(|p| p.0));
         scroll(c, f, ID_SIDE, r, &mut side, content_h, |c, f, v| {
             let x = r.x + 8.0;
             let wd = r.w - 16.0 - 1.0;
@@ -479,6 +480,15 @@ impl Fm {
                 f.hand();
                 let drop = matches!(&hl, Some(DropAt::Place(q)) if *q == p.path);
                 plate(c, b, cur, hot.hover, drop);
+                if held == Some(i) {
+                    c.ring(b, 8.0, 1.0, accent().alpha(0.5)); // the pin in the hand
+                }
+                // the gap it would land in: a line in the accent colour between two rows
+                if pin_gap == Some(i) {
+                    c.fill(Rect::new(b.x + 6.0, b.y - 1.5, b.w - 12.0, 2.0), 1.0, accent());
+                } else if pin_gap == Some(i + 1) && i + 1 == np {
+                    c.fill(Rect::new(b.x + 6.0, b.y + b.h + 0.5, b.w - 12.0, 2.0), 1.0, accent());
+                }
                 let (col, icol) = (if cur { T1 } else { T2 }, if cur { accent() } else { T3 });
                 c.icon(place_glyph(p.icon), (b.x + 10.0 + 8.0, b.cy()), 16.0, 1.9, icol, 0.0);
                 c.text_fit(&p.title, Rect::new(b.x + 10.0 + 16.0 + 10.0, b.y, b.w - 46.0 - 10.0, b.h), BODY_M, col, Align::Start);
