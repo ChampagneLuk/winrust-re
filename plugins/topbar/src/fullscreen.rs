@@ -189,6 +189,7 @@ pub(crate) unsafe fn show_desktop() {
 /// Looks at every bar's monitor: a fullscreen window hides that bar (and only that one), the desktop in front lets it slide away
 /// and the pointer at its edge brings it back.
 pub(crate) unsafe fn fs_update(_hwnd: HWND) {
+    update_remote_fg(GetForegroundWindow()); // the hook lets a remote desktop client keep Win and Alt+Tab
     let main = BAR.load(Relaxed) as HWND;
     // the pointer decides about the hot zone at the bar's edge: a fullscreen game keeps the screen, the pointer at the edge
     // does not bring the bar (games park it at the edges all the time); Win opens Start, which brings the bar with it. Over a

@@ -28,11 +28,60 @@ pub(crate) unsafe fn run_box() {
     PostMessageW(h, WM_HOTKEY, 2, 0); // id 2: Run mode (1 is its Alt+Space)
 }
 
+/// The window in front is a remote desktop or VM client that takes Win and Alt+Tab for the other machine (#778). Set on the bar's
+/// thread (`update_remote_fg`), read by the hook, which must never ask the system about windows.
+pub(crate) static REMOTE_FG: AtomicBool = AtomicBool::new(false);
+
+/// Is this window a live remote desktop / VM session? `class` is its window class, `exe_file` the file name of its program.
+fn is_remote_desktop_window(class: &str, exe_file: &str) -> bool {
+    if matches!(class, "#32770" | "#32768" | "tooltips_class32") {
+        return false; // standard dialogs, menus, tooltips (mstsc's connection dialog)
+    }
+    if matches!(class, "TscShellContainerClass" | "TSSHELLWND" | "VMUIFrame" | "VMPlayerFrame") {
+        return true;
+    }
+    let file = exe_file.to_ascii_lowercase();
+    matches!(
+        file.as_str(),
+        "sunloginclient.exe" | "orayremote.exe" | "todesk.exe" | "anydesk.exe" | "rustdesk.exe" | "teamviewer.exe" | "parsecd.exe" | "moonlight.exe"
+            | "vncviewer.exe" | "tvnviewer.exe" | "vmware-vmrc.exe" | "virtualboxvm.exe" | "vmconnect.exe" | "nxplayer.exe"
+    ) || file.starts_with("qemu-system-")
+}
+
+/// Looks at the window in front and sets `REMOTE_FG`. On the bar's thread: the hook only reads the flag.
+pub(crate) unsafe fn update_remote_fg(fg: HWND) {
+    let mut pid = 0u32;
+    if !fg.is_null() {
+        GetWindowThreadProcessId(fg, &mut pid);
+    }
+    if fg.is_null() || IsWindowVisible(fg) == 0 || IsIconic(fg) != 0 || pid == std::process::id() {
+        REMOTE_FG.store(false, Relaxed);
+        return;
+    }
+    let mut cls = [0u16; 64];
+    let n = GetClassNameW(fg, cls.as_mut_ptr(), 64).max(0) as usize;
+    let exe = exe_of(fg);
+    let remote = is_remote_desktop_window(&String::from_utf16_lossy(&cls[..n]), exe.rsplit('\\').next().unwrap_or(""));
+    REMOTE_FG.store(remote, Relaxed);
+}
+
 /// Alt+Space is down (the hook swallowed it): its key repeat must not toggle the panel again.
 static ALT_SPACE_HELD: AtomicBool = AtomicBool::new(false);
 /// Ctrl+Alt+W / Ctrl+Alt+T was taken: its key repeat must not tile or open a terminal again, and its release is swallowed too.
 static TILE_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 static TERM_KEY_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// `SNIP`'s `wp` for Alt+PrtSc: a picture of the window in front (0 Win+Shift+S, 1 PrtSc, 2 / 4 the snip tool's own, 3 the recording).
+pub(crate) const SNIP_WINDOW: WPARAM = 5;
+
+/// The `wp` of `SNIP` for a capture key: Win+Shift+S (not `prtsc`) is 0, PrtSc is 1, Alt+PrtSc is `SNIP_WINDOW`.
+fn snip_wp(prtsc: bool, alt: bool) -> WPARAM {
+    match (prtsc, alt) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => SNIP_WINDOW,
+    }
+}
 
 /// What the hook's Ctrl+Alt keys ask the bar for: the `wp` of `TILE_WINDOWS`.
 pub(crate) const CTRL_ALT_W: WPARAM = 0;
@@ -56,6 +105,32 @@ fn ctrl_alt_key(vk: u32, ctrl: bool, left_alt: bool, shift: bool, win: bool) -> 
 fn win_i_ours(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shift: bool) -> bool {
     !explorer_up && vk == b'I' as u32 && win && !ctrl && !alt && !shift
 }
+
+/// Win+Q is our search panel while Explorer is not the shell: its search went with it (#834). Only the plain chord.
+fn win_q_ours(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shift: bool) -> bool {
+    !explorer_up && vk == b'Q' as u32 && win && !ctrl && !alt && !shift
+}
+
+/// The bar's own Win+arrow / Win+M / Win+Home while Explorer (which has them) is not running (#907): the message to post and its
+/// `wp` / `lp`. Arrows: `WIN_ARROW`, wp 0 left, 1 right, 2 up, 3 down, lp 1 with Shift (only Left and Right take Shift: to the next
+/// monitor). `WIN_MIN`: wp 0 Win+M, 1 Win+Shift+M, 2 Win+Home. With Ctrl (the desktops' keys) or Alt: not ours.
+fn win_nav_key(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shift: bool) -> Option<(u32, usize, isize)> {
+    if explorer_up || !win || ctrl || alt {
+        return None;
+    }
+    match vk as u16 {
+        VK_LEFT => Some((WIN_ARROW, 0, shift as isize)),
+        VK_RIGHT => Some((WIN_ARROW, 1, shift as isize)),
+        VK_UP if !shift => Some((WIN_ARROW, 2, 0)),
+        VK_DOWN if !shift => Some((WIN_ARROW, 3, 0)),
+        0x4D => Some((WIN_MIN, shift as usize, 0)), // M
+        VK_HOME if !shift => Some((WIN_MIN, 2, 0)),
+        _ => None,
+    }
+}
+
+/// The key of Win+arrow / M / Home that was acted on and is still down: its key repeat must not throw the window over every slot.
+static WIN_NAV_HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Win+Ctrl+D or F4 was taken: its key repeat must not make or delete more desktops.
 static DESK_KEY_DOWN: AtomicBool = AtomicBool::new(false);
@@ -103,7 +178,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             if k.vkCode == VK_SNAPSHOT as u32 && k.flags & LLKHF_INJECTED != 0 && winrust_common::style::CAPTURE_KEYS.get() {
                 if down0 {
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 1, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_wp(true, GetAsyncKeyState(VK_MENU as i32) < 0), 0);
                 }
                 return 1;
             }
@@ -114,6 +189,11 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             WIN_ALONE.store(false, Relaxed);
         }
         if k.flags & LLKHF_INJECTED == 0 {
+            // A remote desktop or VM client in front gets Win, Win+key and Alt+Tab itself (#778); our own switcher, when open, keeps its keys
+            if REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed) {
+                WIN_ALONE.store(false, Relaxed); // the lone Win is the other machine's Start, not ours
+                return CallNextHookEx(null_mut(), n, w, l);
+            }
             // Win+Shift+S is our own screenshot picker (also under Explorer); without explorer nobody opens the screen
             // capture either: PrtSc (when Windows is set to snip with it; otherwise it copies the screen by itself) does it here
             let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
@@ -153,7 +233,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                         keybd_event(0xE8, 0, 0, 0);
                         keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
                     }
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_key as usize, 0); // wp 1: PrtSc, 0: Win+Shift+S
+                    let alt = snip_key && held(VK_MENU);
+                    if alt {
+                        keybd_event(0xE8, 0, 0, 0); // a key between Alt down and up: the window does not take the lone Alt as "open the menu bar"
+                        keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    }
+                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_wp(snip_key, alt), 0); // wp 1: PrtSc, 0: Win+Shift+S, SNIP_WINDOW: Alt+PrtSc
                 }
                 return 1;
             }
@@ -215,6 +300,30 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
                     keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
                     std::thread::spawn(|| winrust_common::settings::open("ms-settings:")); // the hook must not wait for it
+                }
+                return 1;
+            }
+            // Win+arrows (snap, maximize, minimize; with Shift Left/Right: to the next monitor), Win+M, Win+Shift+M, Win+Home: Explorer's,
+            // so ours without it. Win+Ctrl+arrows are the desktops' keys above.
+            if !down0 && WIN_NAV_HELD.load(Relaxed) == k.vkCode {
+                WIN_NAV_HELD.store(0, Relaxed); // also when Win was let go first
+            }
+            if let Some((msg, wp, lp)) = win_nav_key(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) {
+                if down0 && WIN_NAV_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, msg, wp, lp);
+                }
+                return 1;
+            }
+            // Win+Q: our search panel (see `win_q_ours`); the switch of the search key on the advanced page turns it off, as for Alt+Space
+            if win_q_ours(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) && alt_space() {
+                if down0 {
+                    WIN_ALONE.store(false, Relaxed);
+                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
+                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    PostMessageW(BAR.load(Relaxed) as HWND, ALT_SPACE, 0, 0);
                 }
                 return 1;
             }
@@ -347,6 +456,53 @@ mod tests {
         assert!(!win_i_ours(false, 0x49, true, true, false, false) && !win_i_ours(false, 0x49, true, false, true, false) && !win_i_ours(false, 0x49, true, false, false, true));
         assert!(!win_i_ours(false, 0x4F, true, false, false, false), "another key");
     }
+    #[test]
+    fn alt_prtsc_asks_for_the_window_and_the_other_capture_keys_as_before() {
+        assert_eq!(snip_wp(true, false), 1);
+        assert_eq!(snip_wp(true, true), SNIP_WINDOW);
+        assert_eq!(snip_wp(false, false), 0);
+        assert_eq!(snip_wp(false, true), 0, "Win+Shift+S has no Alt form");
+        assert!(![0, 1, 2, 3, 4].contains(&SNIP_WINDOW), "not a message the snip tool already sends");
+    }
+
+    #[test]
+    fn win_arrows_m_and_home_are_ours_only_without_explorer_and_without_ctrl_or_alt() {
+        let key = |up: bool, vk: u16, ctrl: bool, alt: bool, shift: bool| win_nav_key(up, vk as u32, true, ctrl, alt, shift);
+        assert_eq!(key(false, VK_LEFT, false, false, false), Some((WIN_ARROW, 0, 0)));
+        assert_eq!(key(false, VK_RIGHT, false, false, true), Some((WIN_ARROW, 1, 1)), "Shift: to the next monitor");
+        assert_eq!(key(false, VK_UP, false, false, false), Some((WIN_ARROW, 2, 0)));
+        assert_eq!(key(false, VK_DOWN, false, false, true), None, "Win+Shift+Down is Windows' own");
+        assert_eq!(key(false, 0x4D, false, false, false), Some((WIN_MIN, 0, 0)));
+        assert_eq!(key(false, 0x4D, false, false, true), Some((WIN_MIN, 1, 0)), "Win+Shift+M brings them back");
+        assert_eq!(key(false, VK_HOME, false, false, false), Some((WIN_MIN, 2, 0)));
+        assert_eq!(key(true, VK_LEFT, false, false, false), None, "Explorer does it");
+        assert_eq!(key(false, VK_LEFT, true, false, false), None, "Win+Ctrl+Left is the desktops' key");
+        assert_eq!(key(false, VK_LEFT, false, true, false), None);
+        assert_eq!(win_nav_key(false, VK_LEFT as u32, false, false, false, false), None, "no Win");
+        assert_eq!(key(false, 0x4E, false, false, false), None, "another key");
+    }
+
+    #[test]
+    fn win_q_is_taken_only_without_explorer_and_only_as_the_plain_chord() {
+        assert!(win_q_ours(false, 0x51, true, false, false, false));
+        assert!(!win_q_ours(true, 0x51, true, false, false, false), "Explorer is the shell");
+        assert!(!win_q_ours(false, 0x51, false, false, false, false), "Q without Win");
+        assert!(!win_q_ours(false, 0x51, true, true, false, false) && !win_q_ours(false, 0x51, true, false, true, false) && !win_q_ours(false, 0x51, true, false, false, true));
+        assert!(!win_q_ours(false, 0x53, true, false, false, false), "another key");
+    }
+
+    #[test]
+    fn remote_desktop_and_vm_windows_are_told_from_dialogs_and_local_apps() {
+        assert!(is_remote_desktop_window("TscShellContainerClass", "mstsc.exe"));
+        assert!(!is_remote_desktop_window("#32770", "mstsc.exe"), "mstsc's connection dialog is local");
+        for (cls, exe) in [("VMUIFrame", "vmware.exe"), ("Qt", "AnyDesk.exe"), ("x", "TeamViewer.EXE"), ("SDL_app", "qemu-system-x86_64.exe"), ("x", "vmconnect.exe")] {
+            assert!(is_remote_desktop_window(cls, exe), "{cls} / {exe}");
+        }
+        assert!(!is_remote_desktop_window("#32768", "ToDesk.exe"), "its menu");
+        assert!(!is_remote_desktop_window("Chrome_WidgetWin_1", "chrome.exe"));
+        assert!(!is_remote_desktop_window("CabinetWClass", "explorer.exe"));
+    }
+
     #[test]
     fn the_desktop_keys() {
         assert_eq!(desk_key(0x25, false), Some(desks_win::KEY_LEFT));

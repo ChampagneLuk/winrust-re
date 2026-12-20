@@ -7,8 +7,41 @@ use super::*;
 pub(crate) unsafe fn screenshot() -> Option<(Saved, (u32, u32))> {
     let prev = windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(-4isize as _); // real pixels of every monitor (#77)
     let (x, y, w, h) = (GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79)); // virtual screen
+    let bmp = copy_screen(x, y, w, h);
+    windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(prev);
+    save_bitmap(bmp?, true, true).map(|s| (s, (w as u32, h as u32)))
+}
+
+/// Alt+PrtSc: only the window in front, without its shadow. The whole screen when there is none (the desktop in front).
+pub(crate) unsafe fn window_shot() -> Option<(Saved, (u32, u32))> {
+    let win = GetForegroundWindow();
+    let mut class = [0u16; 32];
+    let n = if win.is_null() { 0 } else { GetClassNameW(win, class.as_mut_ptr(), 32).max(0) as usize };
+    if win.is_null() || matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Progman" | "WorkerW") {
+        return screenshot();
+    }
+    let prev = windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(-4isize as _);
+    let mut r: RECT = zeroed();
+    if windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute(win, 9, (&raw mut r).cast(), size_of::<RECT>() as u32) != 0 {
+        GetWindowRect(win, &mut r); // DWMWA_EXTENDED_FRAME_BOUNDS failed
+    }
+    let screen = [GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(76) + GetSystemMetrics(78), GetSystemMetrics(77) + GetSystemMetrics(79)];
+    let crop = on_screen([r.left, r.top, r.right, r.bottom], screen);
+    let bmp = crop.and_then(|[l, t, r, b]| copy_screen(l, t, r - l, b - t));
+    windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(prev);
+    let [l, t, r, b] = crop?;
+    save_bitmap(bmp?, true, true).map(|s| (s, ((r - l) as u32, (b - t) as u32)))
+}
+
+/// The part of `r` that is on the (virtual) screen: a maximized window sticks out of its monitor. `None` when nothing of it is.
+fn on_screen(r: [i32; 4], screen: [i32; 4]) -> Option<[i32; 4]> {
+    let c = [r[0].max(screen[0]), r[1].max(screen[1]), r[2].min(screen[2]), r[3].min(screen[3])];
+    (c[2] > c[0] && c[3] > c[1]).then_some(c)
+}
+
+/// A copy of a part of the screen (real pixels), as a bitmap the caller owns; `None` for an empty part.
+unsafe fn copy_screen(x: i32, y: i32, w: i32, h: i32) -> Option<HBITMAP> {
     if w <= 0 || h <= 0 {
-        windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(prev);
         return None;
     }
     let scr = GetDC(null_mut());
@@ -19,8 +52,7 @@ pub(crate) unsafe fn screenshot() -> Option<(Saved, (u32, u32))> {
     SelectObject(mem, old);
     DeleteDC(mem);
     ReleaseDC(null_mut(), scr);
-    windows_sys::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(prev);
-    save_bitmap(bmp, true, true).map(|s| (s, (w as u32, h as u32)))
+    Some(bmp)
 }
 
 /// What `save_bitmap` did.
@@ -156,10 +188,10 @@ pub(crate) unsafe fn clip_notice(bar: HWND) {
     snip::tell();
 }
 
-/// PrtSc pressed: take the screenshot; a notification says it was saved.
-pub(crate) unsafe fn screenshot_notice(bar: HWND) {
+/// PrtSc pressed (`window`: with Alt, only the window in front): take the screenshot; a notification says it was saved.
+pub(crate) unsafe fn screenshot_notice(bar: HWND, window: bool) {
     let _ = bar;
-    match screenshot() {
+    match if window { window_shot() } else { screenshot() } {
         Some((s, size)) => notify::screenshot_done(s.saved.then_some(s.name.as_str()), Some(size), s.copied, None),
         None => notify::screenshot_failed(),
     }
@@ -167,6 +199,15 @@ pub(crate) unsafe fn screenshot_notice(bar: HWND) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_shot_keeps_to_what_is_on_a_screen() {
+        let screen = [0, 0, 2560, 1080];
+        assert_eq!(super::on_screen([100, 100, 900, 700], screen), Some([100, 100, 900, 700]));
+        assert_eq!(super::on_screen([-8, -8, 2568, 1088], screen), Some(screen), "a maximized window sticks out of its monitor");
+        assert_eq!(super::on_screen([3000, 0, 3500, 500], screen), None, "off every screen");
+        assert_eq!(super::on_screen([100, 100, 100, 700], screen), None, "no width");
+    }
+
     #[test]
     fn two_shots_in_one_second_get_two_names() {
         let dir = std::env::temp_dir().join(format!("winrust-shot-names-{}", std::process::id()));
