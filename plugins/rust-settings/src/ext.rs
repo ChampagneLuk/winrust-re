@@ -167,6 +167,11 @@ pub fn hang_up(name: &str) -> bool {
 /// u64::MAX: not measured yet.
 pub static TEMP_BYTES: AtomicU64 = AtomicU64::new(u64::MAX);
 
+const BIN_UNSET: u64 = u64::MAX;
+const BIN_BUSY: u64 = u64::MAX - 1;
+/// The recycle bin's size; BIN_UNSET: not measured yet, BIN_BUSY: a query is running off the window's thread (#720).
+pub static BIN_BYTES: AtomicU64 = AtomicU64::new(BIN_UNSET);
+
 fn old_enough(m: &std::fs::Metadata, min_age: Duration) -> bool {
     m.modified().ok().and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|a| a >= min_age)
 }
@@ -245,10 +250,45 @@ pub fn bin_bytes() -> u64 {
     if unsafe { SHQueryRecycleBinW(null(), &mut i) } == 0 { i.i64Size.max(0) as u64 } else { 0 }
 }
 
+/// Takes the slot for a query: false while one is running already.
+fn begin_bin(slot: &AtomicU64) -> bool {
+    slot.swap(BIN_BUSY, Relaxed) != BIN_BUSY
+}
+
+/// Stores the answer of the query; false when the bin was emptied meanwhile (the slot is no longer BUSY: the stale size is dropped).
+fn finish_bin(slot: &AtomicU64, bytes: u64) -> bool {
+    slot.compare_exchange(BIN_BUSY, bytes.min(BIN_BUSY - 1), Relaxed, Relaxed).is_ok()
+}
+
+/// Measures the recycle bin in a thread: SHQueryRecycleBinW walks every drive and can stall on an empty card reader, so it must not
+/// run on the window's thread (#720). One query at a time; `done` runs once the size is known.
+pub fn measure_bin(done: impl FnOnce() + Send + 'static) {
+    if !begin_bin(&BIN_BYTES) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if finish_bin(&BIN_BYTES, bin_bytes()) {
+            done();
+        }
+    });
+}
+
+/// The size measured by `measure_bin`; None while it is not known.
+pub fn bin_known() -> Option<u64> {
+    match BIN_BYTES.load(Relaxed) {
+        BIN_UNSET | BIN_BUSY => None,
+        b => Some(b),
+    }
+}
+
 /// Empties the recycle bin; Windows asks for the confirmation itself. Returns false when it was refused or cancelled.
 pub fn empty_bin(hwnd: HWND) -> bool {
     use windows_sys::Win32::UI::Shell::*;
-    unsafe { SHEmptyRecycleBinW(hwnd, null(), SHERB_NOSOUND) == 0 }
+    let ok = unsafe { SHEmptyRecycleBinW(hwnd, null(), SHERB_NOSOUND) == 0 };
+    if ok {
+        BIN_BYTES.store(0, Relaxed);
+    }
+    ok
 }
 
 // ---- night light ----
@@ -411,6 +451,20 @@ mod tests {
         assert_eq!(r[0][255], 65535);
         assert!(r[2][255] < r[0][255]);
         assert_eq!(ramp(0)[2][255], 65535);
+    }
+
+    #[test]
+    fn the_bin_is_measured_one_query_at_a_time_and_a_stale_answer_does_not_beat_an_emptied_bin() {
+        let slot = AtomicU64::new(BIN_UNSET);
+        assert!(begin_bin(&slot));
+        assert!(!begin_bin(&slot), "a query is running");
+        assert!(finish_bin(&slot, 4096));
+        assert_eq!(slot.load(Relaxed), 4096);
+        assert!(begin_bin(&slot), "measured again when the page is opened again");
+        // emptied while the slow query is out: the old size is dropped
+        slot.store(0, Relaxed);
+        assert!(!finish_bin(&slot, 999_999));
+        assert_eq!(slot.load(Relaxed), 0);
     }
 
     #[test]

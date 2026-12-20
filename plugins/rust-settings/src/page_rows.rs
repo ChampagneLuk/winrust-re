@@ -273,7 +273,16 @@ pub(crate) fn power_rows() -> Vec<Group> {
     let temp_ready = o.temp_measured();
     let mut temp = Line::new(Row::Item(t!("Временные файлы (старше суток)", "Temporary files (older than a day)", ja: "一時ファイル (1 日以上前)", pt: "Arquivos temporários (com mais de um dia)", zh: "临时文件（超过一天）").into(), o.temp_text(), Cmd::CleanTemp)).subtitle(t!("Старше суток", "Older than a day"));
     temp.busy = !temp_ready;
-    let recycle = Line::new(Row::Item(t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站").into(), if bin == 0 { t!("пуста", "empty", ja: "空", pt: "vazia", zh: "空").into() } else { power::size(bin) }, Cmd::EmptyBin)).subtitle(if bin == 0 { String::new() } else { power::size(bin) });
+    let bin_text = match bin {
+        None => t!("считаю…", "measuring…", ja: "測定中…", pt: "medindo…", zh: "正在计算…").into(),
+        Some(0) => t!("пуста", "empty", ja: "空", pt: "vazia", zh: "空").into(),
+        Some(b) => power::size(b),
+    };
+    let mut recycle = Line::new(Row::Item(t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站").into(), bin_text, Cmd::EmptyBin)).subtitle(match bin {
+        None | Some(0) => String::new(),
+        Some(b) => power::size(b),
+    });
+    recycle.busy = bin.is_none();
     vec![
         Group::new(if bat.is_some() { t!("Батарея", "Battery", ja: "バッテリー", pt: "Bateria", zh: "电池") } else { t!("Источник питания", "Power source") }).extra(Extra::Battery(bat)),
         Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).rows(vec![

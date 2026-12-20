@@ -352,7 +352,12 @@ impl Settings {
             crate::PERSONAL_PAGE => o.wall_prepare(ping()),
             BT_PAGE => o.bt_refresh(ping()),
             SEARCH_PAGE => o.search_probe(ping()),
-            POWER_PAGE if !o.temp_measured() => o.temp_measure(ping()),
+            POWER_PAGE => {
+                if !o.temp_measured() {
+                    o.temp_measure(ping());
+                }
+                o.bin_measure(ping());
+            }
             _ => {}
         }
     }

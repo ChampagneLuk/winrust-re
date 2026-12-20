@@ -110,7 +110,9 @@ pub trait Os {
     fn temp_measured(&self) -> bool;
     fn temp_measure(&self, done: Ping);
     fn temp_clean(&self, done: Note);
-    fn bin_bytes(&self) -> u64;
+    /// The recycle bin's size; None while it is being measured (off the window's thread, see `bin_measure`).
+    fn bin_bytes(&self) -> Option<u64>;
+    fn bin_measure(&self, done: Ping);
     fn bin_empty(&self, owner: isize) -> bool;
 
     // ---- network
@@ -440,8 +442,11 @@ impl Os for Live {
     fn temp_clean(&self, done: Note) {
         ext::clean_temp(done);
     }
-    fn bin_bytes(&self) -> u64 {
-        ext::bin_bytes()
+    fn bin_bytes(&self) -> Option<u64> {
+        ext::bin_known()
+    }
+    fn bin_measure(&self, done: Ping) {
+        ext::measure_bin(done);
     }
     fn bin_empty(&self, owner: isize) -> bool {
         ext::empty_bin(hw(owner))

@@ -264,9 +264,10 @@ impl Os for Demo {
     fn temp_clean(&self, _done: Note) {
         self.note("temp_clean");
     }
-    fn bin_bytes(&self) -> u64 {
-        self.with(|s| s.bin)
+    fn bin_bytes(&self) -> Option<u64> {
+        Some(self.with(|s| s.bin))
     }
+    fn bin_measure(&self, _done: Ping) {}
     fn bin_empty(&self, _owner: isize) -> bool {
         self.note("bin_empty");
         self.with(|s| s.bin = 0);
