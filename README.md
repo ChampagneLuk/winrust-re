@@ -263,7 +263,7 @@ Switch on the programs you want, with a live preview of each, in one of five lan
 
 **Also in the box:**
 
-- **Search in milliseconds**: Alt+Space searches every NTFS drive from its master file table, kept current through the change journal. Pin a result from its right-click menu and it comes first; Settings has a Search page for the folders to skip.
+- **Search in milliseconds**: Alt+Space searches every NTFS drive from its master file table, kept current through the change journal. Pin a result from its right-click menu and it comes first; Settings has a Search page for the folders to skip. Among equal matches, what you open from search more often comes first. Type `text:phrase *.rs C:\folder` to search inside files (plain text, PDF and Office documents; the extensions and the folder are optional): nothing is indexed in the background, so the first search reads the files and can take a while.
 - **Notifications and the calendar**: a notification centre above the calendar for WinRust's own notices and the tray icons' balloons, with Do not disturb. Add a reminder to any day of the calendar and the bar tells you when it is due.
 - **On the bar**: marks under running apps, a colour per app; badges programs put on their icons, Discord's unread count and a dot when an app asks for attention; the network's speed beside the load, with a card of details.
 - **Emoji and symbols**: Win+. or Win+; opens a picker with skin tones, symbols, search and recent picks, and inserts into the window you were typing in, with no Explorer needed.
