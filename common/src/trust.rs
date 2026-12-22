@@ -15,7 +15,7 @@ use windows_sys::Win32::{
         DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
         TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinCreatorOwnerSid, WinLocalSystemSid,
     },
-    Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle},
+    Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, GetFinalPathNameByHandleW},
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
 
@@ -94,8 +94,28 @@ fn is_plain(file: &File) -> bool {
     unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) != 0 && info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) == 0 && info.nNumberOfLinks == 1 }
 }
 
+/// Whether the open file or folder is `rest` under `base` itself. A link at `base` or above it counts as part of `base`; one below
+/// it (a junction in a folder of the user's) leads somewhere else, and [`plain`] does not see it: it looks at the last name only.
+#[must_use]
+pub fn lands_at(file: &impl AsRawHandle, base: &Path, rest: &Path) -> bool {
+    let Ok(base) = std::fs::canonicalize(base) else { return false };
+    let mut buf = vec![0u16; 32768];
+    // SAFETY: the buffer is given with its size.
+    let n = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle() as HANDLE, buf.as_mut_ptr(), buf.len() as u32, 0) } as usize;
+    n > 0 && n < buf.len() && String::from_utf16_lossy(&buf[..n]).to_lowercase() == base.join(rest).to_string_lossy().to_lowercase()
+}
+
+/// Whether the open file is owned by this process's user, SYSTEM or the administrators: not another user's.
+#[must_use]
+pub fn own(file: &impl AsRawHandle) -> bool {
+    let token = user_token();
+    // SAFETY: the buffer holds a TOKEN_USER that GetTokenInformation filled.
+    let me = token.as_ref().map(|b| unsafe { (*(b.as_ptr() as *const TOKEN_USER)).User.Sid });
+    vouched(file.as_raw_handle() as HANDLE, SE_FILE_OBJECT, me, false)
+}
+
 /// Opens a file of the user's own without following a link: a program with more rights than the user must not be led to write to a
-/// file the user could not. What is in it is still anybody's word.
+/// file the user could not. What is in it is still anybody's word. A folder above may still be a link: [`lands_at`].
 pub fn plain(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     let file = options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
     if is_plain(&file) { Ok(file) } else { Err(io::Error::from(io::ErrorKind::PermissionDenied)) }

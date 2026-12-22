@@ -157,10 +157,17 @@ pub(super) fn temp_png(tag: &str) -> PathBuf {
     dir.join(format!("{tag}-{}.png", unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }))
 }
 
-/// Deletes the files of `dir` last written more than `age` ago.
+/// Deletes the files of `dir` last written more than `age` ago. The bar may run elevated and the folder is the user's: a junction in
+/// its place must not have it delete elsewhere, so nothing is done unless `dir` is a folder of its own, which is held open (no other
+/// may write or delete it) while it is swept, and links inside are left alone.
 fn sweep_old(dir: &std::path::Path, age: Duration) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
+    let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(dir);
+    let Ok(held) = held else { return };
+    let real = held.metadata().is_ok_and(|m| m.file_type().is_dir()) && dir.parent().zip(dir.file_name()).is_some_and(|(base, name)| winrust_common::trust::lands_at(&held, base, name.as_ref()));
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for e in entries.flatten() {
+    for e in entries.flatten().filter(|e| real && e.file_type().is_ok_and(|t| t.is_file())) {
         if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > age) {
             let _ = std::fs::remove_file(e.path());
         }
@@ -299,4 +306,27 @@ pub(super) fn feed_strip(feed: Vec<Feed>, scale: f32) {
         }
     });
     let _ = spawned;
+}
+
+#[cfg(test)]
+mod tests {
+    // only on folders of a temp folder
+    #[test]
+    fn the_sweep_does_not_go_through_a_junction() {
+        use super::*;
+        let d = std::env::temp_dir().join(format!("winrust-sweep-{}", std::process::id()));
+        let (theirs, link) = (d.join("theirs"), d.join("winrust-snip"));
+        std::fs::create_dir_all(&theirs).unwrap();
+        let _ = std::fs::remove_dir(&link);
+        std::fs::write(theirs.join("old.png"), "x").unwrap();
+        let o = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&theirs).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        std::thread::sleep(Duration::from_millis(30));
+        sweep_old(&link, Duration::ZERO);
+        assert!(theirs.join("old.png").is_file(), "nothing is deleted through it");
+        sweep_old(&theirs, Duration::ZERO);
+        assert!(!theirs.join("old.png").exists(), "a folder of its own is swept");
+        std::fs::remove_dir(&link).unwrap(); // the junction first: nothing below is reached through it
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

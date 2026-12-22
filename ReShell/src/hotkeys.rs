@@ -95,7 +95,7 @@ fn go(target: usize) {
 fn not_ours(vk: u32) -> bool {
     use winrust_common::keys;
     let mods = [(VK_CONTROL, keys::CTRL), (VK_SHIFT, keys::SHIFT), (VK_MENU, keys::ALT)].into_iter().filter(|&(vk, _)| unsafe { GetAsyncKeyState(vk as i32) } < 0).fold(keys::WIN, |m, (_, bit)| m | bit);
-    keys::Keys::read().not_default(vk, mods)
+    keys::now().not_default(vk, mods) // no file is read inside the hook: see `run`
 }
 
 unsafe extern "system" fn hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -136,11 +136,18 @@ unsafe extern "system" fn hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 pub fn run() -> i32 {
+    // Windows takes a slow hook out of the chain: the hook goes by what was read last, and the file is looked at from here
+    winrust_common::keys::refresh();
     let h = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), GetModuleHandleW(std::ptr::null()), 0) };
     if h.is_null() { eprintln!("hook failed"); return 1 }
     HOOK.store(h as isize, Relaxed);
+    unsafe { SetTimer(std::ptr::null_mut(), 0, 1000, None) };
     let mut m: MSG = unsafe { std::mem::zeroed() };
-    while unsafe { GetMessageW(&mut m, std::ptr::null_mut(), 0, 0) } > 0 {}
+    while unsafe { GetMessageW(&mut m, std::ptr::null_mut(), 0, 0) } > 0 {
+        if m.message == WM_TIMER {
+            winrust_common::keys::refresh();
+        }
+    }
     0
 }
 

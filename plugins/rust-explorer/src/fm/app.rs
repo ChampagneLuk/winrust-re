@@ -383,6 +383,11 @@ impl App for Fm {
     fn down(&mut self, id: Id, b: Button, x: f32, y: f32, cx: &mut Cx) {
         let now = now_ms();
         self.pointer_down_on(id, cx);
+        // a click leaves the keys with the list: Enter and Space open the selected file, they do not press the chip or button once more
+        // (one that Tab went to still is pressed by them; a text box keeps what is typed)
+        if b == Button::Left && id < ID_LIST && !matches!(id, ID_ADDR | ID_SEARCH | ID_REN) {
+            cx.focus(ID_LIST);
+        }
         if let Some(i) = self.row_at_id(id) {
             match b {
                 Button::Left => {

@@ -14,5 +14,9 @@ windows = { version = "0.62", features = ["Foundation", "Foundation_Numerics", "
 windows-core = "0.62" # the `interface` macro of audio.rs (the undocumented IPolicyConfig) refers to this crate by name
 windows-numerics = "0.3" # Matrix3x2 / Vector2 of the windows crate's Direct2D signatures
 
+[dev-dependencies]
+# the tests make pipes of their own, in a device's place
+windows-sys = { version = "0.61.2", features = ["Win32_System_Pipes"] }
+
 [build-dependencies]
 embed-resource = "3"

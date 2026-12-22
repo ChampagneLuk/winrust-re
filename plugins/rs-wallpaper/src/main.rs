@@ -44,6 +44,8 @@ mod probe;
 /// An engine has something to say: wParam the surface's number, lParam the event.
 const WM_ENGINE: u32 = WM_APP + 1;
 const TICK_MS: u32 = 500;
+/// Ticks between two new tries of a video that did not open: five minutes.
+const RETRY_TICKS: u32 = 600;
 /// The player's exit codes: nothing is chosen any more; an update has put another exe in its place, which the guard starts; it was asked to end
 /// (the installer, the end of the session). Any other is a crash.
 const IDLE: i32 = 0;
@@ -401,7 +403,8 @@ struct Player {
     stamp: Option<SystemTime>,
     root: HWND,
     surfaces: Vec<Surface>,
-    /// (display, video) that did not open: not tried again until the choice changes.
+    /// (display, video) that did not open: tried again when the choice changes, when the desktop window is another and every few
+    /// minutes (a driver that was reset, a drive that was mounted late).
     failed: Vec<(String, String)>,
     next: usize,
     ticks: u32,
@@ -422,6 +425,7 @@ impl Player {
         let root = desktop();
         if root != self.root {
             self.surfaces.clear(); // Explorer started again, or rust-explorer became the desktop
+            self.failed.clear();
             self.root = root;
         }
         let want: Vec<(Display, String)> = displays().into_iter().filter_map(|d| self.live.video_for(&d.key).map(str::to_string).map(|v| (d, v))).collect();
@@ -454,6 +458,14 @@ impl Player {
         }
     }
 
+    /// One more tick. What did not open is forgotten now and then, on a tick that `sync` runs on.
+    fn count(&mut self) {
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.ticks % RETRY_TICKS == 1 {
+            self.failed.clear();
+        }
+    }
+
     /// Half a second has passed: the exit code when the player is to end.
     fn tick(&mut self) -> Option<i32> {
         let now = modified(live_wallpaper::file());
@@ -465,7 +477,7 @@ impl Player {
         if !self.live.active() {
             return Some(IDLE);
         }
-        self.ticks = self.ticks.wrapping_add(1);
+        self.count();
         if self.ticks.is_multiple_of(20) && self.exe.0.is_file() && modified(Some(self.exe.0.clone())) != self.exe.1 {
             return Some(UPDATED);
         }
@@ -669,6 +681,22 @@ mod tests {
         assert_eq!(why(&always, &[SCREEN], true, false, false), None, "the switch is off");
         assert_eq!(why(&always, &[], false, true, false), Some(Now::Saver));
         assert!(why(&always, &[], false, false, true).is_some(), "a locked screen shows no wallpaper");
+    }
+
+    /// No video is chosen, so no window is made and the desktop is not spoken to.
+    #[test]
+    fn a_video_that_did_not_open_is_tried_again_on_a_new_desktop_and_after_minutes() {
+        let mut p = Player { owner: null_mut(), live: Live::default(), stamp: None, root: null_mut(), surfaces: vec![], failed: vec![], next: 0, ticks: 0, title: String::new(), exe: (PathBuf::new(), None) };
+        p.count();
+        p.failed.push(("display".into(), "video".into()));
+        (1..RETRY_TICKS).for_each(|_| p.count());
+        assert_eq!(p.failed.len(), 1, "not on every tick");
+        p.count();
+        assert!(p.failed.is_empty() && p.ticks % 10 == 1, "and the same tick makes the windows again");
+        p.failed.push(("display".into(), "video".into()));
+        p.root = 1 as HWND; // the desktop that was there
+        p.sync();
+        assert!(p.failed.is_empty());
     }
 
     #[test]

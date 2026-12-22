@@ -8,8 +8,13 @@
 use std::{
     fs::OpenOptions,
     io::{self, Read, Write},
-    path::PathBuf,
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed},
+};
+use windows_sys::Win32::{
+    Foundation::GENERIC_WRITE,
+    Storage::FileSystem::{DELETE, FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle},
 };
 
 /// A combination: a virtual key with these or-ed in (the bits of the bar's capture key, topbar's `shotcfg`).
@@ -418,8 +423,11 @@ pub fn without_keys(text: &str) -> String {
     text.lines().filter(|l| line(l).is_none_or(|(k, _)| !ACTIONS.iter().any(|a| a.id == k))).map(|l| format!("{l}\r\n")).collect()
 }
 
+/// Where the file is under %APPDATA%.
+const FILE: &str = r"WinRust\shortcuts.txt";
+
 fn file() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"WinRust\shortcuts.txt"))
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(FILE))
 }
 
 /// A file of ours is a few lines: more is not ours, and is not read into an elevated program.
@@ -446,17 +454,36 @@ pub(crate) fn text_of(file: Option<PathBuf>) -> String {
 
 /// Writes the file whole. The bar does it too, elevated, in a folder of the user's: a link there is not followed.
 pub fn save(text: &str) -> io::Result<()> {
-    save_as(file(), text)
+    save_as(file(), &parsed(text))
+}
+
+/// Only what the parser reads goes back: comments, empty lines and the lines of the names it knows.
+fn parsed(text: &str) -> String {
+    let known = |l: &&str| {
+        let t = l.trim_start_matches('\u{feff}').trim();
+        t.is_empty() || t.starts_with('#') || line(l).is_some_and(|(k, _)| k == WIN_I || ACTIONS.iter().any(|a| a.id == k))
+    };
+    text.lines().filter(known).map(|l| format!("{l}\r\n")).collect()
 }
 
 /// [`save`] for another file of the same folder.
 pub(crate) fn save_as(file: Option<PathBuf>, text: &str) -> io::Result<()> {
-    let f = file.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no APPDATA"))?;
-    std::fs::create_dir_all(f.parent().unwrap_or(&f))?;
-    let mut f = match crate::trust::plain(&f, OpenOptions::new().write(true)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => OpenOptions::new().write(true).create_new(true).open(&f)?,
-        r => r?,
+    let path = file.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no APPDATA"))?;
+    std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+    let (mut f, made) = match crate::trust::plain(&path, OpenOptions::new().write(true)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (OpenOptions::new().write(true).access_mode(GENERIC_WRITE | DELETE).create_new(true).open(&path)?, true),
+        r => (r?, false),
     };
+    // a junction in place of WinRust leads the write wherever it likes: nothing is written there, and what was just made goes again
+    let appdata = path.parent().and_then(Path::parent);
+    if !appdata.is_some_and(|a| path.strip_prefix(a).is_ok_and(|rest| crate::trust::lands_at(&f, a, rest))) {
+        if made {
+            let gone = FILE_DISPOSITION_INFO { DeleteFile: true };
+            // SAFETY: a struct of the size given, on a handle opened with DELETE.
+            unsafe { SetFileInformationByHandle(f.as_raw_handle() as _, FileDispositionInfo, (&raw const gone).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) };
+        }
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     f.set_len(0)?;
     f.write_all(text.as_bytes())
 }
@@ -613,6 +640,31 @@ mod tests {
         assert_eq!(k.owner(Act::Disk, CTRL | ALT | 0x54), Some(Act::Terminal), "the second key of the terminal");
         assert_eq!(Keys::parse("term = none").owner(Act::Disk, CTRL | ALT | 0x54), None);
         assert_eq!(Keys::DEFAULT.owner(Act::Disk, NONE), None, "no key is nobody's");
+    }
+
+    // only on folders of a temp folder
+    #[test]
+    fn a_junction_in_the_folder_does_not_lead_the_write_elsewhere() {
+        let d = std::env::temp_dir().join(format!("winrust-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (appdata, elsewhere) = (d.join("appdata"), d.join("elsewhere"));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(parsed("# mine\r\n@echo off\r\nterm = none\r\n\r\nfoo = bar\r\n"), "# mine\r\nterm = none\r\n\r\n");
+        let save = |text: &str| save_as(Some(appdata.join(FILE)), text);
+        save("term = none\r\n").unwrap(); // a plain folder is written
+        assert_eq!(std::fs::read_to_string(appdata.join(FILE)).unwrap(), "term = none\r\n");
+        std::fs::remove_dir_all(appdata.join("WinRust")).unwrap();
+        let link = appdata.join("WinRust");
+        let o = crate::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&elsewhere).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let target = elsewhere.join("shortcuts.txt");
+        assert_eq!(save("term = none\r\n").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(!target.exists(), "no file is left where the junction led");
+        std::fs::write(&target, "theirs").unwrap();
+        assert!(save("term = none\r\n").is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "theirs");
+        std::fs::remove_dir(&link).unwrap(); // the junction first: nothing below is reached through it
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
