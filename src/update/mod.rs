@@ -198,7 +198,7 @@ fn update(approved: Option<&str>) -> Result<String, String> {
 
 /// Ends the old processes of a swapped program and starts it again: only once they are gone (the Task Scheduler drops a start
 /// while it still counts an instance as running), and again until a new one is there.
-fn restart(end_old: impl FnOnce() -> bool, mut start: impl FnMut(), mut is_up: impl FnMut() -> bool) -> Result<(), &'static str> {
+pub(crate) fn restart(end_old: impl FnOnce() -> bool, mut start: impl FnMut(), mut is_up: impl FnMut() -> bool) -> Result<(), &'static str> {
     if !end_old() {
         return Err("could not be ended: it runs the old exe until the next sign-in");
     }
