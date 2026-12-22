@@ -910,6 +910,23 @@ fn a_drop_on_a_crumb_a_place_or_a_folder_row_moves_on_a_drive_and_copies_across(
 }
 
 #[test]
+fn a_drop_of_several_moves_the_others_when_the_first_lies_there_already() {
+    let mut t = T::new("folder");
+    t.fm.geo.places = vec![(Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents"))];
+    let mut cx = Cx::default();
+    let from: Vec<String> = [r"C:\users\alex\documents\here.txt", r"D:\there.txt", r"C:\Temp\winhelper.exe"].map(String::from).to_vec();
+    assert!(t.fm.drag_over(&from, 20.0, 210.0));
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Copy, "the first that goes is on another drive");
+    t.fm.drop(from, 20.0, 210.0, &mut cx);
+    assert_eq!(t.calls(), [r#"DropOn { paths: ["D:\\there.txt", "C:\\Temp\\winhelper.exe"], to: "C:\\Users\\Alex\\Documents", copy: true }"#]);
+    // nothing but what is there: no drop
+    let there = vec![r"C:\Users\Alex\Documents\here.txt".to_string()];
+    assert!(!t.fm.drag_over(&there, 20.0, 210.0));
+    t.fm.drop(there, 20.0, 210.0, &mut cx);
+    assert!(t.calls().is_empty());
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];

@@ -879,17 +879,12 @@ impl App for Fm {
             self.drop_hl = if ok { at.filter(|d| !matches!(d, DropAt::Here)) } else { None };
             return ok;
         }
-        // dragging the rows over the folder they come from is no drop
-        let own_dir = paths.first().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf);
-        let ok = match &at {
-            None => false,
-            Some(d) => {
-                let to = self.drop_path(d);
-                // a folder cannot go into itself
-                !paths.iter().any(|p| std::path::Path::new(p) == to || to.starts_with(p)) && own_dir.as_deref() != Some(to.as_path())
-            }
-        };
-        let cross = paths.first().zip(at.as_ref()).is_some_and(|(p, d)| std::path::Path::new(p).components().next() != self.drop_path(d).components().next());
+        // what is in the folder under the pointer already stays where it is; a drag of nothing but such things is no drop
+        let to = at.as_ref().map(|d| self.drop_path(d));
+        let goes = to.as_deref().and_then(|to| paths.iter().find(|p| !is_in(std::path::Path::new(p), to)));
+        // a folder cannot go into itself
+        let ok = goes.is_some() && to.as_deref().is_some_and(|to| !paths.iter().any(|p| std::path::Path::new(p) == to || to.starts_with(p)));
+        let cross = goes.zip(to.as_deref()).is_some_and(|(p, to)| std::path::Path::new(p).components().next() != to.components().next());
         self.fx_move.set(!cross);
         self.drop_hl = if ok { at.filter(|d| !matches!(d, DropAt::Here)) } else { None };
         ok
@@ -927,8 +922,13 @@ impl App for Fm {
             }
             return;
         }
-        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        if paths.is_empty() || paths.iter().any(|p| *p == to || to.starts_with(p)) || paths[0].parent() == Some(to.as_path()) {
+        let mut paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        if paths.iter().any(|p| *p == to || to.starts_with(p)) {
+            return;
+        }
+        // the ones that lie there already are left alone; the others still go
+        paths.retain(|p| !is_in(p, &to));
+        if paths.is_empty() {
             return;
         }
         // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move
@@ -940,6 +940,11 @@ impl App for Fm {
     fn close(&mut self, _cx: &mut Cx) -> bool {
         true
     }
+}
+
+/// Whether `p` lies in the folder `dir` itself.
+fn is_in(p: &std::path::Path, dir: &std::path::Path) -> bool {
+    p.parent().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(dir.as_os_str()))
 }
 
 /// What a drag carries is items of the Recycle Bin (their `$R` files, see `sh::drag`).
