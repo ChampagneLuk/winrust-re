@@ -165,9 +165,27 @@ fn update(approved: Option<&str>) -> Result<String, String> {
     for name in ["topbar", "reshell"] {
         let moved = fs::read_dir(bar_dir()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with(&format!("{name}.exe.old")));
         // without its logon task (a Run-key install) it could not be started again from here: it keeps running until the next sign-in
-        if moved && crate::task::exists(name) && run("taskkill", &["/f", "/im", &format!("{name}.exe")]).is_ok() {
-            let _ = crate::task::run(name);
-            log(&format!("autoupdate: {name} was restarted on its new exe"));
+        if !moved || !crate::task::exists(name) {
+            continue;
+        }
+        use winrust_common::proc;
+        let exe = bar_dir().join(format!("{name}.exe"));
+        let old = proc::running(&exe);
+        if old.is_empty() {
+            continue; // not running: ended by the user, or nobody is signed in
+        }
+        // ended with a code of its own: the watchdog brings such a bar back, one the user ended it leaves closed
+        let again = restart(
+            || old.iter().all(|&p| proc::end(p, proc::ENDED_FOR_UPDATE, 10_000)),
+            || _ = crate::task::run(name),
+            || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                proc::running(&exe).iter().any(|p| !old.contains(p))
+            },
+        );
+        match again {
+            Ok(()) => log(&format!("autoupdate: {name} was restarted on its new exe")),
+            Err(why) => log(&format!("autoupdate: {name} {why}")),
         }
     }
     // "Installed apps" kept the version of the first install
@@ -176,6 +194,21 @@ fn update(approved: Option<&str>) -> Result<String, String> {
     }
     drop(one);
     combine_outcomes(r, own)
+}
+
+/// Ends the old processes of a swapped program and starts it again: only once they are gone (the Task Scheduler drops a start
+/// while it still counts an instance as running), and again until a new one is there.
+fn restart(end_old: impl FnOnce() -> bool, mut start: impl FnMut(), mut is_up: impl FnMut() -> bool) -> Result<(), &'static str> {
+    if !end_old() {
+        return Err("could not be ended: it runs the old exe until the next sign-in");
+    }
+    for _ in 0..5 {
+        start();
+        if is_up() {
+            return Ok(());
+        }
+    }
+    Err("did not start again: it comes with the next sign-in")
 }
 
 /// What "Installed apps" shows: the installed release (version.txt), or this build when it is newer. Without the `v`.
@@ -442,6 +475,19 @@ fn enable() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swapped_program_is_started_only_after_the_old_one_is_gone_and_until_the_new_one_is_up() {
+        let log = std::cell::RefCell::new(String::new());
+        let tell = |c: char| log.borrow_mut().push(c);
+        let mut looks = 0;
+        // the first start is dropped (the old instance still counted as running): asked again
+        let r = restart(|| { tell('e'); true }, || tell('s'), || { looks += 1; looks == 2 });
+        assert_eq!((r, log.borrow().as_str()), (Ok(()), "ess"));
+        log.borrow_mut().clear();
+        assert!(restart(|| false, || tell('s'), || true).is_err() && log.borrow().is_empty(), "the old one stays: no start beside it");
+        assert!(restart(|| true, || tell('s'), || false).is_err() && log.borrow().len() == 5, "given up after five tries");
+    }
 
     #[test]
     fn every_released_file_has_a_place_to_be_updated_in() {
