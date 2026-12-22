@@ -467,9 +467,9 @@ pub(crate) const G_UNPIN_BAR: &str = "M12 17v5M9 4h6l-1 5 3 3v2H7v-2l3-3zM3 3l18
 /// The words of the row that pins an app to the bar, or takes it off.
 pub(crate) fn pin_bar_label(pinned: bool) -> &'static str {
     if pinned {
-        t!("ÐžÑ‚ÐºÑ€ÐµÐ¿Ð¸Ñ‚ÑŒ Ð¾Ñ‚ Ð¿Ð°Ð½ÐµÐ»Ð¸", "Unpin from the bar", ja: "ãƒãƒ¼ã‹ã‚‰å›ºå®šã‚’å¤–ã™", pt: "Desafixar da barra", zh: "ä»Žä»»åŠ¡æ å–æ¶ˆå›ºå®š")
+        t!("Открепить от панели", "Unpin from the bar", ja: "バーから固定を外す", pt: "Desafixar da barra", zh: "从任务栏取消固定")
     } else {
-        t!("Ð—Ð°ÐºÑ€ÐµÐ¿Ð¸Ñ‚ÑŒ Ð½Ð° Ð¿Ð°Ð½ÐµÐ»Ð¸", "Pin to the bar", ja: "ãƒãƒ¼ã«å›ºå®šã™ã‚‹", pt: "Fixar na barra", zh: "å›ºå®šåˆ°ä»»åŠ¡æ ")
+        t!("Закрепить на панели", "Pin to the bar", ja: "バーに固定する", pt: "Fixar na barra", zh: "固定到任务栏")
     }
 }
 
