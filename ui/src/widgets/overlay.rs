@@ -100,12 +100,14 @@ pub struct Dialog {
     pub width: f32,
     /// The first button stands apart, at the left edge: another way out than yes or no ("Don't save").
     pub apart: bool,
+    /// A button beside the primary one that is written in red: it does harm, and the primary one is the way out of it.
+    pub red: Option<usize>,
 }
 
 impl Dialog {
     #[must_use]
     pub fn new(title: impl Into<String>, text: impl Into<String>, buttons: &[&str]) -> Self {
-        Self { title: title.into(), text: text.into(), icon: None, danger: false, buttons: buttons.iter().map(|b| (*b).to_string()).collect(), cancel: 0, width: 400.0, apart: false }
+        Self { title: title.into(), text: text.into(), icon: None, danger: false, buttons: buttons.iter().map(|b| (*b).to_string()).collect(), cancel: 0, width: 400.0, apart: false, red: None }
     }
 
     #[must_use]
@@ -675,7 +677,7 @@ impl Overlays {
         }
         let r = Rect::new(((win.w - d.width) / 2.0).round(), ((win.h - h) / 2.0).round(), d.width, h);
         let widths: Vec<f32> = d.buttons.iter().map(|b| 28.0 + c.measure(b, label_f).ceil()).collect();
-        let (title, text, icon, danger, buttons, focus, apart) = (d.title.clone(), d.text.clone(), d.icon, d.danger, d.buttons.clone(), s.focus, d.apart);
+        let (title, text, icon, danger, buttons, focus, apart, red) = (d.title.clone(), d.text.clone(), d.icon, d.danger, d.buttons.clone(), s.focus, d.apart, d.red);
         c.faded(k, |c| {
             c.transformed(r.cx(), r.cy(), 0.95 + 0.05 * k, 0.0, 0.0, |c| {
                 c.outside(r, 16.0, |c| c.shadow(r, 16.0, 30.0, 80.0, Rgba::css(0, 0, 0, 0.5)));
@@ -711,7 +713,7 @@ impl Overlays {
                         if hot.hover > 0.0 {
                             c.fill(b, 10.0, Rgba::pure_white(0.12 * hot.hover));
                         }
-                        let ink = if primary { if danger { Rgba::pure_white(1.0) } else { look::ON_ACCENT } } else { look::T1 };
+                        let ink = if primary { if danger { Rgba::pure_white(1.0) } else { look::ON_ACCENT } } else if red == Some(i) { look::RED } else { look::T1 };
                         c.text(&buttons[i], b, label_f, ink, Align::Center);
                     });
                     if i == focus {

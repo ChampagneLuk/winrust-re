@@ -12,7 +12,7 @@ use std::{
 use winrust_ui::core::App;
 
 use super::{
-    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobView, NewType, Opts, Place, Places, Scope},
+    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobEnd, JobView, How, NewType, Opts, Place, Places, Scope, Wait},
     look::{DriveKind, IconKind, Special},
     model::{Fm, Hook, Ren, View, bin_dir, pc_dir},
     text,
@@ -20,10 +20,10 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 34] = [
-    "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
+pub const STATES: [&str; 42] = [
+    "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copy", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
     "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts", "new-menu", "view-menu", "tab-tear",
-    "copying-queued", "close-ask",
+    "close-ask", "copy-details", "copy-paused", "copy-paused-row", "copy-calc", "copy-queue", "copy-queue-row", "copy-failed", "copy-done", "copy-cancelled",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -183,8 +183,8 @@ pub struct Fake {
     pub pins: Mutex<Vec<PathBuf>>,
     flags: Mutex<(bool, bool)>,
     pub job: Mutex<Option<JobView>>,
-    /// How many pastes wait for the job.
-    pub waiting: std::sync::atomic::AtomicUsize,
+    /// The pastes that wait for the job.
+    pub queue: Mutex<Vec<Wait>>,
     /// Every call the window made on the machine, in order, as a line of text.
     pub calls: Mutex<Vec<String>>,
     era: AtomicU32,
@@ -202,7 +202,7 @@ pub struct Fake {
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), waiting: 0.into(), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), queue: Mutex::new(Vec::new()), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
     }
 }
 
@@ -387,13 +387,13 @@ impl Backend for Fake {
         self.job.lock().unwrap().is_some()
     }
 
-    fn waiting(&self) -> usize {
-        self.waiting.load(Relaxed)
+    fn queue(&self) -> Vec<Wait> {
+        self.queue.lock().unwrap().clone()
     }
 
     fn stop_jobs(&self) -> bool {
         self.note("stop_jobs");
-        self.waiting.store(0, Relaxed);
+        self.queue.lock().unwrap().clear();
         self.busy()
     }
 
@@ -428,6 +428,12 @@ impl Backend for Fake {
     fn run(&self, _owner: isize, d: Do) {
         self.note(format!("{d:?}"));
         match &d {
+            Do::JobPause(on) => {
+                if let Some(j) = self.job.lock().unwrap().as_mut() {
+                    j.paused = *on;
+                }
+            }
+            Do::JobDrop(id) => self.queue.lock().unwrap().retain(|q| q.id != *id),
             Do::BinRestore(ids) | Do::BinPurge(ids) | Do::BinEmpty(ids) | Do::BinTake { ids, .. } => self.bin.lock().unwrap().retain(|i| !ids.contains(&i.info)),
             _ => {}
         }
@@ -436,6 +442,23 @@ impl Backend for Fake {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // the states
+
+/// The board's copy: 46 % of 684 files and 2.6 GB at 112 MB a second.
+fn demo_job(label: String) -> JobView {
+    let all = (2.6 * GIB) as u64;
+    JobView {
+        label,
+        frac: Some(0.46),
+        can_pause: true,
+        keeps: true,
+        rate: 112 << 20,
+        left: Some(13),
+        files: (315, 684),
+        bytes: ((1.2 * GIB) as u64, all),
+        file: r"node_modules\@babel\runtime\helpers\esm\asyncToGenerator.js".into(),
+        ..JobView::default()
+    }
+}
 
 /// A window in a state of the design, and the machine it runs on.
 #[must_use]
@@ -578,15 +601,35 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
                 fm.rename_begin(i, &mut cx);
             }
         }
-        "copying" | "copying-queued" | "close-ask" => {
-            if state != "copying" {
-                fake.waiting.store(2, Relaxed);
+        s if s.starts_with("copy") || s == "close-ask" => {
+            // the names of the board; the verbs are the program's own, in the language of the render
+            let name = |n: &str, cut: bool| crate::jobs::named(&[p(n)], cut).0;
+            let mut job = demo_job(name("Temp", false));
+            job.paused = s.starts_with("copy-paused");
+            if s == "copy-calc" {
+                (job.frac, job.rate, job.left, job.files, job.bytes, job.file) = (None, 0, None, (0, 0), (0, 0), String::new());
             }
-            if state == "close-ask" {
+            if s.contains("queue") || s == "close-ask" {
+                let w = |id: u64, n: &str, cut: bool, to: &str| Wait { id, label: name(n, cut), to: p(to) };
+                *fake.queue.lock().unwrap() = vec![w(1, "Screenshots", true, r"D:\"), w(2, "design-assets", false, r"E:\"), w(3, "Plan 2027.docx", false, &format!(r"{HOME}\Documents"))];
+            }
+            let end = |how: How| JobEnd { id: 7, noun: "Temp".into(), how, frac: 0.92, ..JobEnd::default() };
+            match s {
+                "copy-done" => fm.ended = Some((end(How::Done), u64::MAX)),
+                "copy-cancelled" => fm.ended = Some((end(How::Cancelled), u64::MAX)),
+                "copy-failed" => {
+                    let by = |who: &str| winrust_common::tf!("занят: {}", "in use by {}", ja: "{} が使用中", pt: "em uso por {}", zh: "正被 {} 使用", who);
+                    let denied = winrust_common::t!("нет доступа", "access denied", ja: "アクセスが拒否されました", pt: "acesso negado", zh: "拒绝访问");
+                    let files = [("session.lock", by("Telegram")), (r"cache\index.db", denied.to_string()), ("setup-2026-11.log", by("Installer"))];
+                    fm.fails.push(JobEnd { files: files.into_iter().map(|(n, w)| (format!(r"Temp\{n}"), w)).collect(), retry: true, ..end(How::Failed) });
+                }
+                _ => *fake.job.lock().unwrap() = Some(job),
+            }
+            fm.job = fake.job.lock().unwrap().clone();
+            fm.job_open = matches!(s, "copy-details" | "copy-paused" | "copy-calc" | "copy-queue");
+            if s == "close-ask" {
                 fm.hook = Hook::CloseAsk;
             }
-            *fake.job.lock().unwrap() = Some(JobView { label: "Copying Temp".into(), frac: Some(0.46) });
-            fm.job = fake.job.lock().unwrap().clone();
             fm.select_names(&["Projects".to_string()]);
         }
         "usb-ejected" => {

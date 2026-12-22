@@ -763,10 +763,13 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 0
             }
             WM_JOB => {
-                let err = *Box::from_raw(wp as *mut Option<String>);
-                cut_finished(err.is_none());
+                let end = *Box::from_raw(wp as *mut jobs::End);
+                cut_finished(end.how == jobs::How::Done);
                 reload(h);
-                if let Some(e) = err { MessageBoxW(h, w(&e).as_ptr(), w("WinRust Explorer").as_ptr(), MB_ICONWARNING); }
+                if end.how == jobs::How::Failed { // no panel here, and no Retry: what is left of the job is let go
+                    jobs::take_retry(end.id);
+                    MessageBoxW(h, w(&end.text()).as_ptr(), w("WinRust Explorer").as_ptr(), MB_ICONWARNING);
+                }
                 0
             }
             // NM_RCLICK returns 1, so this only sees what it missed: the Menu key and Shift+F10 on the list (at the selected row,

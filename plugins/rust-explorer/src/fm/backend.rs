@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 use super::look::{DriveKind, IconKind};
 use crate::Row;
 
+pub use crate::jobs::{End as JobEnd, How, View as JobView};
 pub use crate::recycle::{BinDone, BinOp, Item as BinItem};
 pub use super::newtypes::NewType;
 pub use crate::search::Scope;
+pub(crate) use crate::files::Wait;
 
 /// How a listing is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,14 +92,6 @@ pub struct Facts {
     pub dims: Option<(u32, u32)>,
 }
 
-/// A copy, packing or unpacking in progress.
-#[derive(Clone, Debug, PartialEq)]
-pub struct JobView {
-    pub label: String,
-    /// 0..1; none while the size is not known yet.
-    pub frac: Option<f32>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
     /// "Group by date" (a file in the settings folder, as before).
@@ -162,6 +156,13 @@ pub enum Do {
     Thumb { path: PathBuf, icon: bool, size: i32 },
     Eject(PathBuf),
     JobCancel,
+    /// Holds the running job, or lets it go on.
+    JobPause(bool),
+    /// Goes on with what the failed job of this number could not do; the second lets it go.
+    JobRetry(u64),
+    JobForget(u64),
+    /// Takes one paste out of the queue.
+    JobDrop(u64),
     /// The "Choose an app" window (`crate::openwith`): what can open the file. A worker gathers it and the window gets `MSG_APPS`
     /// twice (the apps of the file's type, then all the others) and a `MSG_APP_ICON` for each app.
     Apps(PathBuf),
@@ -230,9 +231,9 @@ pub trait Backend: Send + Sync {
     fn job(&self) -> Option<JobView>;
     /// A copy, packing or unpacking runs (only one at a time).
     fn busy(&self) -> bool;
-    /// How many pastes wait for the running job.
-    fn waiting(&self) -> usize {
-        0
+    /// The pastes that wait for the running job.
+    fn queue(&self) -> Vec<Wait> {
+        Vec::new()
     }
     /// The running job is asked to stop and the waiting pastes are dropped; true when the job now ends by itself (`WM_JOB` follows).
     fn stop_jobs(&self) -> bool {
@@ -410,15 +411,15 @@ impl Backend for Real {
     }
 
     fn job(&self) -> Option<JobView> {
-        crate::jobs::progress().map(|(label, frac)| JobView { label, frac })
+        crate::jobs::progress()
     }
 
     fn busy(&self) -> bool {
         crate::jobs::busy()
     }
 
-    fn waiting(&self) -> usize {
-        crate::waiting()
+    fn queue(&self) -> Vec<Wait> {
+        crate::queue()
     }
 
     fn stop_jobs(&self) -> bool {

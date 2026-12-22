@@ -3,7 +3,7 @@
 //! desktop, GDI) is `desktop.rs` and is left as it is.
 //!
 //! * `model`: the state and what a click or a key does to it, with no window; `ops`: the commands and menus; `app`: the window's events;
-//! * `draw`: painting; `look`: palette and icons; `text`: dates, types, counts;
+//! * `draw`: painting; `jobview`: the running job and what is left of a failed one; `look`: palette and icons; `text`: dates, types, counts;
 //! * `backend`: what touches the machine (`Real`), `live`: how the live window does it; `demo`: the made-up machine of the design
 //!   and the states `--render` shows; `check`: the benchmark and self-test.
 pub mod app;
@@ -13,6 +13,7 @@ pub mod check;
 pub mod clipcue;
 pub mod demo;
 pub mod draw;
+pub mod jobview;
 pub mod live;
 pub mod look;
 pub mod model;

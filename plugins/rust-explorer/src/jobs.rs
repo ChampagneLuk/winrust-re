@@ -2,7 +2,7 @@
 //! ZIP packing (files compressed on all cores, by our own deflate) and unpacking ZIP / 7z. Progress shows in the status line (`status_text`),
 //! the end comes to the window as WM_JOB.
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -13,46 +13,258 @@ use std::{
 };
 use winrust_common::{t, tf};
 
+/// What a job is, for what can be asked of it.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// Our own copier: it pauses, and a cancel leaves what has arrived.
+    Copy,
+    /// Packing and unpacking: it pauses, and a cancel removes what it was making.
+    Archive,
+    /// Ours too, but nobody asks it anything on the way: it runs to its end.
+    Whole,
+    /// The shell's own copy: our pause and cancel do not reach it (it has its own box and Cancel button).
+    Shell,
+}
+
 pub struct Progress {
-    pub what: String, // "Copying", "Packing x.zip"...
+    label: String, // "Copying Temp", "Packing x.zip"...
+    noun: String,  // what it is about, for the line that says how it ended: "Temp", "3 items", "x.zip"
+    kind: Kind,
     pub files: AtomicU64,
     pub total_files: AtomicU64,
     pub bytes: AtomicU64,
     pub total_bytes: AtomicU64,
-    cancel: AtomicBool, // Esc: packing and unpacking stop at the next step
-    done: AtomicBool, // this job's own end: its ticker stops on it, not on RUNNING (a job that starts next sets that again)
-    started: Instant,
-    shell: bool, // the shell's own copy: our cancel does not reach it (it has its own box and Cancel button)
+    lost: AtomicU64,     // the bytes of files that did not go through: no time is left for them
+    at: Mutex<PathBuf>,  // the file being copied, from the destination folder on
+    meter: Mutex<Meter>,
+    cancel: AtomicBool,  // Esc: the job stops at the next step
+    paused: AtomicBool,
+    done: AtomicBool,    // this job's own end: its ticker stops on it, not on RUNNING (a job that starts next sets that again)
 }
 
 impl Progress {
+    fn of(label: String, noun: String, kind: Kind) -> Arc<Progress> {
+        Arc::new(Progress { label, noun, kind, files: 0.into(), total_files: 0.into(), bytes: 0.into(), total_bytes: 0.into(), lost: 0.into(), at: Mutex::default(), meter: Mutex::default(), cancel: false.into(), paused: false.into(), done: false.into() })
+    }
+
+    #[cfg(test)]
     fn new(what: String, shell: bool) -> Arc<Progress> {
-        Arc::new(Progress { what, files: 0.into(), total_files: 0.into(), bytes: 0.into(), total_bytes: 0.into(), cancel: false.into(), done: false.into(), started: Instant::now(), shell })
+        Progress::of(what.clone(), what, if shell { Kind::Shell } else { Kind::Copy })
     }
 
     fn cancelled(&self) -> bool {
         self.cancel.load(Relaxed)
     }
+
+    /// Asked between two steps of the work: waits for as long as the job is paused, then says whether it is to stop. A cancel ends the
+    /// wait, so a paused job is stopped (and the session's end does not wait for it) like one that runs.
+    fn halted(&self) -> bool {
+        while self.paused.load(Relaxed) && !self.cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        self.cancelled()
+    }
+
+    /// How far it is, 0 to 1; None while its size is not known (one 7z is one step: nothing to tell before its end).
+    fn frac(&self) -> Option<f32> {
+        let (b, tb, f, tf) = (self.bytes.load(Relaxed), self.total_bytes.load(Relaxed), self.files.load(Relaxed), self.total_files.load(Relaxed));
+        let part = |n: u64, of: u64| (n as f64 / of as f64).clamp(0.0, 1.0) as f32;
+        if tb > 0 { Some(part(b, tb)) } else if tf > 1 { Some(part(f, tf)) } else { None }
+    }
+
+    fn view(&self) -> View {
+        let (b, tb) = (self.bytes.load(Relaxed), self.total_bytes.load(Relaxed));
+        let rate = self.meter.lock().unwrap().rate();
+        let at = self.at.lock().unwrap().clone();
+        // the label says which folder is copied: the path goes on from there
+        let inside: PathBuf = at.components().skip(1).collect();
+        View {
+            label: self.label.clone(),
+            frac: self.frac(),
+            paused: self.paused.load(Relaxed),
+            can_pause: matches!(self.kind, Kind::Copy | Kind::Archive),
+            keeps: matches!(self.kind, Kind::Copy | Kind::Shell),
+            rate,
+            left: time_left(tb.saturating_sub(b + self.lost.load(Relaxed)), rate),
+            files: (self.files.load(Relaxed), self.total_files.load(Relaxed)),
+            bytes: (b, tb),
+            file: (if inside.as_os_str().is_empty() { at } else { inside }).to_string_lossy().into_owned(),
+        }
+    }
+}
+
+/// What the window draws of the job that runs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct View {
+    pub label: String,
+    /// 0 to 1; None while its size is not known yet.
+    pub frac: Option<f32>,
+    pub paused: bool,
+    pub can_pause: bool,
+    /// A cancel leaves what has arrived (a copy); a pack or an unpack takes its half away.
+    pub keeps: bool,
+    /// Bytes a second, 0 while that cannot be told.
+    pub rate: u64,
+    /// The seconds that are left, None while that cannot be told.
+    pub left: Option<u64>,
+    /// Done and in all.
+    pub files: (u64, u64),
+    pub bytes: (u64, u64),
+    /// The file being copied ("" when the job names none).
+    pub file: String,
+}
+
+/// How fast a job goes now: from how much it had done at the looks of the last few seconds. Its clock stands while the job is paused.
+#[derive(Default)]
+struct Meter {
+    ms: u64,
+    seen: Option<u64>,
+    looks: VecDeque<(u64, u64)>,
+}
+
+/// How far back the speed looks, and how often it takes a look, ms of the job's own running time.
+const LOOK_BACK: u64 = 6000;
+const LOOK_EVERY: u64 = 500;
+
+impl Meter {
+    /// A look at the job at `now` (ms, any clock) when it had done `bytes`.
+    fn look(&mut self, now: u64, bytes: u64, paused: bool) {
+        // a gap of seconds between two looks is the computer asleep, not the job at work
+        let step = now.saturating_sub(self.seen.replace(now).unwrap_or(now)).min(1000);
+        if paused {
+            return;
+        }
+        self.ms += step;
+        if self.looks.back().is_some_and(|l| self.ms - l.0 < LOOK_EVERY) {
+            return;
+        }
+        self.looks.push_back((self.ms, bytes));
+        while self.looks.len() > 2 && self.ms - self.looks[0].0 > LOOK_BACK {
+            self.looks.pop_front();
+        }
+    }
+
+    /// Bytes a second, 0 until a second has been seen.
+    fn rate(&self) -> u64 {
+        let (Some(a), Some(b)) = (self.looks.front(), self.looks.back()) else { return 0 };
+        let ms = b.0 - a.0;
+        if ms < 1000 { 0 } else { (u128::from(b.1.saturating_sub(a.1)) * 1000 / u128::from(ms)) as u64 }
+    }
+}
+
+/// The seconds `bytes` take at `rate` bytes a second, rounded up; None when nothing moves, or so slowly that a number says nothing.
+fn time_left(bytes: u64, rate: u64) -> Option<u64> {
+    if rate == 0 { return None; }
+    Some(bytes.div_ceil(rate)).filter(|s| *s < 100 * 3600)
 }
 
 static JOB: Mutex<Option<Arc<Progress>>> = Mutex::new(None);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// The label of the job that runs and how far it is, 0 to 1 (None while its size is not known yet): what the window's status line draws.
-pub fn progress() -> Option<(String, Option<f32>)> {
-    let p = JOB.lock().unwrap().clone()?;
-    let (b, tb, f, tf) = (p.bytes.load(Relaxed), p.total_bytes.load(Relaxed), p.files.load(Relaxed), p.total_files.load(Relaxed));
-    let frac = if tb > 0 { Some((b as f64 / tb as f64).clamp(0.0, 1.0) as f32) } else if tf > 0 { Some((f as f64 / tf as f64).clamp(0.0, 1.0) as f32) } else { None };
-    // "Copying Temp  ·  46%  ·  112 MB/s": the design's label, with how far and how fast
-    let mut label = p.what.clone();
-    if let Some(x) = frac {
-        label += &format!("  \u{00B7}  {}%", (x * 100.0).round());
+/// The job that runs, as the window's status line and its panel draw it.
+pub fn progress() -> Option<View> {
+    JOB.lock().unwrap().as_ref().map(|p| p.view())
+}
+
+/// Holds the job, or lets it go on. A file being copied is held where it is (under a name that says it is not whole), a small one is
+/// copied to its end first; a move has deleted nothing before every file has arrived.
+pub fn pause(on: bool) {
+    if let Some(p) = JOB.lock().unwrap().as_ref().filter(|p| matches!(p.kind, Kind::Copy | Kind::Archive)) {
+        p.paused.store(on, Relaxed);
     }
-    if tb > 0 {
-        let secs = p.started.elapsed().as_secs_f64().max(0.1);
-        label += &format!("  \u{00B7}  {}", tf!("{}/с", "{}/s", ja: "{}/秒", pt: "{}/s", zh: "{}/秒", super::size_text((b as f64 / secs) as u64)));
+}
+
+// ---------- how it ended ----------
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    #[default]
+    Done,
+    Cancelled,
+    Failed,
+}
+
+/// How a job ended: what the window gets with WM_JOB.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct End {
+    /// The job's number, for [`take_retry`].
+    pub id: u64,
+    pub noun: String,
+    pub how: How,
+    /// How far it got.
+    pub frac: f32,
+    /// What there is to say besides the files.
+    pub note: String,
+    /// The files that did not go through, and why.
+    pub files: Vec<(String, String)>,
+    /// What is left can be tried again.
+    pub retry: bool,
+}
+
+impl End {
+    /// "Completed · Temp".
+    pub fn title(&self) -> String {
+        let how = match self.how {
+            How::Done => t!("Готово", "Completed", ja: "完了", pt: "Concluído", zh: "已完成"),
+            How::Cancelled => cancelled(),
+            How::Failed => t!("Не удалось", "Failed", ja: "失敗", pt: "Falha", zh: "失败"),
+        };
+        format!("{how} \u{00B7} {}", self.noun)
     }
-    Some((label, frac))
+
+    /// All of it as one text, for a message box (the desktop has no panel).
+    pub fn text(&self) -> String {
+        let more = if self.files.len() > 5 { tf!("\n… и ещё {}", "\n… and {} more", ja: "\n… ほか {} 件", pt: "\n… e mais {}", zh: "\n… 还有 {} 个", self.files.len() - 5) } else { String::new() };
+        let files: String = self.files.iter().take(5).map(|(n, w)| format!("\n{n}: {w}")).collect();
+        let note = if self.note.is_empty() { String::new() } else { format!("\n{}", self.note) };
+        format!("{}{note}{files}{more}", self.title())
+    }
+}
+
+fn cancelled() -> &'static str {
+    t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消")
+}
+
+/// Why a job did not do all of it. A cancel is one too, with [`cancelled`] as its note, so that a cut stays on the clipboard.
+struct Failed {
+    note: String,
+    files: Vec<(String, String)>,
+    again: Option<Retry>,
+}
+
+impl From<String> for Failed {
+    fn from(note: String) -> Self {
+        Failed { note, files: vec![], again: None }
+    }
+}
+
+/// What is left of a job that failed, ready to be tried again.
+pub struct Retry {
+    pub label: String,
+    pub from: Vec<PathBuf>,
+    pub to: PathBuf,
+    pub cut: bool,
+    pub go: Box<dyn FnOnce(isize) -> bool + Send>,
+}
+
+static RETRIES: Mutex<Vec<(u64, Retry)>> = Mutex::new(Vec::new());
+
+/// What Retry of the job `id` does; it is given out once (and dropped, when the failure is closed).
+pub fn take_retry(id: u64) -> Option<Retry> {
+    let mut v = RETRIES.lock().unwrap();
+    let i = v.iter().position(|r| r.0 == id)?;
+    Some(v.remove(i).1)
+}
+
+fn ended(p: &Progress, r: Result<(), Failed>) -> End {
+    static ID: AtomicU64 = AtomicU64::new(1);
+    let mut end = End { id: ID.fetch_add(1, Relaxed), noun: p.noun.clone(), frac: p.frac().unwrap_or(0.0), ..End::default() };
+    if let Err(f) = r {
+        end.how = if f.note == cancelled() { How::Cancelled } else { How::Failed };
+        (end.note, end.files, end.retry) = (f.note, f.files, f.again.is_some());
+        RETRIES.lock().unwrap().extend(f.again.map(|r| (end.id, r)));
+    }
+    end
 }
 
 pub fn busy() -> bool {
@@ -66,7 +278,7 @@ pub fn cancel() -> bool {
     crate::files::drop_waiting();
     JOB.lock().unwrap().as_ref().is_some_and(|p| {
         p.cancel.store(true, Relaxed);
-        !p.shell
+        p.kind != Kind::Shell
     })
 }
 
@@ -90,7 +302,7 @@ pub(crate) static TURN: Mutex<()> = Mutex::new(());
 pub(crate) fn hold(shell: bool) -> std::sync::mpsc::Sender<()> {
     use std::sync::mpsc::RecvTimeoutError::Timeout;
     let (tx, rx) = std::sync::mpsc::channel::<()>();
-    assert!(spawn(0, "held".into(), shell, move |p| {
+    assert!(spawn(0, "held".into(), "held".into(), if shell { Kind::Shell } else { Kind::Copy }, move |p| {
         while !p.cancelled() && rx.recv_timeout(std::time::Duration::from_millis(10)) == Err(Timeout) {}
         Ok(())
     }));
@@ -105,19 +317,25 @@ fn background_io() {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
 }
 
-/// Runs `f` on a worker thread; its error (or None) is posted to `h` as WM_JOB (wp = Box<Option<String>>).
-fn spawn(h: isize, what: String, shell: bool, f: impl FnOnce(&Progress) -> Result<(), String> + Send + 'static) -> bool {
+/// Runs `f` on a worker thread; how it ended is posted to `h` as WM_JOB (wp = Box<End>).
+fn spawn(h: isize, label: String, noun: String, kind: Kind, f: impl FnOnce(&Progress) -> Result<(), Failed> + Send + 'static) -> bool {
     if RUNNING.swap(true, Relaxed) {
         return false;
     }
-    let p = Progress::new(what, shell);
+    let p = Progress::of(label, noun, kind);
     *JOB.lock().unwrap() = Some(p.clone());
     let ticker = std::thread::spawn({
         let p = p.clone();
         move || {
-            // tell the window a few times a second while the job runs: it draws the progress
+            // tell the window a few times a second while the job runs: it draws the progress. A paused job stands still: told once
+            let (start, mut stood) = (Instant::now(), false);
             while !p.done.load(Relaxed) {
-                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(h as _, super::fm::live::MSG_TICK, 0, 0) };
+                let paused = p.paused.load(Relaxed);
+                p.meter.lock().unwrap().look(start.elapsed().as_millis() as u64, p.bytes.load(Relaxed), paused);
+                if !(paused && stood) {
+                    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(h as _, super::fm::live::MSG_TICK, 0, 0) };
+                }
+                stood = paused;
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
             drop(p);
@@ -125,12 +343,12 @@ fn spawn(h: isize, what: String, shell: bool, f: impl FnOnce(&Progress) -> Resul
     });
     std::thread::spawn(move || {
         background_io(); // the walk, the delete of a moved source, the packing: all of it behind the window and other programs
-        let r = f(&p);
+        let end = ended(&p, f(&p));
         *JOB.lock().unwrap() = None;
         p.done.store(true, Relaxed);
         RUNNING.store(false, Relaxed);
         let _ = ticker.join();
-        let msg = Box::new(r.err());
+        let msg = Box::new(end);
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(h as _, super::WM_JOB, Box::into_raw(msg) as usize, 0) };
     });
     true
@@ -143,17 +361,20 @@ type Entry = (PathBuf, PathBuf, Option<u64>, Option<SystemTime>);
 
 /// Everything under `src`, folders before their contents. Links and junctions to folders are not followed (no loops).
 fn walk(src: &Path, rel: PathBuf, out: &mut Vec<Entry>) -> std::io::Result<()> {
-    walk_links(src, rel, out, &mut vec![])
+    walk_links(src, rel, out, &mut vec![], &|| false)
 }
 
-/// [`walk`] that also says which folder links it left out.
-fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// [`walk`] that also says which folder links it left out, and that ends (with an error) when `stop` says so.
+fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<PathBuf>, stop: &dyn Fn() -> bool) -> std::io::Result<()> {
+    if stop() {
+        return Err(std::io::ErrorKind::Interrupted.into());
+    }
     let md = fs::symlink_metadata(src)?;
     if md.is_dir() {
         out.push((src.to_path_buf(), rel.clone(), None, None));
         for e in fs::read_dir(src)? {
             let e = e?;
-            walk_links(&e.path(), rel.join(e.file_name()), out, links)?;
+            walk_links(&e.path(), rel.join(e.file_name()), out, links, stop)?;
         }
     } else if md.file_type().is_symlink() && fs::metadata(src).is_ok_and(|m| m.is_dir()) {
         // a directory link: skipped on purpose
@@ -376,27 +597,86 @@ fn io_threads(from: (Option<bool>, Option<u32>), to: (Option<bool>, Option<u32>)
 
 const BIG: u64 = 256 << 20;
 
+/// A file up to this size is copied to its end before a pause holds the job. A bigger one may be held (or cut off by a power failure)
+/// half-way, and Windows gives the copy its full size at once: until it is whole it has a name that says it is not.
+const WHOLE: u64 = 1 << 20;
+
+/// Where a big file is written until it is whole: a name of its own beside `dst` (cut, so that it is not too long for the disk).
+fn partial_name(dst: &Path) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let (mut short, mut len) = (String::new(), 0);
+    for ch in dst.file_name().unwrap_or_default().to_string_lossy().chars() {
+        len += ch.len_utf16();
+        if len > 200 { break; }
+        short.push(ch);
+    }
+    dst.with_file_name(format!("{short}.{:x}-{:x}.partial", std::process::id(), N.fetch_add(1, Relaxed)))
+}
+
+/// Copies one file to `dst`, over nothing. What stands at `dst` afterwards is the whole file or nothing, whatever stopped the copy.
+fn copy_file(src: &Path, dst: &Path, size: u64, unbuffered: bool, p: &Progress) -> std::io::Result<()> {
+    if size <= WHOLE {
+        return copy_bytes(src, dst, size, false, p);
+    }
+    if !absent(dst) {
+        p.lost.fetch_add(size, Relaxed);
+        return Err(std::io::Error::from_raw_os_error(80)); // the file exists: not found out after all of it was copied
+    }
+    let part = partial_name(dst);
+    if let Err(e) = copy_bytes(src, &part, size, unbuffered, p) {
+        // Windows has deleted it already; 80, 183: the name was something else's, which is left alone
+        if !matches!(e.raw_os_error(), Some(80 | 183)) { let _ = fs::remove_file(&part); }
+        return Err(e);
+    }
+    settle(&part, dst).inspect_err(|_| {
+        let _ = fs::remove_file(&part);
+        p.bytes.fetch_sub(size, Relaxed);
+        p.lost.fetch_add(size, Relaxed);
+    })
+}
+
+/// Gives the whole file its name. An antivirus that is reading what was just written lets go in a moment.
+fn settle(part: &Path, dst: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match crate::recycle::move_new(part, dst) {
+            Err(e) if tries < 20 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// CopyFileExW; with `unbuffered` (two different solid-state disks) big files go past the cache (faster there, and they do not push
 /// everything else out of memory). On one disk, or a spinning one, that makes the head go back and forth between small reads and writes.
-fn copy_file(src: &Path, dst: &Path, size: u64, unbuffered: bool, p: &Progress) -> std::io::Result<()> {
+fn copy_bytes(src: &Path, dst: &Path, size: u64, unbuffered: bool, p: &Progress) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, CopyFileExW};
     unsafe extern "system" fn cb(_total: i64, done: i64, _st: i64, _sd: i64, _id: u32, _r: u32, _s: *mut core::ffi::c_void, _d: *mut core::ffi::c_void, data: *const core::ffi::c_void) -> u32 {
-        let (prog, last) = unsafe { &mut *(data as *mut (&Progress, u64)) };
+        let (prog, last, hold) = unsafe { &mut *(data as *mut (&Progress, u64, bool)) };
         prog.bytes.fetch_add(done as u64 - *last, Relaxed);
         *last = done as u64;
-        if prog.cancelled() { 1 } else { 0 } // PROGRESS_CANCEL: the copy of this file stops and its half-written target is deleted by Windows
+        let stop = if *hold { prog.halted() } else { prog.cancelled() };
+        if stop { 1 } else { 0 } // PROGRESS_CANCEL: the copy of this file stops and its half-written target is deleted by Windows
     }
     // a path past MAX_PATH goes to CopyFileExW in its \\?\ form (it would not find the file otherwise)
     let w = |p: &Path| -> Vec<u16> { crate::longpath::wide(p) };
-    let mut state: (&Progress, u64) = (p, 0);
+    let hold = size > WHOLE;
+    let mut state: (&Progress, u64, bool) = (p, 0, hold);
     let copied = with_cache_if_refused(dst, unbuffered && size >= BIG, p, |raw| {
         p.bytes.fetch_sub(state.1, Relaxed); // what a refused first attempt reported is counted again
-        state = (p, 0);
+        state = (p, 0, hold);
         let flags = COPY_FILE_FAIL_IF_EXISTS | if raw { COPY_FILE_NO_BUFFERING } else { 0 };
         let ok = unsafe { CopyFileExW(w(src).as_ptr(), w(dst).as_ptr(), Some(cb), &mut state as *mut _ as _, std::ptr::null_mut(), flags) } != 0;
         if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
     });
-    p.bytes.fetch_add(size.saturating_sub(state.1), Relaxed); // empty files and anything the callback did not report
+    if copied.is_ok() {
+        p.bytes.fetch_add(size.saturating_sub(state.1), Relaxed); // empty files and anything the callback did not report
+    } else {
+        p.bytes.fetch_sub(state.1, Relaxed); // it did not arrive: the bar does not count it
+        p.lost.fetch_add(size, Relaxed);
+    }
     copied
 }
 
@@ -413,36 +693,239 @@ fn with_cache_if_refused(dst: &Path, raw: bool, p: &Progress, mut copy: impl FnM
     copy(false)
 }
 
+/// The label of a copy or a move of `from`, and its noun: "Copying Temp" and "Temp", "Moving 3 items" and "3 items".
+pub fn named(from: &[PathBuf], cut: bool) -> (String, String) {
+    let n = from.len();
+    let noun = if let [one] = from { super::label(one) } else { super::fm::text::items(n) };
+    // Russian wants the noun after "Копирование" in another case
+    let after = if n != 1 && winrust_common::lang!() == winrust_common::Lang::Ru { format!("{n} {}", if n % 10 == 1 && n % 100 != 11 { "объекта" } else { "объектов" }) } else { noun.clone() };
+    let label = if cut { tf!("Перемещение {}", "Moving {}", ja: "{} を移動中", pt: "Movendo {}", zh: "正在移动 {}", after) } else { tf!("Копирование {}", "Copying {}", ja: "{} をコピー中", pt: "Copiando {}", zh: "正在复制 {}", after) };
+    (label, noun)
+}
+
 /// Moves (`cut`) or copies `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own
 /// boxes ask about every clash): the window keeps answering, and the end comes as WM_JOB like the copier's. A cancelled one is an
 /// error, so a cut stays.
 pub fn shell_transfer(h: isize, from: Vec<PathBuf>, to: PathBuf, cut: bool) -> bool {
     use windows::Win32::{Foundation::E_ABORT, System::Ole::{OleInitialize, OleUninitialize}};
-    let what = if cut { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制") }.to_string();
-    spawn(h, what, true, move |_| {
+    let (label, noun) = named(&from, cut);
+    spawn(h, label, noun, Kind::Shell, move |_| {
         unsafe { OleInitialize(None) }.map_err(|e| e.message())?; // the shell's boxes want a COM apartment of their own
         let r = crate::sh::fileop(h as _, if cut { crate::sh::Op::Move } else { crate::sh::Op::Copy }, &from, &to);
         crate::undo::record_unsupported(); // it merges folders: file by file, with the shell's own answers; no way back from here
         unsafe { OleUninitialize() };
-        r.map_err(|e| if e.code() == E_ABORT { t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string() } else { e.message() })
+        r.map_err(|e| if e.code() == E_ABORT { cancelled().to_string() } else { e.message() }.into())
     })
 }
 
-/// Copies `from` into `to` (names that exist there get " (2)"); `then_delete` = a move across drives: the sources go away
-/// only when every file arrived.
-pub fn copy(h: isize, from: Vec<PathBuf>, to: PathBuf, then_delete: bool) -> bool {
-    let what = if then_delete { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制") }.to_string();
-    spawn(h, what, false, move |p| match copy_placed(&from, &to, then_delete, p) {
-        // what it made is remembered for Ctrl+Z; one that failed or was cancelled may have left half of it: no undo past that
-        Ok(placed) => {
-            if then_delete { crate::undo::record_moved(placed) } else { crate::undo::record_copied(placed) }
+/// Copies `from` into `to` (names that exist there get " (2)"); `cut` = a move across drives: the sources go away only when every
+/// file arrived.
+pub fn copy(h: isize, from: Vec<PathBuf>, to: PathBuf, cut: bool) -> bool {
+    let (label, noun) = named(&from, cut);
+    spawn(h, label, noun, Kind::Copy, move |p| carry(Plan::scan(from, to, cut, p)?, p))
+}
+
+/// Does what is left of `plan`. What it made is remembered for Ctrl+Z when all of it is there; one that failed or was cancelled left a
+/// part of it: no undo past that.
+fn carry(mut plan: Plan, p: &Progress) -> Result<(), Failed> {
+    match plan.run(p) {
+        Ok(()) => {
+            if plan.cut { crate::undo::record_moved(plan.placed) } else { crate::undo::record_copied(plan.placed) }
             Ok(())
         }
-        Err(e) => {
+        Err(mut f) => {
             crate::undo::record_unsupported();
-            Err(e)
+            if f.note != cancelled() { f.again = Some(plan.again()); }
+            Err(f)
         }
-    })
+    }
+}
+
+/// A copy or a move across drives: what was found at the start, and which files have not arrived yet. A retry goes on with those and
+/// nothing else, and a move takes its sources away only once there are none.
+struct Plan {
+    from: Vec<PathBuf>,
+    to: PathBuf,
+    cut: bool,
+    /// Where each of `from` goes (source, the path it gets in `to`).
+    placed: Vec<(PathBuf, PathBuf)>,
+    entries: Vec<Entry>,
+    /// The files of `entries` that are not there yet.
+    left: Vec<usize>,
+}
+
+impl Plan {
+    fn scan(from: Vec<PathBuf>, to: PathBuf, cut: bool, p: &Progress) -> Result<Plan, Failed> {
+        if let Some(why) = into_itself(&from, &to) {
+            return Err(why.into());
+        }
+        let mut entries = vec![];
+        let mut links = vec![];
+        let mut placed = vec![];
+        let mut taken = HashSet::new();
+        let mut unread = None;
+        for src in &from {
+            let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?.to_string_lossy().into_owned();
+            let top = to.join(apart(&name, src.is_dir(), &mut taken, |c| absent(&to.join(c))));
+            placed.push((src.clone(), top.clone()));
+            if let Err(e) = walk_links(src, PathBuf::from(top.file_name().unwrap()), &mut entries, &mut links, &|| p.halted()) {
+                unread = Some((src.display().to_string(), why(&e, src)));
+                break;
+            }
+        }
+        if p.cancelled() {
+            return Err(cancelled().to_string().into());
+        }
+        if let Some(one) = unread {
+            // nothing was touched: trying again is doing it from the start
+            let label = named(&from, cut).0;
+            let again = Retry { label, from: from.clone(), to: to.clone(), cut, go: Box::new(move |h| copy(h, from, to, cut)) };
+            return Err(Failed { note: String::new(), files: vec![one], again: Some(again) });
+        }
+        // A move deletes the source tree, and the folder links in it are not copied (a link may point anywhere): refuse before anything is touched.
+        if cut && !links.is_empty() {
+            return Err(tf!("Ссылку на папку ({}) нельзя перенести на другой диск. Ничего не перенесено.", "A folder link ({}) cannot be moved to another drive. Nothing was moved.", ja: "フォルダー リンク ({}) は別のドライブに移動できません。何も移動されていません。", pt: "Um link de pasta ({}) não pode ser movido para outra unidade. Nada foi movido.", zh: "文件夹链接（{}）无法移动到其他驱动器。未移动任何内容。", links[0].display()).into());
+        }
+        let left = (0..entries.len()).filter(|&i| entries[i].2.is_some()).collect();
+        Ok(Plan { from, to, cut, placed, entries, left })
+    }
+
+    /// The rest of this plan, to be tried again.
+    fn again(mut self) -> Retry {
+        Retry {
+            label: named(&self.from, self.cut).0,
+            from: self.from.clone(),
+            to: self.to.clone(),
+            cut: self.cut,
+            go: Box::new(move |h| {
+                let (label, noun) = named(&self.from, self.cut);
+                spawn(h, label, noun, Kind::Copy, move |p| {
+                    self.look_again();
+                    carry(self, p)
+                })
+            }),
+        }
+    }
+
+    /// The files that have not arrived are taken as they are now (a log goes on growing while it is locked); the ones that have stay as
+    /// they were found, so that a move keeps a source that was changed after it was copied.
+    fn look_again(&mut self) {
+        for &i in &self.left {
+            if let Ok(m) = fs::metadata(&self.entries[i].0) {
+                (self.entries[i].2, self.entries[i].3) = (Some(m.len()), m.modified().ok());
+            }
+        }
+    }
+
+    /// The name of an entry as the user knows it: from the folder that is copied on.
+    fn shown(&self, e: &Entry) -> String {
+        let of = self.from.iter().find_map(|f| e.0.strip_prefix(f.parent()?).ok()).unwrap_or(&e.0);
+        of.display().to_string()
+    }
+
+    /// Copies what is left, then (a move) deletes the sources. A cancel stops it at the next file, or inside a big one.
+    fn run(&mut self, p: &Progress) -> Result<(), Failed> {
+        let (entries, to) = (&self.entries, &self.to);
+        let size = |i: &usize| entries[*i].2.unwrap_or(0);
+        let (files, all): (usize, u64) = entries.iter().filter_map(|e| e.2).fold((0, 0), |a, n| (a.0 + 1, a.1 + n));
+        p.total_files.store(files as u64, Relaxed);
+        p.total_bytes.store(all, Relaxed);
+        p.files.store((files - self.left.len()) as u64, Relaxed);
+        p.bytes.store(all - self.left.iter().map(size).sum::<u64>(), Relaxed);
+        if self.left.len() == files {
+            for (src, rel, size, _) in entries {
+                if size.is_none() && let Err(e) = fs::create_dir_all(to.join(rel)) {
+                    return Err(Failed { note: String::new(), files: vec![(to.join(rel).display().to_string(), why(&e, src))], again: None });
+                }
+            }
+        }
+        let mut order = self.left.clone();
+        order.sort_by_key(|i| std::cmp::Reverse(size(i))); // big ones first: the small ones fill the gaps at the end
+        let end = |p: &Path| (seek_probe(p), physical_disk(p));
+        // ponytail: the first source stands for all of them; sources of several disks in one batch are rare (search results)
+        let threads = io_threads(end(&self.from[0]), end(to));
+        let unbuffered = threads > 2;
+        let next = AtomicU64::new(0);
+        let lost: Mutex<Vec<(usize, std::io::Error)>> = Mutex::new(vec![]);
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    background_io();
+                    while let Some(&i) = order.get(next.fetch_add(1, Relaxed) as usize) {
+                        if p.halted() {
+                            break;
+                        }
+                        let e = &entries[i];
+                        p.at.lock().unwrap().clone_from(&e.1);
+                        match copy_file(&e.0, &to.join(&e.1), size(&i), unbuffered, p) {
+                            Ok(()) => _ = p.files.fetch_add(1, Relaxed),
+                            Err(err) => lost.lock().unwrap().push((i, err)),
+                        }
+                    }
+                });
+            }
+        });
+        if p.cancelled() {
+            // stopped on request: the files that were stopped are not listed as errors, a move deletes nothing, and the window is told
+            // (an error, so that a cut stays on the clipboard)
+            return Err(cancelled().to_string().into());
+        }
+        let mut lost = lost.into_inner().unwrap();
+        lost.sort_by_key(|l| l.0);
+        let files = lost.iter().map(|(i, e)| (self.shown(&entries[*i]), why(e, &entries[*i].0))).collect::<Vec<_>>();
+        self.left = lost.into_iter().map(|l| l.0).collect();
+        if !files.is_empty() {
+            let note = if self.cut { t!("Из источника ничего не удалено.", "Nothing was deleted from the source.", ja: "コピー元からは何も削除されていません。", pt: "Nada foi excluído da origem.", zh: "源位置未删除任何内容。") } else { "" };
+            return Err(Failed { note: note.into(), files, again: None });
+        }
+        // the hidden / system / read-only marks of the folders (files keep theirs through CopyFileExW)
+        for (src, rel, ..) in self.entries.iter().filter(|e| e.2.is_none()) {
+            keep_marks(src, &self.to.join(rel));
+        }
+        if self.cut {
+            let Some(stayed) = remove_moved(&self.entries, &self.to, p) else { return Err(cancelled().to_string().into()) };
+            if !stayed.is_empty() {
+                let note = tf!("Всё скопировано, но в источнике осталось объектов: {}", "Everything was copied, but {} item(s) stayed in the source", ja: "すべてコピーしましたが、{} 個の項目がコピー元に残りました", pt: "Tudo foi copiado, mas {} item(ns) ficaram na origem", zh: "已全部复制，但有 {} 个项目留在源位置", stayed.len());
+                return Err(Failed { note, files: stayed.into_iter().map(|(i, why)| (self.shown(&self.entries[i]), why)).collect(), again: None });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why a file did not go through, in a few words: who has it open, or what Windows said.
+fn why(e: &std::io::Error, path: &Path) -> String {
+    match e.raw_os_error() {
+        Some(32 | 33) => match holder(path) {
+            Some(who) => tf!("занят: {}", "in use by {}", ja: "{} が使用中", pt: "em uso por {}", zh: "正被 {} 使用", who),
+            None => t!("занят другой программой", "in use by another program", ja: "別のプログラムが使用中", pt: "em uso por outro programa", zh: "正被其他程序使用").into(),
+        },
+        Some(5) => t!("нет доступа", "access denied", ja: "アクセスが拒否されました", pt: "acesso negado", zh: "拒绝访问").into(),
+        Some(2 | 3) => t!("уже нет на месте", "no longer there", ja: "見つかりません", pt: "não está mais lá", zh: "已不存在").into(),
+        Some(80 | 183) => t!("такое имя уже есть", "the name is taken", ja: "同じ名前があります", pt: "o nome já existe", zh: "名称已存在").into(),
+        Some(39 | 112) => t!("нет места на диске", "the disk is full", ja: "ディスクの空き領域がありません", pt: "o disco está cheio", zh: "磁盘已满").into(),
+        _ => e.to_string(),
+    }
+}
+
+/// The program that has the file open, by the name Windows' Restart Manager knows it by.
+fn holder(path: &Path) -> Option<String> {
+    use windows_sys::Win32::System::RestartManager::{CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources, RmStartSession};
+    let file = crate::w(&path.to_string_lossy());
+    // SAFETY: buffers of the sizes the calls are given; the session is ended on every way out.
+    unsafe {
+        let (mut session, mut key) = (0u32, [0u16; CCH_RM_SESSION_KEY as usize + 1]);
+        if RmStartSession(&mut session, 0, key.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let (mut need, mut n, mut reasons) = (0u32, 1u32, 0u32);
+        let mut one: RM_PROCESS_INFO = std::mem::zeroed();
+        // 234: more programs than the one there is room for, which is filled in all the same
+        let ok = RmRegisterResources(session, 1, &file.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) == 0
+            && matches!(RmGetList(session, &mut need, &mut n, &mut one, &mut reasons), 0 | 234) && n > 0;
+        RmEndSession(session);
+        ok.then(|| crate::wstr(one.strAppName.as_ptr())).filter(|s| !s.is_empty())
+    }
 }
 
 #[cfg(test)]
@@ -451,79 +934,12 @@ fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Res
 }
 
 /// [`copy_now`] that says where each of `from` went (source, the path it got in `to`).
+#[cfg(test)]
 fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    if let Some(why) = into_itself(from, to) {
-        return Err(why);
-    }
-    let mut entries = vec![];
-    let mut links = vec![];
-    let mut placed = vec![];
-    let mut taken = HashSet::new();
-    for src in from {
-        let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?.to_string_lossy().into_owned();
-        let top = to.join(apart(&name, src.is_dir(), &mut taken, |c| absent(&to.join(c))));
-        placed.push((src.clone(), top.clone()));
-        walk_links(src, PathBuf::from(top.file_name().unwrap()), &mut entries, &mut links).map_err(|e| format!("{}: {e}", src.display()))?;
-    }
-    // A move deletes the source tree, and the folder links in it are not copied (a link may point anywhere): refuse before anything is touched.
-    if then_delete && !links.is_empty() {
-        return Err(tf!("Ссылку на папку ({}) нельзя перенести на другой диск. Ничего не перенесено.", "A folder link ({}) cannot be moved to another drive. Nothing was moved.", ja: "フォルダー リンク ({}) は別のドライブに移動できません。何も移動されていません。", pt: "Um link de pasta ({}) não pode ser movido para outra unidade. Nada foi movido.", zh: "文件夹链接（{}）无法移动到其他驱动器。未移动任何内容。", links[0].display()));
-    }
-    p.total_files.store(entries.iter().filter(|e| e.2.is_some()).count() as u64, Relaxed);
-    p.total_bytes.store(entries.iter().filter_map(|e| e.2).sum(), Relaxed);
-    for (_, rel, size, _) in &entries {
-        if size.is_none() {
-            fs::create_dir_all(to.join(rel)).map_err(|e| format!("{}: {e}", to.join(rel).display()))?;
-        }
-    }
-    let mut files: Vec<&Entry> = entries.iter().filter(|e| e.2.is_some()).collect();
-    files.sort_by_key(|e| std::cmp::Reverse(e.2)); // big ones first: the small ones fill the gaps at the end
-    let end = |p: &Path| (seek_probe(p), physical_disk(p));
-    // ponytail: the first source stands for all of them; sources of several disks in one batch are rare (search results)
-    let threads = io_threads(end(&from[0]), end(to));
-    let unbuffered = threads > 2;
-    let next = AtomicU64::new(0);
-    let errors: Mutex<Vec<String>> = Mutex::new(vec![]);
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                background_io();
-                while let Some(e) = files.get(next.fetch_add(1, Relaxed) as usize) {
-                    if p.cancelled() {
-                        break;
-                    }
-                    let dst = to.join(&e.1);
-                    match copy_file(&e.0, &dst, e.2.unwrap(), unbuffered, p) {
-                        Ok(()) => _ = p.files.fetch_add(1, Relaxed),
-                        Err(err) => errors.lock().unwrap().push(format!("{}: {err}", e.0.display())),
-                    }
-                }
-            });
-        }
-    });
-    let errors = errors.into_inner().unwrap();
-    if p.cancelled() {
-        // stopped on request: the files that were stopped are not listed as errors, a move deletes nothing, and the window is told
-        // (an error, so that a cut stays on the clipboard)
-        return Err(t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string());
-    }
-    if !errors.is_empty() {
-        let more = if errors.len() > 5 { tf!("\n… и ещё {}", "\n… and {} more", ja: "\n… ほか {} 件", pt: "\n… e mais {}", zh: "\n… 还有 {} 个", errors.len() - 5) } else { String::new() };
-        let kept = if then_delete { t!("\nИз источника ничего не удалено.", "\nNothing was deleted from the source.", ja: "\nコピー元からは何も削除されていません。", pt: "\nNada foi excluído da origem.", zh: "\n源位置未删除任何内容。") } else { "" };
-        return Err(tf!("Не скопировано файлов: {}\n{}{}{}", "{} file(s) were not copied:\n{}{}{}", ja: "{} 個のファイルをコピーできませんでした:\n{}{}{}", pt: "{} arquivo(s) não copiado(s):\n{}{}{}", zh: "{} 个文件未复制：\n{}{}{}", errors.len(), errors[..errors.len().min(5)].join("\n"), more, kept));
-    }
-    // the hidden / system / read-only marks of the folders (files keep theirs through CopyFileExW)
-    for (src, rel, ..) in entries.iter().filter(|e| e.2.is_none()) {
-        keep_marks(src, &to.join(rel));
-    }
-    if then_delete {
-        let stayed = remove_moved(&entries, to);
-        if !stayed.is_empty() {
-            let more = if stayed.len() > 5 { tf!("\n… и ещё {}", "\n… and {} more", ja: "\n… ほか {} 件", pt: "\n… e mais {}", zh: "\n… 还有 {} 个", stayed.len() - 5) } else { String::new() };
-            return Err(tf!("Скопировано, но в источнике осталось объектов: {} (изменены или добавлены после начала переноса либо не удалились):\n{}{}", "Copied, but {} item(s) stayed in the source (changed or added after the move began, or could not be removed):\n{}{}", ja: "コピーしましたが、{} 個の項目がコピー元に残りました (移動開始後に変更・追加されたか、削除できませんでした):\n{}{}", pt: "Copiado, mas {} item(ns) ficaram na origem (alterados ou adicionados após o início da movimentação, ou não puderam ser removidos):\n{}{}", zh: "已复制，但有 {} 个项目留在源位置（移动开始后被更改或添加，或无法删除）：\n{}{}", stayed.len(), stayed[..stayed.len().min(5)].join("\n"), more));
-        }
-    }
-    Ok(placed)
+    let told = |f: Failed| f.files.iter().fold(f.note, |s, (n, w)| format!("{s}\n{n}: {w}"));
+    let mut plan = Plan::scan(from.to_vec(), to.to_path_buf(), then_delete, p).map_err(told)?;
+    plan.run(p).map_err(told)?;
+    Ok(plan.placed)
 }
 
 /// The source is not what was scanned any more (another size, or written to since), or its copy is not there: it must not be deleted.
@@ -534,21 +950,25 @@ fn changed_since_copy(e: &Entry, copy: &Path) -> bool {
 }
 
 /// After a move across drives: deletes from the source only what was scanned and copied into `to` (a file changed since the scan stays),
-/// and a folder only when it is empty by then. Gives what stayed, with why.
-fn remove_moved(entries: &[Entry], to: &Path) -> Vec<String> {
+/// and a folder only when it is empty by then. Gives what stayed, with why; None when it was cancelled on the way (every copy is there
+/// by now, so what is not deleted yet is in both places).
+fn remove_moved(entries: &[Entry], to: &Path, p: &Progress) -> Option<Vec<(usize, String)>> {
     let mut stayed = vec![];
-    for e in entries.iter().rev() { // contents before their folder
+    for (i, e) in entries.iter().enumerate().rev() { // contents before their folder
+        if p.halted() {
+            return None;
+        }
         let (src, size) = (&e.0, e.2);
         let r = match size {
-            Some(_) if changed_since_copy(e, &to.join(&e.1)) => Err(std::io::Error::other("it changed after it was scanned, or its copy is gone")),
+            Some(_) if changed_since_copy(e, &to.join(&e.1)) => Err(std::io::Error::other(t!("изменён после начала переноса", "changed after the move began", ja: "移動開始後に変更されました", pt: "alterado após o início da movimentação", zh: "移动开始后已更改"))),
             Some(_) => fs::remove_file(src),
             None => remove_folder(src), // not empty = something new is in it
         };
         if let Err(e) = r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
-            stayed.push(format!("{}: {e}", src.display()));
+            stayed.push((i, if size.is_none() && e.raw_os_error() == Some(145) { t!("в папке есть новое", "something new is in it", ja: "新しい項目があります", pt: "há algo novo nela", zh: "其中有新内容").to_string() } else { why(&e, src) }));
         }
     }
-    stayed
+    Some(stayed)
 }
 
 fn keep_marks(src: &Path, dst: &Path) {
@@ -586,7 +1006,14 @@ const PAR_MAX: u64 = 64 << 20;
 
 pub fn zip(h: isize, from: Vec<PathBuf>, dest: PathBuf) -> bool {
     let what = tf!("Упаковка {}", "Packing {}", ja: "{} を圧縮中", pt: "Compactando {}", zh: "正在压缩 {}", dest.file_name().unwrap_or_default().to_string_lossy());
-    spawn(h, what, false, move |p| { crate::undo::record_unsupported(); zip_now(&from, &dest, p).or_else(|e| if p.cancelled() { Ok(()) } else { Err(e) }) })
+    let noun = super::label(&dest);
+    spawn(h, what.clone(), noun, Kind::Archive, move |p| {
+        crate::undo::record_unsupported();
+        zip_now(&from, &dest, p).map_err(|e| if p.cancelled() { cancelled().to_string().into() } else {
+            // the half-made archive is gone: trying again is packing it from the start
+            Failed { note: e, files: vec![], again: Some(Retry { label: what, from: vec![], to: PathBuf::new(), cut: false, go: Box::new(move |h| zip(h, from, dest)) }) }
+        })
+    })
 }
 
 /// Archive name of an entry: forward slashes, as ZIP wants.
@@ -641,8 +1068,8 @@ fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Resu
         }
         drop(tx);
         for r in rx {
-            if p.cancelled() {
-                return Err(t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string());
+            if p.halted() {
+                return Err(cancelled().to_string());
             }
             let f = r?;
             let n = f.uncompressed_size();
@@ -654,7 +1081,7 @@ fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Resu
     });
     written?;
     for (src, rel, ..) in entries.iter().filter(|e| e.2.is_some_and(|s| s > PAR_MAX)) {
-        w.add_stream(zip_name(rel), src, |n| { p.bytes.fetch_add(n, Relaxed); !p.cancelled() }).map_err(|e| err(&e, src))?;
+        w.add_stream(zip_name(rel), src, |n| { p.bytes.fetch_add(n, Relaxed); !p.halted() }).map_err(|e| err(&e, src))?;
         p.files.fetch_add(1, Relaxed);
     }
     w.finish().map_err(|e| err(&e, dest))?;
@@ -667,8 +1094,13 @@ pub fn is_archive(p: &Path) -> bool {
 
 /// Unpacks each archive into a new folder named after it, next to it.
 pub fn extract(h: isize, archives: Vec<PathBuf>, dir: PathBuf) -> bool {
-    let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", archives.iter().map(|a| a.file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "));
-    spawn(h, what, false, move |p| { crate::undo::record_unsupported(); extract_now(&archives, &dir, p) })
+    let noun = archives.iter().map(|a| super::label(a)).collect::<Vec<_>>().join(", ");
+    let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", noun);
+    spawn(h, what, noun, Kind::Archive, move |p| {
+        crate::undo::record_unsupported();
+        extract_now(&archives, &dir, p)?;
+        if p.cancelled() { Err(cancelled().to_string().into()) } else { Ok(()) }
+    })
 }
 
 fn extract_now(archives: &[PathBuf], dir: &Path, p: &Progress) -> Result<(), String> {
@@ -691,8 +1123,9 @@ fn extract_now(archives: &[PathBuf], dir: &Path, p: &Progress) -> Result<(), Str
 /// Takes the given things out of an archive that is browsed like a folder into a new folder `want` ("name (2)" if taken), as a job:
 /// its end, with any error, reaches the window like any other job's.
 pub fn extract_selected(h: isize, archive: PathBuf, names: Vec<String>, want: PathBuf) -> bool {
-    let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", archive.file_name().unwrap_or_default().to_string_lossy());
-    spawn(h, what, false, move |_| { crate::undo::record_unsupported(); extract_selected_now(&archive, &names, &want) })
+    let noun = super::label(&archive);
+    let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", noun);
+    spawn(h, what, noun, Kind::Whole, move |_| { crate::undo::record_unsupported(); Ok(extract_selected_now(&archive, &names, &want)?) })
 }
 
 fn extract_selected_now(archive: &Path, names: &[String], want: &Path) -> Result<(), String> {
@@ -710,7 +1143,7 @@ struct Stoppable<'a>(&'a mut dyn std::io::Read, &'a Progress);
 impl std::io::Read for Stoppable<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         // not `Interrupted`: io::copy would just try again
-        if self.1.cancelled() { return Err(std::io::Error::other("cancelled")); }
+        if self.1.halted() { return Err(std::io::Error::other("cancelled")); }
         self.0.read(buf)
     }
 }
@@ -727,7 +1160,7 @@ fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> 
         // the library's own writing truncates what is there, so a name an earlier entry took gets "(2)" first
         let mut files = HashSet::new();
         let r = sevenz_rust2::decompress_file_with_extract_fn(archive, out, |entry, data, path| {
-            if p.cancelled() {
+            if p.halted() {
                 return Ok(false);
             }
             let path = if entry.is_directory() { path.clone() } else { crate::zipx::beside_earlier(path.clone(), &mut files) };
@@ -738,7 +1171,7 @@ fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> 
         }
         return r.map_err(|e| e.to_string());
     }
-    crate::zipx::extract(archive, out, |t| _ = p.total_bytes.fetch_add(t, Relaxed), |n| { p.bytes.fetch_add(n, Relaxed); !p.cancelled() })
+    crate::zipx::extract(archive, out, |t| _ = p.total_bytes.fetch_add(t, Relaxed), |n| { p.bytes.fetch_add(n, Relaxed); !p.halted() })
 }
 
 #[cfg(test)]
@@ -750,6 +1183,12 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// [`remove_moved`] of a job nobody stops: the sources that stayed.
+    fn gone(entries: &[Entry], to: &Path) -> Vec<String> {
+        let stayed = remove_moved(entries, to, &Progress::new(String::new(), false)).expect("nobody stopped it");
+        stayed.into_iter().map(|(i, _)| entries[i].0.display().to_string()).collect()
     }
 
     fn tree(root: &Path) {
@@ -904,6 +1343,239 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    fn files_in(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    fn until(what: &str, mut f: impl FnMut() -> bool) {
+        let t = Instant::now();
+        while !f() {
+            assert!(t.elapsed().as_secs() < 20, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Opened so that nobody else may read it: a copy of it fails as one of a program's locked file does.
+    fn lock(p: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().read(true).write(true).share_mode(0).open(p).unwrap()
+    }
+
+    #[test]
+    fn a_pause_inside_a_big_file_leaves_nothing_under_its_name_until_it_is_whole() {
+        let d = tmp("pause");
+        let (src, dst) = (d.join("big.bin"), d.join("out"));
+        fs::create_dir(&dst).unwrap();
+        fs::write(&src, vec![3u8; 8 << 20]).unwrap();
+        for cancel in [false, true] {
+            let p = Progress::new(String::new(), false);
+            p.paused.store(true, Relaxed);
+            std::thread::scope(|s| {
+                let copy = s.spawn(|| copy_file(&src, &dst.join("big.bin"), 8 << 20, false, &p));
+                until("the copy began", || !files_in(&dst).is_empty());
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert!(!copy.is_finished(), "it is held");
+                let there = files_in(&dst);
+                assert!(there.len() == 1 && there[0].starts_with("big.bin.") && there[0].ends_with(".partial"), "the half says that it is one: {there:?}");
+                if cancel { p.cancel.store(true, Relaxed) } else { p.paused.store(false, Relaxed) }
+                assert_eq!(copy.join().unwrap().is_ok(), !cancel);
+            });
+            if cancel {
+                assert!(files_in(&dst).is_empty(), "a cancel takes the half away, and ends the pause by itself");
+                assert_eq!(p.bytes.load(Relaxed), 0, "what did not arrive is not counted");
+            } else {
+                assert_eq!(files_in(&dst), ["big.bin"]);
+                assert_eq!(fs::read(dst.join("big.bin")).unwrap(), vec![3u8; 8 << 20]);
+                fs::remove_file(dst.join("big.bin")).unwrap();
+            }
+        }
+        // a small file is copied to its end: a pause waits for it, not in it
+        let p = Progress::new(String::new(), false);
+        p.paused.store(true, Relaxed);
+        fs::write(d.join("small.txt"), "small").unwrap();
+        copy_file(&d.join("small.txt"), &dst.join("small.txt"), 5, false, &p).unwrap();
+        assert_eq!(fs::read_to_string(dst.join("small.txt")).unwrap(), "small");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_big_file_never_takes_the_place_of_another_and_its_other_name_fits_the_disk() {
+        let d = tmp("bigtaken");
+        let (src, dst) = (d.join("big.bin"), d.join("there.bin"));
+        fs::write(&src, vec![3u8; 2 << 20]).unwrap();
+        fs::write(&dst, "theirs").unwrap();
+        assert!(copy_file(&src, &dst, 2 << 20, false, &Progress::new(String::new(), false)).is_err());
+        assert_eq!((files_in(&d), fs::read_to_string(&dst).unwrap()), (vec!["big.bin".to_string(), "there.bin".to_string()], "theirs".to_string()));
+        // a name that took the place while the file was being copied
+        let part = d.join("x.partial");
+        fs::write(&part, "whole").unwrap();
+        assert!(settle(&part, &dst).is_err() && fs::read_to_string(&dst).unwrap() == "theirs");
+        // the longest name there is, in letters of one and of two units
+        for long in ["n".repeat(255), "\u{1F600}".repeat(127)] {
+            let part = partial_name(&d.join(&long));
+            assert!(part.file_name().unwrap().to_string_lossy().encode_utf16().count() <= 255);
+            assert_ne!(part, partial_name(&d.join(&long)), "one of its own each time");
+            fs::copy(&src, d.join(&long)).unwrap();
+            copy_file(&d.join(&long), &d.join("to").with_file_name(format!("m{}", &long[4..])), 2 << 20, false, &Progress::new(String::new(), false)).unwrap();
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_paused_move_has_deleted_nothing_and_a_cancel_while_it_takes_the_sources_away_loses_nothing() {
+        let d = tmp("pausemove");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let p = Progress::new(String::new(), false);
+        let mut plan = Plan::scan(vec![d.join("src")], d.join("dst"), true, &p).ok().unwrap();
+        p.paused.store(true, Relaxed);
+        std::thread::scope(|s| {
+            let job = s.spawn(|| plan.run(&p).err().map(|f| f.note));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!job.is_finished() && d.join("src/one.txt").is_file() && d.join("src/a/two.bin").is_file(), "held, and the source is whole");
+            p.cancel.store(true, Relaxed);
+            assert_eq!(job.join().unwrap().as_deref(), Some(cancelled()));
+        });
+        assert!(d.join("src/one.txt").is_file() && d.join("src/a/two.bin").is_file() && d.join("src/a/b/empty").is_file());
+        // every copy is there and the sources are being deleted when the cancel comes: what is not deleted yet stays, all of it is somewhere
+        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
+        let mut entries = vec![];
+        let top = files_in(&d.join("dst")).pop().unwrap();
+        walk(&d.join("src"), PathBuf::from(&top), &mut entries).unwrap();
+        assert!(remove_moved(&entries, &d.join("dst"), &p).is_none() && d.join("src/one.txt").is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_retry_of_a_move_copies_only_what_failed_and_deletes_the_source_only_then() {
+        let d = tmp("retry");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let p = Progress::new(String::new(), false);
+        let mut plan = Plan::scan(vec![d.join("src")], d.join("dst"), true, &p).ok().unwrap();
+        let held = lock(&d.join("src/one.txt"));
+        let f = plan.run(&p).err().expect("one file is locked");
+        assert_eq!(f.files.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), [r"src\one.txt"], "the file, as the user knows it");
+        assert!(f.files[0].1.starts_with("занят"), "{}", f.files[0].1);
+        assert!(!f.note.is_empty() && plan.left.len() == 1);
+        assert_eq!((p.files.load(Relaxed), p.total_files.load(Relaxed), p.bytes.load(Relaxed)), (2, 3, 300_000), "only what arrived is counted");
+        assert!(d.join("src/a/two.bin").is_file() && d.join("src/a/b/empty").is_file(), "the source is whole while a file is missing");
+        assert!(!d.join("dst/src/one.txt").exists());
+        // still locked: the same answer again, nothing else is touched
+        fs::write(d.join("dst/src/a/two.bin"), vec![9u8; 300_000]).unwrap(); // a mark: it must not be copied again
+        assert!(plan.run(&Progress::new(String::new(), false)).is_err() && d.join("src/a/two.bin").is_file());
+        // let go, and longer than it was: the rest arrives as it is now, and the sources go
+        drop(held);
+        fs::write(d.join("src/one.txt"), "hello again").unwrap();
+        plan.look_again();
+        let p = Progress::new(String::new(), false);
+        assert!(plan.run(&p).is_ok());
+        assert_eq!(fs::read_to_string(d.join("dst/src/one.txt")).unwrap(), "hello again");
+        assert_eq!(fs::read(d.join("dst/src/a/two.bin")).unwrap()[0], 9, "what had arrived was left alone");
+        assert!(!d.join("src").exists() && !d.join("dst/src (2)").exists());
+        assert_eq!(p.bytes.load(Relaxed), p.total_bytes.load(Relaxed));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// What arrived the first time and was changed since: its source is the only copy of the new words, and a retry does not delete it.
+    #[test]
+    fn a_retry_of_a_move_keeps_a_source_that_was_changed_after_its_copy() {
+        let d = tmp("retrykeep");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let p = Progress::new(String::new(), false);
+        let mut plan = Plan::scan(vec![d.join("src")], d.join("dst"), true, &p).ok().unwrap();
+        let held = lock(&d.join("src/one.txt"));
+        assert!(plan.run(&p).is_err());
+        drop(held);
+        fs::write(d.join("src/a/two.bin"), "new words").unwrap();
+        plan.look_again();
+        let f = plan.run(&Progress::new(String::new(), false)).err().expect("not all of the source went");
+        assert!(f.files.iter().any(|x| x.0.ends_with("two.bin")), "it says what stayed");
+        assert_eq!(fs::read_to_string(d.join("src/a/two.bin")).unwrap(), "new words");
+        assert!(!d.join("src/one.txt").exists() && d.join("dst/src/one.txt").is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_failed_job_is_tried_again_by_its_number_once() {
+        let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let d = tmp("again");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let idle = || until("the job ended", || !busy());
+        let held = lock(&d.join("src/one.txt"));
+        assert!(copy(0, vec![d.join("src")], d.join("dst"), false));
+        idle();
+        let id = RETRIES.lock().unwrap().iter().find(|r| r.1.from == [d.join("src")]).expect("it can be tried again").0;
+        assert!(d.join("dst/src/a/two.bin").is_file() && !d.join("dst/src/one.txt").exists());
+        drop(held);
+        crate::retry(0, id);
+        idle();
+        assert_eq!(fs::read_to_string(d.join("dst/src/one.txt")).unwrap(), "hello");
+        assert!(d.join("src/one.txt").is_file() && take_retry(id).is_none());
+        // while another job runs it waits for its turn like a paste
+        let held = lock(&d.join("src/one.txt"));
+        assert!(copy(0, vec![d.join("src")], d.join("dst"), false));
+        idle();
+        let id = RETRIES.lock().unwrap().iter().find(|r| r.1.from == [d.join("src")]).unwrap().0;
+        drop(held);
+        let other = hold(false);
+        crate::retry(0, id);
+        assert_eq!(crate::queue().iter().map(|w| w.to.clone()).collect::<Vec<_>>(), [d.join("dst")]);
+        crate::drop_queued(crate::queue()[0].id);
+        assert!(crate::queue().is_empty());
+        drop(other);
+        idle();
+        assert!(!d.join("dst/src (2)/one.txt").exists(), "taken out of the queue: nothing of it happens");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_speed_is_of_the_last_seconds_and_stands_while_the_job_is_paused() {
+        let mb = 1u64 << 20;
+        let mut m = Meter::default();
+        assert_eq!(m.rate(), 0, "nothing seen yet");
+        let mut bytes = 0;
+        let mut run = |m: &mut Meter, from: u64, to: u64, per_s: u64, paused: bool| {
+            for t in (from..to).step_by(200) {
+                m.look(t, bytes, paused);
+                if !paused { bytes += per_s / 5; }
+            }
+        };
+        run(&mut m, 5000, 5800, 100 * mb, false);
+        assert_eq!(m.rate(), 0, "under a second says nothing");
+        run(&mut m, 5800, 15_000, 100 * mb, false);
+        assert!(m.rate().abs_diff(100 * mb) < mb, "{}", m.rate());
+        // an hour of pause changes nothing
+        run(&mut m, 15_000, 3_615_000, 0, true);
+        assert!(m.rate().abs_diff(100 * mb) < mb);
+        run(&mut m, 3_615_000, 3_617_000, 100 * mb, false);
+        assert!(m.rate().abs_diff(100 * mb) < 12 * mb, "{}", m.rate());
+        // the disk got slow: within the seconds it looks back over, not the average since the start
+        run(&mut m, 3_617_000, 3_627_000, 10 * mb, false);
+        assert!(m.rate().abs_diff(10 * mb) < mb, "{}", m.rate());
+        // and stopped answering
+        run(&mut m, 3_627_000, 3_637_000, 0, false);
+        assert_eq!(m.rate(), 0);
+        assert!(m.looks.len() < 20, "only the last looks are kept");
+    }
+
+    #[test]
+    fn the_time_left_is_rounded_up_and_unknown_when_nothing_moves() {
+        assert_eq!(time_left(1000, 0), None);
+        assert_eq!((time_left(0, 10), time_left(1, 10), time_left(101, 10)), (Some(0), Some(1), Some(11)));
+        assert_eq!(time_left(u64::MAX, 1), None, "a number of years says nothing");
+        // a file that did not go through is no work that is left
+        let p = Progress::new(String::new(), false);
+        (p.total_bytes.store(1000, Relaxed), p.bytes.store(400, Relaxed), p.lost.store(500, Relaxed));
+        for (ms, b) in [(0, 0), (1000, 200), (2000, 400)] { p.meter.lock().unwrap().look(ms, b, false); }
+        let v = p.view();
+        assert_eq!((v.rate, v.left, v.frac), (200, Some(1), Some(0.4)));
+    }
+
     /// Review finding: a file of 256 MiB or more is copied with COPY_FILE_NO_BUFFERING, which older Windows refused for a size that is
     /// not a sector multiple. Measured on this machine (it writes 257 MB, so it is not run by default).
     #[test]
@@ -1029,7 +1701,7 @@ mod tests {
         copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
         fs::write(d.join("src/a/late.txt"), "made after the scan").unwrap();
         fs::write(d.join("src/one.txt"), "hello, and more than it was").unwrap(); // grew after the scan
-        let stayed = remove_moved(&entries, &d.join("dst"));
+        let stayed = gone(&entries, &d.join("dst"));
         assert_eq!(fs::read_to_string(d.join("src/a/late.txt")).unwrap(), "made after the scan");
         assert_eq!(fs::read_to_string(d.join("src/one.txt")).unwrap(), "hello, and more than it was");
         assert!(!d.join("src/a/two.bin").exists() && !d.join("src/a/b").exists(), "what was copied is gone, an emptied folder too");
@@ -1042,7 +1714,7 @@ mod tests {
         walk(&d2.join("src"), PathBuf::from("src"), &mut e2).unwrap();
         fs::create_dir(d2.join("dst")).unwrap();
         copy_now(&[d2.join("src")], &d2.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
-        assert!(remove_moved(&e2, &d2.join("dst")).is_empty() && !d2.join("src").exists());
+        assert!(gone(&e2, &d2.join("dst")).is_empty() && !d2.join("src").exists());
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&d2);
     }
@@ -1059,7 +1731,7 @@ mod tests {
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         fs::File::options().write(true).open(d.join("src/one.txt")).unwrap().set_modified(later).unwrap();
         fs::remove_file(d.join("dst/src/a/two.bin")).unwrap(); // and a copy that is gone again
-        let stayed = remove_moved(&entries, &d.join("dst"));
+        let stayed = gone(&entries, &d.join("dst"));
         assert_eq!(fs::read_to_string(d.join("src/one.txt")).unwrap(), "HELLO");
         assert!(d.join("src/a/two.bin").is_file(), "no copy, no delete");
         assert!(!d.join("src/a/b/empty").exists(), "what did arrive is moved");

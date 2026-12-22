@@ -20,7 +20,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, NewType, Opts, Place, Places, Scope},
+    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobEnd, JobView, NewType, Opts, Place, Places, Scope},
     look::{self, IconKind},
     text,
     thumbcache::Lru,
@@ -72,6 +72,15 @@ pub const ID_MAPDRIVE: Id = 394;
 pub const ID_BIN: Id = 395;
 pub const ID_COLS: Id = 400; // 400..528: the header's titles and grips
 pub const ID_JOB_CANCEL: Id = 530;
+pub const ID_JOB_PAUSE: Id = 545;
+/// More details and Fewer details: the panel of the job.
+pub const ID_JOB_MORE: Id = 546;
+pub const ID_JOB_RETRY: Id = 547;
+pub const ID_JOB_CLOSE: Id = 548;
+pub const ID_JOB_PANEL: Id = 549;
+pub const ID_JOB_ERRS: Id = 550; // the files that did not go through; 551 its bar
+pub const ID_JOB_QUEUE: Id = 552; // what waits; 553 its bar
+pub const ID_JOB_DROP: Id = 560; // 560..1000: the crosses of the queue's rows
 pub const ID_PV_OPEN: Id = 531;
 pub const ID_PV_MORE: Id = 532;
 pub const ID_EMPTY_BTN: Id = 533;
@@ -171,6 +180,8 @@ pub struct Geo {
     pub list: Rect,
     pub more: Rect,
     pub size: (f32, f32),
+    /// The numbers of the pastes whose crosses are `ID_JOB_DROP` and up.
+    pub queue: Vec<u64>,
 }
 
 impl Geo {
@@ -293,6 +304,15 @@ pub struct Fm {
     // the preview
     pub facts: Option<(PathBuf, Facts)>,
     pub job: Option<JobView>,
+    /// The panel with the job's details is open, and since when a panel is there (it slides in; 0: none is).
+    pub job_open: bool,
+    pub job_since: u64,
+    /// The job that ended a moment ago, and until when the line says so.
+    pub ended: Option<(JobEnd, u64)>,
+    /// The jobs that failed and were not answered yet; the last one is on the screen.
+    pub fails: Vec<JobEnd>,
+    pub job_errs: Scroll,
+    pub job_queue: Scroll,
     /// "Stop and close" was chosen: the window goes once the job has stopped.
     pub closing: bool,
     pub geo: Geo,
@@ -417,6 +437,12 @@ impl Fm {
             asked: HashSet::new(),
             facts: None,
             job: None,
+            job_open: false,
+            job_since: 0,
+            ended: None,
+            fails: Vec::new(),
+            job_errs: Scroll::default(),
+            job_queue: Scroll::default(),
             closing: false,
             geo: Geo::default(),
             title: String::new(),

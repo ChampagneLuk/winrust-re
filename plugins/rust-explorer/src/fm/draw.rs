@@ -624,7 +624,8 @@ impl Fm {
             y += INFO_H;
         }
         let status_y = r.y + r.h - STATUS_H;
-        let area = Rect::new(r.x, y, r.w, status_y - y);
+        let panel_h = self.job_panel(c, f, r, status_y);
+        let area = Rect::new(r.x, y, r.w, status_y - panel_h - y);
         // what slides in when the folder changes
         if self.nav_fresh {
             self.nav_fresh = false;
@@ -656,7 +657,7 @@ impl Fm {
         if self.rows.is_empty() {
             // the box the mockup centres it in: under the header (34) and the search line (36), 30 above the window's bottom
             let top = r.y + if self.view == View::List { 34.0 } else { 0.0 } + if self.searching() { 36.0 } else { 0.0 };
-            self.empty_state(c, f, Rect::new(r.x, top, r.w, r.y + r.h - 30.0 - top));
+            self.empty_state(c, f, Rect::new(r.x, top, r.w, r.y + r.h - 30.0 - panel_h - top));
         }
         self.paint_status(c, f, Rect::new(r.x, status_y, r.w, STATUS_H));
     }
@@ -988,31 +989,7 @@ impl Fm {
     fn paint_status(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect) {
         c.fill(Rect::new(r.x, r.y, r.w, 1.0), 0.0, ink(0.05));
         let r = Rect::new(r.x, r.y + 1.0, r.w, r.h - 1.0); // the text and the job are centred under the hairline
-        let mut job = self.job.clone();
-        let waiting = self.be.waiting();
-        if let Some(j) = job.as_mut().filter(|_| waiting > 0) {
-            j.label += "  \u{00B7}  ";
-            j.label += &tf!("и ещё {}", "and {} more", ja: "ほか {} 件", pt: "e mais {}", zh: "还有 {} 个", waiting);
-        }
-        let mut right = r.x + r.w - 16.0;
-        if let Some(j) = &job {
-            // Cancel, the bar, the label
-            let cw = c.measure(t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消"), SMALL).ceil() + 16.0;
-            let cb = Rect::new(right - cw, r.cy() - 11.0, cw, 22.0);
-            let hot = f.item(ID_JOB_CANCEL, cb);
-            f.hand();
-            c.fill(cb, 6.0, ink(0.08 * hot.hover));
-            c.text(t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消"), cb, SMALL, T2, Align::Center);
-            right = cb.x - 10.0;
-            let track = Rect::new(right - 120.0, r.cy() - 2.0, 120.0, 4.0);
-            c.fill(track, 2.0, ink(0.10));
-            let frac = f.tween(ID_JOB_CANCEL, 1, j.frac.unwrap_or(0.0), 200, winrust_ui::anim::LINEAR);
-            c.clipped(track, |c| c.fill(Rect::new(track.x, track.y, track.w * frac, 4.0), 2.0, accent()));
-            right = track.x - 10.0;
-            let lw = (c.measure(&j.label, SMALL.tabular()).ceil() + 2.0).min(right - r.x - 200.0).max(40.0);
-            c.text_fit(&j.label, Rect::new(right - lw, r.y, lw, r.h), SMALL.tabular(), T2, Align::End);
-            right -= lw + 12.0;
-        }
+        let right = self.job_row(c, f, r);
         self.launch_shown = self.launch.starting(f.now);
         if self.launch_shown {
             let s = tf!("Запуск «{}»…", "Starting \u{201C}{}\u{201D}\u{2026}", ja: "「{}」を起動しています…", pt: "Iniciando \u{201C}{}\u{201D}\u{2026}", zh: "正在启动「{}」…", self.launch_name);
@@ -1175,7 +1152,7 @@ fn plate(c: &mut Canvas<'_>, b: Rect, cur: bool, hover: f32, drop: bool) {
 }
 
 /// The focus ring of the design.
-fn look_ring() -> Rgba {
+pub(super) fn look_ring() -> Rgba {
     winrust_ui::widgets::look::focus_ring().fade(0.9)
 }
 

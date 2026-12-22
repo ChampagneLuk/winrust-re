@@ -11,7 +11,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, NewType, Opts, Places, Scope},
+    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, How, JobEnd, JobView, NewType, Opts, Places, Scope, Wait},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE, sort_bin},
     demo::{Fake, build},
     live::{MSG_BIN_DONE, MSG_CLIPCUE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
@@ -1556,7 +1556,7 @@ fn a_press_on_a_picked_row_of_a_selection_waits_for_the_button() {
 fn a_job_shows_in_the_status_line_and_escape_cancels_it() {
     let mut t = T::new("folder");
     assert!(t.fm.job.is_none());
-    *t.fake.job.lock().unwrap() = Some(JobView { label: "x".into(), frac: Some(0.5) });
+    *t.fake.job.lock().unwrap() = Some(JobView { label: "x".into(), frac: Some(0.5), ..JobView::default() });
     t.message(MSG_TICK);
     assert_eq!(t.fm.job.as_ref().and_then(|j| j.frac), Some(0.5));
     t.press(VK_ESCAPE);
@@ -2572,9 +2572,84 @@ fn dropping_things_on_the_bins_own_list_does_nothing_and_a_deleted_folder_row_is
     assert!(t.fm.drag_over(&own, 20.0, 210.0));
 }
 
+fn waits(id: u64) -> Wait {
+    Wait { id, label: format!("paste {id}"), to: PathBuf::from(r"D:\\") }
+}
+
+/// The job's worker says how it went, the box being the window's to take back.
+fn job_ends(t: &mut T, end: JobEnd) {
+    let _turn = crate::jobs::TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner); // what waits in the real queue is started now
+    let mut cx = t.cx(false);
+    t.fm.message(crate::WM_JOB, Box::into_raw(Box::new(end)) as usize, 0, &mut cx);
+    t.settle(cx);
+}
+
+#[test]
+fn the_buttons_of_a_job_pause_it_show_its_details_and_take_a_paste_out_of_the_queue() {
+    let mut t = T::new("folder");
+    *t.fake.job.lock().unwrap() = Some(JobView { label: "x".into(), frac: Some(0.5), can_pause: true, ..JobView::default() });
+    t.message(MSG_TICK);
+    t.click(ID_JOB_PAUSE, Button::Left);
+    assert!(t.fm.job.as_ref().is_some_and(|j| j.paused), "seen at once, not at the next tick");
+    t.click(ID_JOB_PAUSE, Button::Left);
+    assert_eq!(t.calls(), ["JobPause(true)", "JobPause(false)"]);
+    t.click(ID_JOB_MORE, Button::Left);
+    assert!(t.fm.job_open);
+    // the cross is of the paste that was drawn there, whatever moved up since
+    *t.fake.queue.lock().unwrap() = vec![waits(8), waits(9)];
+    t.fm.geo.queue = vec![7, 8, 9];
+    t.click(ID_JOB_DROP + 1, Button::Left);
+    assert_eq!(t.calls(), ["JobDrop(8)"]);
+    // Enter and Space on a button that Tab went to are the button's: no file is opened, no name is jumped to
+    t.select("config.toml");
+    t.focus = Some(ID_JOB_PAUSE);
+    assert!(!t.press(VK_RETURN) && !t.press(VK_SPACE), "the host clicks it");
+    t.text(" ");
+    assert!(t.calls().is_empty() && t.one().as_deref() == Some("config.toml"));
+}
+
+#[test]
+fn a_failure_stays_until_it_is_answered_and_the_rest_is_said_for_a_moment() {
+    let mut t = T::new("folder");
+    let failed = |id: u64| JobEnd { id, how: How::Failed, files: vec![("a".into(), "b".into())], retry: true, ..JobEnd::default() };
+    t.fm.job_open = true;
+    job_ends(&mut t, JobEnd { id: 1, noun: "Temp".into(), ..JobEnd::default() });
+    assert!(t.fm.ended.is_some() && t.fm.fails.is_empty() && !t.fm.job_open && t.toasts.is_empty(), "done: a word in the line, the panel is gone");
+    job_ends(&mut t, failed(2));
+    job_ends(&mut t, failed(3));
+    assert_eq!(t.fm.fails.iter().map(|e| e.id).collect::<Vec<_>>(), [2, 3]);
+    t.calls();
+    t.click(ID_JOB_RETRY, Button::Left);
+    assert_eq!(t.calls(), ["JobRetry(3)"]);
+    t.press(VK_ESCAPE);
+    assert_eq!(t.calls(), ["JobForget(2)"], "Esc closes it, and what is left of the job is let go");
+    assert!(t.fm.fails.is_empty());
+    job_ends(&mut t, failed(4));
+    t.calls();
+    t.click(ID_JOB_CLOSE, Button::Left);
+    assert_eq!(t.calls(), ["JobForget(4)"]);
+}
+
+#[test]
+fn the_line_and_the_panel_say_only_what_is_known() {
+    use super::jobview::{meta_text, side_text};
+    let j = JobView { frac: Some(0.46), rate: 112 << 20, left: Some(65), files: (315, 684), bytes: (1 << 30, 2 << 30), ..JobView::default() };
+    let plain = |s: String| s.replace('\u{00A0}', " ");
+    assert_eq!(side_text(&j, false), "46% \u{00B7} 112 MB/с");
+    assert_eq!(side_text(&j, true), "46%", "a narrow window has no room for the speed");
+    assert_eq!(plain(meta_text(&j, false)), "315 из 684 файлов \u{00B7} 1.0 GB / 2.0 GB \u{00B7} 112 MB/с \u{00B7} Осталось примерно: 1 мин 5 с");
+    let paused = JobView { paused: true, ..j.clone() };
+    assert_eq!((side_text(&paused, false), plain(meta_text(&paused, false))), ("Приостановлено \u{00B7} 46%".into(), "315 из 684 файлов \u{00B7} 1.0 GB / 2.0 GB".into()), "no speed and no time");
+    let calc = JobView { frac: None, files: (0, 0), bytes: (0, 0), rate: 0, left: None, ..j.clone() };
+    assert_eq!((side_text(&calc, false), side_text(&calc, true)), ("Расчёт…".into(), String::new()));
+    assert_eq!(plain(meta_text(&calc, false)), "Расчёт оставшегося времени…");
+    // one big file: it is no "0 of 1 files"; the first second has no speed yet
+    let one = JobView { files: (0, 1), rate: 0, left: None, ..j };
+    assert_eq!(plain(meta_text(&one, false)), "1.0 GB / 2.0 GB \u{00B7} Расчёт оставшегося времени…");
+}
+
 #[test]
 fn closing_while_a_copy_runs_asks_first_and_keep_copying_is_the_default() {
-    use std::sync::atomic::Ordering::Relaxed;
     let mut t = T::new("folder");
     let close = |t: &mut T| {
         let mut cx = t.cx(false);
@@ -2588,24 +2663,24 @@ fn closing_while_a_copy_runs_asks_first_and_keep_copying_is_the_default() {
         t.settle(cx);
     };
     assert!(close(&mut t) && t.dialog.is_none(), "nothing runs: the window just closes");
-    *t.fake.job.lock().unwrap() = Some(JobView { label: "Copying Temp".into(), frac: Some(0.4) });
-    t.fake.waiting.store(2, Relaxed);
+    *t.fake.job.lock().unwrap() = Some(JobView { label: "Copying Temp".into(), frac: Some(0.4), keeps: true, ..JobView::default() });
+    *t.fake.queue.lock().unwrap() = vec![waits(1), waits(2)];
     assert!(!close(&mut t), "a copy runs: not yet");
     let (tag, d) = t.dialog.take().expect("the question");
     assert_eq!(tag, TAG_CLOSE);
-    assert!(d.danger && d.cancel == 0 && d.buttons.len() == 2, "Enter and Esc press the first button: keep copying");
-    assert!(d.text.contains("Copying Temp") && d.text.contains('2'), "what runs and how many wait: {}", d.text);
-    answer(&mut t, 0);
+    assert!(!d.danger && d.cancel == 1 && d.buttons.len() == 2 && d.red == Some(0), "Enter and Esc press the main button: keep copying");
+    assert!(d.text.contains("Copying Temp \u{00B7} 40%") && d.text.ends_with('2'), "what runs, how far it is and how many wait: {}", d.text);
+    answer(&mut t, 1);
     assert!(t.closed == 0 && t.calls().is_empty(), "keep copying: nothing is stopped");
     // stop and close: the window waits for the job to end, then goes
     assert!(!close(&mut t));
-    answer(&mut t, 1);
+    answer(&mut t, 0);
     assert_eq!(t.calls(), ["stop_jobs"]);
     assert_eq!(t.closed, 0, "the job still cleans up its half file");
     let _turn = crate::jobs::TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *t.fake.job.lock().unwrap() = None;
     let mut cx = t.cx(false);
-    t.fm.message(crate::WM_JOB, Box::into_raw(Box::new(None::<String>)) as usize, 0, &mut cx);
+    t.fm.message(crate::WM_JOB, Box::into_raw(Box::new(JobEnd { how: How::Cancelled, ..JobEnd::default() })) as usize, 0, &mut cx);
     t.settle(cx);
     assert_eq!(t.closed, 1);
     assert!(close(&mut t));
@@ -2613,14 +2688,13 @@ fn closing_while_a_copy_runs_asks_first_and_keep_copying_is_the_default() {
 
 #[test]
 fn closing_with_only_pastes_waiting_asks_too() {
-    use std::sync::atomic::Ordering::Relaxed;
     let mut t = T::new("folder");
-    t.fake.waiting.store(1, Relaxed);
+    *t.fake.queue.lock().unwrap() = vec![waits(1)];
     let mut cx = t.cx(false);
     assert!(!t.fm.close(&mut cx));
     t.settle(cx);
     let mut cx = t.cx(false);
-    t.fm.command(TAG_CLOSE, 1, &mut cx);
+    t.fm.command(TAG_CLOSE, 0, &mut cx);
     t.settle(cx);
     assert_eq!(t.closed, 1, "nothing runs that would have to stop: the window goes at once");
 }

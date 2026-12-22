@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(crate) const WM_JOB: u32 = WM_APP + 5; // jobs.rs worker finished: wp = Box<Option<String>> (the error, if any)
+pub(crate) const WM_JOB: u32 = WM_APP + 5; // jobs.rs worker finished: wp = Box<jobs::End> (how it ended)
 
 /// Our own tools installed by the launcher (photoview, videoview, winrust-disk; the terminal is `winrust_common::terminal`): the exe in Program Files, None when not installed.
 pub(crate) fn tool(name: &str) -> Option<PathBuf> {
@@ -238,7 +238,7 @@ pub(crate) fn paste(h: HWND, dir: &PathBuf) {
     if jobs::busy() && (merge || fast) {
         // one job at a time: this one waits for the running one (the shell, on this thread, would freeze the window, or find a
         // folder that is still being copied onto itself, #985)
-        QUEUE.lock().unwrap().push(Queued { h: h as isize, paths, dir: dir.clone(), cut });
+        enqueue(Queued::new(h as isize, paths, dir.clone(), cut));
         return;
     }
     // A move on the same drive is a rename, quick on the calling thread; only a taken folder name makes it a merge, which the shell does
@@ -270,14 +270,39 @@ fn start_copy(h: isize, paths: Vec<PathBuf>, dir: PathBuf, cut: bool) -> bool {
     started
 }
 
-/// A paste that came while a job was running.
-struct Queued { h: isize, paths: Vec<PathBuf>, dir: PathBuf, cut: bool }
+/// A paste that came while a job was running, or the rest of a failed one that is to be tried again (`again`).
+struct Queued { id: u64, h: isize, label: String, paths: Vec<PathBuf>, dir: PathBuf, cut: bool, again: Option<Box<dyn FnOnce(isize) -> bool + Send>> }
+
+impl Queued {
+    fn new(h: isize, paths: Vec<PathBuf>, dir: PathBuf, cut: bool) -> Self {
+        Queued { id: 0, h, label: jobs::named(&paths, cut).0, paths, dir, cut, again: None }
+    }
+}
 
 static QUEUE: std::sync::Mutex<Vec<Queued>> = std::sync::Mutex::new(Vec::new());
+
+/// A row of the queue as the window lists it: its number, "Moving Screenshots", and the folder it goes into (empty for an archive).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Wait { pub id: u64, pub label: String, pub to: PathBuf }
+
+fn enqueue(q: Queued) {
+    static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    QUEUE.lock().unwrap().push(Queued { id: ID.fetch_add(1, Relaxed), ..q });
+}
 
 /// How many pastes wait for the running job.
 pub(crate) fn waiting() -> usize {
     QUEUE.lock().unwrap().len()
+}
+
+/// What waits for the running job, in its order.
+pub(crate) fn queue() -> Vec<Wait> {
+    QUEUE.lock().unwrap().iter().map(|q| Wait { id: q.id, label: q.label.clone(), to: q.dir.clone() }).collect()
+}
+
+/// Takes one of them out of the queue. Nothing of its was touched yet, and a cut stays on the clipboard.
+pub(crate) fn drop_queued(id: u64) {
+    QUEUE.lock().unwrap().retain(|q| q.id != id);
 }
 
 /// Forgets the pastes that wait (Cancel, the window closing). Nothing of theirs was touched yet.
@@ -285,13 +310,30 @@ pub(crate) fn drop_waiting() {
     QUEUE.lock().unwrap().clear();
 }
 
+/// Retry: goes on with what the job `id` could not do, now or when the job that runs has ended.
+pub(crate) fn retry(h: isize, id: u64) {
+    let Some(r) = jobs::take_retry(id) else { return };
+    let q = Queued { id: 0, h, label: r.label, paths: r.from, dir: r.to, cut: r.cut, again: Some(r.go) };
+    if jobs::busy() { enqueue(q) } else { start(q); }
+}
+
 /// A cut of exactly these is being moved, or waits for its turn.
 fn on_its_way(paths: &[PathBuf]) -> bool {
     *PENDING_CUT.lock().unwrap() == paths || QUEUE.lock().unwrap().iter().any(|q| q.cut && q.paths == paths)
 }
 
-/// Starts the next paste that waited. The disk may have changed meanwhile, so it is judged again; what is the shell's goes to a
-/// worker too: this runs inside the window's WM_JOB, where no box may come up.
+/// Starts what waited. The disk may have changed meanwhile, so a paste is judged again; what is the shell's goes to a worker too: this
+/// runs inside the window's WM_JOB, where no box may come up. A retry knows its files and where they go.
+fn start(q: Queued) -> bool {
+    if let Some(go) = q.again {
+        if q.cut { *PENDING_CUT.lock().unwrap() = q.paths; }
+        return go(q.h);
+    }
+    if direct_copy(&q.paths, &q.dir, q.cut) { return start_copy(q.h, q.paths, q.dir, q.cut); }
+    if q.cut { *PENDING_CUT.lock().unwrap() = q.paths.clone(); }
+    jobs::shell_transfer(q.h, q.paths, q.dir, q.cut)
+}
+
 fn run_queued() {
     while !jobs::busy() {
         let q = {
@@ -299,13 +341,7 @@ fn run_queued() {
             if list.is_empty() { return; }
             list.remove(0)
         };
-        let started = if direct_copy(&q.paths, &q.dir, q.cut) {
-            start_copy(q.h, q.paths, q.dir, q.cut)
-        } else {
-            if q.cut { *PENDING_CUT.lock().unwrap() = q.paths.clone(); }
-            jobs::shell_transfer(q.h, q.paths, q.dir, q.cut)
-        };
-        if started { return; }
+        if start(q) { return; }
     }
 }
 
@@ -584,7 +620,7 @@ mod tests {
         fs::create_dir_all(d.join("dst")).unwrap();
         fs::write(d.join("a.txt"), "a").unwrap();
         let held = jobs::hold(false);
-        QUEUE.lock().unwrap().push(Queued { h: 0, paths: vec![d.join("a.txt")], dir: d.join("dst"), cut: true });
+        enqueue(Queued::new(0, vec![d.join("a.txt")], d.join("dst"), true));
         assert_eq!(waiting(), 1);
         assert!(jobs::cancel(), "our own job stops by itself");
         assert_eq!(waiting(), 0);
@@ -622,10 +658,10 @@ mod tests {
         fs::write(d.join("a.txt"), "a").unwrap();
         let cut = vec![d.join("never-moved")];
         let _turn = jobs::TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        QUEUE.lock().unwrap().push(Queued { h: 0, paths: cut.clone(), dir: d.join("dst"), cut: true });
+        enqueue(Queued::new(0, cut.clone(), d.join("dst"), true));
         assert!(on_its_way(&cut) && !on_its_way(&[d.join("a.txt")]), "the queued cut is not pasted twice");
         QUEUE.lock().unwrap().clear();
-        QUEUE.lock().unwrap().push(Queued { h: 0, paths: vec![d.join("a.txt")], dir: d.join("dst"), cut: false });
+        enqueue(Queued::new(0, vec![d.join("a.txt")], d.join("dst"), false));
         cut_finished(true);
         let t = std::time::Instant::now();
         while jobs::busy() && t.elapsed().as_secs() < 10 { std::thread::sleep(std::time::Duration::from_millis(20)); }

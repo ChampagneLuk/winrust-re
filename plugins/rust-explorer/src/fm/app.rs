@@ -19,13 +19,12 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{BinDone, BinItem, Do, Found, NewType},
+    backend::{BinDone, BinItem, Do, Found, How, JobEnd, NewType},
+    jobview::Bar,
     live::{MSG_BIN_DONE, MSG_BIN_ITEMS, MSG_DONE, MSG_FOUND, MSG_NEWTYPES, MSG_TAKETAB, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
-/// The warning sign of the question about closing.
-const STOP_IC: &str = "M12 4.5 21 20H3zM12 10v4.5M12 17.3v.4";
 const VK_BACK: u32 = 0x08;
 const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
@@ -102,6 +101,8 @@ impl Fm {
             VK_ESCAPE => {
                 if self.be.busy() {
                     self.be.run(self.hwnd, Do::JobCancel);
+                } else if !self.fails.is_empty() {
+                    self.fail_close();
                 } else if self.searching() || self.bin_filtering() {
                     self.clear_search(cx);
                 } else {
@@ -401,6 +402,7 @@ impl App for Fm {
             bar_down(&mut self.list.scroll, y, now);
         } else if id == bar_id(ID_SIDE) {
             bar_down(&mut self.side, y, now);
+        } else if self.job_bar(id, Bar::Down(y)) {
         } else if id == ID_SIDE_GRIP {
             self.side_grab = true;
         } else if (ID_PLACE..ID_PLACE + MAX_PLACES as Id).contains(&id) {
@@ -435,6 +437,7 @@ impl App for Fm {
             bar_drag(&mut self.list.scroll, y, now);
         } else if id == bar_id(ID_SIDE) {
             bar_drag(&mut self.side, y, now);
+        } else if self.job_bar(id, Bar::Drag(y)) {
         } else if id == ID_SIDE_GRIP {
             self.side_w = super::draw::clamp_side(x, self.geo.size.0).round();
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
@@ -480,6 +483,7 @@ impl App for Fm {
             bar_up(&mut self.list.scroll);
         } else if id == bar_id(ID_SIDE) {
             bar_up(&mut self.side);
+        } else if self.job_bar(id, Bar::Up) {
         } else if id == ID_SIDE_GRIP {
             self.side_grab = false;
             self.be.set_setting("nav", &format!("{}", self.side_w.round() as i32));
@@ -617,7 +621,7 @@ impl App for Fm {
                     cx.toast(winrust_common::t!("Извлечение скоро появится: пока используйте значок в области уведомлений", "Eject is coming soon: use the tray icon for now", ja: "取り出しは近日対応: 今は通知領域のアイコンを使ってください", pt: "Ejetar em breve: use o ícone da bandeja por enquanto", zh: "弹出功能即将推出：请先使用托盘图标"), None);
                 }
             }
-            ID_JOB_CANCEL => self.be.run(self.hwnd, Do::JobCancel),
+            _ if self.job_click(id) => {}
             i if (ID_SCOPE..ID_SCOPE + 3).contains(&i) => {
                 if let Some((s, _)) = self.scopes().get((i - ID_SCOPE) as usize) {
                     self.set_scope(*s, cx);
@@ -685,7 +689,7 @@ impl App for Fm {
             return;
         }
         let now = now_ms();
-        if !wheel(&mut self.list.scroll, cx.pointer, dy, ROW_STEP, now) {
+        if !self.job_wheel(cx.pointer, dy) && !wheel(&mut self.list.scroll, cx.pointer, dy, ROW_STEP, now) {
             wheel(&mut self.side, cx.pointer, dy, 32.0, now);
         }
         cx.invalidate();
@@ -760,6 +764,11 @@ impl App for Fm {
                     return true;
                 }
             }
+            // a button that Tab went to is pressed with Enter and Space: the host clicks it (and the space it types is no name)
+            Some(id) if matches!(vk, VK_RETURN | VK_SPACE) && !m.ctrl && id < ID_LIST => {
+                self.skip_space = vk == VK_SPACE;
+                return false;
+            }
             _ => {}
         }
         let used = self.list_keys(vk, m, cx);
@@ -779,7 +788,7 @@ impl App for Fm {
             TAG_ITEM => self.item_command(choice, cx),
             TAG_PLACE => self.place_command(choice, cx),
             TAG_BIN_PURGE | TAG_BIN_EMPTY | TAG_PURGE => self.bin_dialog(tag, choice),
-            TAG_CLOSE if choice == 1 => {
+            TAG_CLOSE if choice == 0 => {
                 self.closing = true;
                 // what stops by itself is waited for (WM_JOB), so that no half-written file stays; else the window goes at once
                 if !self.be.stop_jobs() {
@@ -840,17 +849,15 @@ impl App for Fm {
                 cx.invalidate();
             }
             m if m == crate::WM_JOB => {
-                // SAFETY: `wp` is the `Box<Option<String>>` the job's worker posted, taken back exactly once.
-                let err = unsafe { *Box::from_raw(wp as *mut Option<String>) };
-                self.job = None;
-                crate::cut_finished(err.is_none());
+                // SAFETY: `wp` is the `Box<End>` the job's worker posted, taken back exactly once.
+                let end = unsafe { *Box::from_raw(wp as *mut JobEnd) };
+                crate::cut_finished(end.how == How::Done); // starts what waited
+                self.job = self.be.job();
+                self.job_ended(end);
                 if self.closing {
                     cx.close_window();
                 }
                 self.reload(cx);
-                if let Some(e) = err {
-                    cx.toast(e, None);
-                }
             }
             m if m == crate::shellwin::WM_SHELL_SELECT => {
                 // SAFETY: `lp` is the `Box<PathBuf>` the shell's thread posted, taken back exactly once.
@@ -1073,21 +1080,31 @@ impl App for Fm {
     }
 
     fn close(&mut self, cx: &mut Cx) -> bool {
-        let waiting = self.be.waiting();
+        let waiting = self.be.queue().len();
         // asked once: a second press of the close button while a stopped job still hangs on closes anyway
         if self.closing || (!self.be.busy() && waiting == 0) {
             return true;
         }
-        let mut text = self.be.job().map_or_else(String::new, |j| j.label);
-        if waiting > 0 {
+        let job = self.be.job();
+        let keeps = job.as_ref().is_none_or(|j| j.keeps);
+        let mut text = job.map_or_else(String::new, |j| j.frac.map_or_else(|| j.label.clone(), |x| format!("{} \u{00B7} {}%", j.label, (x * 100.0).round())));
+        let second = if waiting > 0 {
+            tf!("Ждут в очереди: {}", "Waiting in the queue: {}", ja: "待機中: {}", pt: "Na fila: {}", zh: "排队等待: {}", waiting)
+        } else if keeps {
+            t!("Уже скопированные файлы останутся на месте", "Files that are already copied stay where they are", ja: "コピー済みのファイルはそのまま残ります", pt: "Os arquivos já copiados permanecem onde estão", zh: "已复制的文件会保留在原位").into()
+        } else {
+            t!("Недоделанное будет убрано", "What is only half made will be removed", ja: "作成途中のものは削除されます", pt: "O que ficou pela metade será removido", zh: "未完成的内容将被移除").into()
+        };
+        if !text.is_empty() {
             text += "\n";
-            text += &tf!("Ждут очереди: {}", "Waiting in line: {}", ja: "順番待ち: {}", pt: "Na fila: {}", zh: "排队等待: {}", waiting);
         }
-        let title = t!("Операция ещё не закончена", "Not finished yet", ja: "処理が終わっていません", pt: "Ainda não terminou", zh: "操作尚未完成");
-        let buttons = [t!("Продолжить копирование", "Keep copying", ja: "コピーを続ける", pt: "Continuar copiando", zh: "继续复制"), t!("Остановить и закрыть", "Stop and close", ja: "中止して閉じる", pt: "Parar e fechar", zh: "停止并关闭")];
-        // red on "Stop", so Enter and Esc both keep copying
-        let mut ask = Dialog::new(title, text, &buttons).icon(STOP_IC, true);
-        ask.width = 450.0; // the two long buttons of Russian
+        text += &second;
+        let title = t!("Операция ещё не закончена", "The operation is not finished", ja: "処理が終わっていません", pt: "A operação ainda não terminou", zh: "操作尚未完成");
+        let keep = if keeps { t!("Продолжить копирование", "Keep copying", ja: "コピーを続ける", pt: "Continuar copiando", zh: "继续复制") } else { t!("Продолжить", "Keep going", ja: "続ける", pt: "Continuar", zh: "继续") };
+        let buttons = [t!("Остановить и закрыть", "Stop and close", ja: "中止して閉じる", pt: "Parar e fechar", zh: "停止并关闭"), keep];
+        // the main button goes on with the copy, and so do Enter and Esc: stopping it is the red one beside it
+        let mut ask = Dialog::new(title, text, &buttons);
+        (ask.cancel, ask.red, ask.width) = (1, Some(0), 440.0);
         cx.dialog(TAG_CLOSE, ask);
         false
     }
