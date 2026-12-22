@@ -121,6 +121,15 @@ fn find_exe(name: &str) -> PathBuf {
 /// it must count as down. Every caller already waits for several failed looks in a row before it acts.
 fn bar_up() -> bool { winrust_common::proc::bar_responsive() }
 
+/// Starts the bar the way sign-in does: its logon task, which runs it elevated. The exe itself, with our normal rights, only
+/// where there is no task (a Run-key install, user mode). false = it could not be started.
+fn start_bar() -> bool {
+    let task = quiet("schtasks").args(["/run", "/tn", "topbar"]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
+    let ok = task || quiet(find_exe("topbar.exe")).spawn().is_ok();
+    log(&format!("topbar start (by its task: {task}) -> {ok}"));
+    ok
+}
+
 /// Explorer is not the shell, so the dialogs it normally places (Windows' "How do you want to open this file?" chooser,
 /// Properties, ...) can be created at (0,0) or off the monitor and get clipped (#191). Pull a shown top-level window back
 /// inside its monitor when it sticks out. Small windows only, so a maximized or full-screen one is never touched.
@@ -295,8 +304,8 @@ fn run_shell() {
     }
     thread::sleep(Duration::from_secs(4)); // topbar may already have been started by its own Run entry
     set_wallpaper();
-    // no bar yet (its logon task is gone in user mode): start it and its hotkey helper from our folder, with our normal rights
-    if !bar_up() { log(&format!("topbar spawn -> {:?}", quiet(find_exe("topbar.exe")).spawn().map(|_| ()))); }
+    // no bar yet: start it and its hotkey helper
+    if !bar_up() { start_bar(); }
     let hotkeys = find_exe("reshell.exe"); // lives in topbar's folder, not ours
     if hotkeys.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hotkeys).spawn().map(|_| ()))); }
     // the supervisor runs on its own thread; this one owns the hotkeys (RegisterHotKey needs the thread's message loop)
@@ -333,7 +342,7 @@ fn supervise() {
         if misses >= 6 { // ~6 s: the loop ticks every second now
             if since.elapsed() > Duration::from_secs(120) { (starts, since) = (0, Instant::now()); }
             starts += 1;
-            if starts > 3 || quiet(find_exe("topbar.exe")).spawn().is_err() {
+            if starts > 3 || !start_bar() {
                 // topbar will not stay up: hand the session to explorer so the user is never left with nothing (and the windows
                 // the bar hid for its own desktops come back: Explorer cannot reach them)
                 let _ = quiet(find_exe("topbar.exe")).args(GIVE_BACK).creation_flags(NO_WINDOW).status();
@@ -474,7 +483,7 @@ fn overlay() {
     }
     if replace { watch_stray_windows(); } // Explorer is ended below: keep its dialogs on screen (#191)
     let wp = thread::spawn(wallpaper_bmp); // the BMP the desktop window paints; the system wallpaper stays Explorer's
-    if !bar_up() { log(&format!("topbar spawn -> {:?}", quiet(find_exe("topbar.exe")).spawn().map(|_| ()))); }
+    if !bar_up() { start_bar(); }
     // Win+I / Win+E / Win+D live in reshell: its Run entry may be missing (another account's HKCU), and without it Explorer's own Win+I
     // fails once the shell is gone. A second copy exits at once (one hook per session).
     let hk = find_exe("reshell.exe");
@@ -551,7 +560,7 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
         if misses < 2 { continue; }
         starts += 1;
         started_at = Instant::now();
-        if starts > 3 || quiet(find_exe("topbar.exe")).spawn().is_err() {
+        if starts > 3 || !start_bar() {
             // the bar will not stay up: give the system's taskbar (and, if we ended it, Explorer) back and stop, with every
             // window the bar hid for its own desktops shown
             let _ = quiet(find_exe("topbar.exe")).args(GIVE_BACK).creation_flags(NO_WINDOW).status();
