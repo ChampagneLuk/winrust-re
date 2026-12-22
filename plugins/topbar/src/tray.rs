@@ -688,8 +688,13 @@ fn tray2_rows() -> Vec<ui::tray_pick::Row> {
     for (key, path) in picks.iter().filter(|p| !rows.iter().any(|r| r.key == p.0)).cloned().collect::<Vec<_>>() {
         let name = if path.is_empty() { key.clone() } else { notify::app_name(&path) };
         let sub = t!("Закрыто · вернётся при запуске", "Closed · returns when it starts", ja: "終了 · 起動すると戻ります", pt: "Fechado · volta ao iniciar", zh: "已关闭 · 启动后恢复").to_string();
-        // SAFETY: the shell reads the file's icon; the handle lives as long as the bar.
-        let icon = AWAY_ICONS.with_borrow_mut(|m| *m.entry(path.clone()).or_insert_with(|| if path.is_empty() { null_mut() } else { unsafe { item_icon(&path, 32) } }));
+        // the shell pumps messages while it loads: the cache is not borrowed meanwhile (see `icons::cached_icon`)
+        let had = AWAY_ICONS.with_borrow(|m| m.get(&path).copied());
+        let icon = had.unwrap_or_else(|| {
+            // SAFETY: the shell reads the file's icon; the handle lives as long as the bar.
+            let ic = if path.is_empty() { null_mut() } else { unsafe { item_icon(&path, 32) } };
+            AWAY_ICONS.with_borrow_mut(|m| *m.entry(path.clone()).or_insert(ic))
+        });
         rows.push(Row { key, name, sub, icon: wicon(icon), on: true, away: true });
     }
     rows

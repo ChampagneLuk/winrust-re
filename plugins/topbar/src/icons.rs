@@ -46,14 +46,15 @@ pub(crate) unsafe fn reload_resized() {
     }
     EXE_ICONS.with_borrow_mut(|m| m.clear());
     forget_meta();
-    PINS.with_borrow_mut(|pins| {
-        for p in pins.iter_mut() {
-            let ic = if p.file_manager { lnk_icon(&wide(&p.target), &p.target, px) } else { lnk_icon(&p.lnk, &p.target, px) };
-            if !ic.is_null() {
-                p.icon = ic; // none at this size: the one it has, stretched
-            }
+    // loaded with the pins let go: the shell pumps messages, and a window event reads them
+    let pins: Vec<(Vec<u16>, String, bool)> = PINS.with_borrow(|p| p.iter().map(|p| (p.lnk.clone(), p.target.clone(), p.file_manager)).collect());
+    for (lnk, target, file_manager) in pins {
+        let ic = if file_manager { lnk_icon(&wide(&target), &target, px) } else { lnk_icon(&lnk, &target, px) };
+        if !ic.is_null() {
+            // none at this size: the one it has, stretched
+            PINS.with_borrow_mut(|p| p.iter_mut().filter(|p| p.lnk == lnk).for_each(|p| p.icon = ic));
         }
-    });
+    }
 }
 
 /// Icon of a file, shortcut (its target's icon, no arrow) or shell item ("shell:AppsFolder\<app id>") rendered by the
@@ -181,6 +182,21 @@ thread_local! {
     static EXE_ICONS: RefCell<HashMap<String, HICON>> = RefCell::new(HashMap::new()); // crisp icons of running apps, by exe
 }
 
+/// The icon cached under `key`, loaded on a miss. The cache is not borrowed while `load` runs: the shell pumps messages, a
+/// window event that asks for an icon meanwhile would borrow it twice, and with panic = abort that ends the bar.
+fn cached_icon(key: &str, load: impl FnOnce() -> HICON) -> HICON {
+    if let Some(ic) = EXE_ICONS.with_borrow(|m| m.get(key).copied()) {
+        return ic;
+    }
+    let ic = load();
+    let kept = EXE_ICONS.with_borrow_mut(|m| *m.entry(key.to_string()).or_insert(ic));
+    if kept != ic && !ic.is_null() {
+        // SAFETY: loaded here and never handed out: the one stored while the shell pumped messages is used.
+        unsafe { DestroyIcon(ic) };
+    }
+    kept
+}
+
 /// Icon of a running window for its bar button: its exe's icon at the exact size (cached), else what the window reports.
 /// Apps run by a generic host (Store apps in ApplicationFrameHost, Java games in javaw, scripts in python...) would all
 /// get the host's icon: those keep the window's own icon.
@@ -189,7 +205,7 @@ pub(crate) unsafe fn win_icon(w: HWND, aumid: &str) -> HICON {
     // a window of a helper (steamwebhelper.exe) wears its app's icon: the shortcut's, the ancestor's, the one it relaunches by
     let app = appid::of(w, aumid);
     if (app.named_icon || matches!(app.via, appid::Via::Shortcut | appid::Via::Ancestor | appid::Via::Relaunch)) && !app.icon_from.is_empty() {
-        let ic = EXE_ICONS.with_borrow_mut(|m| *m.entry(app.icon_from.clone()).or_insert_with(|| item_icon(&app.icon_from, bar_icon_px())));
+        let ic = cached_icon(&app.icon_from, || item_icon(&app.icon_from, bar_icon_px()));
         if !ic.is_null() {
             return ic;
         }
@@ -208,7 +224,7 @@ pub(crate) unsafe fn win_icon(w: HWND, aumid: &str) -> HICON {
         }
         return own(w);
     }
-    let ic = EXE_ICONS.with_borrow_mut(|m| *m.entry(exe.clone()).or_insert_with(|| item_icon(&exe, bar_icon_px())));
+    let ic = cached_icon(&exe, || item_icon(&exe, bar_icon_px()));
     if ic.is_null() { own(w) } else { ic }
 }
 
@@ -238,7 +254,7 @@ unsafe fn store_icon(frame: HWND) -> HICON {
         return null_mut();
     }
     let id = format!(r"shell:AppsFolder\{}", wstr_of(&buf));
-    EXE_ICONS.with_borrow_mut(|m| *m.entry(id.clone()).or_insert_with(|| item_icon(&id, bar_icon_px())))
+    cached_icon(&id, || item_icon(&id, bar_icon_px()))
 }
 
 pub(crate) unsafe fn icon_of(h: HWND) -> HICON {
@@ -341,6 +357,19 @@ mod tests {
             super::DeleteObject(clear);
             super::DeleteObject(lit);
         }
+    }
+
+    /// The shell pumps messages while it loads an icon, and a window event then asks for icons again: the cache must not
+    /// be borrowed meanwhile (with panic = abort a second borrow ends the bar).
+    #[test]
+    fn an_icon_load_may_ask_for_icons_again() {
+        let fake = |n: usize| n as super::HICON;
+        let got = super::cached_icon("test-outer", || {
+            assert_eq!(super::cached_icon("test-inner", || fake(7)), fake(7));
+            assert_eq!(super::cached_icon("test-outer", || fake(8)), fake(8));
+            super::null_mut()
+        });
+        assert_eq!(got, fake(8), "what was stored meanwhile stays");
     }
 
     /// A 64 px tile as the shell makes it of an icon that has 48 px at most (the values it really writes): two faint
