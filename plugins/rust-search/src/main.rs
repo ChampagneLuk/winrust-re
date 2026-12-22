@@ -490,6 +490,37 @@ fn up(idx: &Index, rec: u32) -> impl Iterator<Item = &str> {
     std::iter::successors(idx.get(rec), |&(parent, _)| idx.get(parent)).take(257).map(|(_, name)| name) // the cap of full_path
 }
 
+fn ends_ci(name: &str, e: &str) -> bool {
+    name.len() >= e.len() && name.as_bytes()[name.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes())
+}
+
+/// How well a name matches the first word typed: 0 it is the name (without the ending of a launchable one), 1 the name starts
+/// with it, 2 the rest.
+fn name_rank(leaf: &str, first: &str) -> u8 {
+    let low;
+    let name = if leaf.is_ascii() { leaf } else { low = leaf.to_lowercase(); &low };
+    if strip_app_ext(name).eq_ignore_ascii_case(first) || name.eq_ignore_ascii_case(first) {
+        0
+    } else if name.as_bytes().get(..first.len()).is_some_and(|h| h.eq_ignore_ascii_case(first.as_bytes())) {
+        1
+    } else {
+        2
+    }
+}
+
+/// The best tier a name can have, whatever folder it is in, and whether that is its tier in any folder.
+fn name_tier(leaf: &str) -> (u8, bool) {
+    if ends_ci(leaf, ".lnk") {
+        (0, false)
+    } else if ends_ci(leaf, ".url") {
+        (2, false)
+    } else if [".exe", ".bat", ".cmd"].iter().any(|e| ends_ci(leaf, e)) {
+        (2, true)
+    } else {
+        (3, true)
+    }
+}
+
 /// The place of a file or folder by its `names` (as `up` gives them) for the first word typed. No allocation for ASCII names:
 /// a broad query places every name on the disk.
 fn place<'a>(mut names: impl Iterator<Item = &'a str>, first: &str) -> Place {
@@ -507,25 +538,13 @@ fn place<'a>(mut names: impl Iterator<Item = &'a str>, first: &str) -> Place {
         recent |= is(dir, "windows") && is(below, "recent");
         (below2, below) = (below, dir);
     }
-    let ends = |e: &str| leaf.len() >= e.len() && leaf.as_bytes()[leaf.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes());
     // the tiers of `winrust_common::search::path_tier`, from the folders seen on the way up
-    let tier = if ends(".lnk") {
-        if menu && !startup { 0 } else if !recent { 1 } else { 3 }
-    } else if (ends(".url") && !recent) || ends(".exe") || ends(".bat") || ends(".cmd") {
-        2
-    } else {
-        3
+    let tier = match name_tier(leaf) {
+        (tier, true) => tier,
+        (0, false) => if menu && !startup { 0 } else if !recent { 1 } else { 3 },
+        (tier, false) => if recent { 3 } else { tier },
     };
-    let low;
-    let name = if leaf.is_ascii() { leaf } else { low = leaf.to_lowercase(); &low };
-    let rank = if is(strip_app_ext(name), first) || is(name, first) {
-        0
-    } else if name.as_bytes().get(..first.len()).is_some_and(|h| h.eq_ignore_ascii_case(first.as_bytes())) {
-        1
-    } else {
-        2
-    };
-    (tier, rank, junk as u8, len as u32)
+    (tier, name_rank(leaf, first), junk as u8, len as u32)
 }
 
 /// One page of hits in the order of `Place`, the page after the path `after` (None: the first), and how many hits there are
@@ -541,15 +560,19 @@ fn page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], after: Op
         if !terms.iter().all(|t| term_matches(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
             return None;
         }
+        let Some((cut, names)) = &after else {
+            // the first page, asked for on every keystroke: the name alone for now, the third part says the tier is certain
+            let (tier, sure) = name_tier(n);
+            return Some(((tier, name_rank(n, first), sure as u8, 0), rec));
+        };
         let at = place(up(idx, rec), first);
-        if let Some((cut, names)) = &after
-            && at.cmp(cut).then_with(|| up(idx, rec).cmp(names.iter().copied())).is_le()
-        {
-            return None; // an earlier page had it
-        }
-        Some((at, rec))
+        // none: an earlier page had it
+        at.cmp(cut).then_with(|| up(idx, rec).cmp(names.iter().copied())).is_gt().then_some((at, rec))
     });
     let total = hits.len();
+    if after.is_none() {
+        place_the_best(idx, first, &mut hits);
+    }
     let order = |a: &(Place, u32), b: &(Place, u32)| a.0.cmp(&b.0).then_with(|| up(idx, a.1).cmp(up(idx, b.1)));
     if total > SHOW {
         hits.select_nth_unstable_by(SHOW - 1, order);
@@ -557,6 +580,30 @@ fn page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], after: Op
     }
     hits.sort_unstable_by(order);
     (hits.into_iter().map(|(_, rec)| full_path(idx, drive, rec)).collect(), total)
+}
+
+/// Leaves of the first page's hits only those that can be among the first `SHOW`, and gives them their full place: a broad
+/// word matches the whole disk, and reading every hit's folders would double the time of a keystroke. Where `SHOW` hits are
+/// certain to be of some tier and name match or better, no name that can only be worse gets in.
+fn place_the_best(idx: &Index, first: &str, hits: &mut Vec<(Place, u32)>) {
+    let mut certain = [[0usize; 3]; 4]; // by tier and name match
+    for &((tier, rank, sure, _), _) in hits.iter() {
+        certain[tier as usize][rank as usize] += sure as usize;
+    }
+    let mut seen = 0;
+    let worst = (0..4u8).flat_map(|t| (0..3u8).map(move |r| (t, r))).find(|&(t, r)| {
+        seen += certain[t as usize][r as usize];
+        seen >= SHOW
+    });
+    if let Some(worst) = worst {
+        hits.retain(|&((tier, rank, ..), _)| (tier, rank) <= worst);
+    }
+    let chunk = hits.len().div_ceil(thread::available_parallelism().map_or(1, |n| n.get()).min(8)).max(1);
+    thread::scope(|s| {
+        for part in hits.chunks_mut(chunk) {
+            s.spawn(move || part.iter_mut().for_each(|h| h.0 = place(up(idx, h.1), first)));
+        }
+    });
 }
 
 fn render(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], after: Option<&str>) -> String {
@@ -684,11 +731,11 @@ fn answer(pipe: HANDLE, drive: char, idx: &Mutex<Shared>) -> ! {
             // ManuallyDrop: the pipe handle is reused for the next client, so File must not close it
             let mut f = ManuallyDrop::new(unsafe { File::from_raw_handle(pipe as _) });
             let mut buf = [0u8; REQUEST_MAX];
-            if let Ok(n) = f.read(&mut buf) {
-                if let Some(out) = reply(idx, drive, &String::from_utf8_lossy(&buf[..n])) {
-                    let _ = f.write_all(out.as_bytes());
-                    let _ = f.sync_all(); // FlushFileBuffers: wait until the client has read the reply
-                }
+            if let Ok(n) = f.read(&mut buf)
+                && let Some(out) = reply(idx, drive, &String::from_utf8_lossy(&buf[..n]))
+            {
+                let _ = f.write_all(out.as_bytes());
+                let _ = f.sync_all(); // FlushFileBuffers: wait until the client has read the reply
             }
         }
         unsafe { DisconnectNamedPipe(pipe) };
@@ -1316,6 +1363,35 @@ mod tests {
                 assert_eq!(at.3 as usize, path.len(), "{path}");
                 rec += 1;
             }
+        }
+    }
+
+    /// The first page reads the folders of only the hits that can make it; it must be the first `SHOW` of all of them in full.
+    #[test]
+    fn the_first_page_is_the_best_of_all_hits_whatever_their_names_promise() {
+        let mut idx = Index::new();
+        for (rec, parent, n) in [(10, 0, "Start Menu"), (11, 10, "Programs"), (12, 0, "Windows"), (13, 12, "Recent"), (14, 0, "files"), (15, 0, "WinSxS")] {
+            idx.insert(rec, parent, n);
+        }
+        let ends = [".lnk", ".url", ".exe", ".cmd", ".txt", ""];
+        for mix in [[1usize, 1, 1, 1, 1, 1], [0, 0, 1, 0, 40, 7], [40, 40, 0, 0, 1, 1], [3, 0, 200, 0, 1, 1]] {
+            let mut next = 100;
+            for (e, &n) in ends.iter().zip(&mix) {
+                for i in 0..n * 9 {
+                    let parent = [11, 13, 14, 15][i % 4];
+                    let name = ["ab", "abc", "xab"][i % 3].to_string() + &"z".repeat(i % 5) + e;
+                    idx.insert(next, parent, &name);
+                    next += 1;
+                }
+            }
+            let mut whole: Vec<(Place, Vec<&str>, u32)> = (100..next as u32).map(|r| (place(up(&idx, r), "ab"), up(&idx, r).collect(), r)).collect();
+            whole.sort();
+            let want: Vec<String> = whole.iter().take(SHOW).map(|w| full_path(&idx, 'C', w.2)).collect();
+            let (got, total) = page(&idx, 'C', &["ab".into()], &[], None);
+            assert_eq!(total, whole.len(), "{mix:?}");
+            assert_eq!(got, want, "{mix:?}");
+            drop(whole);
+            (100..next).for_each(|r| idx.remove(r));
         }
     }
 
