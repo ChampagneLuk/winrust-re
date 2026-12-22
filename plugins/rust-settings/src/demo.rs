@@ -26,7 +26,7 @@ use windows_sys::core::GUID;
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 107] = [
+pub const STATES: [&str; 112] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -37,7 +37,7 @@ pub const STATES: [&str; 107] = [
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
-    "security-other-av", "security-no-defender",
+    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto",
 ];
 
 /// The mockup's Security page: everything on, five detections of eight shown, two of them in quarantine.
@@ -85,6 +85,9 @@ struct State {
     vol: [f32; 2],
     mute: [bool; 2],
     apps: Vec<(u32, String, f32)>,
+    muted_apps: Vec<u32>,
+    /// What the level bars show.
+    levels: Vec<(audio::Src, f32)>,
     bt: bt::State,
     battery: Option<Battery>,
     plans: Vec<String>,
@@ -108,7 +111,7 @@ struct State {
     lang: winrust_common::Lang,
     /// The new pages: the entry each list is on, the gauges, the flags that are not one registry value, the apps.
     opts: std::collections::HashMap<String, usize>,
-    gauges: [f32; 3],
+    gauges: [f32; 4],
     flags: std::collections::HashMap<String, bool>,
     notify: Vec<NotifyApp>,
     consent: Vec<(Cap, Vec<CApp>)>,
@@ -217,16 +220,19 @@ fn demo_assoc(a: &Assoc) -> Option<(&'static str, &'static [&'static str])> {
         "http" | "html" | "htm" | "url" => ("web", &["Microsoft Edge", "Google Chrome", "Firefox"]),
         "mailto" => ("mail", &["Microsoft Outlook", "Microsoft Edge"]),
         "jpg" | "jpeg" | "png" | "webp" | "heic" | "gif" | "bmp" => ("photos", &["WinRust Photos", "Windows Photos", "Paint"]),
-        "mp4" | "mkv" | "mov" | "avi" => ("video", &["Media Player", "VLC media player"]),
+        "mp4" | "mkv" | "mov" | "avi" => ("video", &["Media Player", "WinRust Video Player", "VLC media player"]),
         "pdf" => ("pdf", &["Microsoft Edge", "Adobe Acrobat", "Google Chrome"]),
         "txt" | "md" | "toml" | "json" | "log" | "rs" => ("text", &["Visual Studio Code", "Notepad"]),
         _ => return None,
     })
 }
 
+/// A paragraph of licence terms (the demo's driver has six: the dialog scrolls).
+const DEMO_TERMS: &str = "LICENSE FOR CUSTOMER USE OF THE DISPLAY DRIVER. This licence is a legal agreement between you and the maker of the driver. By installing or using the software you agree to be bound by its terms; if you do not agree, do not install it. You may install and use one copy of the software on a computer you own.\r\n\r\n";
+
 /// The design's updates: three required and three optional.
 fn demo_updates() -> Vec<wu::Upd> {
-    let u = |id: &str, title: &str, kb: &str, cat, mb, restart, optional| wu::Upd { id: id.into(), title: title.into(), kb: kb.into(), cat, mb, restart, optional };
+    let u = |id: &str, title: &str, kb: &str, cat, mb, restart, optional| wu::Upd { id: id.into(), title: title.into(), kb: kb.into(), cat, mb, restart, optional, eula: if id == "nv" { DEMO_TERMS.repeat(6) } else { String::new() } };
     use wu::Cat::*;
     vec![
         u("cu", "2026-11 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems", "KB5046617", Security, 612, true, false),
@@ -330,10 +336,13 @@ impl Demo {
             vol: [0.62, 0.70],
             mute: [false, false],
             apps: vec![(101, "Spotify".into(), 0.70), (102, "Discord".into(), 0.55), (103, "Microsoft Edge".into(), 0.40), (104, "System sounds".into(), 0.80)],
+            muted_apps: Vec::new(),
+            // the mockup's: the output, Spotify and Discord move
+            levels: vec![(audio::Src::Out, 0.72), (audio::Src::App(101), 0.66), (audio::Src::App(102), 0.34), (audio::Src::App(103), 0.0), (audio::Src::App(104), 0.0)],
             bt: bt::State {
                 bt: Some(true),
                 air: Some(false),
-                paired: vec![bt::Dev { id: "xm5".into(), name: "WH-1000XM5".into(), connected: true }, bt::Dev { id: "mx".into(), name: "MX Master 3S".into(), connected: true }, bt::Dev { id: "k3".into(), name: "Keychron K3".into(), connected: false }],
+                paired: vec![bt::Dev { id: "xm5".into(), name: "WH-1000XM5".into(), connected: true, battery: Some(80), audio: true }, bt::Dev { id: "mx".into(), name: "MX Master 3S".into(), connected: true, battery: Some(55), audio: false }, bt::Dev { id: "k3".into(), name: "Keychron K3".into(), ..bt::Dev::default() }],
                 nearby: Vec::new(),
                 scanning: false,
                 note: String::new(),
@@ -385,9 +394,9 @@ impl Demo {
             wall: 0,
             lang: winrust_common::Lang::En,
             opts: [("Wheel", 1), ("Zone", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-            gauges: [0.33, 0.70, 0.50],
-            flags: [(Flag::MouseAccel, true), (Flag::AutoTime, true)].into_iter().chain([("vrec", Cap::Mic, true), ("plink", Cap::Mic, false), ("wcam", Cap::Cam, true), ("plink", Cap::Cam, false), ("weather", Cap::Loc, true), ("maps", Cap::Loc, true)].map(|(id, c, on)| (Flag::Access(c, Who::App(id.into())), on))).map(|(f, on)| (format!("{f:?}"), on)).collect(),
-            notify: [("telegram", "Telegram", 0), ("discord", "Discord", 0), ("outlook", "Microsoft Outlook", 0), ("taskmgr", "Task Manager", 0), ("update", "Windows Update", 1), ("edge", "Microsoft Edge", 1), ("spotify", "Spotify", 2)].map(|(id, name, mode)| NotifyApp { id: id.into(), name: name.into(), mode }).to_vec(),
+            gauges: [0.33, 0.70, 0.50, 0.80],
+            flags: [(Flag::MouseAccel, true), (Flag::AutoTime, true), (Flag::AutoZone, false)].into_iter().chain([("vrec", Cap::Mic, true), ("plink", Cap::Mic, false), ("wcam", Cap::Cam, true), ("plink", Cap::Cam, false), ("weather", Cap::Loc, true), ("maps", Cap::Loc, true)].map(|(id, c, on)| (Flag::Access(c, Who::App(id.into())), on))).map(|(f, on)| (format!("{f:?}"), on)).collect(),
+            notify: [("telegram", "Telegram", 0), ("discord", "Discord", 0), ("outlook", "Microsoft Outlook", 0), ("taskmgr", "Task Manager", 0), ("update", "Windows Update", 1), ("edge", "Microsoft Edge", 1), ("spotify", "Spotify", 2)].map(|(id, name, mode)| NotifyApp { id: id.into(), name: name.into(), mode, waiting: match id { "telegram" => 4, "discord" => 12, "outlook" => 2, _ => 0 } }).to_vec(),
             consent: demo_consent(),
             sec: demo_sec(),
             deny_admin: false,
@@ -406,6 +415,18 @@ impl Demo {
     #[must_use]
     pub fn log(&self) -> Vec<String> {
         self.log.borrow().clone()
+    }
+
+    /// The level bars now read `levels`.
+    #[cfg(test)]
+    pub fn set_levels(&self, levels: Vec<(audio::Src, f32)>) {
+        self.with(|s| s.levels = levels);
+    }
+
+    /// The person chose app `i` for a group of types on Windows' own page.
+    #[cfg(test)]
+    pub fn set_default(&self, group: &'static str, i: usize) {
+        self.with(|s| s.assoc.insert(group, i));
     }
 
     /// From now on the changes that need administrator rights are refused.
@@ -461,19 +482,19 @@ impl Demo {
             }
             "bt-searching" | "bt-pairing" => {
                 s.bt.scanning = name == "bt-searching";
-                s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), connected: false }];
+                s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), ..bt::Dev::default() }];
             }
             // the states of the pairing dialog: the nearby list of the prototype
             n if n.starts_with("bt-pair-") => {
-                let dev = |id: &str, name: &str| bt::Dev { id: id.into(), name: name.into(), connected: false };
+                let dev = |id: &str, name: &str| bt::Dev { id: id.into(), name: name.into(), ..bt::Dev::default() };
                 s.bt.nearby = vec![dev("px", "Pixel 8 Pro"), dev("mxk", "MX Keys"), dev("jvc", "JVC Car Audio"), dev("jbl", "JBL Flip 6"), dev("tab", "Galaxy Tab S9")];
                 if n == "bt-pair-long-name" {
                     s.bt.nearby[0].name = "Alex\u{2019}s Pixel 8 Pro (work phone, second SIM, do not disturb)".into();
                 }
             }
-            "bt-needs-pin" => s.bt.nearby = vec![bt::Dev { id: "gb".into(), name: "Galaxy Buds2".into(), connected: false }],
+            "bt-needs-pin" => s.bt.nearby = vec![bt::Dev { id: "gb".into(), name: "Galaxy Buds2".into(), ..bt::Dev::default() }],
             "bt-off" => s.bt.bt = Some(false),
-            "wu-available" | "wu-available-optional" => s.wu = wu::State { found: Some(demo_updates()), ..wu::State::default() },
+            "wu-available" | "wu-available-optional" | "wu-license" => s.wu = wu::State { found: Some(demo_updates()), ..wu::State::default() },
             "wu-stale" => {
                 s.wu = wu::State::default();
                 s.wu_extra.last_check = Some(when(1, 21, 40));
@@ -540,6 +561,12 @@ impl Demo {
                 (s.sec.av, s.sec.fw, s.sec.defender, s.sec.realtime) = (Health::Unknown, Health::Unknown, false, None);
                 (s.sec.sig, s.sec.sig_when, s.sec.log) = (String::new(), None, Log::Error);
             }
+            "time-manual" => {
+                s.flags.insert(format!("{:?}", Flag::AutoTime), false);
+            }
+            "time-zone-auto" => {
+                s.flags.insert(format!("{:?}", Flag::AutoZone), true);
+            }
             "about-update" => {
                 s.flags.insert(format!("{:?}", Flag::AutoUpdate), true); // WinRust is installed, and updates itself
             }
@@ -583,10 +610,10 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
     let page = match name {
         "sound" | "sound-muted" => 1,
         "power" | "battery-charging" | "battery-on-battery" | "battery-low" | "battery-none" | "power-plans-many" => 2,
-        "network" | "net-wifi" | "net-ethernet" | "net-no-wifi-adapter" | "net-offline" | "net-airplane" | "wifi-password" | "wifi-connected-open" | "adapter-open" | "network-hidden" | "proxy-on" => 3,
-        "bluetooth" | "bt-paired" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" => 4,
+        "network" | "net-wifi" | "net-ethernet" | "net-no-wifi-adapter" | "net-offline" | "net-airplane" | "wifi-password" | "wifi-connected-open" | "adapter-open" | "network-hidden" | "network-hidden-saved" | "proxy-on" => 3,
+        "bluetooth" | "bt-paired" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" | "bt-device-open" => 4,
         "apps" | "apps-many" | "apps-search" | "apps-none" => 5,
-        "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" => crate::WU_PAGE,
+        "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" | "wu-license" => crate::WU_PAGE,
         "excl" | "excl-dup" | "excl-old" | "excl-none" | "excl-many" | "excl-empty-name" => crate::SEARCH_PAGE,
         "menu" | "menu-saved" | "menu-search" | "menu-loading" | "menu-empty" => crate::MENU_PAGE,
         "defaults" | "defaults-lookup" | "defaults-none" => crate::DEFAULTS_PAGE,
@@ -595,7 +622,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "privacy" | "privacy-camera-off" | "privacy-location" => crate::PRIVACY_PAGE,
         n if n.starts_with("security") => crate::SECURITY_PAGE,
         "keyboard" => crate::KEYBOARD_PAGE,
-        "time" => crate::TIME_PAGE,
+        "time" | "time-manual" | "time-zone-auto" => crate::TIME_PAGE,
         "about" | "about-update" => crate::ABOUT_PAGE,
         _ => 0,
     };
@@ -604,8 +631,19 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "dialog-keep-display" => s.demo_confirm(),
         "wifi-password" => s.demo_open("wifi:TurkTelekom_ZT4F2", Some("Password: 8 to 63 characters")),
         "wifi-connected-open" => s.demo_open("wifi:Home-5G", None),
+        "time-manual" => {
+            s.demo_open("clock", None);
+            s.fill_clock();
+        }
+        "bt-device-open" => s.demo_open("bt:xm5", None),
         "adapter-open" => crate::toggle_adapter("Ethernet"),
         "network-hidden" => s.demo_open("wifi:other", None),
+        "network-hidden-saved" => {
+            s.demo_open("wifi:other", None);
+            s.fields.ssid.set_text("Home-5G");
+            s.fields.pass2.set_text("another-password");
+            s.hidden_asked = Some("Home-5G".into());
+        }
         "identify" => s.demo_identify = true,
         "bt-pairing" => s.pair = Some(demo_pair("px", "Pixel 8 Pro", &[(PairKind::ConfirmOnly, "")], 0)),
         "bt-pair-compare" => s.pair = Some(demo_pair("px", "Pixel 8 Pro", &[(PairKind::ConfirmPinMatch, "482915")], 9_000)),
@@ -656,6 +694,11 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "wu-failed" => crate::wupage::set_details(true),
         "wu-history" => crate::wupage::set_history_all(true),
         "wu-restart-dialog" => s.demo_restart_dialog(),
+        "wu-license" => {
+            crate::wupage::set_optional(true);
+            crate::wupage::toggle("nv", true);
+            s.demo_terms();
+        }
         "defaults-none" => s.demo_app_search(".xyz"),
         "excl-dup" => s.demo_excl_name("node_modules"), // the line is there already: the error stands under the field
         "excl-empty-name" => s.demo_excl_name(""),

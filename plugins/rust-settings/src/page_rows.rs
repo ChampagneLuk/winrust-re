@@ -203,12 +203,16 @@ pub(crate) fn display_rows() -> Vec<Group> {
         gs.push(Group::new(t!("Несколько экранов", "Multiple displays", ja: "複数のディスプレイ", pt: "Várias telas", zh: "多显示器")).rows(vec![Line::new(Row::Cycle(t!("Когда подключено два экрана", "When two displays are connected").into(), topo_text, Op::Topology)).key("topology")]));
     }
     let (n, name) = o.display_monitor_info().map_or((1, String::new()), |(n, _, name, _)| (n, name));
-    let mut rows = vec![
+    let mut rows = Vec::new();
+    if o.gauge(more::Gauge::Brightness).is_some() {
+        rows.push(Line::new(Row::Gauge(t!("Яркость", "Brightness", ja: "明るさ", pt: "Brilho", zh: "亮度").into(), more::Gauge::Brightness)).key("brightness").tile(Tile::Quiet(look::SUN)));
+    }
+    rows.extend([
         Line::new(Row::Cycle(t!("Разрешение", "Resolution", ja: "解像度", pt: "Resolução", zh: "分辨率").into(), res_text, Op::Res)),
         Line::new(Row::Cycle(t!("Частота обновления", "Refresh rate", ja: "リフレッシュ レート", pt: "Taxa de atualização", zh: "刷新率").into(), hz_text, Op::Hz)),
         Line::new(Row::Cycle(t!("Масштаб", "Scale", ja: "拡大縮小", pt: "Escala", zh: "缩放").into(), scale_text, Op::Scale)),
         Line::new(Row::Cycle(t!("Ориентация", "Orientation", ja: "向き", pt: "Orientação", zh: "方向").into(), orient_text, Op::Orient)),
-    ];
+    ]);
     if o.display_hdr().is_some() {
         rows.push(Line::new(Row::Switch(t!("HDR", "HDR", ja: "HDR", pt: "HDR", zh: "HDR").into(), hdr_on, Op::Hdr)).subtitle(t!("Ярче блики в играх и видео, которые это поддерживают", "Brighter highlights in games and videos that support it")));
     }
@@ -226,12 +230,19 @@ pub(crate) fn display_rows() -> Vec<Group> {
     gs
 }
 
+/// `l` with the level its source has now.
+fn leveled(mut l: Line, levels: &[(audio::Src, f32)], src: audio::Src) -> Line {
+    l.level = levels.iter().find(|v| v.0 == src).map(|v| v.1);
+    l
+}
+
 pub(crate) fn sound_rows() -> Vec<Group> {
     let o = os();
+    let levels = o.meter_levels();
     let mut gs = vec![
         Group::new(t!("Вывод", "Output", ja: "出力", pt: "Saída", zh: "输出")).rows(vec![
             Line::new(Row::Cycle(t!("Устройство вывода", "Output device", ja: "出力デバイス", pt: "Dispositivo de saída", zh: "输出设备").into(), out_dev_text, Op::OutDev)),
-            Line::new(Row::Slider(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量").into(), audio::Src::Out)).mute(Op::Mute, sound_muted().unwrap_or(false)),
+            leveled(Line::new(Row::Slider(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量").into(), audio::Src::Out)).mute(Op::Mute, sound_muted().unwrap_or(false)), &levels, audio::Src::Out),
         ]),
         Group::new(t!("Ввод", "Input", ja: "入力", pt: "Entrada", zh: "输入")).rows(vec![
             Line::new(Row::Cycle(t!("Устройство ввода", "Input device", ja: "入力デバイス", pt: "Dispositivo de entrada", zh: "输入设备").into(), in_dev_text, Op::InDev)),
@@ -247,7 +258,14 @@ pub(crate) fn sound_rows() -> Vec<Group> {
     if apps.is_empty() {
         g = g.empty(t!("Приложений со звуком сейчас нет", "No apps are playing sound right now"));
     }
-    g = g.rows(apps.into_iter().map(|(pid, name)| Line::new(Row::Slider(name, audio::Src::App(pid))).key(format!("app:{pid}")).tile(Tile::Quiet(look::SPEAKER))).collect());
+    g = g.rows(
+        apps.into_iter()
+            .map(|(pid, name)| {
+                let l = Line::new(Row::Slider(name, audio::Src::App(pid))).key(format!("app:{pid}")).tile(Tile::Quiet(look::SPEAKER)).mute(Op::AppMute(pid), o.audio_app_muted(pid).unwrap_or(false));
+                leveled(l, &levels, audio::Src::App(pid))
+            })
+            .collect(),
+    );
     gs.push(g);
     gs
 }
@@ -260,12 +278,11 @@ pub(crate) fn power_rows() -> Vec<Group> {
         .power_drives()
         .into_iter()
         .map(|(l, free, total)| {
-            let used = total.saturating_sub(free);
-            let share = if total == 0 { 0.0 } else { used as f32 / total as f32 };
+            let drive = tf!("Диск {}:", "Drive {}:", ja: "ドライブ {}:", pt: "Unidade {}:", zh: "驱动器 {}:", l);
             Drive {
-                name: tf!("Диск {}:", "Drive {}:", ja: "ドライブ {}:", pt: "Unidade {}:", zh: "驱动器 {}:", l),
+                name: o.drive_model(l).map_or_else(|| drive.clone(), |m| format!("{drive} \u{b7} {m}")),
                 txt: tf!("{} свободно из {}", "{} free of {}", ja: "{} 空き / {}", pt: "{} livres de {}", zh: "{} 可用，共 {}", power::size(free), power::size(total)),
-                parts: vec![(share, Hue::Accent, tf!("Занято {}", "Used {}", power::size(used)))],
+                parts: drive_bar(total.saturating_sub(free), total, o.drive_parts(l)),
             }
         })
         .collect();
@@ -283,9 +300,15 @@ pub(crate) fn power_rows() -> Vec<Group> {
         Some(b) => power::size(b),
     });
     recycle.busy = bin.is_none();
+    // the two times are of the power source the PC runs on: with a battery the page says which
+    let source = match bat {
+        None => "",
+        Some(b) if b.ac => t!("Время выключения и сна: от сети", "Screen and sleep times: plugged in", ja: "画面オフとスリープの時間: 電源接続時", pt: "Tempos de tela e suspensão: na tomada", zh: "关屏和睡眠时间：接通电源时"),
+        Some(_) => t!("Время выключения и сна: от батареи", "Screen and sleep times: on battery", ja: "画面オフとスリープの時間: バッテリー使用時", pt: "Tempos de tela e suspensão: na bateria", zh: "关屏和睡眠时间：使用电池时"),
+    };
     vec![
         Group::new(if bat.is_some() { t!("Батарея", "Battery", ja: "バッテリー", pt: "Bateria", zh: "电池") } else { t!("Источник питания", "Power source") }).extra(Extra::Battery(bat)),
-        Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).rows(vec![
+        Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).note(source).rows(vec![
             plan,
             Line::new(Row::Cycle(t!("Отключать экран через", "Turn screen off after", ja: "ディスプレイの電源を切るまでの時間", pt: "Desligar a tela após", zh: "在此时间后关闭屏幕").into(), screen_text, Op::Screen)),
             Line::new(Row::Cycle(t!("Переходить в сон через", "Sleep after", ja: "スリープするまでの時間", pt: "Suspender após", zh: "在此时间后进入睡眠").into(), sleep_text, Op::Sleep)),
@@ -297,6 +320,23 @@ pub(crate) fn power_rows() -> Vec<Group> {
             recycle,
         ]),
     ]
+}
+
+/// The bar of a drive: programs and files, Windows' own, and what the cleanup rows below could free (the last two only
+/// where there is any; together with the first they are the used space).
+pub(crate) fn drive_bar(used: u64, total: u64, (system, cleanable): (u64, u64)) -> Vec<(f32, Hue, String)> {
+    let share = |b: u64| if total == 0 { 0.0 } else { b as f32 / total as f32 };
+    let system = system.min(used);
+    let cleanable = cleanable.min(used - system);
+    let files = used - system - cleanable;
+    let mut v = vec![(share(files), Hue::Accent, tf!("Приложения и файлы {}", "Apps and files {}", ja: "アプリとファイル {}", pt: "Apps e arquivos {}", zh: "应用和文件 {}", power::size(files)))];
+    if system > 0 {
+        v.push((share(system), Hue::Soft, tf!("Система {}", "System {}", ja: "システム {}", pt: "Sistema {}", zh: "系统 {}", power::size(system))));
+    }
+    if cleanable >= 1 << 20 {
+        v.push((share(cleanable), Hue::Yellow, tf!("Можно очистить {}", "Can be cleaned {}", ja: "削除できる項目 {}", pt: "Pode ser limpo {}", zh: "可清理 {}", power::size(cleanable))));
+    }
+    v
 }
 
 /// A glyph for a Bluetooth device, guessed from its name (the radio API gives no kind).
@@ -366,15 +406,19 @@ pub(crate) fn bt_rows() -> Vec<Group> {
         .paired
         .iter()
         .map(|d| {
-            let st = if !on {
-                t!("Bluetooth выключен", "Bluetooth is off")
+            let st: String = if !on {
+                t!("Bluetooth выключен", "Bluetooth is off").into()
             } else if d.connected {
-                t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接")
+                let st = t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接");
+                d.battery.map_or_else(|| st.to_string(), |b| tf!("{} · батарея {}%", "{} \u{b7} battery {}%", ja: "{} \u{b7} バッテリー {}%", pt: "{} \u{b7} bateria {}%", zh: "{} \u{b7} 电量 {}%", st, b))
             } else {
-                t!("Сопряжено · не подключено", "Paired \u{b7} not connected")
+                t!("Сопряжено · не подключено", "Paired \u{b7} not connected").into()
             };
             let live = on && d.connected;
-            Line::new(Row::Item(d.name.clone(), st.into(), Cmd::BtUnpair(d.id.clone()))).key(format!("bt:{}", d.id)).subtitle(st).tone(if live { Tone::Good } else { Tone::Dim }).tile(if live { Tile::Lit(device_icon(&d.name)) } else { Tile::Quiet(device_icon(&d.name)) })
+            let mut l = Line::new(Row::Item(d.name.clone(), st.clone(), Cmd::BtUnpair(d.id.clone()))).key(format!("bt:{}", d.id)).subtitle(st).tone(if live { Tone::Good } else { Tone::Dim }).tile(if live { Tile::Lit(device_icon(&d.name)) } else { Tile::Quiet(device_icon(&d.name)) });
+            // the unfolded line's first button: 0 connects, 1 disconnects (only what the audio driver can let go)
+            l.cur = if !d.connected { Some(0) } else { d.audio.then_some(1) };
+            l
         })
         .collect();
     let none = paired.is_empty();

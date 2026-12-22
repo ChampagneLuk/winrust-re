@@ -17,7 +17,7 @@ use crate::{
     Box4, Cmd, Drive, Extra, Fill, Hero, Hue, Line, Op, Row, Tile, Tone, WU_PAGE, is_seg, wupage,
     pair::{self, Fail, Left, Stage},
     app::{
-        Fid, ID_FIRST_SELECT, ID_ARR, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_PROFILE, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
+        Fid, ID_FIRST_SELECT, ID_ARR, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_PROFILE, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, ID_EULA_SCRIM, ID_EULA_SCROLL, ID_EULA_SKIP, ID_EULA_YES, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
         style_search,
     },
     look::{self, AMBER, CARD, GREEN, RED, SIDE, T1, T2, T3, T4, WIN, acc, acc_at, ink},
@@ -205,7 +205,16 @@ impl Settings {
                 v.push(ExpItem::Field(Fid::Ssid, t!("Имя сети", "Network name")));
                 v.push(ExpItem::Field(Fid::Pass2, t!("Пароль (пусто: открытая сеть)", "Password (leave empty for an open network)")));
                 err(&mut v);
-                v.push(ExpItem::Acts(vec![Act { label: t!("Подключить", "Connect").into(), kind: BKind::Primary, busy: false }]));
+                let name = &self.fields.ssid.text;
+                if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() == Some(name.as_str()) {
+                    v.push(ExpItem::Note(tf!("Сеть «{}» уже сохранена на этом ПК.", "\"{}\" is already saved on this PC.", ja: "「{}」はこの PC に保存済みです。", pt: "\"{}\" já está salva neste PC.", zh: "“{}”已保存在此电脑上。", name)));
+                    v.push(ExpItem::Acts(vec![
+                        Act { label: t!("Подключить с сохранённым паролем", "Connect with the saved password", ja: "保存済みのパスワードで接続", pt: "Conectar com a senha salva", zh: "用已保存的密码连接").into(), kind: BKind::Primary, busy: false },
+                        Act { label: t!("Заменить пароль", "Replace the password", ja: "パスワードを置き換える", pt: "Substituir a senha", zh: "替换密码").into(), kind: BKind::Quiet, busy: false },
+                    ]));
+                } else {
+                    v.push(ExpItem::Acts(vec![Act { label: t!("Подключить", "Connect").into(), kind: BKind::Primary, busy: false }]));
+                }
             }
             Row::Cycle(_, _, Op::Proxy) => {
                 v.push(ExpItem::Field(Fid::Proxy, "proxy.example.com:8080"));
@@ -221,6 +230,13 @@ impl Settings {
                 v.push(ExpItem::Note(t!("До 15 букв, цифр или дефисов. Применится после перезагрузки.", "Up to 15 letters, digits or hyphens. Takes effect after a restart.").into()));
                 v.push(ExpItem::Acts(vec![Act { label: t!("Сохранить", "Save").into(), kind: BKind::Primary, busy: false }, Act { label: t!("Отмена", "Cancel").into(), kind: BKind::Quiet, busy: false }]));
             }
+            Row::Item(_, _, Cmd::SetClock) if open => {
+                v.push(ExpItem::Field(Fid::Date, "2026-12-01"));
+                v.push(ExpItem::Field(Fid::Time, "14:30"));
+                err(&mut v);
+                v.push(ExpItem::Note(t!("Год-месяц-день и часы:минуты. Windows спросит права администратора.", "Year-month-day and hours:minutes. Windows asks for administrator rights.", ja: "年-月-日と時:分で入力します。管理者権限の確認が表示されます。", pt: "Ano-mês-dia e horas:minutos. O Windows pede direitos de administrador.", zh: "按 年-月-日 和 时:分 填写。Windows 会请求管理员权限。").into()));
+                v.push(ExpItem::Acts(vec![Act { label: t!("Установить", "Set", ja: "設定", pt: "Definir", zh: "设置").into(), kind: BKind::Primary, busy: false }, Act { label: t!("Отмена", "Cancel").into(), kind: BKind::Quiet, busy: false }]));
+            }
             Row::Cycle(_, _, Op::ExName) => {
                 v.push(ExpItem::Field(Fid::Excl, "node_modules, .git, target\u{2026}"));
                 err(&mut v);
@@ -235,9 +251,11 @@ impl Settings {
             Row::Item(_, _, Cmd::BtUnpair(_)) if open => {
                 let armed = self.armed.as_deref() == Some(l.key.as_str());
                 let mut acts = vec![];
-                if l.tone != Tone::Good {
-                    // not connected: the first button asks the driver to connect it
-                    acts.push(Act { label: t!("Подключить", "Connect", ja: "接続", pt: "Conectar", zh: "连接").into(), kind: BKind::Primary, busy: false });
+                // the first button asks the audio driver to connect the device, or to let it go
+                match l.cur {
+                    Some(0) => acts.push(Act { label: t!("Подключить", "Connect", ja: "接続", pt: "Conectar", zh: "连接").into(), kind: BKind::Primary, busy: false }),
+                    Some(1) => acts.push(Act { label: t!("Отключить", "Disconnect", ja: "切断", pt: "Desconectar", zh: "断开连接").into(), kind: BKind::Quiet, busy: false }),
+                    _ => {}
                 }
                 acts.push(Act { label: if armed { t!("Нажмите ещё раз, чтобы удалить", "Click again to remove").into() } else { t!("Удалить устройство", "Remove device").into() }, kind: BKind::Danger, busy: false });
                 v.push(ExpItem::Acts(acts));
@@ -341,6 +359,9 @@ impl Settings {
         }
         if self.rd.is_some() {
             self.paint_restart_dialog(c, f);
+        }
+        if self.terms.is_some() {
+            self.paint_terms(c, f);
         }
         if self.pair.is_some() {
             self.paint_pair(c, f);
@@ -719,7 +740,7 @@ impl Settings {
                 }
                 v.push(RItem::Switch(l.on, l.dis));
             }
-            Row::Gauge(..) => v.push(RItem::Slider { w: 260.0, v: l.vol, mute: None }),
+            Row::Gauge(_, g) => v.push(RItem::Slider { w: if *g == crate::more::Gauge::Brightness { 300.0 } else { 260.0 }, v: l.vol, mute: None, level: None }),
             Row::Cycle(_, _, Op::Try | Op::ExName) => {}
             Row::Cycle(_, _, Op::Accent) => v.push(RItem::Swatches(l.opts.len(), l.cur.unwrap_or(usize::MAX))),
             Row::Cycle(_, _, op) if is_seg(*op) && !l.opts.is_empty() && !matches!(op, Op::Topology | Op::Plan) => v.push(RItem::Seg(l.opts.clone(), l.cur.unwrap_or(usize::MAX))),
@@ -744,7 +765,7 @@ impl Settings {
             Row::Cycle(_, _, _) => v.push(RItem::Select(l.val.clone())),
             Row::Slider(_, src) => {
                 let w = if matches!(src, crate::audio::Src::App(_)) { 300.0 } else { 320.0 };
-                v.push(RItem::Slider { w, v: l.vol, mute: l.mute });
+                v.push(RItem::Slider { w, v: l.vol, mute: l.mute, level: l.level });
             }
             Row::Item(_, _, cmd) => match cmd {
                 Cmd::BtUnpair(_) | Cmd::NotifyApp(_) => v.push(RItem::Chev(self.open.as_deref() == Some(l.key.as_str()))),
@@ -760,7 +781,7 @@ impl Settings {
                     let label = if armed { t!("Нажмите ещё раз, чтобы вернуть", "Click again to restore", ja: "もう一度クリックで復元", pt: "Clique de novo para restaurar", zh: "再次点击以还原").into() } else { l.val.clone() };
                     v.push(RItem::Btns(vec![RBtn { label, kind: if armed { BKind::Danger } else { BKind::Quiet }, busy: false, dis: l.dis }]));
                 }
-                Cmd::Rename => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
+                Cmd::Rename | Cmd::SetClock => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
                 Cmd::SyncTime => v.push(RItem::Btns(vec![RBtn { label: if self.syncing { t!("Синхронизация", "Syncing").into() } else { l.val.clone() }, kind: BKind::Quiet, busy: self.syncing, dis: self.syncing }])),
                 Cmd::NotifyMode(..) => {}
                 Cmd::CleanTemp => {
@@ -868,7 +889,7 @@ impl Settings {
                     bx += bw + 6.0;
                 }
             }
-            RItem::Slider { w: sw, v, mute } => {
+            RItem::Slider { w: sw, v, mute, level } => {
                 let mut sx = x;
                 if let Some((op, muted)) = mute {
                     let b = Rect::new(sx, r.cy() - 13.0, 26.0, 26.0);
@@ -887,6 +908,12 @@ impl Settings {
                 let track = Rect::new(sx, r.cy() - 10.0, *sw - (sx - x) - 44.0, 20.0);
                 let val = if mute.is_some_and(|m| m.1) { 0.0 } else { v.unwrap_or(0.0) };
                 self.slider(c, f, id(P_CTL), track, val, v.is_some(), flat, mute.is_some_and(|m| m.1));
+                // the level under the track: how loud the source is now, within its volume
+                if let Some(level) = level {
+                    let m = Rect::new(track.x, r.cy() + 11.0, track.w, 3.0);
+                    c.fill(m, 1.5, ink(0.08));
+                    c.fill(Rect::new(m.x, m.y, m.w * (val * level).clamp(0.0, 1.0), 3.0), 1.5, acc().fade(0.85));
+                }
                 let pct = format!("{}", (val * 100.0).round() as u32);
                 c.text(&pct, Rect::new(x + *sw - 34.0, r.y, 34.0, r.h), BODY.tabular(), T2, Align::End);
             }
@@ -1022,7 +1049,7 @@ impl Settings {
                         let fr = Rect::new(x, y, w, 32.0);
                         let st = winrust_ui::widgets::field::FieldStyle { radius: 8.0, ..winrust_ui::widgets::field::FieldStyle::INPUT };
                         field_with(c, f, id, fr, self.fields.get(*fid), ph, &st);
-                        if !self.field_err.is_empty() && self.field_err_key == key && matches!(fid, Fid::Pass | Fid::Pass2 | Fid::Pc | Fid::Excl) {
+                        if !self.field_err.is_empty() && self.field_err_key == key && matches!(fid, Fid::Pass | Fid::Pass2 | Fid::Pc | Fid::Excl | Fid::Date | Fid::Time) {
                             c.ring(fr, 8.0, 1.0, RED);
                         }
                     }

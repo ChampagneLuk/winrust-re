@@ -4,7 +4,7 @@
 //! pages, the automatic Do-not-disturb rules, the layout editor, the touchpad, the screen-recording switches.
 use std::cell::Cell;
 
-use crate::{Cmd, Extra, Group, Line, Op, Row, Tile, Tone, is_on, look, os::os};
+use crate::{Cmd, Extra, GAct, Group, Line, Op, Row, Tile, Tone, is_on, look, os::os};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // what the pages ask of the system
@@ -78,6 +78,8 @@ pub enum Flag {
     MouseAccel,
     /// Windows sets the clock from the internet (the time service; changing it needs administrator rights).
     AutoTime,
+    /// Windows picks the time zone from the location (the `tzautoupdate` service; changing it needs administrator rights).
+    AutoZone,
     /// WinRust updates itself (the installer keeps the choice for the whole PC; changing it runs the installer with administrator rights).
     /// Unknown where WinRust is not installed.
     AutoUpdate,
@@ -119,6 +121,8 @@ pub enum Gauge {
     KeyDelay,
     KeyRate,
     Pointer,
+    /// The built-in screen's brightness; no value where the selected display is not a panel that answers.
+    Brightness,
 }
 
 /// One app of the Notifications list. `mode`: 0 banner, 1 only in the notification centre, 2 off.
@@ -127,6 +131,8 @@ pub struct NotifyApp {
     pub id: String,
     pub name: String,
     pub mode: usize,
+    /// Its notifications that are in Windows' notification centre now.
+    pub waiting: usize,
 }
 
 /// One key of the consent store's `NonPackaged` folder as it stands in the registry: a desktop app's exe path with `#` for the
@@ -214,6 +220,35 @@ pub struct AboutInfo {
     pub winrust: String,
     /// The name a rename set, while the running one is still the old (it applies after a restart).
     pub pc_pending: Option<String>,
+}
+
+/// A date and a time typed by hand: "2026-12-01" and "10:30" (year, month, day, hour, minute). None when there is no
+/// such moment, or before 2000.
+#[must_use]
+pub fn parse_clock(date: &str, time: &str) -> Option<(u16, u16, u16, u16, u16)> {
+    let number = |s: &str| (!s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<u16>().ok()).flatten();
+    let mut d = date.trim().split('-').map(number);
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (h, min) = time.trim().split_once(':')?;
+    let (h, min) = (number(h)?, number(min)?);
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        2 => 28 + u16::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (d.next().is_none() && (2000..=2099).contains(&y) && (1..=days).contains(&day) && h < 24 && min < 60).then_some((y, m, day, h, min))
+}
+
+/// What the toast says after the clock was to be set.
+#[must_use]
+pub fn clock_set_text(ok: bool) -> String {
+    if ok {
+        t!("Время установлено", "The clock is set", ja: "時刻を設定しました", pt: "O relógio foi ajustado", zh: "时间已设置").into()
+    } else {
+        t!("Время не изменено: нужны права администратора", "The clock was not changed: it needs administrator rights", ja: "時刻は変更されませんでした: 管理者権限が必要です", pt: "O relógio não foi alterado: são necessários direitos de administrador", zh: "时间未更改：需要管理员权限").into()
+    }
 }
 
 /// A computer name Windows takes: 1 to 15 letters, digits or hyphens (NetBIOS), not starting or ending with a hyphen, not only digits.
@@ -347,7 +382,7 @@ fn gauge_sub(g: Gauge, v: f32) -> String {
     match g {
         Gauge::KeyDelay => if v < 0.5 { t!("Короткая", "Short") } else if v < 0.8 { t!("Средняя", "Medium") } else { t!("Длинная", "Long") }.into(),
         Gauge::KeyRate => if v > 0.66 { t!("Быстро", "Fast") } else if v > 0.33 { t!("Средне", "Medium") } else { t!("Медленно", "Slow") }.into(),
-        Gauge::Pointer => String::new(),
+        Gauge::Pointer | Gauge::Brightness => String::new(),
     }
 }
 
@@ -400,7 +435,10 @@ pub fn notify_rows() -> Vec<Group> {
     let rows = apps
         .into_iter()
         .map(|a| {
-            let sub = if all { names[a.mode.min(2)].to_string() } else { t!("Выключено для всех приложений", "Off for every app").to_string() };
+            let mut sub = if all { names[a.mode.min(2)].to_string() } else { t!("Выключено для всех приложений", "Off for every app").to_string() };
+            if all && a.waiting > 0 {
+                sub = tf!("{} · в центре: {}", "{} \u{b7} {} in the center", ja: "{} \u{b7} 通知センターに {} 件", pt: "{} \u{b7} {} na central", zh: "{} \u{b7} 通知中心里有 {} 条", sub, a.waiting);
+            }
             let mut l = Line::new(Row::Item(a.name.clone(), String::new(), Cmd::NotifyApp(a.id.clone()))).key(format!("na:{}", a.id)).subtitle(sub).tile(app_tile(&a.name)).tone(if a.mode >= 2 || !all { Tone::Faint } else { Tone::Dim });
             l.cur = Some(a.mode);
             l
@@ -463,6 +501,18 @@ pub fn time_rows() -> Vec<Group> {
     let auto = o.flag(&Flag::AutoTime);
     let mut sync = Line::new(Row::Item(t!("Синхронизировать сейчас", "Sync now", ja: "今すぐ同期", pt: "Sincronizar agora", zh: "立即同步").into(), t!("Синхронизировать", "Sync").into(), Cmd::SyncTime)).key("sync");
     sync.sub = o.time_server();
+    // the clock is set by hand only while Windows does not set it
+    let by_hand = Line::new(Row::Item(t!("Дата и время", "Date and time", ja: "日付と時刻", pt: "Data e hora", zh: "日期和时间").into(), t!("Изменить", "Change", ja: "変更", pt: "Alterar", zh: "更改").into(), Cmd::SetClock)).key("clock").subtitle(o.clock_text());
+    let auto_zone = o.flag(&Flag::AutoZone);
+    let zone_auto = Line::new(Row::Flag(t!("Определять часовой пояс автоматически", "Set time zone automatically", ja: "タイム ゾーンを自動的に設定する", pt: "Definir o fuso horário automaticamente", zh: "自动设置时区").into(), Flag::AutoZone))
+        .subtitle(t!("По вашему местоположению · спросит права администратора", "Uses your location \u{b7} asks for administrator rights", ja: "位置情報を使用します \u{b7} 管理者権限が必要です", pt: "Usa sua localização \u{b7} pede direitos de administrador", zh: "使用你的位置 \u{b7} 需要管理员权限"));
+    let zone = if auto_zone == Some(true) {
+        let (names, cur) = o.opt_list(Opt::Zone);
+        Line::new(Row::Info(opt_label(Opt::Zone).into(), cur.and_then(|c| names.get(c).cloned()).unwrap_or_default())).subtitle(t!("Выбирается автоматически", "Chosen automatically", ja: "自動的に選択されます", pt: "Escolhido automaticamente", zh: "自动选择")).key("zone")
+    } else {
+        Line::new(Row::Cycle(opt_label(Opt::Zone).into(), String::new, Op::Opt(Opt::Zone)))
+    };
+    let time = vec![auto_row(auto), if auto == Some(true) { sync } else { by_hand }, zone_auto, zone];
     vec![
         Group::new(t!("На панели", "On the bar", ja: "バーに表示", pt: "Na barra", zh: "在任务栏上")).rows(vec![
             {
@@ -472,11 +522,7 @@ pub fn time_rows() -> Vec<Group> {
             },
             Line::new(Row::Cycle(opt_label(Opt::Clock).into(), String::new, Op::Opt(Opt::Clock))),
         ]),
-        Group::new(t!("Время", "Time", ja: "時刻", pt: "Hora", zh: "时间")).rows(if auto == Some(true) {
-            vec![auto_row(auto), sync, Line::new(Row::Cycle(opt_label(Opt::Zone).into(), String::new, Op::Opt(Opt::Zone)))]
-        } else {
-            vec![auto_row(auto), Line::new(Row::Cycle(opt_label(Opt::Zone).into(), String::new, Op::Opt(Opt::Zone)))]
-        }),
+        Group::new(t!("Время", "Time", ja: "時刻", pt: "Hora", zh: "时间")).rows(time),
         Group::new(t!("Регион и форматы", "Region and format", ja: "地域と形式", pt: "Região e formato", zh: "区域和格式")).rows(vec![
             Line::new(Row::Info(t!("Регион", "Region", ja: "地域", pt: "Região", zh: "区域").into(), o.region_text())).subtitle(t!("Форматы ниже берутся из региона Windows", "The formats below follow the Windows region")),
             Line::new(Row::Cycle(opt_label(Opt::Date).into(), String::new, Op::Opt(Opt::Date))),
@@ -659,6 +705,24 @@ pub fn clean_ext(q: &str) -> Option<String> {
     (!e.is_empty() && e.len() <= 20 && e.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '+')).then(|| format!(".{e}"))
 }
 
+/// WinRust's own programs that register for a kind of file: the name Windows knows each by, its exe, the kind.
+const OURS: [(&str, &str, DefKind); 2] = [("WinRust Photo Viewer", "photoview.exe", DefKind::Photos), ("WinRust Video Player", "videoview.exe", DefKind::Video)];
+
+/// The installed programs of WinRust that are not the default of their kind yet.
+fn ours_waiting() -> Vec<&'static str> {
+    let o = os();
+    OURS.iter()
+        .filter(|(name, exe, kind)| {
+            o.registered_app(name)
+                && kind.assoc().is_some_and(|a| {
+                    let (apps, cur) = o.assoc_apps(&a);
+                    cur.and_then(|c| apps.get(c)).is_none_or(|d| d.exe != *exe)
+                })
+        })
+        .map(|o| o.0)
+        .collect()
+}
+
 pub fn defaults_rows() -> Vec<Group> {
     let o = os();
     let q = ext_query();
@@ -674,6 +738,10 @@ pub fn defaults_rows() -> Vec<Group> {
         .extra(Extra::Search(String::new()))
         .foot(t!("Выбор делается в параметрах Windows: они откроются по нажатию (Windows не даёт приложениям менять это самим).", "The choice is made in Windows\u{2019} settings, which open on a click (Windows lets no app change it on its own)."));
     if q.trim().is_empty() {
+        // Windows lets no program set a default: the button opens Windows' page of our program, one at a time
+        if let Some(next) = ours_waiting().first() {
+            head = head.act(t!("Использовать программы WinRust", "Use WinRust defaults", ja: "WinRust のアプリを使う", pt: "Usar os apps do WinRust", zh: "使用 WinRust 应用"), false, GAct::Cmd(Cmd::UseOurs((*next).into())));
+        }
         head.rows = DefKind::ALL
             .iter()
             .map(|&k| match k.assoc() {

@@ -317,6 +317,19 @@ fn friendly_name(p: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
     (unsafe { DisplayConfigGetDeviceInfo(&mut t.h) } == 0).then(|| name_text(&t.friendly)).filter(|s| !s.is_empty())
 }
 
+/// The selected display is the PC's own panel (DISPLAYCONFIG_OUTPUT_TECHNOLOGY: internal, or an embedded or LVDS link).
+pub fn built_in() -> bool {
+    let Some(p) = selected_path() else { return false };
+    let mut t: TargetName = unsafe { std::mem::zeroed() };
+    t.h = header(DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size_of::<TargetName>(), &p, true);
+    unsafe { DisplayConfigGetDeviceInfo(&mut t.h) == 0 && is_panel(t.technology) }
+}
+
+/// LVDS 6, embedded DisplayPort 11, embedded UDI 13, internal 0x80000000.
+fn is_panel(technology: i32) -> bool {
+    matches!(technology, 6 | 11 | 13 | i32::MIN)
+}
+
 /// How the displays work together: the four modes of Win+P.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Topo {
@@ -479,6 +492,12 @@ mod tests {
             assert_eq!(Topo::of(t.id()), Some(t));
         }
         assert_eq!(Topo::of(0), None);
+    }
+
+    #[test]
+    fn a_panel_is_told_from_a_monitor_by_its_link() {
+        assert!(is_panel(i32::MIN) && is_panel(11) && is_panel(6));
+        assert!(!is_panel(10) && !is_panel(5) && !is_panel(0), "DisplayPort, HDMI and VGA go to a monitor");
     }
 
     #[test]

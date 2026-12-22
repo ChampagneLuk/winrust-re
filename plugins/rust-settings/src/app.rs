@@ -50,6 +50,10 @@ pub const ID_SCROLL: Id = 40; // and 41, its bar
 pub const ID_RD_NO: Id = 33; // the "Restart now?" dialog's buttons, and 35, its scrim
 pub const ID_RD_OK: Id = 34;
 pub const ID_RD_SCRIM: Id = 35;
+pub const ID_EULA_YES: Id = 36; // the licence dialog: its two buttons, its scrim, and the scrolled text (and 43, its bar)
+pub const ID_EULA_SKIP: Id = 37;
+pub const ID_EULA_SCRIM: Id = 38;
+pub const ID_EULA_SCROLL: Id = 42;
 pub const ID_DLG_SCRIM: Id = 30;
 pub const ID_DLG_REVERT: Id = 31;
 pub const ID_DLG_KEEP: Id = 32;
@@ -88,6 +92,8 @@ pub const MSG_REFRESH: u32 = 0x8000 + 4;
 pub const MSG_KICK: u32 = 0x8000 + 5;
 /// The pairing thread has something to say: Windows asks the person for something, or the pairing is over.
 pub const MSG_PAIR: u32 = 0x8000 + 6;
+/// The level meter has other levels to show.
+pub const MSG_METER: u32 = 0x8000 + 7;
 
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 
@@ -150,6 +156,15 @@ pub struct Confirm {
     pub since: u64,
 }
 
+/// The licence terms to be answered before the updates are installed.
+pub struct Terms {
+    /// What Install was asked for, without the updates that were skipped.
+    pub ids: Vec<String>,
+    /// The updates still to be answered: the first is on show.
+    pub ask: Vec<crate::wu::Upd>,
+    pub scroll: Scroll,
+}
+
 pub struct Settings {
     pub page: usize,
     pub pg: Page,
@@ -172,6 +187,8 @@ pub struct Settings {
     pub field_err: String,
     /// The key of the line the error is under.
     pub field_err_key: String,
+    /// The typed name of a hidden network that turned out to be saved already: the line asks which password to use.
+    pub hidden_asked: Option<String>,
     /// (SSID, profile, made just now): a connection is being waited for.
     pub connecting: Option<(String, String, bool)>,
     /// The Bluetooth pairing that runs, or that is shown as it ended (its dialog, and the state of the device's row).
@@ -185,6 +202,8 @@ pub struct Settings {
     pub cleaning: bool,
     /// "Sync now" is waiting for the time service.
     pub syncing: bool,
+    /// The level meter runs (only while the Sound page is up).
+    metering: bool,
     pub confirm: Option<Confirm>,
     pub arr: Option<ArrDrag>,
     pub mons: Vec<display::Mon>,
@@ -214,6 +233,8 @@ pub struct Settings {
     give_up: Option<u64>,
     tick_at: Option<u64>,
     pub demo_clicks: Vec<Id>,
+    /// The licence dialog is up.
+    pub terms: Option<Terms>,
     /// The "Restart now?" dialog is up: the apps a restart would close.
     pub rd: Option<Vec<String>>,
     /// Where the "Pick a time" chip of the last frame is (the list opens under it).
@@ -257,6 +278,7 @@ impl Settings {
             fields: Fields::new(),
             field_err: String::new(),
             field_err_key: String::new(),
+            hidden_asked: None,
             connecting: None,
             pair: None,
             pair_note: None,
@@ -264,6 +286,7 @@ impl Settings {
             pair_seen: 0,
             cleaning: false,
             syncing: false,
+            metering: false,
             confirm: None,
             arr: None,
             mons: Vec::new(),
@@ -286,6 +309,7 @@ impl Settings {
             give_up: None,
             tick_at: None,
             demo_clicks: Vec::new(),
+            terms: None,
             rd: None,
             wu_chip: None,
             wall_pics: Vec::new(),
@@ -348,13 +372,55 @@ impl Settings {
             forget_programs(); // the programs are read again
         }
         self.enter(i);
+        self.set_metering(i == crate::SOUND_PAGE);
         self.read_page();
+    }
+
+    /// Starts or stops the level meter; asking for what already is does nothing.
+    fn set_metering(&mut self, on: bool) {
+        if on == self.metering {
+            return;
+        }
+        self.metering = on;
+        if on {
+            os().meter_start(
+                self.hwnd,
+                Box::new(|| {
+                    let h = MAIN.load(Relaxed);
+                    if h != 0 {
+                        post(h, MSG_METER, 0, 0);
+                    }
+                }),
+            );
+        } else {
+            os().meter_stop();
+        }
+    }
+
+    /// The meter has read other levels: a frame is asked for only when a bar on the page changes.
+    fn read_levels(&mut self, cx: &mut Cx) {
+        let levels = os().meter_levels();
+        let mut changed = false;
+        for l in self.pg.groups.iter_mut().flat_map(|g| &mut g.rows) {
+            if let Row::Slider(_, src) = l.row {
+                let v = levels.iter().find(|v| v.0 == src).map(|v| v.1);
+                if l.level.is_some() || v.is_some_and(|v| v > 0.0) {
+                    changed |= l.level != v && src != audio::Src::Mic;
+                    l.level = v;
+                }
+            }
+        }
+        if changed {
+            cx.invalidate();
+        }
     }
 
     /// What a page needs started when it opens: a Wi-Fi scan, the Bluetooth lists, the size of the temporary files.
     fn enter(&self, i: usize) {
         let o = os();
         match i {
+            0 => o.brightness_read(ping()),
+            crate::NOTIFY_PAGE => o.notify_count(ping()),
             NET_PAGE => o.wifi_scan(),
             // the protection state and the threat history are read off this thread, again each time the page opens
             crate::SECURITY_PAGE => {
@@ -370,6 +436,8 @@ impl Settings {
                     o.temp_measure(ping());
                 }
                 o.bin_measure(ping());
+                o.storage_probe(ping());
+                o.storage_system(ping());
             }
             _ => {}
         }
@@ -507,6 +575,7 @@ impl Settings {
         let o = os();
         match op {
             Op::Mute => o.audio_set_mute(false, !o.audio_muted(false).unwrap_or(false)),
+            Op::AppMute(pid) => o.audio_app_set_mute(pid, !o.audio_app_muted(pid).unwrap_or(false)),
             Op::MicMute => o.audio_set_mute(true, !o.audio_muted(true).unwrap_or(false)),
             Op::Primary => drop(o.display_make_primary()),
             Op::Hdr => {
@@ -564,8 +633,9 @@ impl Settings {
             // destructive ones need a second click on the same row
             Cmd::Uninstall(p) => {
                 if self.once_more(key) {
-                    let m = if o.uninstall(&p) { tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", label) } else { tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", label) };
-                    self.say(m, cx);
+                    let (say, failed) = (note(), tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", label));
+                    o.uninstall(&p, Box::new(move || say(failed)));
+                    self.say(tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", label), cx);
                 }
             }
             Cmd::BtUnpair(id) => {
@@ -644,6 +714,20 @@ impl Settings {
                         self.reveal = Some("pvtab".into());
                     }
                     Cmd::OpenSecurity => o.open_security(),
+                    Cmd::UseOurs(app) => {
+                        // the documented address of one registered app's page (Windows 11); no default is written by us
+                        o.open_link(&format!("ms-settings:defaultapps?registeredAppMachine={}", app.replace(' ', "%20")));
+                        self.say(tf!("Открылись параметры Windows: нажмите там «Сделать по умолчанию» для {}", "Windows\u{2019} settings are open: press \u{201c}Set default\u{201d} there for {}", ja: "Windows の設定が開きました: {} の「既定値に設定」を押してください", pt: "As configurações do Windows estão abertas: toque em \"Definir padrão\" para {}", zh: "Windows 设置已打开：请在其中为 {} 点击“设为默认值”", app), cx);
+                    }
+                    Cmd::SetClock => {
+                        // unfolds the two fields with the clock as it is in them (or folds them)
+                        let open = self.open.as_deref() == Some(key);
+                        self.open = if open { None } else { Some(key.to_string()) };
+                        self.field_err.clear();
+                        if !open {
+                            self.fill_clock();
+                        }
+                    }
                     Cmd::SyncTime => {
                         self.syncing = true;
                         o.time_sync(note());
@@ -660,6 +744,7 @@ impl Settings {
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
                     Cmd::BtConnect(name) => o.bt_connect(name, ping()),
+                    Cmd::BtDisconnect(name) => o.bt_disconnect(name, ping()),
                     Cmd::NotifyApp(_) | Cmd::Uninstall(_) | Cmd::BtUnpair(_) | Cmd::SecRestore(..) => {}
                 }
             }
@@ -729,12 +814,25 @@ impl Settings {
         }
     }
 
-    /// "Other network…": the name leads to the connection; an empty password means an open network.
-    fn connect_hidden(&mut self, cx: &mut Cx) {
+    /// "Other network…": the name leads to the connection; an empty password means an open network. A name that is saved
+    /// already connects with what is saved, and replacing it is asked for (`replace`): saving again would overwrite it.
+    fn connect_hidden(&mut self, replace: bool, cx: &mut Cx) {
         let s = self.fields.ssid.text.clone();
         if s.trim().is_empty() || s.len() > 32 {
             let k = self.open_key();
             self.fail(&k, t!("Имя сети: от 1 до 32 байт", "Network name: 1 to 32 bytes", ja: "ネットワーク名: 1 ～ 32 バイト", pt: "Nome da rede: de 1 a 32 bytes", zh: "网络名称：1 到 32 字节"));
+            return;
+        }
+        if !replace && let Some(iface) = os().wifi_saved(&s) {
+            // a password was typed: say that the name is known before anything is done with either
+            if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() != Some(s.as_str()) {
+                self.hidden_asked = Some(s);
+                self.field_err.clear();
+            } else if os().wifi_connect(&s, &iface) {
+                self.fields.wipe_wifi();
+                self.start_wait(s.clone(), s, false, cx);
+            }
+            cx.invalidate();
             return;
         }
         // SAFETY: the interface id is a plain value; the zero one is what the profile code was always given for a hidden network.
@@ -757,6 +855,26 @@ impl Settings {
         os().wifi_forget(profile, Some(iface));
         self.follow = Some(anim::now_ms() + FOLLOW_MS);
         self.open = None;
+        cx.invalidate();
+    }
+
+    /// The date and time fields hold the clock as it is now.
+    pub fn fill_clock(&mut self) {
+        let (y, m, d, h, min) = os().local_now();
+        self.fields.date.set_text(&format!("{y:04}-{m:02}-{d:02}"));
+        self.fields.time.set_text(&format!("{h:02}:{min:02}"));
+    }
+
+    /// Set in the "Date and time" line: a moment that exists goes to Windows.
+    fn save_clock(&mut self, cx: &mut Cx) {
+        let (date, time) = (self.fields.date.text.clone(), self.fields.time.text.clone());
+        let Some((y, m, d, h, min)) = more::parse_clock(&date, &time) else {
+            self.fail("clock", t!("Дата как 2026-12-01, время как 14:30", "A date like 2026-12-01 and a time like 14:30", ja: "日付は 2026-12-01、時刻は 14:30 の形式で入力してください", pt: "Data como 2026-12-01 e hora como 14:30", zh: "日期格式如 2026-12-01，时间格式如 14:30"));
+            cx.invalidate();
+            return;
+        };
+        os().set_clock(format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}"), note());
+        (self.open, self.field_err) = (None, String::new());
         cx.invalidate();
     }
 
@@ -818,7 +936,7 @@ impl Settings {
                 if ids.is_empty() {
                     self.say(t!("Выберите хотя бы одно обновление", "Pick at least one update"), cx);
                 } else {
-                    o.wu_install(ids, ping());
+                    self.wu_start(ids);
                 }
             }
             WuAct::RestartDlg => self.rd = Some(o.restart_apps()),
@@ -832,6 +950,45 @@ impl Settings {
                 }
             }
             WuAct::Details => crate::wupage::flip_details(),
+        }
+        self.read_page();
+        cx.invalidate();
+    }
+
+    /// Installs `ids`; licence terms nobody has accepted are shown first, one update at a time.
+    pub fn wu_start(&mut self, ids: Vec<String>) {
+        let st = os().wu_state();
+        let mut ask: Vec<crate::wu::Upd> = Vec::new();
+        for u in st.found.iter().flatten().chain(&st.run) {
+            if !u.eula.is_empty() && ids.contains(&u.id) && !crate::wupage::accepted(&u.id) && !ask.iter().any(|a| a.id == u.id) {
+                ask.push(u.clone());
+            }
+        }
+        if ask.is_empty() {
+            let accepted = ids.iter().filter(|i| crate::wupage::accepted(i)).cloned().collect();
+            os().wu_install(ids, accepted, ping());
+        } else {
+            self.terms = Some(Terms { ids, ask, scroll: Scroll::default() });
+        }
+    }
+
+    /// The answer to the terms on show: accepted, or this update is left out. After the last one the rest is installed.
+    pub fn terms_answer(&mut self, yes: bool, cx: &mut Cx) {
+        let Some(mut t) = self.terms.take() else { return };
+        let u = t.ask.remove(0);
+        if yes {
+            crate::wupage::accept(&u.id);
+        } else {
+            crate::wupage::toggle(&u.id, false);
+            t.ids.retain(|i| *i != u.id);
+        }
+        if !t.ask.is_empty() {
+            t.scroll = Scroll::default();
+            self.terms = Some(t);
+        } else if t.ids.is_empty() {
+            self.say(t!("Устанавливать нечего: обновление пропущено", "Nothing to install: the update was skipped", ja: "インストールするものがありません: 更新はスキップされました", pt: "Nada para instalar: a atualização foi ignorada", zh: "没有可安装的内容：已跳过该更新"), cx);
+        } else {
+            self.wu_start(t.ids);
         }
         self.read_page();
         cx.invalidate();
@@ -935,12 +1092,13 @@ impl Settings {
             Cmd(Cmd),
             Flag(more::Flag),
             RenameSave,
+            ClockSave,
             RenameCancel,
             WifiConnect(wifi::Net),
             Adapter(String),
             Forget(String, windows_sys::core::GUID),
             Disconnect(windows_sys::core::GUID),
-            Hidden,
+            Hidden(bool),
             WuToggle(String, bool),
             WuKb(String),
             Ext(String, bool, crate::menu::Lock),
@@ -955,22 +1113,25 @@ impl Settings {
             (Row::Flag(_, f), P_CTL) if line.on.is_some() && !line.dis => Do::Flag(f.clone()),
             (Row::Cycle(_, _, op), p) if seg && (matches!(op, Op::Topology | Op::Plan) || is_seg(*op)) => Do::Choose(*op, (p - P_SEG) as usize),
             (Row::Cycle(_, _, Op::Hidden), P_BODY) => Do::Toggle,
-            (Row::Cycle(_, _, Op::Hidden), P_ACT) => Do::Hidden,
+            (Row::Cycle(_, _, Op::Hidden), P_ACT) => Do::Hidden(false),
+            (Row::Cycle(_, _, Op::Hidden), p) if p == P_ACT + 1 => Do::Hidden(true),
             (Row::Cycle(_, _, op), P_CTL) if listed(*op) && !matches!(op, Op::Night | Op::Topology) => Do::Pick(*op),
             (Row::Slider(..), P_MUTE) => line.mute.map_or(Do::Nothing, |(op, _)| Do::Op(op)),
             (Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_)), P_BODY) => Do::Toggle,
             (Row::Item(_, _, Cmd::NotifyApp(id)), p) if p >= P_ACT => Do::Cmd(Cmd::NotifyMode(id.clone(), (p - P_ACT) as usize)),
             (Row::Item(_, _, cmd @ (Cmd::PrivGo(_) | Cmd::OpenSecurity | Cmd::SecSettings | Cmd::SecPage)), P_BODY) => Do::Cmd(cmd.clone()),
-            // an unfolded device: "Connect" (when it is not connected) and then "Remove"
-            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.tone != crate::Tone::Good => Do::Cmd(Cmd::BtConnect(label.clone())),
-            (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), p) if p == P_ACT + Id::from(line.tone != crate::Tone::Good) => Do::Cmd(cmd.clone()),
+            // an unfolded device: "Connect" or "Disconnect" (when there is one) and then "Remove"
+            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.cur == Some(0) => Do::Cmd(Cmd::BtConnect(label.clone())),
+            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.cur == Some(1) => Do::Cmd(Cmd::BtDisconnect(label.clone())),
+            (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), p) if p == P_ACT + Id::from(line.cur.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Upd(u), P_BODY) if matches!(u.mode, crate::wupage::UMode::Pick(_)) => Do::WuToggle(u.upd.id.clone(), !crate::wupage::selected(&u.upd)),
             (Row::Upd(u), P_CTL) if !u.upd.kb.is_empty() => Do::WuKb(u.upd.kb.clone()),
             (Row::Item(_, _, cmd @ (Cmd::WuUninstall | Cmd::WuAdvanced | Cmd::ExFolder)), P_BODY) => Do::Cmd(cmd.clone()),
             (Row::Cycle(_, _, Op::ExName), P_ACT) => Do::ExAdd,
             (Row::Item(_, _, Cmd::SyncTime), P_CTL) if self.syncing => Do::Nothing,
             (Row::Item(_, _, Cmd::Rename), P_ACT) => Do::RenameSave,
-            (Row::Item(_, _, Cmd::Rename), p) if p == P_ACT + 1 => Do::RenameCancel,
+            (Row::Item(_, _, Cmd::SetClock), P_ACT) => Do::ClockSave,
+            (Row::Item(_, _, Cmd::Rename | Cmd::SetClock), p) if p == P_ACT + 1 => Do::RenameCancel,
             (Row::Item(_, _, cmd), P_CTL) if !line.busy && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
             (Row::Adapter(a, _), P_BODY) => Do::Adapter(a.name.clone()),
@@ -1000,6 +1161,7 @@ impl Settings {
             Do::Op(op) => self.do_op(op, cx),
             Do::Flip(k, n, v) => self.flip(k, n, v, cx),
             Do::RenameSave => self.save_rename(cx),
+            Do::ClockSave => self.save_clock(cx),
             Do::RenameCancel => {
                 self.open = None;
                 self.field_err.clear();
@@ -1019,7 +1181,7 @@ impl Settings {
             }
             Do::Forget(p, iface) => self.wifi_forget(&p, &iface, cx),
             Do::Disconnect(iface) => self.wifi_disconnect(&iface, cx),
-            Do::Hidden => self.connect_hidden(cx),
+            Do::Hidden(replace) => self.connect_hidden(replace, cx),
             Do::WuToggle(id, on) => {
                 crate::wupage::toggle(&id, on);
                 self.read_page();

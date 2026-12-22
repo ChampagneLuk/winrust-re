@@ -164,6 +164,7 @@ impl Os for Demo {
             audio::Src::App(pid) => {
                 if let Some(a) = s.apps.iter_mut().find(|a| a.0 == pid) {
                     a.2 = v;
+                    s.muted_apps.retain(|&p| p != pid);
                 }
             }
         });
@@ -174,6 +175,28 @@ impl Os for Demo {
     fn audio_set_mute(&self, mic: bool, m: bool) {
         self.note(format!("audio_set_mute mic={mic} {m}"));
         self.with(|s| s.mute[usize::from(mic)] = m);
+    }
+
+    fn audio_app_muted(&self, pid: u32) -> Option<bool> {
+        self.with(|s| s.apps.iter().any(|a| a.0 == pid).then(|| s.muted_apps.contains(&pid)))
+    }
+    fn audio_app_set_mute(&self, pid: u32, m: bool) {
+        self.note(format!("audio_app_set_mute {pid} {m}"));
+        self.with(|s| {
+            s.muted_apps.retain(|&p| p != pid);
+            if m {
+                s.muted_apps.push(pid);
+            }
+        });
+    }
+    fn meter_start(&self, _hwnd: isize, _changed: Box<dyn Fn() + Send>) {
+        self.note("meter_start");
+    }
+    fn meter_stop(&self) {
+        self.note("meter_stop");
+    }
+    fn meter_levels(&self) -> Vec<(audio::Src, f32)> {
+        self.with(|s| s.levels.clone())
     }
 
     fn bt_state(&self) -> bt::State {
@@ -197,7 +220,7 @@ impl Os for Demo {
         self.note("bt_scan");
         self.with(|s| {
             s.bt.scanning = true;
-            s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), connected: false }];
+            s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), ..bt::Dev::default() }];
         });
     }
     fn bt_pair(&self, id: String, session: u32, _notify: bt::Notify) {
@@ -223,6 +246,10 @@ impl Os for Demo {
         self.note(format!("bt_connect {name}"));
         self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = true));
     }
+    fn bt_disconnect(&self, name: String, _done: Ping) {
+        self.note(format!("bt_disconnect {name}"));
+        self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = false));
+    }
     fn bt_take_note(&self) -> Option<String> {
         None
     }
@@ -232,6 +259,18 @@ impl Os for Demo {
     }
     fn power_drives(&self) -> Vec<(char, u64, u64)> {
         vec![('C', 349 * GB, 953 * GB), ('D', 1126 * GB, 1843 * GB)]
+    }
+    fn storage_probe(&self, _done: Ping) {}
+    fn storage_system(&self, _done: Ping) {}
+    fn drive_model(&self, letter: char) -> Option<String> {
+        Some(if letter == 'C' { "Samsung SSD 990 PRO 1TB \u{b7} SSD" } else { "ST2000DM008-2FR102 \u{b7} HDD" }.into())
+    }
+    fn drive_parts(&self, letter: char) -> (u64, u64) {
+        // the mockup's: 120 GB of system, and what the two cleanup rows would free
+        if letter != 'C' {
+            return (0, 0);
+        }
+        (120 * GB, self.with(|s| s.bin + if s.temp_ready { 2 * GB + (400 << 20) } else { 0 }))
     }
     fn power_plan_text(&self) -> String {
         self.with(|s| s.plans[s.plan].clone())
@@ -303,6 +342,9 @@ impl Os for Demo {
         self.note(format!("wifi_connect {profile}"));
         true
     }
+    fn wifi_saved(&self, profile: &str) -> Option<GUID> {
+        self.with(|s| s.nets.iter().find(|n| n.profile.as_deref() == Some(profile)).map(|n| n.iface))
+    }
     fn wifi_disconnect(&self, _iface: &GUID) -> bool {
         self.note("wifi_disconnect");
         true
@@ -365,9 +407,8 @@ impl Os for Demo {
         None // the demo draws the plain tile
     }
     fn app_icons_load(&self, _want: Vec<Vec<crate::appicon::Src>>, _done: Ping) {}
-    fn uninstall(&self, program: &ext::App) -> bool {
+    fn uninstall(&self, program: &ext::App, _failed: Ping) {
         self.note(format!("uninstall {}", program.uninstall));
-        true
     }
     fn wu_state(&self) -> wu::State {
         self.with(|s| s.wu.clone())
@@ -413,8 +454,9 @@ impl Os for Demo {
         // the demo's search is over at once
         self.with(|s| s.wu.found = Some(demo_updates()));
     }
-    fn wu_install(&self, ids: Vec<String>, _done: Ping) {
-        self.note(format!("wu_install {}", ids.join(",")));
+    fn wu_install(&self, ids: Vec<String>, accepted: Vec<String>, _done: Ping) {
+        let yes = if accepted.is_empty() { String::new() } else { format!(" accepted={}", accepted.join(",")) };
+        self.note(format!("wu_install {}{yes}", ids.join(",")));
         self.with(|s| {
             let list: Vec<wu::Upd> = s.wu.found.clone().unwrap_or_default().into_iter().filter(|u| ids.contains(&u.id)).collect();
             s.wu_extra.restart |= list.iter().any(|u| u.restart);
@@ -511,12 +553,20 @@ impl Os for Demo {
     fn assoc_apps(&self, a: &Assoc) -> (Vec<DefApp>, Option<usize>) {
         let Some((group, list)) = demo_assoc(a) else { return (Vec::new(), None) };
         let cur = self.with(|s| s.assoc.get(group).copied().unwrap_or(0));
-        (list.iter().map(|n| DefApp { name: (*n).into(), exe: format!("{}.exe", n.to_lowercase().replace(' ', "")) }).collect(), Some(cur))
+        let exe = |n: &str| match n {
+            "WinRust Photos" => "photoview.exe".to_string(),
+            "WinRust Video Player" => "videoview.exe".to_string(),
+            _ => format!("{}.exe", n.to_lowercase().replace(' ', "")),
+        };
+        (list.iter().map(|n| DefApp { name: (*n).into(), exe: exe(n) }).collect(), Some(cur))
     }
     fn assoc_pick(&self, a: &Assoc, i: usize, _owner: isize, _done: Note) {
         // the real one opens Windows' page; what the user does there is Windows' business, the list stays as it was
         let _ = demo_assoc(a);
         self.note(format!("assoc_pick {} {i}", a.name));
+    }
+    fn registered_app(&self, _name: &str) -> bool {
+        true
     }
     fn own_default(&self, k: DefKind) -> String {
         if k == DefKind::Files { "WinRust Explorer" } else { "WinRust Terminal" }.into()
@@ -587,8 +637,10 @@ impl Os for Demo {
         })
     }
     fn gauge(&self, g: Gauge) -> Option<f32> {
-        Some(self.with(|s| s.gauges[g as usize]))
+        // the demo's first display is the laptop's own panel
+        self.with(|s| (g != Gauge::Brightness || s.sel == 0).then(|| s.gauges[g as usize]))
     }
+    fn brightness_read(&self, _done: Ping) {}
     fn gauge_set(&self, g: Gauge, v: f32) {
         self.note(format!("gauge_set {g:?} {v:.2}"));
         // the delay has four steps, as the real one
@@ -603,7 +655,7 @@ impl Os for Demo {
     fn flag_set(&self, f: &Flag, on: bool) -> bool {
         self.note(format!("flag_set {f:?} {on}"));
         self.with(|s| {
-            if s.deny_admin && matches!(f, Flag::AutoTime | Flag::Access(_, Who::Pc)) {
+            if s.deny_admin && matches!(f, Flag::AutoTime | Flag::AutoZone | Flag::Access(_, Who::Pc)) {
                 return false;
             }
             // the installer asks for administrator rights itself: a declined prompt changes nothing and is no error
@@ -614,6 +666,7 @@ impl Os for Demo {
             true
         })
     }
+    fn notify_count(&self, _done: Ping) {}
     fn notify_apps(&self) -> Vec<NotifyApp> {
         self.with(|s| s.notify.clone())
     }
@@ -666,6 +719,13 @@ impl Os for Demo {
     }
     fn time_server(&self) -> String {
         "Server: time.windows.com".into()
+    }
+    fn local_now(&self) -> (u16, u16, u16, u16, u16) {
+        (2026, 11, 27, 9, 14)
+    }
+    fn set_clock(&self, at: String, done: Note) {
+        self.note(format!("set_clock {at}"));
+        done(crate::more::clock_set_text(!self.with(|s| s.deny_admin)));
     }
     fn time_sync(&self, done: Note) {
         self.note("time_sync");

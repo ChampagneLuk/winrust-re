@@ -192,6 +192,8 @@ pub struct Disk {
     pub scan_gen: u64,
     pub scanned_in: Option<String>,
     pub nav: Nav,
+    /// How many of the folder's biggest items the map leaves out: a click on the tile of the smaller items shows those.
+    pub skip: usize,
     pub view: ViewMode,
     pub sel: Option<u32>,
     /// The category the legend is pointed at, for a state of the design (the pointer over a legend item does it live).
@@ -270,6 +272,7 @@ impl Disk {
             scan_gen: 0,
             scanned_in: None,
             nav: Nav::new(),
+            skip: 0,
             view: ViewMode::Map,
             sel: None,
             pin_hl: None,
@@ -314,6 +317,12 @@ impl Disk {
     #[must_use]
     pub fn cur(&self) -> Option<&DriveInfo> {
         self.drives.get(self.drive)
+    }
+
+    /// There is nothing to go up to: the drive's root, at its first page.
+    #[must_use]
+    pub fn at_top(&self) -> bool {
+        self.nav.at_root() && self.skip == 0
     }
 
     #[must_use]
@@ -367,9 +376,13 @@ impl Disk {
             self.layout = None;
             return;
         };
-        let want = crate::layout::Key { epoch: self.data_gen, folder: self.nav.current(), map: (map.0.round() as i32, map.1.round() as i32), max_tiles: self.max_tiles };
+        // (a folder that lost items to a deletion may have nothing left that far down)
+        if self.skip >= d.children(self.nav.current()).len() {
+            self.skip = 0;
+        }
+        let want = crate::layout::Key { epoch: self.data_gen, folder: self.nav.current(), skip: self.skip, map: (map.0.round() as i32, map.1.round() as i32), max_tiles: self.max_tiles };
         if self.layout.as_ref().is_none_or(|l| l.key != want) {
-            self.layout = Some(Layout::build(d, self.data_gen, self.nav.current(), map, self.max_tiles));
+            self.layout = Some(Layout::build_from(d, self.data_gen, self.nav.current(), self.skip, map, self.max_tiles));
             self.resort();
         }
     }
@@ -441,7 +454,7 @@ impl Disk {
         self.data = None;
         self.data_gen += 1;
         self.layout = None;
-        self.nav = Nav::new();
+        (self.nav, self.skip) = (Nav::new(), 0);
         self.sel = None;
         self.zoom = None;
         self.scanned_in = None;
@@ -535,7 +548,7 @@ impl Disk {
                             self.data_gen += 1;
                             self.phase = Phase::Ready;
                             self.scanned_in = Some(format!("{secs:.1} s"));
-                            self.nav = Nav::new();
+                            (self.nav, self.skip) = (Nav::new(), 0);
                             self.fresh = true;
                         }
                         Err(e) => {
@@ -555,14 +568,25 @@ impl Disk {
 
     fn zoom_in(&mut self, id: u32, slot: Option<Rect>) {
         self.nav.enter(id);
+        self.skip = 0;
         self.sel = None;
         self.zoom = Some(slot.map_or(Zoom::Fade, Zoom::In));
         self.zoom_serial += 1;
         self.list.scroll.scroll_to(0.0, 0);
     }
 
+    /// The map moves to another page of the folder's items.
+    fn page_to(&mut self, skip: usize) {
+        (self.skip, self.sel, self.zoom) = (skip, None, Some(Zoom::Fade));
+        self.zoom_serial += 1;
+    }
+
     fn zoom_to(&mut self, depth: usize) {
+        if depth + 1 == self.nav.path().len() && self.skip > 0 {
+            return self.page_to(0);
+        }
         if let Some(left) = self.nav.to(depth) {
+            self.skip = 0;
             self.sel = Some(left);
             self.zoom = Some(Zoom::Out(left));
             self.zoom_serial += 1;
@@ -571,6 +595,10 @@ impl Disk {
     }
 
     pub fn up(&mut self) {
+        // out of the smaller items first, a page at a time
+        if self.skip > 0 {
+            return self.page_to(self.skip.saturating_sub(self.max_tiles));
+        }
         if let Some(left) = self.nav.up() {
             self.sel = Some(left);
             self.zoom = Some(Zoom::Out(left));
@@ -783,7 +811,7 @@ impl Disk {
                 let head = if cur == ROOT { self.cur().map_or_else(String::new, |x| x.label.clone()) } else { d.name(cur).to_string() };
                 vec![
                     MenuItem::new(head).kbd(human(d.size(cur))).disabled(true),
-                    item("Up one level", look::ICON_UP, A_UP).kbd("Backspace").disabled(self.nav.at_root()),
+                    item("Up one level", look::ICON_UP, A_UP).kbd("Backspace").disabled(self.at_top()),
                     item("Show in file manager", look::ICON_FOLDER, A_SHOW),
                     item("Scan again", look::ICON_RESCAN, A_RESCAN).kbd("F5"),
                 ]
@@ -886,11 +914,12 @@ impl Disk {
         let trail = d.trail(r);
         if d.is_dir(r) {
             self.nav.set(&trail);
-            self.sel = None;
+            (self.sel, self.skip) = (None, 0);
         } else {
             let here = trail.len() == self.nav.path().len() + 1 && trail.starts_with(self.nav.path());
             if !here {
                 self.nav.set(&trail[..trail.len() - 1]);
+                self.skip = 0;
             }
             self.sel = Some(r);
         }

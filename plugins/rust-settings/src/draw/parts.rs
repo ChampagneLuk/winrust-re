@@ -48,7 +48,7 @@ pub(super) enum RItem {
     Select(String),
     Seg(Vec<String>, usize),
     Btns(Vec<RBtn>),
-    Slider { w: f32, v: Option<f32>, mute: Option<(Op, bool)> },
+    Slider { w: f32, v: Option<f32>, mute: Option<(Op, bool)>, level: Option<f32> },
     Steps(usize, String),
     /// The accent swatches: how many, which is chosen.
     Swatches(usize, usize),
@@ -229,15 +229,17 @@ pub(super) fn paint_drives(c: &mut Canvas<'_>, r: Rect, drives: &[Drive]) {
         let x = r.x + 16.0;
         let w = r.w - 32.0;
         c.icon(look::DRIVE, (x + 8.0, y + 12.0 + 8.0), 16.0, 1.9, T2, 0.0);
-        let nw = c.measure(&d.name, BODY_M).ceil();
-        c.text(&d.name, Rect::new(x + 26.0, y + 12.0, nw, 16.0), BODY_M, T1, Align::Start);
+        // the name (with the disk's model) gives way to the space at the right
+        let tw = c.measure(&d.txt, SMALL.tabular()).ceil();
+        c.text_fit(&d.name, Rect::new(x + 26.0, y + 12.0, (w - 26.0 - tw - 12.0).max(0.0), 16.0), BODY_M, T1, Align::Start);
         c.text(&d.txt, Rect::new(x, y + 12.0 + 0.5, w, 15.0), SMALL.tabular(), T3, Align::End);
         let bar = Rect::new(x, y + 12.0 + 16.0 + 8.0, w, 6.0);
         c.fill(bar, 3.0, ink(0.08));
         c.clipped(bar, |c| {
             let mut px = bar.x;
             for (share, h, _) in &d.parts {
-                let pw = bar.w * share.clamp(0.0, 1.0);
+                // a part that is there is seen: a few gigabytes of a large drive are less than a pixel
+                let pw = (bar.w * share.clamp(0.0, 1.0)).max(if *share > 0.0 { 3.0 } else { 0.0 });
                 c.fill(Rect::new(px, bar.y, pw, 6.0), 0.0, hue(*h));
                 px += pw;
             }

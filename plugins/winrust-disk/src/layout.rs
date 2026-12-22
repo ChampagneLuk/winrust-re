@@ -61,6 +61,8 @@ pub struct Key {
     /// Which state of the data it was made from.
     pub epoch: u64,
     pub folder: u32,
+    /// How many of the biggest items the map leaves out.
+    pub skip: usize,
     pub map: (i32, i32),
     pub max_tiles: usize,
 }
@@ -83,10 +85,17 @@ impl Layout {
     /// The level `folder` of `d` on a map of `map` DIPs.
     #[must_use]
     pub fn build(d: &DiskData, epoch: u64, folder: u32, map: (f32, f32), max_tiles: usize) -> Layout {
-        let key = Key { epoch, folder, map: (map.0.round() as i32, map.1.round() as i32), max_tiles };
+        Layout::build_from(d, epoch, folder, 0, map, max_tiles)
+    }
+
+    /// [`Layout::build`] with the `skip` biggest items left off the map (the list keeps them all).
+    #[must_use]
+    pub fn build_from(d: &DiskData, epoch: u64, folder: u32, skip: usize, map: (f32, f32), max_tiles: usize) -> Layout {
+        let key = Key { epoch, folder, skip, map: (map.0.round() as i32, map.1.round() as i32), max_tiles };
         let kids = d.children(folder);
         let size = d.size(folder);
         let items: Vec<Item> = kids.iter().take(MAX_ROWS).map(|&(id, b)| item(d, id, b)).collect();
+        let kids = kids.get(skip..).unwrap_or_default();
         let mut shown: Vec<(u32, u64)> = kids.iter().take(max_tiles).copied().collect();
         let rest = kids.len().saturating_sub(max_tiles);
         if rest > 0 {

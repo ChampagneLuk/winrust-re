@@ -80,6 +80,14 @@ pub trait Os {
     fn audio_set_volume(&self, src: audio::Src, v: f32);
     fn audio_muted(&self, mic: bool) -> Option<bool>;
     fn audio_set_mute(&self, mic: bool, m: bool);
+    /// Whether an app is muted; None: it plays nothing now.
+    fn audio_app_muted(&self, pid: u32) -> Option<bool>;
+    fn audio_app_set_mute(&self, pid: u32, m: bool);
+    /// Starts reading the levels of the output and the apps until `meter_stop`; `changed` runs when a bar would look
+    /// different. Nothing is read while the window `hwnd` is minimized or hidden.
+    fn meter_start(&self, hwnd: isize, changed: Box<dyn Fn() + Send>);
+    fn meter_stop(&self);
+    fn meter_levels(&self) -> Vec<(audio::Src, f32)>;
 
     // ---- Bluetooth
     fn bt_state(&self) -> bt::State;
@@ -99,11 +107,21 @@ pub trait Os {
     fn bt_unpair(&self, id: String, done: Ping);
     /// Connects a paired device that is in range; the note (`bt_take_note`) says what came of it.
     fn bt_connect(&self, name: String, done: Ping);
+    /// Lets a connected audio device go; the note says what came of it.
+    fn bt_disconnect(&self, name: String, done: Ping);
     fn bt_take_note(&self) -> Option<String>;
 
     // ---- power and storage
     fn power_battery(&self) -> Option<Battery>;
     fn power_drives(&self) -> Vec<(char, u64, u64)>;
+    /// Reads the disks behind the drives and their recycle bins, off the window's thread; `done` says they are in.
+    fn storage_probe(&self, done: Ping);
+    /// Measures Windows' own share of the drives (once a run), off the window's thread.
+    fn storage_system(&self, done: Ping);
+    /// The disk behind a drive ("model · SSD"); None until `storage_probe` has found it.
+    fn drive_model(&self, letter: char) -> Option<String>;
+    /// (Windows' own bytes, bytes the cleanup rows could free) of a drive, as far as they are measured.
+    fn drive_parts(&self, letter: char) -> (u64, u64);
     fn power_plan_text(&self) -> String;
     fn power_plans(&self) -> (Vec<String>, Option<usize>);
     fn power_set_plan(&self, i: usize);
@@ -127,6 +145,8 @@ pub trait Os {
     fn wifi_set_radio(&self, on: bool);
     fn wifi_connect(&self, profile: &str, iface: &windows_sys::core::GUID) -> bool;
     fn wifi_disconnect(&self, iface: &windows_sys::core::GUID) -> bool;
+    /// The adapter that has a saved profile of this name already.
+    fn wifi_saved(&self, profile: &str) -> Option<windows_sys::core::GUID>;
     fn wifi_forget(&self, profile: &str, iface: Option<&windows_sys::core::GUID>) -> bool;
     /// The password goes into the profile Windows keeps, nowhere else.
     fn wifi_add_and_connect(&self, ssid: &str, raw: &[u8], sec: wifi::Sec, key: &str, hidden: bool, iface: Option<&windows_sys::core::GUID>) -> Result<String, String>;
@@ -147,14 +167,16 @@ pub trait Os {
     fn app_icon(&self, src: &[crate::appicon::Src]) -> Option<isize>;
     /// Loads the icons of these programs that are not loaded yet, off the window's thread, a batch at a time; `done` says a batch is in.
     fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping);
-    fn uninstall(&self, program: &ext::App) -> bool;
+    /// Starts the program's own uninstaller off the window's thread (it can wait for Windows' prompt); `failed` runs when
+    /// nothing was started.
+    fn uninstall(&self, program: &ext::App, failed: Ping);
     fn wu_state(&self) -> wu::State;
     fn wu_extra(&self) -> WuExtra;
     /// Restarts the PC now (the user confirmed); false when Windows refused.
     fn restart_now(&self) -> bool;
     fn wu_check(&self, done: Ping);
-    /// Downloads and installs the updates with these ids.
-    fn wu_install(&self, ids: Vec<String>, done: Ping);
+    /// Downloads and installs the updates with these ids; `accepted`: those whose licence terms the person accepted.
+    fn wu_install(&self, ids: Vec<String>, accepted: Vec<String>, done: Ping);
     /// Stops a search or a download that is going on.
     fn wu_cancel(&self);
     /// Sets a restart for later (`shutdown /r /t`); false when Windows refused.
@@ -214,6 +236,8 @@ pub trait Os {
     fn assoc_pick(&self, a: &Assoc, i: usize, owner: isize, done: Note);
     /// What WinRust's own file manager or terminal is here (not a Windows setting).
     fn own_default(&self, k: DefKind) -> String;
+    /// A program is registered with Windows' Default apps under this name, for the whole PC.
+    fn registered_app(&self, name: &str) -> bool;
     /// Sets the computer's name (applies after a restart); the error is a line for the user.
     fn rename_pc(&self, name: &str) -> Result<(), String>;
     fn user_name(&self) -> String;
@@ -234,9 +258,13 @@ pub trait Os {
     fn opt_set(&self, o: Opt, i: usize) -> bool;
     fn gauge(&self, g: Gauge) -> Option<f32>;
     fn gauge_set(&self, g: Gauge, v: f32);
+    /// Asks the built-in panel for its brightness off the window's thread; `done` runs when it is another than before.
+    fn brightness_read(&self, done: Ping);
     fn flag(&self, f: &Flag) -> Option<bool>;
     fn flag_set(&self, f: &Flag, on: bool) -> bool;
     fn notify_apps(&self) -> Vec<NotifyApp>;
+    /// Counts each app's notifications in the centre, off the window's thread; `done` runs when a count changed.
+    fn notify_count(&self, done: Ping);
     fn notify_set(&self, id: &str, mode: usize) -> bool;
     fn consent(&self, cap: Cap) -> Consent;
     fn open_security(&self);
@@ -259,6 +287,10 @@ pub trait Os {
     /// The line under "Sync now".
     fn time_server(&self) -> String;
     fn time_sync(&self, done: Note);
+    /// (year, month, day, hour, minute) of the local clock now.
+    fn local_now(&self) -> (u16, u16, u16, u16, u16);
+    /// Sets the clock to "2026-12-01T10:30" (Windows asks for administrator rights), off the window's thread.
+    fn set_clock(&self, at: String, done: Note);
 
     // ---- the window
     /// Called once at the start of a normal run (COM for the volume).
@@ -387,6 +419,23 @@ impl Os for Live {
     fn audio_set_mute(&self, mic: bool, m: bool) {
         audio::set_mute(mic, m);
     }
+    fn audio_app_muted(&self, pid: u32) -> Option<bool> {
+        audio::app_muted(pid)
+    }
+    fn audio_app_set_mute(&self, pid: u32, m: bool) {
+        audio::set_app_mute(pid, m);
+    }
+    fn meter_start(&self, hwnd: isize, changed: Box<dyn Fn() + Send>) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+        // SAFETY: plain queries of a window of this process; a handle that is gone answers "not visible".
+        audio::meter_start(move || unsafe { IsIconic(hwnd as HWND) != 0 || IsWindowVisible(hwnd as HWND) == 0 }, changed);
+    }
+    fn meter_stop(&self) {
+        audio::meter_stop();
+    }
+    fn meter_levels(&self) -> Vec<(audio::Src, f32)> {
+        audio::levels()
+    }
 
     fn bt_state(&self) -> bt::State {
         bt::state()
@@ -419,7 +468,10 @@ impl Os for Live {
         bt::unpair(id, done);
     }
     fn bt_connect(&self, name: String, done: Ping) {
-        bt::connect(name, done);
+        bt::connect(name, true, done);
+    }
+    fn bt_disconnect(&self, name: String, done: Ping) {
+        bt::connect(name, false, done);
     }
     fn bt_take_note(&self) -> Option<String> {
         bt::take_note()
@@ -430,6 +482,18 @@ impl Os for Live {
     }
     fn power_drives(&self) -> Vec<(char, u64, u64)> {
         power::drives()
+    }
+    fn storage_probe(&self, done: Ping) {
+        crate::storage::probe(power::drives().into_iter().map(|d| d.0).collect(), done);
+    }
+    fn storage_system(&self, done: Ping) {
+        crate::storage::measure_system(power::drives().into_iter().map(|d| d.0).collect(), done);
+    }
+    fn drive_model(&self, letter: char) -> Option<String> {
+        crate::storage::model(letter)
+    }
+    fn drive_parts(&self, letter: char) -> (u64, u64) {
+        crate::storage::parts(letter)
     }
     fn power_plan_text(&self) -> String {
         power::plan_text()
@@ -468,7 +532,11 @@ impl Os for Live {
         ext::measure_bin(done);
     }
     fn bin_empty(&self, owner: isize) -> bool {
-        ext::empty_bin(hw(owner))
+        let emptied = ext::empty_bin(hw(owner));
+        if emptied {
+            crate::storage::forget_bins();
+        }
+        emptied
     }
 
     fn net_adapters(&self) -> Vec<net::Adapter> {
@@ -491,6 +559,9 @@ impl Os for Live {
     }
     fn wifi_disconnect(&self, iface: &windows_sys::core::GUID) -> bool {
         wifi::disconnect(iface)
+    }
+    fn wifi_saved(&self, profile: &str) -> Option<windows_sys::core::GUID> {
+        wifi::saved(profile)
     }
     fn wifi_forget(&self, profile: &str, iface: Option<&windows_sys::core::GUID>) -> bool {
         wifi::forget(profile, iface)
@@ -535,8 +606,16 @@ impl Os for Live {
     fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping) {
         crate::appicon::load(want, done);
     }
-    fn uninstall(&self, program: &ext::App) -> bool {
-        ext::uninstall(program)
+    fn uninstall(&self, program: &ext::App, failed: Ping) {
+        let program = program.clone();
+        std::thread::spawn(move || {
+            use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+            // SAFETY: COM for the shell's prompt on a thread of its own, which ends right after.
+            unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+            if !ext::uninstall(&program) {
+                failed();
+            }
+        });
     }
     fn wu_state(&self) -> wu::State {
         wu::state()
@@ -572,8 +651,8 @@ impl Os for Live {
     fn wu_check(&self, done: Ping) {
         wu::check(done);
     }
-    fn wu_install(&self, ids: Vec<String>, done: Ping) {
-        wu::install(ids, done);
+    fn wu_install(&self, ids: Vec<String>, accepted: Vec<String>, done: Ping) {
+        wu::install(ids, accepted, done);
     }
 
     fn menu_exts(&self) -> Option<Vec<menu::Entry>> {
@@ -662,6 +741,9 @@ impl Os for Live {
     fn own_default(&self, k: DefKind) -> String {
         sysx::own_default(k)
     }
+    fn registered_app(&self, name: &str) -> bool {
+        sys::string(HKEY_LOCAL_MACHINE, r"SOFTWARE\RegisteredApplications", name).is_some()
+    }
     fn rename_pc(&self, name: &str) -> Result<(), String> {
         sysx::rename_pc(name)
     }
@@ -697,6 +779,9 @@ impl Os for Live {
     fn gauge_set(&self, g: Gauge, v: f32) {
         sysx::gauge_set(g, v);
     }
+    fn brightness_read(&self, done: Ping) {
+        crate::brightness::read(done);
+    }
     fn flag(&self, f: &Flag) -> Option<bool> {
         sysx::flag(f)
     }
@@ -705,6 +790,9 @@ impl Os for Live {
     }
     fn notify_apps(&self) -> Vec<NotifyApp> {
         sysx::notify_apps()
+    }
+    fn notify_count(&self, done: Ping) {
+        sysx::notify_count(done);
     }
     fn notify_set(&self, id: &str, mode: usize) -> bool {
         sysx::notify_set(id, mode)
@@ -747,6 +835,12 @@ impl Os for Live {
     }
     fn time_sync(&self, done: Note) {
         sysx::time_sync(done);
+    }
+    fn local_now(&self) -> (u16, u16, u16, u16, u16) {
+        sysx::local_now()
+    }
+    fn set_clock(&self, at: String, done: Note) {
+        sysx::set_clock(at, done);
     }
     fn init(&self) {
         audio::init();

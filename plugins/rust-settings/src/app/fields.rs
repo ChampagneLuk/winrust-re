@@ -20,6 +20,9 @@ pub enum Fid {
     Pin,
     /// The Search page's name to leave out of search.
     Excl,
+    /// The date and the time the clock is to be set to.
+    Date,
+    Time,
 }
 
 pub struct Fields {
@@ -33,11 +36,13 @@ pub struct Fields {
     pub pc: TextField,
     pub pin: TextField,
     pub excl: TextField,
+    pub date: TextField,
+    pub time: TextField,
 }
 
 impl Fields {
     pub(super) fn new() -> Self {
-        Self { user: TextField::new(), pass: TextField::password(), ssid: TextField::new(), pass2: TextField::password(), proxy: TextField::new(), pac: TextField::new(), tryit: TextField::new(), pc: TextField::new(), pin: TextField::new(), excl: TextField::new() }
+        Self { user: TextField::new(), pass: TextField::password(), ssid: TextField::new(), pass2: TextField::password(), proxy: TextField::new(), pac: TextField::new(), tryit: TextField::new(), pc: TextField::new(), pin: TextField::new(), excl: TextField::new(), date: TextField::new(), time: TextField::new() }
     }
 
     pub fn get(&mut self, f: Fid) -> &mut TextField {
@@ -52,6 +57,8 @@ impl Fields {
             Fid::Pc => &mut self.pc,
             Fid::Pin => &mut self.pin,
             Fid::Excl => &mut self.excl,
+            Fid::Date => &mut self.date,
+            Fid::Time => &mut self.time,
         }
     }
 
@@ -109,6 +116,7 @@ impl Settings {
             Row::Cycle(_, _, Op::Try) => vec![Fid::Try],
             Row::Cycle(_, _, Op::ExName) => vec![Fid::Excl],
             Row::Item(_, _, Cmd::Rename) if self.open.as_deref() == Some(l.key.as_str()) => vec![Fid::Pc],
+            Row::Item(_, _, Cmd::SetClock) if self.open.as_deref() == Some(l.key.as_str()) => vec![Fid::Date, Fid::Time],
             _ => Vec::new(),
         }
     }
@@ -117,9 +125,10 @@ impl Settings {
         match fid {
             Fid::Proxy => self.commit_proxy(false, cx),
             Fid::Pac => self.commit_proxy(true, cx),
-            Fid::Ssid | Fid::Pass2 => self.connect_hidden(cx),
+            Fid::Ssid | Fid::Pass2 => self.connect_hidden(false, cx),
             Fid::Try | Fid::Pin => {}
             Fid::Pc => self.save_rename(cx),
+            Fid::Date | Fid::Time => self.save_clock(cx),
             Fid::Excl => self.excl_add_typed(cx),
             Fid::User | Fid::Pass => {
                 let n = self.open.as_deref().and_then(|k| self.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == k)).and_then(|l| if let Row::Wifi(n, _) = &l.row { Some(clone_net(n)) } else { None });

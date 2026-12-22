@@ -26,6 +26,7 @@ impl App for Settings {
         MAIN.store(hwnd, Relaxed);
         os().start(hwnd);
         self.enter(self.page); // the page the window opens on needs the same as one that is gone to
+        self.set_metering(self.page == crate::SOUND_PAGE);
         if hwnd != 0 {
             post(hwnd, MSG_KICK, 0, 0);
         }
@@ -35,9 +36,18 @@ impl App for Settings {
         self.demo_clicks.clone()
     }
 
-    /// The window is closing: a pairing that waits for an answer is let go, nothing is accepted.
-    fn close(&mut self, _cx: &mut Cx) -> bool {
+    /// The window is closing: a display change nobody confirmed goes back, and a pairing that waits for an answer is let go,
+    /// nothing is accepted.
+    fn close(&mut self, cx: &mut Cx) -> bool {
+        self.end_confirm(false, cx);
         self.pair_abort();
+        self.set_metering(false);
+        true
+    }
+
+    /// Signing out or shutting down during the countdown: the scale and the screen mode would stay after the restart.
+    fn end_session(&mut self, cx: &mut Cx) -> bool {
+        self.end_confirm(false, cx);
         true
     }
 
@@ -50,6 +60,11 @@ impl App for Settings {
             ID_AQ => self.aq.mouse_down(x, cx.mods.shift, now),
             i if i == scroll::bar_id(ID_SCROLL) => {
                 scroll::bar_down(&mut self.scroll, y, now);
+            }
+            i if i == scroll::bar_id(ID_EULA_SCROLL) => {
+                if let Some(t) = self.terms.as_mut() {
+                    scroll::bar_down(&mut t.scroll, y, now);
+                }
             }
             i if (ID_ARR..ID_ARR + 8).contains(&i) => {
                 let idx = (i - ID_ARR) as usize;
@@ -74,6 +89,11 @@ impl App for Settings {
             ID_SEARCH => self.q.mouse_drag(x, now),
             ID_AQ => self.aq.mouse_drag(x, now),
             i if i == scroll::bar_id(ID_SCROLL) => scroll::bar_drag(&mut self.scroll, y, now),
+            i if i == scroll::bar_id(ID_EULA_SCROLL) => {
+                if let Some(t) = self.terms.as_mut() {
+                    scroll::bar_drag(&mut t.scroll, y, now);
+                }
+            }
             i if (ID_ARR..ID_ARR + 8).contains(&i) => {
                 if let Some(bx) = self.arr_box {
                     let (px, py) = crate::arr_map(&self.mons, bx).desk(x as i32, y as i32);
@@ -103,10 +123,15 @@ impl App for Settings {
             ID_SEARCH => self.q.mouse_up(),
             ID_AQ => self.aq.mouse_up(),
             i if i == scroll::bar_id(ID_SCROLL) => scroll::bar_up(&mut self.scroll),
+            i if i == scroll::bar_id(ID_EULA_SCROLL) => {
+                if let Some(t) = self.terms.as_mut() {
+                    scroll::bar_up(&mut t.scroll);
+                }
+            }
             _ => {}
         }
         self.hold = None;
-        for f in [Fid::User, Fid::Pass, Fid::Ssid, Fid::Pass2, Fid::Proxy, Fid::Pac, Fid::Try, Fid::Pin, Fid::Excl] {
+        for f in [Fid::User, Fid::Pass, Fid::Ssid, Fid::Pass2, Fid::Proxy, Fid::Pac, Fid::Try, Fid::Pin, Fid::Excl, Fid::Date, Fid::Time] {
             self.fields.get(f).mouse_up();
         }
         if let Some(d) = self.arr.take() {
@@ -199,6 +224,8 @@ impl App for Settings {
                 }
             }
             ID_RD_NO | ID_RD_SCRIM => self.rd = None,
+            ID_EULA_YES => self.terms_answer(true, cx),
+            ID_EULA_SKIP => self.terms_answer(false, cx),
             i if (ID_WALL..ID_WALL + 16).contains(&i) => {
                 let n = self.pg.groups.iter().find_map(|g| if let crate::Extra::Walls(w) = &g.extra { Some(w.len()) } else { None }).unwrap_or(0);
                 let k = (i - ID_WALL) as usize;
@@ -234,7 +261,8 @@ impl App for Settings {
         if self.pair_shown() {
             return;
         }
-        scroll::wheel(&mut self.scroll, cx.pointer, dy, 48.0, anim::now_ms());
+        let target = self.terms.as_mut().map_or(&mut self.scroll, |t| &mut t.scroll);
+        scroll::wheel(target, cx.pointer, dy, 48.0, anim::now_ms());
     }
 
     fn command(&mut self, tag: u32, choice: usize, cx: &mut Cx) {
@@ -254,6 +282,14 @@ impl App for Settings {
         const LEFT: u32 = 0x25;
         const F: u32 = 0x46;
         let now = anim::now_ms();
+        // the licence dialog: Esc leaves it with nothing accepted and nothing installed
+        if self.terms.is_some() {
+            if vk == ESC {
+                self.terms = None;
+                cx.invalidate();
+            }
+            return true;
+        }
         // the "Restart now?" dialog takes Esc; nothing else reaches the page behind it
         if self.rd.is_some() {
             if vk == ESC {
@@ -285,7 +321,7 @@ impl App for Settings {
             match ev {
                 Ev::Enter => self.submit_field(fid, cx),
                 Ev::Esc => {
-                    if matches!(fid, Fid::Pass | Fid::User | Fid::Ssid | Fid::Pass2 | Fid::Pc) {
+                    if matches!(fid, Fid::Pass | Fid::User | Fid::Ssid | Fid::Pass2 | Fid::Pc | Fid::Date | Fid::Time) {
                         self.open = None;
                         self.field_err.clear();
                     }
@@ -433,6 +469,7 @@ impl App for Settings {
                 cx.invalidate();
             }
             MSG_PAIR => self.pair_read(cx),
+            MSG_METER => return self.read_levels(cx), // many a second: no timer is asked for again
             MSG_REFRESH => {
                 self.cleaning = false;
                 if let Some(m) = os().bt_take_note() {
@@ -504,6 +541,12 @@ impl Settings {
             }
             if self.page == BT_PAGE {
                 o.bt_refresh(ping());
+            }
+            if self.page == crate::NOTIFY_PAGE {
+                o.notify_count(ping());
+            }
+            if self.page == 0 {
+                o.brightness_read(ping()); // the keys of a laptop change it too
             }
             if self.page != APPS_PAGE {
                 self.refresh(cx); // the pages whose values change by themselves

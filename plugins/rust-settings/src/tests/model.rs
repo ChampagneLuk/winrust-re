@@ -91,3 +91,155 @@ fn about_lists_each_drive_with_how_much_of_it_is_used() {
     assert_eq!(g.rows.iter().map(|l| l.row.label().to_string()).collect::<Vec<_>>(), ["Диск C:", "Диск D:"]);
     assert_eq!(g.rows[0].val, "604.0 GB из 953.0 GB занято", "349 GB of 953 GB are free");
 }
+#[test]
+fn the_power_times_say_which_source_they_are_of() {
+    let note = |state: &str| {
+        win(state);
+        page(POWER_PAGE).groups[1].note.clone()
+    };
+    assert!(note("battery-charging").ends_with(t!("от сети", "plugged in")));
+    assert!(note("battery-on-battery").ends_with(t!("от батареи", "on battery")));
+    assert_eq!(note("battery-none"), "", "one source only: nothing to tell apart");
+}
+
+#[test]
+fn the_drive_bar_has_three_parts_that_add_up_to_what_is_used() {
+    const GB: u64 = 1 << 30;
+    let parts = page_rows::drive_bar(600 * GB, 1000 * GB, (120 * GB, 3 * GB));
+    assert_eq!(parts.iter().map(|p| p.1).collect::<Vec<_>>(), [Hue::Accent, Hue::Soft, Hue::Yellow]);
+    assert!((parts.iter().map(|p| p.0).sum::<f32>() - 0.6).abs() < 1e-4);
+    assert!(parts[0].2.ends_with("477.0 GB") && parts[1].2.ends_with("120.0 GB"), "{parts:?}");
+    // nothing measured yet, or a drive that is not Windows': one part
+    assert_eq!(page_rows::drive_bar(600 * GB, 1000 * GB, (0, 0)).len(), 1);
+    // what was measured can be newer than what is used: no part goes below nothing
+    assert!(page_rows::drive_bar(GB, 1000 * GB, (120 * GB, 3 * GB)).iter().all(|p| p.0 >= 0.0));
+}
+
+#[test]
+fn a_drive_is_shown_with_its_disk() {
+    let (s, _d) = win("power");
+    let names = s.pg.groups.iter().find_map(|g| if let Extra::Drives(d) = &g.extra { Some(d.iter().map(|d| d.name.clone()).collect::<Vec<_>>()) } else { None }).unwrap();
+    assert!(names[0].ends_with("Samsung SSD 990 PRO 1TB \u{b7} SSD") && names[1].ends_with("HDD"), "{names:?}");
+}
+
+#[test]
+fn the_built_in_screen_has_a_brightness_slider_and_a_monitor_has_none() {
+    let has = |s: &Settings| s.flat_of(|l| l.key == "brightness").is_some();
+    let (mut s, d) = win("display");
+    assert!(has(&s));
+    let flat = s.flat_of(|l| l.key == "brightness").unwrap();
+    s.set_slider(flat, 30.0, 0.0, 100.0, &mut Cx::default());
+    assert_eq!(d.log(), vec!["gauge_set Brightness 0.30"]);
+    os().display_select(1);
+    s.hold = None;
+    s.reread();
+    assert!(!has(&s), "the second display is a monitor on a cable");
+}
+
+#[test]
+fn the_level_meter_runs_only_on_the_sound_page_and_repaints_only_on_a_change() {
+    let (mut s, d) = win("display");
+    s.goto(SOUND_PAGE, true);
+    assert_eq!(d.log(), vec!["meter_start"]);
+    s.number_lines();
+    let level = |s: &Settings, src| s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| matches!(l.row, Row::Slider(_, x) if x == src)).and_then(|l| l.level);
+    assert_eq!(level(&s, audio::Src::App(101)), Some(0.66));
+    assert_eq!(level(&s, audio::Src::Mic), None, "no bar for the microphone");
+    let meter = |s: &mut Settings| {
+        let mut cx = Cx::default();
+        s.message(app::MSG_METER, 0, 0, &mut cx);
+        invalidated(&cx)
+    };
+    assert!(!meter(&mut s), "the same levels: no frame");
+    d.set_levels(vec![(audio::Src::App(101), 0.2)]);
+    assert!(meter(&mut s), "another level: a frame");
+    assert_eq!(level(&s, audio::Src::App(101)), Some(0.2));
+    s.goto(0, true);
+    s.goto(SOUND_PAGE, true);
+    s.close(&mut Cx::default());
+    assert_eq!(d.log(), vec!["meter_start", "meter_stop", "meter_start", "meter_stop"]);
+}
+
+#[test]
+fn an_app_is_muted_by_the_button_of_its_line_and_dragging_its_slider_lets_it_be_heard() {
+    let app = |l: &Line| l.key == "app:101";
+    let (mut s, d) = win("sound");
+    press(&mut s, app, P_MUTE);
+    assert_eq!(d.log(), vec!["audio_app_set_mute 101 true"]);
+    s.number_lines();
+    assert_eq!(s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| app(l)).unwrap().mute.map(|m| m.1), Some(true));
+    let flat = s.flat_of(app).unwrap();
+    s.set_slider(flat, 50.0, 0.0, 100.0, &mut Cx::default());
+    assert_eq!(os().audio_app_muted(101), Some(false));
+    press(&mut s, app, P_MUTE);
+    press(&mut s, app, P_MUTE);
+    assert_eq!(d.log().last().map(String::as_str), Some("audio_app_set_mute 101 false"));
+}
+
+#[test]
+fn a_connected_device_shows_its_charge_and_only_an_audio_one_can_be_let_go() {
+    let line = |key: &'static str| move |l: &Line| l.key == key;
+    let (mut s, d) = win("bt-paired");
+    let sub = |s: &Settings, key| s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == key).unwrap().sub.clone();
+    assert!(sub(&s, "bt:xm5").ends_with("80%") && sub(&s, "bt:mx").ends_with("55%"));
+    assert!(!sub(&s, "bt:k3").contains('%'), "not connected: no charge to show");
+    press(&mut s, line("bt:xm5"), P_ACT);
+    assert_eq!(d.log(), vec!["bt_disconnect WH-1000XM5"]);
+    // a mouse has nothing to let go: its first button is Remove, which asks twice
+    let (mut s, d) = win("bt-paired");
+    press(&mut s, line("bt:mx"), P_ACT);
+    assert!(d.log().is_empty() && s.armed.as_deref() == Some("bt:mx"));
+}
+
+#[test]
+fn the_clock_is_set_by_hand_only_when_windows_does_not_and_only_to_a_moment_that_exists() {
+    assert_eq!(more::parse_clock("2028-02-29", "23:59"), Some((2028, 2, 29, 23, 59)));
+    for (d, t) in [("2026-02-29", "10:00"), ("2026-13-01", "10:00"), ("2026-04-31", "10:00"), ("1999-01-01", "10:00"), ("2026-01-01", "24:00"), ("2026-01-01", "10:60"), ("2026-01", "10:00"), ("2026-01-01-1", "10:00"), ("2026-01-01", "10"), ("+026-01-01", "10:00"), ("", "")] {
+        assert_eq!(more::parse_clock(d, t), None, "{d} {t}");
+    }
+    let clock = |l: &Line| l.key == "clock";
+    let (s, _d) = win("time");
+    assert!(s.flat_of(clock).is_none(), "Windows sets the time: nothing to change by hand");
+    let (mut s, d) = win("time-manual");
+    assert_eq!((s.fields.date.text.as_str(), s.fields.time.text.as_str()), ("2026-11-27", "09:14"), "the fields start from the clock");
+    s.fields.date.set_text("2026-02-30");
+    press(&mut s, clock, P_ACT);
+    assert!(d.log().is_empty() && !s.field_err.is_empty());
+    s.fields.date.set_text("2026-12-01");
+    s.fields.time.set_text("10:30");
+    press(&mut s, clock, P_ACT);
+    assert_eq!(d.log(), vec!["set_clock 2026-12-01T10:30"]);
+    assert!(s.open.is_none());
+}
+
+#[test]
+fn an_automatic_time_zone_is_shown_and_not_picked() {
+    let zone_is_a_list = |s: &Settings| s.flat_of(|l| matches!(l.row, Row::Cycle(_, _, Op::Opt(Opt::Zone)))).is_some();
+    let (mut s, d) = win("time");
+    assert!(zone_is_a_list(&s));
+    press(&mut s, |l| matches!(&l.row, Row::Flag(_, Flag::AutoZone)), P_CTL);
+    assert_eq!(d.log(), vec!["flag_set AutoZone true"]);
+    assert!(!zone_is_a_list(&s), "Windows picks it now");
+    assert!(s.pg.groups.iter().flat_map(|g| &g.rows).any(|l| l.key == "zone" && !l.val.is_empty()));
+}
+
+#[test]
+fn use_winrust_defaults_opens_windows_page_of_our_program_and_writes_nothing() {
+    let button = |s: &Settings| s.pg.groups[0].act.as_ref().map(|a| a.label.clone());
+    let (mut s, d) = win("defaults");
+    assert!(button(&s).is_some(), "the demo's video player is not ours yet");
+    click(&mut s, ID_GACT);
+    assert_eq!(d.log(), vec!["open_link ms-settings:defaultapps?registeredAppMachine=WinRust%20Video%20Player"]);
+    // once ours are the defaults there is nothing to offer
+    d.set_default("video", 1);
+    s.reread();
+    assert!(button(&s).is_none());
+}
+
+#[test]
+fn an_apps_line_says_how_many_of_its_notifications_wait_in_the_center() {
+    let (s, _d) = win("notify");
+    let sub = |key: &str| s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == key).unwrap().sub.clone();
+    assert!(sub("na:discord").contains("12"), "{}", sub("na:discord"));
+    assert!(!sub("na:spotify").contains('\u{b7}'), "none wait: only how it notifies");
+}

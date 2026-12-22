@@ -44,6 +44,8 @@ pub struct Upd {
     pub restart: bool,
     /// Drivers and previews: installed only when picked.
     pub optional: bool,
+    /// Licence terms nobody has accepted on this PC yet ("" = nothing to accept): the window shows them before it installs.
+    pub eula: String,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -210,7 +212,14 @@ fn upd_of(u: &IUpdate) -> Option<Upd> {
         let browse_only = windows::core::Interface::cast::<IUpdate3>(u).and_then(|u| u.BrowseOnly()).is_ok_and(|b| b.as_bool());
         let not_auto_selected = u.AutoSelectOnWebSites().is_ok_and(|b| !b.as_bool()); // a failed read counts as selected: the update stays on the main list
         let optional = is_optional(browse_only, not_auto_selected, cat);
-        Some(Upd { id, title, kb, cat, mb: ((bytes + 524_288) / 1_048_576) as u32, restart, optional })
+        let eula = if u.EulaAccepted().is_ok_and(|b| b.as_bool()) {
+            String::new()
+        } else {
+            u.EulaText().ok().map(|t| t.to_string()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+                t!("Windows не отдала текст условий этого обновления.", "Windows did not give the text of this update\u{2019}s terms.", ja: "この更新プログラムの条項の本文を Windows から取得できませんでした。", pt: "O Windows não forneceu o texto dos termos desta atualização.", zh: "Windows 未提供此更新的条款文本。").into()
+            })
+        };
+        Some(Upd { id, title, kb, cat, mb: ((bytes + 524_288) / 1_048_576) as u32, restart, optional, eula })
     }
 }
 
@@ -293,8 +302,9 @@ pub fn check(done: impl FnOnce() + Send + 'static) {
     }, done);
 }
 
-/// Downloads and installs the updates with these ids (the ticked ones); progress goes to `state()`.
-pub fn install(ids: Vec<String>, done: impl FnOnce() + Send + 'static) {
+/// Downloads and installs the updates with these ids (the ticked ones); progress goes to `state()`. Licence terms are
+/// accepted only for the ids in `accepted` (the person saw them and said yes); another update with unaccepted terms is left.
+pub fn install(ids: Vec<String>, accepted: Vec<String>, done: impl FnOnce() + Send + 'static) {
     let list: Vec<Upd> = state().found.unwrap_or_default().into_iter().filter(|u| ids.contains(&u.id)).collect();
     if list.is_empty() {
         return;
@@ -311,8 +321,12 @@ pub fn install(ids: Vec<String>, done: impl FnOnce() + Send + 'static) {
                 let pick = CoCreateInstance::<_, IUpdateCollection>(&UpdateCollection, None, CLSCTX_INPROC_SERVER).map_err(e0)?;
                 for i in 0..found.Count().map_err(e0)? {
                     let u = found.get_Item(i).map_err(e0)?;
-                    if u.Identity().and_then(|i| i.UpdateID()).is_ok_and(|id| ids.contains(&id.to_string())) {
+                    let Ok(id) = u.Identity().and_then(|i| i.UpdateID()).map(|id| id.to_string()) else { continue };
+                    if ids.contains(&id) {
                         if !u.EulaAccepted().is_ok_and(|b| b.as_bool()) {
+                            if !accepted.contains(&id) {
+                                continue;
+                            }
                             u.AcceptEula().map_err(e0)?;
                         }
                         pick.Add(&u).map_err(e0)?;
@@ -495,13 +509,13 @@ pub fn info() -> Info {
 /// A restart in `secs` seconds (`shutdown /r /t`), so the user can leave; `cancel_restart` takes it back. Fixed arguments, a number only.
 pub fn schedule_restart(secs: u32, at: &str) -> bool {
     use std::os::windows::process::CommandExt;
-    let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\shutdown.exe");
+    let exe = crate::folders::system32().join("shutdown.exe");
     std::process::Command::new(exe).args(["/r", "/t", &secs.min(315_360_000).to_string(), "/c", "Windows Update"]).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success()).then(|| with(|s| s.sched = Some(at.to_string()))).is_some()
 }
 
 pub fn cancel_restart() -> bool {
     use std::os::windows::process::CommandExt;
-    let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\shutdown.exe");
+    let exe = crate::folders::system32().join("shutdown.exe");
     let ok = std::process::Command::new(exe).arg("/a").creation_flags(0x0800_0000).status().is_ok_and(|s| s.success());
     with(|s| s.sched = None);
     ok

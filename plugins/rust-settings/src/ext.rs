@@ -367,24 +367,119 @@ pub fn gains(kelvin: u32) -> [f32; 3] {
     [r, g, b].map(|c| (c / 255.0).clamp(0.0, 1.0))
 }
 
-fn ramp(k: u32) -> [[u16; 256]; 3] {
-    ramp_toward(k, 1.0)
+type Ramp = [[u16; 256]; 3];
+/// A display's GDI name.
+type ScreenName = [u16; 32];
+
+fn neutral() -> Ramp {
+    std::array::from_fn(|_| std::array::from_fn(|i| i as u16 * 257))
 }
 
-/// `k`'s ramp taken only `share` (0..=1) of the way from neutral.
-fn ramp_toward(k: u32, share: f32) -> [[u16; 256]; 3] {
+/// The display's own ramp `base` (its calibration) with `k`'s colour gains, taken `share` (0..=1) of the way from none.
+fn ramp_toward(base: &Ramp, k: u32, share: f32) -> Ramp {
     let g = if k == 0 { [1.0; 3] } else { gains(k).map(|c| 1.0 - share * (1.0 - c)) };
-    let mut r = [[0u16; 256]; 3];
-    for (c, ch) in r.iter_mut().enumerate() {
-        for (i, v) in ch.iter_mut().enumerate() {
-            *v = (i as f32 * 257.0 * g[c]).round() as u16;
-        }
-    }
-    r
+    std::array::from_fn(|c| std::array::from_fn(|i| (f32::from(base[c][i]) * g[c]).round() as u16))
 }
 
-/// Calls `f` with a device context of each display on the desktop.
-fn each_display(mut f: impl FnMut(windows_sys::Win32::Graphics::Gdi::HDC)) {
+/// What this filter writes over an uncalibrated display (a driver may round it): a helper that was killed leaves that on
+/// the screen, and it is not to be taken for the display's own.
+fn left_by_the_filter(r: &Ramp) -> bool {
+    NIGHT_STEPS[1..].iter().any(|&k| {
+        let ours = ramp_toward(&neutral(), k, 1.0);
+        r.iter().flatten().zip(ours.iter().flatten()).all(|(a, b)| a.abs_diff(*b) <= 512)
+    })
+}
+
+/// The ramps the displays had before the filter, by device name. Kept in a file while the filter is on: a helper that was
+/// killed (or a shutdown) leaves it, and the next one must not take a filtered ramp for the calibration.
+#[derive(Default)]
+struct Calibrations(Vec<(ScreenName, Ramp)>);
+
+/// u16s of one display in the file: the name, then the three channels.
+const CALIBRATION: usize = 32 + 3 * 256;
+
+impl Calibrations {
+    fn file() -> Option<std::path::PathBuf> {
+        Some(crate::folders::local_app_data()?.join(r"WinRust\gamma-base.bin"))
+    }
+
+    fn parse(bytes: &[u8]) -> Calibrations {
+        let words: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        Calibrations(words.as_chunks::<CALIBRATION>().0.iter().map(|e| (std::array::from_fn(|i| e[i]), std::array::from_fn(|c| std::array::from_fn(|i| e[32 + c * 256 + i])))).collect())
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|(name, r)| name.iter().chain(r.iter().flatten())).flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// The calibration of a display, and whether it was just read off the screen (before the filter touches it) and so is
+    /// new to the list. A display that cannot be read is taken as uncalibrated.
+    fn of(&mut self, name: &ScreenName, read: impl FnOnce() -> Option<Ramp>) -> (Ramp, bool) {
+        if let Some(e) = self.0.iter().find(|e| e.0 == *name) {
+            return (e.1, false);
+        }
+        let r = read().filter(|r| r[0][255] != 0 && !left_by_the_filter(r)).unwrap_or_else(neutral);
+        self.0.push((*name, r));
+        (r, true)
+    }
+}
+
+/// What the helper did to one display, so that it writes again only when something changed.
+#[derive(Default)]
+struct Screen {
+    k: Option<u32>,
+    /// The strongest ramp the display took for `k`: found once, not probed for again.
+    written: Option<Ramp>,
+    /// What it showed after that (a driver may round it).
+    shown: Option<Ramp>,
+    at: Duration,
+}
+
+impl Screen {
+    fn update(&mut self, k: u32, now: Duration, base: &Ramp, mut read: impl FnMut() -> Option<Ramp>, mut write: impl FnMut(&Ramp) -> bool) {
+        let late = now.saturating_sub(self.at) >= NIGHT_FORCE;
+        if self.k == Some(k) {
+            match &self.written {
+                Some(r) => {
+                    if !late && read() == self.shown {
+                        return;
+                    }
+                    if write(r) {
+                        (self.shown, self.at) = (read(), now);
+                        return;
+                    }
+                }
+                None if !late => return,
+                None => {}
+            }
+        }
+        self.written = strongest(base, k, &mut write);
+        (self.k, self.shown, self.at) = (Some(k), read(), now);
+    }
+}
+
+/// Writes `k`'s filter. Windows refuses a ramp far from neutral (warmer than about 3600 K) unless
+/// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM` `GdiIcmGammaRange` is 256: the warmest ramp it does take is then
+/// found in 7 halvings, rather than none at all. Gives the ramp that was taken.
+fn strongest(base: &Ramp, k: u32, write: &mut impl FnMut(&Ramp) -> bool) -> Option<Ramp> {
+    let full = ramp_toward(base, k, 1.0);
+    if write(&full) {
+        return Some(full);
+    }
+    if k == 0 {
+        return None;
+    }
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..7 {
+        let mid = (lo + hi) / 2.0;
+        if write(&ramp_toward(base, k, mid)) { lo = mid } else { hi = mid }
+    }
+    let taken = ramp_toward(base, k, lo);
+    write(&taken).then_some(taken)
+}
+
+/// Calls `f` with the device name and a device context of each display on the desktop.
+fn each_display(mut f: impl FnMut(&ScreenName, windows_sys::Win32::Graphics::Gdi::HDC)) {
     use windows_sys::Win32::Graphics::Gdi::*;
     for i in 0.. {
         let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
@@ -398,39 +493,11 @@ fn each_display(mut f: impl FnMut(windows_sys::Win32::Graphics::Gdi::HDC)) {
         unsafe {
             let dc = CreateDCW(wide("DISPLAY").as_ptr(), dd.DeviceName.as_ptr(), null(), null());
             if !dc.is_null() {
-                f(dc);
+                f(&dd.DeviceName, dc);
                 DeleteDC(dc);
             }
         }
     }
-}
-
-fn apply_ramp(k: u32) {
-    let r = ramp(k);
-    each_display(|dc| unsafe {
-        use windows_sys::Win32::UI::ColorSystem::SetDeviceGammaRamp;
-        // Windows refuses a ramp far from neutral (warmer than about 3600 K) unless HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM
-        // GdiIcmGammaRange is 256: the warmest ramp it does take is found in 7 halvings, rather than none at all
-        if SetDeviceGammaRamp(dc, r.as_ptr() as _) == 0 && k > 0 {
-            let (mut lo, mut hi) = (0.0f32, 1.0f32);
-            for _ in 0..7 {
-                let mid = (lo + hi) / 2.0;
-                if SetDeviceGammaRamp(dc, ramp_toward(k, mid).as_ptr() as _) != 0 { lo = mid } else { hi = mid }
-            }
-            SetDeviceGammaRamp(dc, ramp_toward(k, lo).as_ptr() as _);
-        }
-    });
-}
-
-/// The ramp each display shows now (zeros for one that cannot be read).
-fn shown_ramps() -> Vec<[[u16; 256]; 3]> {
-    let mut v = vec![];
-    each_display(|dc| unsafe {
-        let mut r = [[0u16; 256]; 3];
-        windows_sys::Win32::UI::ColorSystem::GetDeviceGammaRamp(dc, r.as_mut_ptr() as _);
-        v.push(r);
-    });
-    v
 }
 
 /// How often the helper looks at the displays.
@@ -438,34 +505,45 @@ const NIGHT_LOOK: Duration = Duration::from_millis(250);
 /// The filter is put back at least this often even when the ramps look right (a display whose ramp cannot be read).
 const NIGHT_FORCE: Duration = Duration::from_secs(3);
 
-/// Whether the filter must be put on the displays again: another strength, the time to do it anyway, or ramps that are no longer
-/// what was set.
-fn night_due(applied: Option<u32>, k: u32, since: Duration, ramps_kept: bool) -> bool {
-    applied != Some(k) || since >= NIGHT_FORCE || !ramps_kept
-}
-
-/// The helper process: keeps the filter on and leaves, with the colours back, once the setting is off. A game going fullscreen or
-/// back (Alt+Tab), a mode change or sleep resets the ramps, so they are looked at 4 times a second and put back at once when they
-/// changed (#793). A second copy exits at once.
+/// The helper process: keeps the filter on over each display's own ramp and leaves, with that ramp back, once the setting is
+/// off. A game going fullscreen or back (Alt+Tab), a mode change or sleep resets the ramps, so they are looked at 4 times a
+/// second and put back at once when they changed (#793). A second copy exits at once.
 pub fn night_helper() {
-    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::{System::Threading::CreateMutexW, UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp}};
     unsafe {
         let m = CreateMutexW(null(), 0, wide("WinRustNightLight").as_ptr());
         if m.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
     }
-    let (mut applied, mut at, mut shown) = (None, std::time::Instant::now(), vec![]);
+    let file = Calibrations::file();
+    let mut calibrations = Calibrations::parse(&file.as_ref().and_then(|f| std::fs::read(f).ok()).unwrap_or_default());
+    let mut screens: Vec<(ScreenName, Screen)> = Vec::new();
+    let start = std::time::Instant::now();
     loop {
         let k = night_kelvin();
-        let now = shown_ramps();
-        if night_due(applied, k, at.elapsed(), now == shown) {
-            apply_ramp(k);
-            // what the displays took, not what was asked: a driver may round it
-            (applied, at, shown) = (Some(k), std::time::Instant::now(), shown_ramps());
-        }
+        let mut new = false;
+        each_display(|name, dc| {
+            let read = || unsafe {
+                let mut r = neutral();
+                (GetDeviceGammaRamp(dc, r.as_mut_ptr().cast()) != 0).then_some(r)
+            };
+            let (base, first) = calibrations.of(name, read);
+            new |= first;
+            let i = screens.iter().position(|s| s.0 == *name).unwrap_or_else(|| {
+                screens.push((*name, Screen::default()));
+                screens.len() - 1
+            });
+            screens[i].1.update(k, start.elapsed(), &base, read, |r| unsafe { SetDeviceGammaRamp(dc, r.as_ptr().cast()) != 0 });
+        });
         if k == 0 {
+            // the calibration is on the screen again: the next start reads it from there
+            let _ = file.as_ref().map(std::fs::remove_file);
             return;
+        }
+        if new && let Some(f) = &file {
+            let _ = f.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(f, calibrations.bytes());
         }
         std::thread::sleep(NIGHT_LOOK);
     }
@@ -496,6 +574,7 @@ mod tests {
 
     #[test]
     fn warmer_light_cuts_blue_first() {
+        let ramp = |k| ramp_toward(&neutral(), k, 1.0);
         let (w, n) = (gains(6500), gains(3600));
         assert!(w.iter().all(|&g| g > 0.95));
         assert!(n[0] > 0.99 && n[2] < n[1] && n[1] < n[0] && n[2] > 0.4); // never so dark that Windows refuses the ramp
@@ -505,12 +584,72 @@ mod tests {
         assert!(r[2][255] < r[0][255]);
         assert_eq!(ramp(0)[2][255], 65535);
         // part of the way: between neutral and the full filter
-        let (full, half) = (ramp(2500)[2][255], ramp_toward(2500, 0.5)[2][255]);
+        let (full, half) = (ramp(2500)[2][255], ramp_toward(&neutral(), 2500, 0.5)[2][255]);
         assert!(full < half && half < 65535);
-        assert_eq!(ramp_toward(2500, 0.0)[2][255], 65535);
-        assert_eq!(ramp_toward(2500, 1.0), ramp(2500));
+        assert_eq!(ramp_toward(&neutral(), 2500, 0.0)[2][255], 65535);
     }
 
+    #[test]
+    fn the_filter_sits_on_the_displays_own_calibration_and_gives_it_back() {
+        let mut own = neutral();
+        own[2][255] = 60000;
+        assert_eq!(ramp_toward(&own, 0, 1.0), own, "off: the calibration, not a straight line");
+        assert!(ramp_toward(&own, 2500, 1.0)[2][255] < 60000);
+        // kept over a restart of the helper, per display
+        let mut list = Calibrations::default();
+        assert_eq!(list.of(&[7; 32], || Some(own)), (own, true));
+        assert_eq!(list.of(&[7; 32], || Some(neutral())), (own, false), "read once, before the filter");
+        assert_eq!(Calibrations::parse(&list.bytes()).of(&[7; 32], || None), (own, false));
+        // what a killed helper left on the screen is not a calibration, nor is a display that cannot be read
+        let mut filtered = ramp_toward(&neutral(), 4800, 1.0);
+        filtered[2][200] += 1; // a driver rounds
+        assert_eq!(Calibrations::default().of(&[1; 32], || Some(filtered)).0, neutral());
+        assert_eq!(Calibrations::default().of(&[1; 32], || None).0, neutral());
+    }
+
+    /// A driver that refuses ramps with less blue than `floor`; what was written and what it shows.
+    struct Driver {
+        shown: std::cell::Cell<Ramp>,
+        floor: u16,
+        writes: std::cell::Cell<usize>,
+    }
+
+    impl Driver {
+        fn tick(&self, s: &mut Screen, k: u32, ms: u64) {
+            s.update(k, Duration::from_millis(ms), &neutral(), || Some(self.shown.get()), |r| {
+                self.writes.set(self.writes.get() + 1);
+                let takes = r[2][255] >= self.floor;
+                if takes {
+                    self.shown.set(*r);
+                }
+                takes
+            });
+        }
+    }
+
+    #[test]
+    fn a_refused_strength_is_probed_once_and_a_reset_is_put_back_with_one_write() {
+        let d = Driver { shown: neutral().into(), floor: 32859, writes: 0.into() };
+        let mut s = Screen::default();
+        d.tick(&mut s, 2500, 0);
+        assert_eq!(d.writes.get(), 9, "the full one, seven halvings, the one that was taken");
+        d.writes.set(0);
+        for ms in (250..3000).step_by(250) {
+            d.tick(&mut s, 2500, ms);
+        }
+        assert_eq!(d.writes.get(), 0, "nothing moved: nothing is written");
+        d.shown.set(neutral()); // a game reset the ramps
+        d.tick(&mut s, 2500, 3000);
+        assert_eq!(d.writes.get(), 1, "the ramp found before, no probing");
+        for ms in (3250..=30_000).step_by(250) {
+            d.tick(&mut s, 2500, ms);
+        }
+        assert_eq!(d.writes.get(), 1 + 9, "and one write every few seconds anyway");
+        d.writes.set(0);
+        d.tick(&mut s, 0, 30_250);
+        assert_eq!((d.writes.get(), d.shown.get()), (1, neutral()), "off: the calibration goes back");
+        assert!(NIGHT_LOOK <= Duration::from_millis(250), "4 looks a second");
+    }
     #[test]
     fn the_bin_is_measured_one_query_at_a_time_and_a_stale_answer_does_not_beat_an_emptied_bin() {
         let slot = AtomicU64::new(BIN_UNSET);
@@ -523,17 +662,6 @@ mod tests {
         slot.store(0, Relaxed);
         assert!(!finish_bin(&slot, 999_999));
         assert_eq!(slot.load(Relaxed), 0);
-    }
-
-    #[test]
-    fn the_night_filter_goes_back_on_at_once_when_a_game_resets_the_ramps() {
-        let s = Duration::from_secs;
-        assert!(night_due(None, 4800, s(0), true), "first pass");
-        assert!(night_due(Some(4800), 3600, s(0), true), "another strength");
-        assert!(!night_due(Some(4800), 4800, s(1), true), "nothing moved");
-        assert!(night_due(Some(4800), 4800, s(1), false), "the ramps changed (a game came or went)");
-        assert!(night_due(Some(4800), 4800, s(3), true), "anyway every few seconds");
-        assert!(NIGHT_LOOK <= Duration::from_millis(250), "4 looks a second");
     }
 
     #[test]

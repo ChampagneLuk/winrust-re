@@ -151,21 +151,52 @@ fn plan(p: &Program) -> Option<(PathBuf, String)> {
     Some((exe, if msi { msi_remove(&tail) } else { tail }))
 }
 
-/// Starts `p`'s own uninstaller (the command it registered, as Windows' own list does), as the entry allows: see the module's
-/// words. False = nothing was started.
-pub fn run(p: &Program) -> bool {
-    run_with(p, |exe, args| crate::proc::spawn_as_user(exe, args).is_ok(), start_here)
+/// What a plain start came to. `NeedsAdmin`: the program's manifest asks for administrator rights (error 740), which only
+/// Windows' own prompt can give.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Start {
+    Done,
+    NeedsAdmin,
+    Failed,
 }
 
-/// [`run`] with the two ways to start a process given: as the user's normal token (program, arguments) and as this process.
-fn run_with(p: &Program, as_user: impl Fn(&Path, &[String]) -> bool, here: impl Fn(&Path, &str) -> bool) -> bool {
-    let Some((exe, tail)) = plan(p) else { return false };
-    if p.per_user {
-        // the user's own entry may have been written by anything: never with an elevated token (None without a normal parent)
-        as_user(&exe, &split_args(&tail))
-    } else {
-        here(&exe, &tail)
+impl Start {
+    fn of(r: std::io::Result<()>) -> Start {
+        match r {
+            Ok(()) => Start::Done,
+            Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_ELEVATION_REQUIRED as i32) => Start::NeedsAdmin,
+            Err(_) => Start::Failed,
+        }
     }
+}
+
+/// Starts `p`'s own uninstaller (the command it registered, as Windows' own list does), as the entry allows: see the module's
+/// words. A program that asks for administrator rights gets Windows' prompt, and the call waits for the answer: not for a
+/// window's thread. False = nothing was started.
+pub fn run(p: &Program) -> bool {
+    run_with(p, |exe, args| Start::of(crate::proc::spawn_as_user(exe, args).map(drop)), start_here, ask_admin, crate::proc::elevated())
+}
+
+/// [`run`] with the ways to start a process given: as the user's normal token (program, arguments), as this process, and with
+/// Windows' prompt for administrator rights.
+fn run_with(p: &Program, as_user: impl Fn(&Path, &[String]) -> Start, here: impl Fn(&Path, &str) -> Start, admin: impl Fn(&Path, &str) -> bool, elevated: bool) -> bool {
+    let Some((exe, tail)) = plan(p) else { return false };
+    // the user's own entry may have been written by anything: never with an elevated token (None without a normal parent)
+    let (start, may_ask) = if p.per_user { (as_user(&exe, &split_args(&tail)), !elevated) } else { (here(&exe, &tail), true) };
+    match start {
+        Start::Done => true,
+        // an elevated caller would give the rights without a prompt: a user's entry then does not run
+        Start::NeedsAdmin if may_ask => admin(&exe, &tail),
+        _ => false,
+    }
+}
+
+/// Exactly the file `exe` through Windows' prompt for administrator rights; false when it was declined.
+fn ask_admin(exe: &Path, tail: &str) -> bool {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let (verb, file, args) = (crate::wide("runas"), crate::wide_os(exe), crate::wide(tail));
+    // SAFETY: NUL-terminated strings that outlive the call.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), args.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) as usize > 32 }
 }
 
 fn quote(s: &str) -> String {
@@ -202,7 +233,7 @@ unsafe fn wlen(mut p: *const u16) -> usize {
 }
 
 /// A plain start with this process's own token: exactly the file `exe`, its command line quoted.
-fn start_here(exe: &Path, tail: &str) -> bool {
+fn start_here(exe: &Path, tail: &str) -> Start {
     use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
     let mut line = crate::wide(&format!("{} {tail}", quote(&exe.to_string_lossy())));
     // SAFETY: NUL-terminated strings; the handles are closed.
@@ -211,11 +242,11 @@ fn start_here(exe: &Path, tail: &str) -> bool {
         si.cb = size_of::<STARTUPINFOW>() as u32;
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         if CreateProcessW(crate::wide_os(exe).as_ptr(), line.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0, 0, std::ptr::null(), std::ptr::null(), &si, &mut pi) == 0 {
-            return false;
+            return Start::of(Err(std::io::Error::last_os_error()));
         }
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        true
+        Start::Done
     }
 }
 
@@ -542,24 +573,40 @@ mod tests {
         let log = RefCell::new(Vec::new());
         let user = |_: &Path, a: &[String]| {
             log.borrow_mut().push(format!("user {a:?}"));
-            true
+            Start::Done
         };
         let here = |_: &Path, t: &str| {
             log.borrow_mut().push(format!("here {t}"));
+            Start::Done
+        };
+        let admin = |_: &Path, t: &str| {
+            log.borrow_mut().push(format!("prompt {t}"));
             true
         };
         let mut p = prog("Per user", "", "", &cmd);
         p.per_user = true;
-        assert!(run_with(&p, user, here));
+        assert!(run_with(&p, user, here, admin, false));
         p.per_user = false;
-        assert!(run_with(&p, user, here));
+        assert!(run_with(&p, user, here, admin, false));
         assert_eq!(*log.borrow(), [r#"user ["/S", "two words"]"#, r#"here /S "two words""#]);
         // no normal-rights token to be had: the user's entry does not run (the caller then opens Settings); an entry with no file neither
         let mut p = prog("Per user", "", "", &cmd);
         p.per_user = true;
-        assert!(!run_with(&p, |_, _| false, here));
+        assert!(!run_with(&p, |_, _| Start::Failed, here, admin, false));
         let none = prog("Machine", "", "", r"C:\no\such\u.exe /S");
-        assert!(!run_with(&none, user, here) && log.borrow().len() == 2, "nothing was started");
+        assert!(!run_with(&none, user, here, admin, false) && log.borrow().len() == 2, "nothing was started");
+        // a program that asks for administrator rights (error 740) gets Windows' prompt
+        let (needs, needs_here) = (|_: &Path, _: &[String]| Start::NeedsAdmin, |_: &Path, _: &str| Start::NeedsAdmin);
+        assert!(run_with(&p, needs, here, admin, false));
+        assert_eq!(log.borrow().last().map(String::as_str), Some(r#"prompt /S "two words""#));
+        p.per_user = false;
+        assert!(run_with(&p, user, needs_here, admin, false));
+        assert_eq!(log.borrow().len(), 4);
+        // but never a user's own entry from an elevated caller: that would hand it the rights without a prompt
+        p.per_user = true;
+        assert!(!run_with(&p, needs, here, admin, true) && log.borrow().len() == 4);
+        assert_eq!(Start::of(Err(std::io::Error::from_raw_os_error(740))), Start::NeedsAdmin);
+        assert_eq!(Start::of(Err(std::io::Error::from_raw_os_error(5))), Start::Failed);
         let _ = std::fs::remove_dir_all(d);
     }
 

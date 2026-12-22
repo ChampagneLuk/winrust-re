@@ -22,7 +22,8 @@
 // new pages (sysx.rs): the notification and consent-store values of `HKCU`, the keyboard, mouse and international values, the bar's own
 // dnd.txt, and with administrator rights the time service's type and the PC-wide permission; `tzutil /s`, `w32tm /resync`, `wevtutil qe` (Defender's
 // log) and Defender's `MpCmdRun` (`-Scan -ScanType 1|2|3 [-File <chosen folder>]`, `-SignatureUpdate`, and after a second click and
-// Windows' own prompt `-Restore -FilePath <a path of the log>`) are started with fixed arguments; protection is never turned off here; About's "Update automatically" runs WinRust's installer with
+// Windows' own prompt `-Restore -FilePath <a path of the log>`) are started with fixed arguments; protection is never turned off here; the Date & time
+// page runs `sc config tzautoupdate` and this exe as `--set-clock <date>T<time>` with administrator rights; About's "Update automatically" runs WinRust's installer with
 // `autoupdate on|off` and administrator rights (Windows asks) and shows what the installer's value says afterwards;
 // started: a program's own uninstaller after a second click, and this exe again for the night-light filter. No shell, no strings run as commands.
 // Display: resolution, refresh rate, scale (undocumented DisplayConfig type -4, the one Windows' Settings uses), orientation, HDR.
@@ -39,12 +40,14 @@ extern crate winrust_common;
 mod app;
 mod appicon;
 mod audio;
+mod brightness;
 mod bt;
 mod demo;
 mod display;
 mod draw;
 mod excl;
 mod ext;
+mod folders;
 mod identify;
 mod look;
 mod menu;
@@ -57,6 +60,7 @@ mod pair;
 mod power;
 mod search;
 mod security;
+mod storage;
 mod sys;
 mod sysx;
 mod wall;
@@ -118,6 +122,8 @@ pub enum Op {
     Hz,
     Mute,
     MicMute,
+    /// The mute button of one app's slider.
+    AppMute(u32),
     Orient,
     Scale,
     Hdr,
@@ -177,6 +183,8 @@ pub enum Cmd {
     BtUnpair(String),
     /// A paired device that is not connected: asks the Bluetooth audio driver to connect it (the argument is its name).
     BtConnect(String),
+    /// A connected audio device: asks the driver to let it go.
+    BtDisconnect(String),
     BtScan,
     Wallpaper,
     /// A notifying app of the Notifications page: a click unfolds its three ways.
@@ -197,6 +205,10 @@ pub enum Cmd {
     /// The Privacy page's summary: opens the Security page.
     SecPage,
     SyncTime,
+    /// The Date & time page's "Change": a click unfolds the date and time fields.
+    SetClock,
+    /// The Default apps page's "Use WinRust defaults": Windows' page of this registered app, where the person confirms.
+    UseOurs(String),
     /// The About page's Computer name: a click unfolds the name field.
     Rename,
     /// Windows Update: the list of installed updates (Windows' own uninstaller), and the advanced options of Windows' settings.
@@ -263,6 +275,8 @@ pub struct Line {
     pub vol: Option<f32>,
     /// The mute button beside a slider: what it does and whether it is muted now.
     pub mute: Option<(Op, bool)>,
+    /// How loud the slider's source is right now, 0..=1 (the Sound page's level bars).
+    pub level: Option<f32>,
     /// The values of a segmented row (`Topology`, `Plan`) and the current one.
     pub opts: Vec<String>,
     pub cur: Option<usize>,
@@ -294,6 +308,7 @@ impl Line {
             on: None,
             vol: None,
             mute: None,
+            level: None,
             opts: Vec::new(),
             cur: None,
             dis: false,
@@ -868,6 +883,7 @@ pub const TIME_PAGE: usize = 14;
 pub const WU_PAGE: usize = 15;
 pub const ABOUT_PAGE: usize = 16;
 pub const POWER_PAGE: usize = 2;
+pub const SOUND_PAGE: usize = 1;
 
 /// The titles of the pages, in the order of the sidebar.
 #[must_use]
@@ -1001,6 +1017,10 @@ fn main() {
     // the bar's night light tile switches the same filter as the Display page (#225), with no window
     if let [cmd, k] = args.as_slice() && cmd == "--nightset" {
         return ext::night_cli(k);
+    }
+    // the Date & time page starts this with administrator rights to set the clock; the value is parsed here again
+    if let [cmd, at] = args.as_slice() && cmd == "--set-clock" {
+        winrust_ui::window::quit(u32::from(!sysx::set_clock_cli(at)));
     }
     if let Some(code) = demo::cli(&args) {
         winrust_ui::window::quit(code as u32);
