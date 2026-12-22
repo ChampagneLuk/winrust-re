@@ -174,7 +174,7 @@ fn esc_folds_an_open_line_first_and_then_closes_the_window() {
 
 #[test]
 fn the_page_the_window_opens_on_starts_what_it_needs() {
-    for (state, call) in [("network", "wifi_scan"), ("power", "")] {
+    for (state, call) in [("network", "wifi_scan"), ("power", ""), ("security", "sec_log")] {
         let (mut s, d) = win(state);
         s.start(0);
         if !call.is_empty() {

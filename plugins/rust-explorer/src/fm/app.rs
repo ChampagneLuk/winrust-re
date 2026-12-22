@@ -505,6 +505,7 @@ impl App for Fm {
                 Hook::EmptyAsk => self.bin_empty_ask(cx),
                 Hook::PurgeAsk => self.delete_or_purge(true, cx),
                 Hook::PlaceMenu => self.place_menu(3, (150.0, 300.0), cx),
+                Hook::StartFailed => cx.toast(crate::openwith::could_not_start("Sublime Text"), None),
                 Hook::None => {}
             },
             ID_BACK => self.back(cx),

@@ -279,6 +279,13 @@ impl Backend for Session {
             crate::open_bin();
             return false;
         }
+        // "Choose another app": Windows' own picker needs explorer.exe too (an empty window without it); ours opens (openwith.rs)
+        if verb.eq_ignore_ascii_case("openas")
+            && let Some(p) = self.paths.first().filter(|p| p.is_file())
+        {
+            crate::openwith::start(h.0 as isize, p);
+            return false;
+        }
         let mut pt = POINT::default();
         // SAFETY: plain calls; the verb is the command's offset, which is how the shell numbers its items.
         unsafe {

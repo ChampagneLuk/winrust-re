@@ -10,8 +10,8 @@ fn the_new_pages_are_in_the_sidebars_order_and_the_search_finds_their_lines() {
     assert!(pgs.iter().all(|p| !p.groups.is_empty()));
     // (under test the language is Russian: ask for a line by the label the page itself has)
     let label = |p: usize, pred: fn(&Row) -> bool| pgs[p].groups.iter().flat_map(|g| &g.rows).find(|l| pred(&l.row)).unwrap().row.label().to_lowercase();
-    let f = search::search(&pgs, &label(PRIVACY_PAGE, |r| matches!(r, Row::Info(_, v) if v == "On" || v == "Включён")));
-    assert!(f.iter().any(|f| f.page == PRIVACY_PAGE), "{f:?}");
+    let f = search::search(&pgs, &label(SECURITY_PAGE, |r| matches!(r, Row::Info(_, v) if v == "2.0")));
+    assert!(f.iter().any(|f| f.page == SECURITY_PAGE), "{f:?}");
     let f = search::search(&pgs, &label(KEYBOARD_PAGE, |r| matches!(r, Row::Gauge(_, Gauge::Pointer))));
     assert!(f.iter().any(|f| f.page == KEYBOARD_PAGE), "{f:?}");
 }
@@ -185,21 +185,6 @@ fn a_camera_off_for_the_pc_says_blocked_for_every_app_in_right_now() {
     let (s, _d) = win("privacy");
     let mic = s.pg.groups[0].rows.iter().find(|l| l.key == "now:microphone").unwrap();
     assert!(mic.sub.contains("Discord") && mic.badge.is_some(), "{}", mic.sub);
-}
-
-#[test]
-fn windows_security_scans_and_opens() {
-    let (mut s, d) = win("privacy");
-    press(&mut s, |l| l.key == "sec:av", P_CTL);
-    assert_eq!(d.log(), vec!["quick_scan"]);
-    d.clear_log();
-    press(&mut s, |l| l.key == "sec:open", P_BODY);
-    assert_eq!(d.log(), vec!["open_security"]);
-    // a scan under way: the button is busy and does nothing
-    let (mut s, d) = win("privacy-scanning");
-    assert!(s.pg.groups[1].rows[0].busy);
-    press(&mut s, |l| l.key == "sec:av", P_CTL);
-    assert!(d.log().is_empty());
 }
 
 #[test]

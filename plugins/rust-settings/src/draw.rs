@@ -380,8 +380,10 @@ impl Settings {
         let searching = !self.q.text.trim().is_empty();
         let wu_count = self.wu_badge;
         for i in 0..PAGES {
-            let y = 122.0 + 36.0 * i as f32 + 10.0 * [5, 12, 14].iter().filter(|&&g| i >= g).count() as f32;
-            let r = Rect::new(10.0, y, 215.0, 34.0);
+            // 36 apart in a window of the design's height; closer in a shorter one, so that the last page stays in view
+            let pitch = ((h - 122.0 - 30.0 - 12.0) / PAGES as f32).clamp(26.0, 36.0);
+            let y = 122.0 + pitch * i as f32 + 10.0 * [5, 11, 14].iter().filter(|&&g| i >= g).count() as f32;
+            let r = Rect::new(10.0, y, 215.0, pitch - 2.0);
             let cur = !searching && i == self.page;
             let hot = f.focusable(ID_NAV + i as Id, r);
             f.hand();
@@ -389,7 +391,7 @@ impl Settings {
             c.fill(r, 8.0, ink(0.05 * hot.hover));
             c.fill(r, 8.0, acc_at(0.18 * on));
             let (tile, glyph) = look::NAV[i];
-            let t = Rect::new(r.x + 8.0, r.y + 6.0, 22.0, 22.0);
+            let t = Rect::new(r.x + 8.0, r.cy() - 11.0, 22.0, 22.0);
             c.fill(t, 6.0, look::rgb(tile));
             c.icon(glyph, (t.cx(), t.cy()), 13.0, 2.2, Rgba::pure_white(1.0), 0.0);
             let title = crate::page_title(i);
@@ -573,7 +575,7 @@ impl Settings {
         if !first {
             c.fill(Rect::new(card.x, y - 1.0, card.w, 1.0), 0.0, ink(0.06));
         }
-        let clickable = matches!(l.row, Row::Wifi(..) | Row::Adapter(..) | Row::Ext(..)) || matches!(l.row, Row::Cycle(_, _, Op::Hidden)) || matches!(l.row, Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_) | Cmd::PrivGo(_) | Cmd::OpenSecurity | Cmd::WuUninstall | Cmd::WuAdvanced | Cmd::ExFolder));
+        let clickable = matches!(l.row, Row::Wifi(..) | Row::Adapter(..) | Row::Ext(..)) || matches!(l.row, Row::Cycle(_, _, Op::Hidden)) || matches!(l.row, Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_) | Cmd::PrivGo(_) | Cmd::OpenSecurity | Cmd::WuUninstall | Cmd::WuAdvanced | Cmd::ExFolder | Cmd::SecSettings | Cmd::SecPage));
         let mut hover = 0.0;
         if clickable {
             let hot = f.item(row_id(flat, P_BODY), r);
@@ -646,12 +648,18 @@ impl Settings {
             None => (0.0, None),
         };
         let fit = lw.min((avail - if badge.is_some() { badge_w + 8.0 } else { 0.0 }).max(0.0));
-        let ink_label = if self.is_armed(l) { RED } else { T1 };
+        let ink_label = if self.is_armed(l) && matches!(l.row, Row::Item(_, _, Cmd::Uninstall(_))) { RED } else { T1 };
         c.text_fit(&label, Rect::new(lx, top, fit, 16.0), font, ink_label, Align::Start);
         if let (Some(b), Some((_, tone))) = (badge, &l.badge) {
             let br = Rect::new(lx + fit + 8.0, top - 1.0, badge_w, 18.0);
             // the Right-click menu page's badges are the mockup's quiet ones: `rgba(var(--ink),.08)` and `--t2`
-            let (bg, fg) = if matches!(l.row, Row::Ext(..)) { (ink(0.08), T2) } else { (tone_ink(*tone).alpha(0.16), tone_ink(*tone)) };
+            let (bg, fg) = if matches!(l.row, Row::Ext(..)) {
+                (ink(0.08), T2)
+            } else if *tone == Tone::Dim {
+                (ink(0.08), T3) // the mockup's quiet badge
+            } else {
+                (tone_ink(*tone).alpha(0.16), tone_ink(*tone))
+            };
             c.fill(br, 5.0, bg);
             c.text(&b, br, Font::new(11.0, 500), fg, Align::Center);
         }
@@ -673,7 +681,7 @@ impl Settings {
     }
 
     fn is_armed(&self, l: &Line) -> bool {
-        self.armed.as_deref() == Some(l.key.as_str()) && matches!(l.row, Row::Item(_, _, Cmd::Uninstall(_)))
+        self.armed.as_deref() == Some(l.key.as_str()) && matches!(l.row, Row::Item(_, _, Cmd::Uninstall(_) | Cmd::SecRestore(..)))
     }
 
     /// What the app's state says under a line instead of the model's text (a connection under way, a pairing, a PIN).
@@ -681,7 +689,11 @@ impl Settings {
         match &l.row {
             Row::Wifi(n, _) if self.connecting.as_ref().is_some_and(|c| c.0 == n.ssid) => Some(t!("Подключение…", "Connecting…", ja: "接続中…", pt: "Conectando…", zh: "正在连接…").into()),
             Row::Item(_, _, Cmd::BtPair(id)) => self.pair_row(id).map(|r| r.text),
-            Row::Item(_, _, Cmd::Uninstall(_)) if self.is_armed(l) => None,
+            // an armed Restore says where the file goes back to, and how long it still waits
+            Row::Item(_, _, Cmd::SecRestore(_, path)) if self.is_armed(l) => {
+                let left = self.armed_until.map_or(0, |t| t.saturating_sub(winrust_ui::anim::now_ms()).div_ceil(1000)) as u32;
+                Some(crate::security::armed_text(path, left))
+            }
             _ => None,
         }
     }
@@ -690,6 +702,7 @@ impl Settings {
         match &l.row {
             Row::Wifi(n, _) if self.connecting.as_ref().is_some_and(|c| c.0 == n.ssid) => Tone::Accent,
             Row::Item(_, _, Cmd::BtPair(id)) => self.pair_row(id).map_or(l.tone, |r| r.tone),
+            Row::Item(_, _, Cmd::SecRestore(..)) if self.is_armed(l) => Tone::Bad,
             _ => l.tone,
         }
     }
@@ -714,6 +727,9 @@ impl Settings {
                 if !l.val.is_empty() {
                     v.push(RItem::Val(l.val.clone()));
                 }
+                if l.busy {
+                    v.push(RItem::Spin(14.0));
+                }
             }
             Row::Cycle(_, _, Op::Primary) => {
                 if l.badge.is_none() {
@@ -732,9 +748,19 @@ impl Settings {
             }
             Row::Item(_, _, cmd) => match cmd {
                 Cmd::BtUnpair(_) | Cmd::NotifyApp(_) => v.push(RItem::Chev(self.open.as_deref() == Some(l.key.as_str()))),
-                Cmd::PrivGo(_) | Cmd::OpenSecurity => v.push(RItem::Chev(false)),
+                Cmd::PrivGo(_) | Cmd::OpenSecurity | Cmd::SecSettings => v.push(RItem::Chev(false)),
+                Cmd::SecPage => {
+                    v.push(RItem::Val(l.val.clone()));
+                    v.push(RItem::Chev(false));
+                }
+                Cmd::Sec(_) if l.busy => v.push(RItem::Spin(14.0)),
+                Cmd::Sec(_) => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: l.dis }])),
+                Cmd::SecRestore(..) => {
+                    let armed = self.is_armed(l);
+                    let label = if armed { t!("Нажмите ещё раз, чтобы вернуть", "Click again to restore", ja: "もう一度クリックで復元", pt: "Clique de novo para restaurar", zh: "再次点击以还原").into() } else { l.val.clone() };
+                    v.push(RItem::Btns(vec![RBtn { label, kind: if armed { BKind::Danger } else { BKind::Quiet }, busy: false, dis: l.dis }]));
+                }
                 Cmd::Rename => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
-                Cmd::QuickScan => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: l.busy, dis: l.busy }])),
                 Cmd::SyncTime => v.push(RItem::Btns(vec![RBtn { label: if self.syncing { t!("Синхронизация", "Syncing").into() } else { l.val.clone() }, kind: BKind::Quiet, busy: self.syncing, dis: self.syncing }])),
                 Cmd::NotifyMode(..) => {}
                 Cmd::CleanTemp => {

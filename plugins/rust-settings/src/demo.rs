@@ -12,7 +12,7 @@ use crate::{
     Fill, Wall, audio, bt,
     display::{Mode, Mon, Topo},
     ext, menu,
-    more::{Assoc, CApp, Cap, Consent, DATE_PATS, DefApp, DefKind, Flag, Gauge, Layout, NotifyApp, Opt, RawDesk, Security, When, Who, fmt_date, group_desktop},
+    more::{Assoc, CApp, Cap, Consent, DATE_PATS, DefApp, DefKind, Flag, Gauge, Layout, NotifyApp, Opt, RawDesk, When, Who, fmt_date, group_desktop},
     net,
     os::{Battery, Note, Os, Ping, WuExtra, set_os},
     power, wifi, wu,
@@ -26,17 +26,33 @@ use windows_sys::core::GUID;
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 96] = [
+pub const STATES: [&str; 107] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
-    "bt-pairing", "network-hidden", "proxy-on", "personal-light", "apps-many", "apps-search", "apps-none", "notify", "notify-open", "notify-off", "keyboard", "time", "privacy", "privacy-camera-off", "privacy-scanning",
+    "bt-pairing", "network-hidden", "proxy-on", "personal-light", "apps-many", "apps-search", "apps-none", "notify", "notify-open", "notify-off", "keyboard", "time", "privacy", "privacy-camera-off",
     "privacy-location", "defaults", "defaults-lookup", "defaults-none", "wu-stale", "wu-available-optional", "wu-downloading", "wu-restart-schedule", "wu-scheduled", "wu-failed", "wu-history", "wu-restart-dialog",
     "bt-pair-compare", "bt-pair-compare-late", "bt-pair-display", "bt-pair-pin", "bt-pair-pin-wrong", "bt-pair-connecting", "bt-pair-connected",
     "bt-pair-failed", "bt-pair-timeout", "bt-pair-other", "bt-pair-long-name", "bt-pair-cancelled", "bt-pair-unsupported", "bt-pair-row-failed",
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
+    "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
+    "security-other-av", "security-no-defender",
 ];
+
+/// The mockup's Security page: everything on, five detections of eight shown, two of them in quarantine.
+fn demo_sec() -> crate::security::Sec {
+    use crate::security::{Health, Log, Sec, Threat};
+    let t = |id: &str, name: &str, date: &str, act: u32, action: &str, path: &str| Threat { id: id.into(), name: name.into(), date: date.into(), act, action: action.into(), path: path.into() };
+    let log = vec![
+        t("t1", "Trojan:Win32/Wacatac.B!ml", "2026-12-18", 2, "Quarantine", r"C:\Users\Lime\Downloads\winrust-themes-pack\setup_helper.exe"),
+        t("t2", "PUA:Win32/Presenoker", "2026-12-11", 3, "Remove", r"C:\Users\Lime\AppData\Local\Temp\bundle_7f3a\offer.exe"),
+        t("t3", "HackTool:Win32/AutoKMS", "2026-11-30", 6, "Allow", r"D:\Tools\activators\kms.exe"),
+        t("t4", "Trojan:Script/Phonzy.A!ml", "2026-11-21", 2, "Quarantine", r"C:\Users\Lime\Documents\invoices\december\scan-2026-11-21.pdf.js"),
+        t("t5", "Behavior:Win32/Persistence.A", "2026-11-02", 3, "Remove", r"C:\ProgramData\Updater\svc.exe"),
+    ];
+    Sec { loaded: true, av: Health::Good, fw: Health::Good, defender: true, realtime: Some(true), sig: "1.421.316.0".into(), sig_when: Some(when(0, 15, 12)), smart: true, hvci: true, secure_boot: true, tpm: Some("2.0"), log: Log::List(log, 8), ..Sec::default() }
+}
 
 fn guid() -> GUID {
     GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] }
@@ -96,7 +112,7 @@ struct State {
     flags: std::collections::HashMap<String, bool>,
     notify: Vec<NotifyApp>,
     consent: Vec<(Cap, Vec<CApp>)>,
-    security: Security,
+    sec: crate::security::Sec,
     /// Changes that need administrator rights are refused.
     deny_admin: bool,
     /// The WinRust accent (an index of `style::Accent::ALL`).
@@ -373,7 +389,7 @@ impl Demo {
             flags: [(Flag::MouseAccel, true), (Flag::AutoTime, true)].into_iter().chain([("vrec", Cap::Mic, true), ("plink", Cap::Mic, false), ("wcam", Cap::Cam, true), ("plink", Cap::Cam, false), ("weather", Cap::Loc, true), ("maps", Cap::Loc, true)].map(|(id, c, on)| (Flag::Access(c, Who::App(id.into())), on))).map(|(f, on)| (format!("{f:?}"), on)).collect(),
             notify: [("telegram", "Telegram", 0), ("discord", "Discord", 0), ("outlook", "Microsoft Outlook", 0), ("taskmgr", "Task Manager", 0), ("update", "Windows Update", 1), ("edge", "Microsoft Edge", 1), ("spotify", "Spotify", 2)].map(|(id, name, mode)| NotifyApp { id: id.into(), name: name.into(), mode }).to_vec(),
             consent: demo_consent(),
-            security: Security { av: Some(true), fw: Some(true), sig: "1.421.316.0".into(), sig_when: Some(when(0, 7, 14)), smart: "Warn".into(), scanning: false, scanned: false },
+            sec: demo_sec(),
             deny_admin: false,
             accent: 0,
             pc_pending: None,
@@ -501,7 +517,29 @@ impl Demo {
             "privacy-camera-off" => {
                 s.flags.insert(format!("{:?}", Flag::Access(Cap::Cam, Who::Pc)), false);
             }
-            "privacy-scanning" => s.security.scanning = true,
+            "security-attention" => {
+                use crate::security::Health;
+                (s.sec.fw, s.sec.sig_when, s.sec.hvci) = (Health::Poor, Some(when(9, 15, 12)), false);
+            }
+            "security-off" => {
+                use crate::security::Health;
+                (s.sec.av, s.sec.fw, s.sec.realtime, s.sec.hvci) = (Health::Poor, Health::Poor, Some(false), false);
+            }
+            "security-scanning" => s.sec.busy = Some(crate::security::Run::Quick),
+            "security-restoring" => s.sec.restoring = Some("t1".into()),
+            "security-restored" => s.sec.restored = vec!["t1".into()],
+            "security-log-loading" => s.sec.log = crate::security::Log::Loading,
+            "security-log-empty" => s.sec.log = crate::security::Log::List(Vec::new(), 0),
+            "security-log-error" => s.sec.log = crate::security::Log::Error,
+            "security-other-av" => {
+                (s.sec.av_other, s.sec.fw_other, s.sec.realtime) = ("Kaspersky Standard".into(), "Kaspersky Standard".into(), None);
+                s.sec.log = crate::security::Log::List(Vec::new(), 0);
+            }
+            "security-no-defender" => {
+                use crate::security::{Health, Log};
+                (s.sec.av, s.sec.fw, s.sec.defender, s.sec.realtime) = (Health::Unknown, Health::Unknown, false, None);
+                (s.sec.sig, s.sec.sig_when, s.sec.log) = (String::new(), None, Log::Error);
+            }
             "about-update" => {
                 s.flags.insert(format!("{:?}", Flag::AutoUpdate), true); // WinRust is installed, and updates itself
             }
@@ -554,7 +592,8 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "defaults" | "defaults-lookup" | "defaults-none" => crate::DEFAULTS_PAGE,
         "notify" | "notify-open" | "notify-off" => crate::NOTIFY_PAGE,
         "personal" | "appearance-dark" | "appearance-light" | "personal-light" => crate::PERSONAL_PAGE,
-        "privacy" | "privacy-camera-off" | "privacy-scanning" | "privacy-location" => crate::PRIVACY_PAGE,
+        "privacy" | "privacy-camera-off" | "privacy-location" => crate::PRIVACY_PAGE,
+        n if n.starts_with("security") => crate::SECURITY_PAGE,
         "keyboard" => crate::KEYBOARD_PAGE,
         "time" => crate::TIME_PAGE,
         "about" | "about-update" => crate::ABOUT_PAGE,
@@ -626,6 +665,15 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
             s.demo_app_search("git");
         }
         "privacy-camera-off" => crate::more::set_pv_tab(Cap::Cam),
+        // the states of the threat history are at the end of the page
+        "security-restore-confirm" => {
+            s.demo_arm("lg:t1");
+            s.reveal = Some("lg:t1".into());
+        }
+        "security-restoring" | "security-restored" => s.reveal = Some("lg:t1".into()),
+        "security-log-loading" => s.reveal = Some("lg:l".into()),
+        "security-log-empty" => s.reveal = Some("lg:0".into()),
+        "security-log-error" => s.reveal = Some("lg:e".into()),
         "privacy-location" => crate::more::set_pv_tab(Cap::Loc),
         "search" => s.demo_search("net"),
         "search-page" => s.demo_search("blue"),

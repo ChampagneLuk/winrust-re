@@ -72,6 +72,7 @@ mod menu;
 mod model;
 mod pairing;
 mod second_round;
+mod security;
 mod update;
 mod window;
 

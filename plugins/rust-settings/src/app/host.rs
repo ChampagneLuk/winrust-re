@@ -175,8 +175,11 @@ impl App for Settings {
             }
             ID_HERO => {
                 let op = self.pg.groups.iter().find_map(|g| if let crate::Extra::Hero(h) = &g.extra { h.act.as_ref().map(|a| a.1) } else { None });
+                let cmd = self.pg.groups.iter().find_map(|g| if let crate::Extra::Hero(h) = &g.extra { h.cmd.as_ref().map(|c| c.1.clone()) } else { None });
                 if let Some(op) = op {
                     self.do_op(op, cx);
+                } else if let Some(cmd) = cmd {
+                    self.run_cmd("", "", cmd, cx);
                 }
             }
             i if (ID_GACT..ID_GACT + 16).contains(&i) => self.group_act((i - ID_GACT) as usize, cx),
@@ -347,6 +350,11 @@ impl App for Settings {
                 self.goto(to, true);
                 true
             }
+            ESC if self.armed.is_some() => {
+                // Esc takes back the first click of a line that waits for a second
+                (self.armed, self.armed_until) = (None, None);
+                true
+            }
             ESC if self.open.is_some() => {
                 // Esc folds an unfolded line before it closes the window
                 self.open = None;
@@ -467,6 +475,13 @@ impl Settings {
             });
             if over {
                 self.end_confirm(false, cx);
+            }
+            cx.invalidate();
+        }
+        if let Some(t) = self.armed_until {
+            // a line that was not confirmed in 15 s is a plain line again; until then its seconds are drawn
+            if t <= now || self.armed.is_none() {
+                (self.armed, self.armed_until) = (None, None);
             }
             cx.invalidate();
         }

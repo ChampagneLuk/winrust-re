@@ -202,19 +202,6 @@ pub struct Consent {
     pub apps: Vec<CApp>,
 }
 
-/// What Windows Security says (None: it does not say / another product is in charge).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Security {
-    pub av: Option<bool>,
-    pub fw: Option<bool>,
-    pub sig: String,
-    pub sig_when: Option<When>,
-    pub smart: String,
-    pub scanning: bool,
-    /// A quick scan finished since this window opened.
-    pub scanned: bool,
-}
-
 /// The facts of the About page that are not in the registry's Windows values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AboutInfo {
@@ -531,44 +518,6 @@ pub fn privacy_rows() -> Vec<Group> {
         }
         l
     };
-    let sec = o.security();
-    let good = |on: Option<bool>| if on == Some(true) { Tone::Good } else if on == Some(false) { Tone::Warn } else { Tone::Dim };
-    let av = {
-        let sub = if sec.scanning {
-            t!("Проверяем места, где обычно прячется вредоносное ПО…", "Checking the places malware usually hides\u{2026}").to_string()
-        } else if sec.scanned {
-            t!("Угроз нет · быстрая проверка только что", "No threats \u{b7} quick scan just now").to_string()
-        } else {
-            match sec.av {
-                Some(true) => t!("Защита в реальном времени включена", "Real-time protection is on").to_string(),
-                Some(false) => t!("Защита в реальном времени выключена", "Real-time protection is off").to_string(),
-                None => t!("Защитой занимается другая программа", "Another product looks after this").to_string(),
-            }
-        };
-        let tone = if sec.av == Some(false) { Tone::Warn } else if sec.av.is_some() { Tone::Good } else { Tone::Dim };
-        let mut l = Line::new(Row::Item(t!("Защита от вирусов и угроз", "Virus and threat protection", ja: "ウイルスと脅威の防止", pt: "Proteção contra vírus e ameaças", zh: "病毒和威胁防护").into(), if sec.scanning { t!("Проверка", "Scanning").into() } else { t!("Быстрая проверка", "Quick scan").into() }, Cmd::QuickScan))
-            .key("sec:av")
-            .subtitle(sub)
-            .tile(Tile::Soft(if tone == Tone::Warn { look::SHIELD_INFO } else { look::SHIELD_CHECK }, tone));
-        l.busy = sec.scanning;
-        l
-    };
-    let onoff = |v: Option<bool>| match v {
-        Some(true) => t!("Включён", "On").to_string(),
-        Some(false) => t!("Выключен", "Off").to_string(),
-        None => "\u{2014}".to_string(),
-    };
-    let sec_rows = vec![
-        av,
-        Line::new(Row::Info(t!("Брандмауэр", "Firewall", ja: "ファイアウォール", pt: "Firewall", zh: "防火墙").into(), onoff(sec.fw))).subtitle(t!("Частные и общедоступные сети", "Private and public networks")).tile(Tile::Soft(look::FIREWALL, good(sec.fw))),
-        Line::new(Row::Info(t!("Обновления защиты", "Protection updates", ja: "保護の更新", pt: "Atualizações de proteção", zh: "保护更新").into(), sec.sig_when.map_or_else(String::new, when_text)))
-            .subtitle(if sec.sig.is_empty() { String::new() } else { tf!("Определения {}", "Definitions {}", sec.sig) })
-            .tile(Tile::Soft(look::REFRESH, if sec.sig.is_empty() { Tone::Dim } else { Tone::Good })),
-        Line::new(Row::Info(t!("Неизвестные приложения (SmartScreen)", "Unknown apps (SmartScreen)", ja: "不明なアプリ (SmartScreen)", pt: "Apps desconhecidos (SmartScreen)", zh: "未知应用 (SmartScreen)").into(), sec.smart.clone()))
-            .subtitle(t!("WinRust пока не подписан, поэтому Windows может один раз предупредить при установке", "WinRust isn\u{2019}t signed yet, so Windows may warn once when you install it"))
-            .tile(Tile::Quiet(look::SHIELD_INFO)),
-        Line::new(Row::Item(t!("Открыть Безопасность Windows", "Open Windows Security", ja: "Windows セキュリティを開く", pt: "Abrir a Segurança do Windows", zh: "打开 Windows 安全中心").into(), String::new(), Cmd::OpenSecurity)).key("sec:open").subtitle(t!("Проверки, исключения, защита от шифровальщиков", "Scans, exclusions, ransomware protection")),
-    ];
     let tab = pv_tab();
     let c = o.consent(tab);
     let flag = |who: Who| o.flag(&Flag::Access(tab, who));
@@ -612,7 +561,7 @@ pub fn privacy_rows() -> Vec<Group> {
     }
     vec![
         Group::new(t!("Сейчас", "Right now", ja: "現在", pt: "Agora", zh: "当前")).note(t!("Кто пользуется камерой, микрофоном и местоположением", "Who uses the camera, microphone and location")).rows(Cap::ALL.map(now).into()),
-        Group::new(t!("Безопасность Windows", "Windows Security", ja: "Windows セキュリティ", pt: "Segurança do Windows", zh: "Windows 安全中心")).note(t!("Встроена в Windows · WinRust только показывает", "Built into Windows \u{b7} WinRust only shows it")).rows(sec_rows),
+        Group::new(t!("Безопасность", "Security", ja: "セキュリティ", pt: "Segurança", zh: "安全")).rows(vec![crate::security::summary_row()]),
         Group::new(t!("Доступ приложений", "App access", ja: "アプリのアクセス", pt: "Acesso dos apps", zh: "应用访问")).rows(rows),
     ]
 }

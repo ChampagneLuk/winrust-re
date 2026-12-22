@@ -165,8 +165,9 @@ pub struct Settings {
     pub reveal: Option<String>,
     /// The line that is unfolded.
     pub open: Option<String>,
-    /// The line whose destructive action waits for a second click.
+    /// The line whose destructive action waits for a second click, and when it stops waiting.
     pub armed: Option<String>,
+    pub armed_until: Option<u64>,
     pub fields: Fields,
     pub field_err: String,
     /// The key of the line the error is under.
@@ -252,6 +253,7 @@ impl Settings {
             reveal: None,
             open: None,
             armed: None,
+            armed_until: None,
             fields: Fields::new(),
             field_err: String::new(),
             field_err_key: String::new(),
@@ -287,7 +289,7 @@ impl Settings {
             rd: None,
             wu_chip: None,
             wall_pics: Vec::new(),
-            win: (1000.0, 744.0),
+            win: (1000.0, 780.0),
             menu_dirty: false,
             menu_new: None,
         };
@@ -354,6 +356,12 @@ impl Settings {
         let o = os();
         match i {
             NET_PAGE => o.wifi_scan(),
+            // the protection state and the threat history are read off this thread, again each time the page opens
+            crate::SECURITY_PAGE => {
+                o.sec_read(ping());
+                o.sec_log(ping());
+            }
+            crate::PRIVACY_PAGE => o.sec_read(ping()),
             crate::PERSONAL_PAGE => o.wall_prepare(ping()),
             BT_PAGE => o.bt_refresh(ping()),
             SEARCH_PAGE => o.search_probe(ping()),
@@ -399,7 +407,9 @@ impl Settings {
     fn schedule(&mut self, cx: &mut Cx) {
         let now = anim::now_ms();
         let pair = self.pair.as_ref().and_then(Dialog::due);
-        let next = [Some(self.next_refresh), self.follow, self.give_up, self.tick_at, pair].into_iter().flatten().min();
+        // an armed line counts its seconds down
+        let armed = self.armed_until.map(|t| t.min(now + 1000));
+        let next = [Some(self.next_refresh), self.follow, self.give_up, self.tick_at, pair, armed].into_iter().flatten().min();
         if let Some(t) = next {
             cx.wake_in(t.saturating_sub(now).clamp(1, u64::from(u32::MAX)) as u32);
         }
@@ -543,6 +553,7 @@ impl Settings {
     fn once_more(&mut self, key: &str) -> bool {
         let again = self.armed.as_deref() == Some(key);
         self.armed = if again { None } else { Some(key.to_string()) };
+        self.armed_until = (!again).then(|| anim::now_ms() + u64::from(CONFIRM_SECS) * 1000);
         again
     }
 
@@ -563,9 +574,28 @@ impl Settings {
                     self.open = None;
                 }
             }
+            Cmd::SecRestore(id, path) => {
+                // the first click arms the line for 15 s; the second lets Windows ask for administrator rights
+                if self.once_more(key) {
+                    o.sec_restore(id, path, note());
+                }
+            }
             c => {
                 self.armed = None;
                 match c {
+                    Cmd::Sec(run) => {
+                        // a folder to scan comes from the system's chooser; closing it starts nothing
+                        let run = if matches!(run, crate::security::Run::Folder(_)) { o.excl_pick_folder(self.hwnd).map(crate::security::Run::Folder) } else { Some(run) };
+                        if let Some(run) = run {
+                            o.sec_run(run, note());
+                        }
+                    }
+                    Cmd::SecSettings => o.open_link("windowsdefender://threatsettings"),
+                    Cmd::SecReload => {
+                        o.sec_read(ping());
+                        o.sec_log(ping());
+                    }
+                    Cmd::SecPage => self.goto(crate::SECURITY_PAGE, true),
                     Cmd::Vpn(v) => {
                         if v.on {
                             o.vpn_hang_up(v.name.clone(), note());
@@ -613,7 +643,6 @@ impl Settings {
                         more::set_pv_tab(cap);
                         self.reveal = Some("pvtab".into());
                     }
-                    Cmd::QuickScan => o.quick_scan(ping()),
                     Cmd::OpenSecurity => o.open_security(),
                     Cmd::SyncTime => {
                         self.syncing = true;
@@ -631,7 +660,7 @@ impl Settings {
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
                     Cmd::BtConnect(name) => o.bt_connect(name, ping()),
-                    Cmd::NotifyApp(_) | Cmd::Uninstall(_) | Cmd::BtUnpair(_) => {}
+                    Cmd::NotifyApp(_) | Cmd::Uninstall(_) | Cmd::BtUnpair(_) | Cmd::SecRestore(..) => {}
                 }
             }
         }
@@ -931,7 +960,7 @@ impl Settings {
             (Row::Slider(..), P_MUTE) => line.mute.map_or(Do::Nothing, |(op, _)| Do::Op(op)),
             (Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_)), P_BODY) => Do::Toggle,
             (Row::Item(_, _, Cmd::NotifyApp(id)), p) if p >= P_ACT => Do::Cmd(Cmd::NotifyMode(id.clone(), (p - P_ACT) as usize)),
-            (Row::Item(_, _, cmd @ (Cmd::PrivGo(_) | Cmd::OpenSecurity)), P_BODY) => Do::Cmd(cmd.clone()),
+            (Row::Item(_, _, cmd @ (Cmd::PrivGo(_) | Cmd::OpenSecurity | Cmd::SecSettings | Cmd::SecPage)), P_BODY) => Do::Cmd(cmd.clone()),
             // an unfolded device: "Connect" (when it is not connected) and then "Remove"
             (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.tone != crate::Tone::Good => Do::Cmd(Cmd::BtConnect(label.clone())),
             (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), p) if p == P_ACT + Id::from(line.tone != crate::Tone::Good) => Do::Cmd(cmd.clone()),
@@ -942,7 +971,7 @@ impl Settings {
             (Row::Item(_, _, Cmd::SyncTime), P_CTL) if self.syncing => Do::Nothing,
             (Row::Item(_, _, Cmd::Rename), P_ACT) => Do::RenameSave,
             (Row::Item(_, _, Cmd::Rename), p) if p == P_ACT + 1 => Do::RenameCancel,
-            (Row::Item(_, _, cmd), P_CTL) if !line.busy && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
+            (Row::Item(_, _, cmd), P_CTL) if !line.busy && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
             (Row::Adapter(a, _), P_BODY) => Do::Adapter(a.name.clone()),
             (Row::Wifi(..), P_BODY) => Do::Toggle,
@@ -1134,7 +1163,7 @@ pub fn page_sig(pg: &Page) -> String {
         }
         match &g.extra {
             crate::Extra::Hero(h) => {
-                let _ = write!(s, "|{}{}{:?}", h.title, h.sub, h.tone);
+                let _ = write!(s, "|{}{}{:?}{}", h.title, h.sub, h.tone, h.cmd.as_ref().map_or("", |c| c.0.as_str()));
             }
             crate::Extra::Battery(b) => {
                 let _ = write!(s, "|{b:?}");
@@ -1167,10 +1196,11 @@ pub fn page_sig(pg: &Page) -> String {
     s
 }
 
-/// The host's options for this window (the design's 1000 wide; 744 high, so that the sidebar of sixteen pages ends in view).
+/// The host's options for this window (the design's 1000 wide; 780 high, so that the sidebar of seventeen pages ends in view;
+/// in a shorter window the sidebar's lines stand closer, see `paint_sidebar`).
 #[must_use]
 pub fn options() -> Options {
-    Options { class: "WinRustSettings", size: (1000.0, 744.0), icon: 1, place_file: place_path("rust-settings") }
+    Options { class: "WinRustSettings", size: (1000.0, 780.0), icon: 1, place_file: place_path("rust-settings") }
 }
 
 /// A normal start: the real system, on page `start`.

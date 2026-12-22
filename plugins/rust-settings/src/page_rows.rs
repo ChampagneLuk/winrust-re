@@ -95,11 +95,11 @@ pub fn network_hero(adapters: &[net::Adapter], radio: Option<(bool, bool)>, conn
         [Some(first.to_string()), net::speed_text(a.speed), ip, Some(t!("Интернет", "Internet").to_string())].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
     };
     if let Some(a) = adapters.iter().filter(|a| !a.wifi).find(online) {
-        return Hero { d: look::ETHERNET, tone: Tone::Good, title: t!("Подключено по Ethernet", "Connected via Ethernet").into(), sub: line(a, &a.desc), act: None };
+        return Hero { d: look::ETHERNET, tone: Tone::Good, title: t!("Подключено по Ethernet", "Connected via Ethernet").into(), sub: line(a, &a.desc), act: None, cmd: None };
     }
     if let Some(a) = adapters.iter().filter(|a| a.wifi).find(online) {
         let first = connected.map_or_else(|| a.name.clone(), |n| n.ssid.clone());
-        return Hero { d: look::WIFI, tone: Tone::Good, title: t!("Подключено по Wi-Fi", "Connected via Wi-Fi").into(), sub: line(a, &first), act: None };
+        return Hero { d: look::WIFI, tone: Tone::Good, title: t!("Подключено по Wi-Fi", "Connected via Wi-Fi").into(), sub: line(a, &first), act: None, cmd: None };
     }
     let (sub, act) = if air == Some(true) {
         (t!("Включён режим «в самолёте»", "Airplane mode is on").to_string(), Some((t!("Выключить режим «в самолёте»", "Turn off airplane mode").to_string(), Op::Air)))
@@ -110,7 +110,7 @@ pub fn network_hero(adapters: &[net::Adapter], radio: Option<(bool, bool)>, conn
     } else {
         (t!("Включите Wi-Fi или подключите сетевой кабель", "Turn on Wi-Fi or plug in a network cable").to_string(), radio.is_some_and(|r| r.1).then(|| (t!("Включить Wi-Fi", "Turn on Wi-Fi").to_string(), Op::Radio)))
     };
-    Hero { d: look::WIFI_OFF, tone: Tone::Bad, title: t!("Нет подключения", "Not connected").into(), sub, act }
+    Hero { d: look::WIFI_OFF, tone: Tone::Bad, title: t!("Нет подключения", "Not connected").into(), sub, act, cmd: None }
 }
 
 pub(crate) fn network_rows() -> Vec<Group> {

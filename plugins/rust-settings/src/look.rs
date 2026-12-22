@@ -41,7 +41,7 @@ pub const fn rgb(c: u32) -> Rgba {
 }
 
 /// Icons of the pages, in the order of `pages()`: tile colour and the 24 x 24 glyph (the mockup's `NAV`).
-pub const NAV: [(u32, &str); 16] = [
+pub const NAV: [(u32, &str); 17] = [
     (0x3b82f6, "M3 4h18v12H3zM8 20h8M12 16v4"),
     (0xe2477a, "M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"),
     (0x2f9e5b, "M6 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM21 10v4M8 10v4M11 10v4"),
@@ -53,7 +53,8 @@ pub const NAV: [(u32, &str); 16] = [
     (0x0891b2, "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM14.5 16.5l2 2 4-4"),
     (0xc026d3, BELL),
     (0xf08c1a, "M18 3l3 3-9 9-4 1 1-4zM4 21c0-2 1.5-4 4-4"),
-    (0x15803d, "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4"),
+    (0x15803d, "M12 3a4 4 0 0 1 4 4v3H8V7a4 4 0 0 1 4-4zM5.5 10h13v11h-13zM12 14v3"),
+    (0x0f9f8f, SHIELD_OK),
     (0x64748b, KEYBOARD),
     (0x4f46e5, CLOCK),
     (0x0ea5a4, "M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5"),
@@ -66,9 +67,19 @@ pub const CLOCK: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2";
 pub const CAMERA: &str = "M3 7h4l2-2.5h6L17 7h4v12H3zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z";
 pub const LOCATION: &str = "M12 21s7-6.2 7-11.5a7 7 0 1 0-14 0C5 14.8 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z";
 pub const DESKTOP: &str = "M3 5h18v12H3zM8 21h8M12 17v4";
-pub const SHIELD_CHECK: &str = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5";
 pub const SHIELD_INFO: &str = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM12 8v5M12 16h.01";
-pub const FIREWALL: &str = "M4 5h16v14H4zM4 10h16M4 14.5h16M9 5v5M15 10v4.5M9 14.5V19";
+// the Security page (the mockup's glyphs)
+pub const SHIELD_PLAIN: &str = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z";
+pub const SHIELD_OK: &str = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4";
+pub const SHIELD_OFF: &str = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9.5 9.5l5 5M14.5 9.5l-5 5";
+pub const SHIELD_DASH: &str = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12h7";
+pub const FLAME: &str = "M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1.2 2.5 2 2.5 0-3 1-5.5 1-8z";
+pub const BOLT: &str = "M13 3L5 14h6l-1 7 8-11h-6z";
+pub const CHIP: &str = "M7 7h10v10H7zM10 10h4v4h-4zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4";
+pub const LOCK: &str = "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3";
+pub const DISK: &str = "M3 7h18v10H3zM7 12h.01M11 12h6";
+pub const FOLDER: &str = "M3.5 6.5h6l2 2h9v10h-17z";
+pub const POWER_KNOB: &str = "M7 12a5 5 0 0 1 5-5h0a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5zM12 3v4";
 
 pub const WIFI: &str = "M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01";
 pub const WIFI_OFF: &str = "M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01M3 3l18 18";

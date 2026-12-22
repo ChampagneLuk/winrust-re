@@ -15,6 +15,9 @@
 // upgrade: each of those one at a time; then register as the folder-open handler.
 // rust-explorer --render <png> state=<name> | --render-all <dir> | --bench | --selftest: the window on a made-up machine (no real folder,
 //   never the desktop), see src/fm/demo.rs and src/fm/check.rs.
+// rust-explorer --open-with <file> [owner=<hwnd>]  - the window "Choose an app" for one file (src/openwith.rs): what "Open with" >
+//   "Choose another app" of the bar's menu opens, since Windows' own picker needs explorer.exe. The app is for this once (no
+//   association is written) and starts with this process's rights. Its states: --render <png> state=open-with[-loading|-search|-none|-scrolled].
 // rust-explorer --bin  (or the bin's own address: shell:RecycleBinFolder, ::{645FF040-5081-101B-9F08-00AA002F954E})  - the file manager on
 //   the Recycle Bin: a place of its own like This PC (src/fm/bin.rs, src/recycle.rs); the desktop's bin icon opens it.
 // rust-explorer --desktop  - the desktop for rs-shell: borderless bottom-most color-keyed window with the Desktop folders
@@ -37,6 +40,7 @@ mod jobs; // our own copier, ZIP packer, ZIP/7z unpacker (background, progress i
 mod classic; // the desktop hands Explorer's own folder windows (explorer.exe /select) over to us (#869)
 mod shellwin; // registers the window as a shell window: "Show in folder" from other apps selects the file
 mod shellmenu; // the bar's menu for files and folders: the shell's items offered to it, what it chooses run here
+mod openwith; // "Open with" > "Choose another app": our own window to choose an app for a file, once
 mod power; // the desktop's Alt+F4: shut down, restart, sleep, sign out
 mod watch; // a folder watcher: the window and the desktop list the folder again when something in it changed
 mod fm; // the file manager window (winrust-ui): tabs, toolbar, sidebar, table, preview
@@ -154,6 +158,15 @@ fn render_language(args: &[String]) {
     winrust_common::use_lang(lang);
 }
 
+/// A render of the "Choose an app" window is of its own size (380 x 520 in the stage's margin), unless the arguments say another.
+fn chooser_stage(mut args: Vec<String>) -> Vec<String> {
+    let state = args.iter().find_map(|a| a.strip_prefix("state="));
+    if args.iter().any(|a| a == "--render") && state.is_some_and(|s| openwith::STATES.contains(&s)) && !args.iter().any(|a| a.starts_with("w=") || a.starts_with("h=")) {
+        args.extend(["w=460".to_string(), "h=600".to_string()]);
+    }
+    args
+}
+
 fn main() {
     winrust_common::crash::install("rust-explorer"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     // The renders, the benchmark and the self-tests come first of all: they run on a made-up machine (no folder of this one is read,
@@ -164,7 +177,14 @@ fn main() {
         return winrust_common::settings::open_and_wait(args.get(1).map_or("", String::as_str));
     }
     render_language(&args);
+    let args = chooser_stage(args);
     if let Some(code) = fm::check::cli(&args).or_else(|| winrust_ui::render::cli(&args, fm::demo::demo, &fm::demo::STATES)) {
+        winrust_ui::window::quit(code as u32);
+    }
+    if args.first().map(String::as_str) == Some("--open-with") {
+        // the window that showed the menu is told when the app does not start (its toast)
+        let owner = args.iter().skip(2).find_map(|a| a.strip_prefix("owner=")).and_then(|v| v.parse().ok()).unwrap_or(0);
+        let code = args.get(1).map_or(2, |f| openwith::run(PathBuf::from(f), owner));
         winrust_ui::window::quit(code as u32);
     }
     let bin = bin_wanted();

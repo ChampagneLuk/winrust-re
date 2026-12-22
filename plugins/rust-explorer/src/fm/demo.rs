@@ -20,9 +20,9 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 24] = [
+pub const STATES: [&str; 25] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
-    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu",
+    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -496,6 +496,11 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         "recycle-bin-ask" => fm.hook = Hook::EmptyAsk,
         "delete-ask" => fm.hook = Hook::PurgeAsk, // Shift+Del on the picked folder (Projects)
         "place-menu" => fm.hook = Hook::PlaceMenu,
+        // the board's "Could not start · toast": notes.txt is picked, the app chosen for it did not start
+        "open-with-failed" => {
+            fm.select_names(&["install.log".to_string()]);
+            fm.hook = Hook::StartFailed;
+        }
         "folder-menu" => {
             fm.list.sel.clear();
             fm.hook = Hook::FolderMenu;
@@ -532,5 +537,9 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
 /// What `--render`, `--bench` and `--selftest` run: the window in the state `state` ("" is the first one).
 #[must_use]
 pub fn demo(state: &str) -> Box<dyn App> {
+    // the "Choose an app" window is a window of its own (`open-with`, `open-with-loading`..)
+    if let Some(c) = crate::openwith::demo(state) {
+        return Box::new(c);
+    }
     Box::new(build(state).0)
 }

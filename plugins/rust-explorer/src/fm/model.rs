@@ -197,6 +197,8 @@ pub enum Hook {
     PurgeAsk,
     /// The menu of a standard folder of the sidebar (Documents).
     PlaceMenu,
+    /// The toast of an app that "Choose an app" could not start.
+    StartFailed,
 }
 
 pub struct Fm {
