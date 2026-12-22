@@ -10,7 +10,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Do, Flag},
+    backend::{Do, Flag, Scope},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE},
     model::{Fm, ID_LIST, Ren, TAG_FOLDER, TAG_ITEM, TAG_PLACE, TAG_PURGE, View, bin_dir, display_name, is_pc_address, pc_dir},
 };
@@ -595,6 +595,7 @@ impl Fm {
         if let Some(w) = self.be.setting("nav").and_then(|s| s.trim().parse::<f32>().ok()).filter(|w| w.is_finite()) {
             self.side_w = w.clamp(super::draw::SIDE_MIN, super::draw::SIDE_MAX);
         }
+        self.scope = self.be.setting("search-scope").and_then(|s| Scope::from_name(&s));
         // the size the window was left at (#780)
         if let Some(at) = self.be.setting("view-size").and_then(|s| super::zoom::decode(&s)) {
             if let Some(i) = at {

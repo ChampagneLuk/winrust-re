@@ -553,11 +553,11 @@ pub(crate) fn post_boxed<T>(owner: isize, msg: u32, v: T) -> bool {
 }
 
 /// Looks for `q` on a thread of its own (a walk, or the services and a look at every hit): the window stays alive meanwhile.
-pub fn search(owner: isize, seq: u32, dir: PathBuf, q: String) {
+pub fn search(owner: isize, seq: u32, dir: PathBuf, q: String, scope: Option<crate::search::Scope>) {
     use std::sync::atomic::Ordering::Relaxed;
     crate::search::LATEST.store(seq, Relaxed);
     std::thread::spawn(move || {
-        let found = crate::search_rows(&dir, &q, &|| crate::search::LATEST.load(Relaxed) != seq);
+        let found = crate::search_rows(&dir, &q, scope, &|| crate::search::LATEST.load(Relaxed) != seq);
         post_boxed(owner, MSG_FOUND, (seq, found));
     });
 }

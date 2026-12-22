@@ -11,6 +11,7 @@ use super::look::{DriveKind, IconKind};
 use crate::Row;
 
 pub use crate::recycle::{BinDone, BinOp, Item as BinItem};
+pub use crate::search::Scope;
 
 /// How a listing is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +73,10 @@ pub struct Found {
     pub rows: Vec<Row>,
     /// What the line over the results adds ("stopped early", the other layout's query).
     pub more: String,
-    /// The rust-search service answered (otherwise this folder and below were walked).
+    /// The rust-search service answered (otherwise folders were walked).
     pub indexed: bool,
+    /// Where it looked.
+    pub scope: Scope,
 }
 
 /// What the preview pane shows of an item beyond its row.
@@ -203,7 +206,7 @@ pub trait Backend: Send + Sync {
     fn places(&self) -> Places;
     /// Search number `seq` for `q` from `dir`. None: a worker looks and the window gets `MSG_FOUND` with a `Box<(u32, Found)>`; the
     /// made-up machine answers at once.
-    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str) -> Option<Found>;
+    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str, scope: Option<Scope>) -> Option<Found>;
     fn flag(&self, f: Flag) -> bool;
     fn set_flag(&self, f: Flag, on: bool);
     /// A small setting the window keeps for next time (the size of the icons, the width of the sidebar): its text, if it was ever set.
@@ -317,8 +320,8 @@ impl Backend for Real {
         super::live::places()
     }
 
-    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str) -> Option<Found> {
-        super::live::search(owner, seq, dir.to_path_buf(), q.to_string());
+    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str, scope: Option<Scope>) -> Option<Found> {
+        super::live::search(owner, seq, dir.to_path_buf(), q.to_string(), scope);
         None
     }
 

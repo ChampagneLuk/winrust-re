@@ -589,7 +589,24 @@ impl Fm {
         if self.searching() {
             c.fill(Rect::new(r.x, y + INFO_H - 1.0, r.w, 1.0), 0.0, ink(0.05));
             c.icon(SEARCH_IC, (r.x + 20.0 + 6.5, y + INFO_H / 2.0), 13.0, 2.2, T3, 0.0);
-            c.text_fit(&self.search_info, Rect::new(r.x + 20.0 + 13.0 + 8.0, y, r.w - 60.0, INFO_H), SMALL, T3, Align::Start);
+            // where to look: chips at the right end of the line, the one the results are of lit
+            let mut x = r.x + r.w - 12.0;
+            for (i, (s, label)) in self.scopes().into_iter().enumerate().rev() {
+                let cw = c.measure(&label, SMALL).ceil() + 18.0;
+                x -= cw;
+                let b = Rect::new(x, y + (INFO_H - 24.0) / 2.0, cw, 24.0);
+                let hot = f.focusable(ID_SCOPE + i as Id, b);
+                f.hand();
+                let on = self.looked == Some(s);
+                c.fill(b, 7.0, ink(if on { 0.12 } else { 0.08 * hot.hover }));
+                c.text(&label, b, SMALL, if on { T1 } else { T2 }, Align::Center);
+                if hot.focus {
+                    c.ring(b.inset(-1.0), 8.0, 2.0, look_ring());
+                }
+                x -= 4.0;
+            }
+            let room = (x - (r.x + 41.0) - 8.0).max(0.0);
+            c.text_fit(&self.search_info, Rect::new(r.x + 20.0 + 13.0 + 8.0, y, room, INFO_H), SMALL, T3, Align::Start);
             y += INFO_H;
         }
         let status_y = r.y + r.h - STATUS_H;

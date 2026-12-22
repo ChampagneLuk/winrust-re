@@ -5,6 +5,39 @@ use super::*;
 /// The number of the search the window waits for: the walk of an older one stops at its next step.
 pub(crate) static LATEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Where a search looks. A chip of the line over the results picks it, and it is kept for next time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// The folder shown and below: walked (the services know whole drives only).
+    Folder,
+    /// The drive the folder is on: its service, or a walk of it.
+    Drive,
+    /// Every drive: their services, or a walk of the disks of this machine.
+    Pc,
+}
+
+impl Scope {
+    pub(crate) fn name(self) -> &'static str {
+        match self { Scope::Folder => "folder", Scope::Drive => "drive", Scope::Pc => "pc" }
+    }
+
+    pub(crate) fn from_name(s: &str) -> Option<Self> {
+        [Scope::Folder, Scope::Drive, Scope::Pc].into_iter().find(|x| x.name() == s.trim())
+    }
+}
+
+/// The letter of the drive `dir` is on; None for a share or what is no path with a letter.
+pub(crate) fn drive_of(dir: &Path) -> Option<char> {
+    use std::path::{Component, Prefix};
+    match dir.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(d) | Prefix::VerbatimDisk(d) => Some(char::from(d).to_ascii_uppercase()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Asks the rust-search service of drive `d` (see plugins/rust-search): terms in, one path per line out, nothing of the Recycle Bin
 /// (deleted files are no hits). None = no service for that drive, no access (its pipe is admin-only unless started with
 /// --allow) or the call failed.
@@ -38,16 +71,23 @@ pub(crate) fn mask_matches(name: &str, mask: &str) -> bool {
     m[j..].iter().all(|&c| c == '*')
 }
 
-/// Search hits from every drive's service, or from a walk of `dir` when no drive has one. Rows hold absolute paths, so joining them
-/// onto the current dir still yields the right file. Takes as long as the disks do: call it on a worker; `stale` ends it early.
-pub(crate) fn search_rows(dir: &Path, q: &str, stale: &dyn Fn() -> bool) -> fm::backend::Found {
+/// Search hits for `q` in `scope` (None: the services of every drive, or else the folder, as before there were chips). Rows hold
+/// absolute paths, so joining them onto the current dir still yields the right file. Takes as long as the disks do: call it on a
+/// worker; `stale` ends it early.
+pub(crate) fn search_rows(dir: &Path, q: &str, scope: Option<Scope>, stale: &dyn Fn() -> bool) -> fm::backend::Found {
     let mut rows = vec![];
     let mut more = String::new();
     let mut indexed = false; // some drive had a rust-search service
     // the service looks for names that contain every word: a mask is asked by its plain pieces and fitted here
     let mask = is_mask(q).then(|| q.to_lowercase());
     let words = mask.as_deref().map_or_else(|| q.to_string(), |m| m.split(['*', '?']).filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join(" "));
-    for d in 'A'..='Z' {
+    let drive = drive_of(dir);
+    let drives: Vec<char> = match scope {
+        Some(Scope::Folder) => Vec::new(),
+        Some(Scope::Drive) => drive.into_iter().collect(),
+        Some(Scope::Pc) | None => ('A'..='Z').collect(),
+    };
+    for d in drives {
         if stale() || words.is_empty() { break; }
         let Some(reply) = ask(d, &words) else { continue };
         indexed = true;
@@ -61,14 +101,28 @@ pub(crate) fn search_rows(dir: &Path, q: &str, stale: &dyn Fn() -> bool) -> fm::
             rows.push(row(line.to_string(), m.as_ref()));
         }
     }
+    let looked = scope.unwrap_or(if indexed { Scope::Pc } else { Scope::Folder });
     if !indexed {
-        // no rust-search installed: look through the folder and below instead
-        let (local, cut, flipped) = local_search(dir, q, stale);
+        // no rust-search installed (or the folder alone is asked about): walk
+        let roots: Vec<PathBuf> = match looked {
+            Scope::Folder => vec![dir.to_path_buf()],
+            Scope::Drive => drive.map(|d| PathBuf::from(format!("{d}:\\"))).into_iter().collect(),
+            Scope::Pc => local_disks(),
+        };
+        let (local, cut, flipped) = local_search(&roots, q, stale);
         if flipped { more = tf!(" для «{}»", " for \u{201C}{}\u{201D}", ja: "「{}」として", pt: " para \u{201C}{}\u{201D}", zh: "（按「{}」）", flip_layout(q)); } // typed in the wrong layout: shown what was meant
         rows = local;
         if cut { more += t!(", остановлено: уточните запрос", ", stopped early: narrow the search", ja: "、中断: 検索範囲を狭めてください", pt: ", interrompido: refine a pesquisa", zh: "，已提前停止：请缩小搜索范围"); }
     }
-    fm::backend::Found { rows, more, indexed }
+    fm::backend::Found { rows, more, indexed, scope: looked }
+}
+
+/// The roots of this machine's own disks (no sticks, no shares, no discs).
+fn local_disks() -> Vec<PathBuf> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    // SAFETY: plain queries with NUL-terminated names.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:\\", char::from(b'A' + i))).filter(|d| unsafe { GetDriveTypeW(w(d).as_ptr()) } == 3).map(PathBuf::from).collect()
 }
 
 /// The same keys typed in the other layout (QWERTY <-> ЙЦУКЕН): "сфкпщ" -> "cargo", "ljrevtyns" -> "документы".
@@ -82,13 +136,13 @@ pub(crate) fn flip_layout(q: &str) -> String {
 /// breadth-first and stops after LOCAL_MAX hits, after LOCAL_MS, or when `stale`. The same walk also matches `q` typed in the other
 /// keyboard layout; those hits are used only when `q` itself found nothing (a mask has no layout). The Recycle Bins are not looked into.
 /// Returns (rows, stopped early, rows are for the other layout).
-pub(crate) fn local_search(dir: &Path, q: &str, stale: &dyn Fn() -> bool) -> (Vec<Row>, bool, bool) {
+pub(crate) fn local_search(dirs: &[PathBuf], q: &str, stale: &dyn Fn() -> bool) -> (Vec<Row>, bool, bool) {
     const LOCAL_MAX: usize = 500;
     const LOCAL_MS: u128 = 5000;
     let (q, t0) = (q.to_lowercase(), std::time::Instant::now());
     let mask = is_mask(&q);
     let alt = if mask { q.clone() } else { flip_layout(&q) };
-    let (mut out, mut other, mut queue) = (vec![], vec![], std::collections::VecDeque::from([dir.to_path_buf()]));
+    let (mut out, mut other, mut queue) = (vec![], vec![], std::collections::VecDeque::from_iter(dirs.iter().cloned()));
     let mut cut = false;
     'walk: while let Some(d) = queue.pop_front() {
         for e in fs::read_dir(&d).into_iter().flatten().flatten() {
@@ -111,8 +165,8 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rx-search-test-{}", std::process::id()));
         std::fs::create_dir_all(d.join(r"sub\deep")).unwrap();
         for f in [r"Report.txt", r"sub\notes.md", r"sub\deep\REPORT-2.pdf"] { std::fs::write(d.join(f), "x").unwrap(); }
-        let (rows, cut, flipped) = super::local_search(&d, "report", &|| false);
-        let (wrong, _, was_flipped) = super::local_search(&d, "кузщке", &|| false); // "report" typed in the Russian layout
+        let (rows, cut, flipped) = super::local_search(std::slice::from_ref(&d), "report", &|| false);
+        let (wrong, _, was_flipped) = super::local_search(std::slice::from_ref(&d), "кузщке", &|| false); // "report" typed in the Russian layout
         let mut names: Vec<String> = rows.iter().map(|r| std::path::Path::new(&r.name).file_name().unwrap().to_string_lossy().into_owned()).collect();
         names.sort();
         let _ = std::fs::remove_dir_all(&d);
@@ -135,13 +189,28 @@ mod tests {
             std::fs::write(d.join(f), "x").unwrap();
         }
         let names = |q: &str, stale: bool| {
-            let mut v: Vec<String> = super::local_search(&d, q, &move || stale).0.iter().map(|r| r.name.rsplit('\\').next().unwrap().to_lowercase()).collect();
+            let mut v: Vec<String> = super::local_search(std::slice::from_ref(&d), q, &move || stale).0.iter().map(|r| r.name.rsplit('\\').next().unwrap().to_lowercase()).collect();
             v.sort();
             v
         };
         assert_eq!(names("*.PNG", false), ["a.png", "b.png"]);
         assert_eq!(names("$r1", false), Vec::<String>::new());
         assert_eq!(names("png", true), Vec::<String>::new(), "a search nobody waits for stops");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_folder_chip_looks_in_the_folder_alone() {
+        let d = std::env::temp_dir().join(format!("rx-scope-test-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("sub").join("zz-scope-hit.txt"), "x").unwrap();
+        let found = super::search_rows(&d, "zz-scope-hit", Some(super::Scope::Folder), &|| false);
+        assert_eq!((found.rows.len(), found.indexed, found.scope), (1, false, super::Scope::Folder));
+        assert_eq!(super::drive_of(&d), d.to_string_lossy().chars().next().map(|c| c.to_ascii_uppercase()));
+        assert_eq!(super::drive_of(std::path::Path::new(r"\\nas\share\x")), None);
+        for s in [super::Scope::Folder, super::Scope::Drive, super::Scope::Pc] {
+            assert_eq!(super::Scope::from_name(s.name()), Some(s));
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

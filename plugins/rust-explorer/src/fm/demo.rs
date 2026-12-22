@@ -12,7 +12,7 @@ use std::{
 use winrust_ui::core::App;
 
 use super::{
-    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobView, Opts, Place, Places},
+    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobView, Opts, Place, Places, Scope},
     look::{DriveKind, IconKind, Special},
     model::{Fm, Hook, Ren, View, bin_dir, pc_dir},
     text,
@@ -260,8 +260,8 @@ impl Backend for Fake {
         places(self.drives.lock().unwrap().clone(), &self.pins.lock().unwrap())
     }
 
-    fn search(&self, _owner: isize, _seq: u32, dir: &Path, q: &str) -> Option<Found> {
-        self.note(format!("search {q}"));
+    fn search(&self, _owner: isize, _seq: u32, dir: &Path, q: &str, scope: Option<Scope>) -> Option<Found> {
+        self.note(scope.map_or_else(|| format!("search {q}"), |s| format!("search {q} {}", s.name())));
         if self.slow.load(Relaxed) {
             return None;
         }
@@ -280,8 +280,13 @@ impl Backend for Fake {
                 }
             }
         }
-        walk(&fs, dir, &q, 0, &mut rows);
-        Some(Found { rows, more: String::new(), indexed: false })
+        let drive: PathBuf = dir.components().take(2).collect();
+        match scope {
+            Some(Scope::Pc) => self.drives.lock().unwrap().iter().for_each(|d| walk(&fs, &d.root, &q, 0, &mut rows)),
+            Some(Scope::Drive) => walk(&fs, &drive, &q, 0, &mut rows),
+            _ => walk(&fs, dir, &q, 0, &mut rows),
+        }
+        Some(Found { rows, more: String::new(), indexed: false, scope: scope.unwrap_or(Scope::Folder) })
     }
 
     fn flag(&self, f: Flag) -> bool {

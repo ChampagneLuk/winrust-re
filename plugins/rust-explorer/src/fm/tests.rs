@@ -11,7 +11,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, Opts, Places},
+    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, Opts, Places, Scope},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE, sort_bin},
     demo::{Fake, build},
     live::{MSG_BIN_DONE, MSG_CLIPCUE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
@@ -758,8 +758,8 @@ impl Backend for Barred {
     fn places(&self) -> Places {
         self.0.places()
     }
-    fn search(&self, owner: isize, seq: u32, d: &std::path::Path, q: &str) -> Option<Found> {
-        self.0.search(owner, seq, d, q)
+    fn search(&self, owner: isize, seq: u32, d: &std::path::Path, q: &str, s: Option<Scope>) -> Option<Found> {
+        self.0.search(owner, seq, d, q, s)
     }
     fn flag(&self, f: Flag) -> bool {
         self.0.flag(f)
@@ -939,7 +939,7 @@ fn a_search_answer_that_comes_later_is_taken_only_for_the_search_still_on_screen
     let mut t = T::new("folder");
     t.fake.slow.store(true, Relaxed);
     let hit = |name: &str| Row { name: name.into(), dir: false, size: 1, time: 1, icon: -1, hdr: false };
-    let found = |names: &[&str]| Found { rows: names.iter().map(|n| hit(n)).collect(), more: String::new(), indexed: true };
+    let found = |names: &[&str]| Found { rows: names.iter().map(|n| hit(n)).collect(), more: String::new(), indexed: true, scope: Scope::Pc };
     let mut cx = Cx::default();
     t.fm.run_search("one", &mut cx);
     let first = t.fm.search_seq;
@@ -1163,6 +1163,26 @@ fn a_drag_with_alt_makes_shortcuts_and_the_folder_menu_pastes_one() {
     assert_ne!(link(&t).unwrap(), greyed);
     t.fm.folder_command(F_PASTE_LINK, &mut cx);
     assert_eq!(t.calls(), [r#"Shortcuts { dir: "C:\\", of: [] }"#]);
+}
+
+#[test]
+fn a_chip_over_the_results_says_where_to_look_and_is_remembered() {
+    let mut t = T::new("folder");
+    let mut cx = Cx::default();
+    t.fm.go(PathBuf::from(r"C:\Projects"), &mut cx);
+    t.calls();
+    t.fm.run_search("notes", &mut cx);
+    assert_eq!((t.calls(), t.fm.looked), (vec!["search notes".to_string()], Some(Scope::Folder)));
+    assert_eq!(t.fm.scopes().iter().map(|s| s.0).collect::<Vec<_>>(), [Scope::Folder, Scope::Drive, Scope::Pc]);
+    let here = t.fm.rows.len();
+    t.click(ID_SCOPE + 2, Button::Left);
+    assert_eq!((t.calls(), t.fm.looked), (vec!["search notes pc".to_string()], Some(Scope::Pc)));
+    assert!(t.fm.rows.len() > here, "the other drives are looked at too");
+    assert_eq!(t.fake.settings.lock().unwrap().get("search-scope").map(String::as_str), Some("pc"));
+    // a window opened later starts where it was left
+    let mut fm = Fm::new(t.fake.clone(), PathBuf::from(r"C:\"));
+    fm.flags_from_backend();
+    assert_eq!(fm.scope, Some(Scope::Pc));
 }
 
 #[test]

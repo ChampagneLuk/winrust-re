@@ -20,7 +20,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, Opts, Place, Places},
+    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, Opts, Place, Places, Scope},
     look::{self, IconKind},
     text,
     thumbcache::Lru,
@@ -79,6 +79,7 @@ pub const ID_REN: Id = 534;
 pub const ID_CONTENT: Id = 536;
 pub const ID_PV_BODY: Id = 537;
 pub const ID_DEMO: Id = 540;
+pub const ID_SCOPE: Id = 541; // 541..544: the chips over the results of a search
 pub const ID_LIST: Id = 1000;
 
 pub const MAX_TABS: usize = 40;
@@ -263,6 +264,9 @@ pub struct Fm {
     /// The number of the last search asked for, and whether its answer is still awaited.
     pub search_seq: u32,
     pub search_wait: bool,
+    /// The chip the user picked over the results (None: none yet), and the one the results on screen are of.
+    pub scope: Option<Scope>,
+    pub looked: Option<Scope>,
     pub clock: Clock,
     pub era: u32,
     // fields
@@ -382,6 +386,8 @@ impl Fm {
             search_info: String::new(),
             search_seq: 0,
             search_wait: false,
+            scope: None,
+            looked: None,
             clock: Clock { now: 0, off: 0 },
             era: 0,
             addr: TextField::new(),
@@ -1001,6 +1007,7 @@ impl Fm {
         self.drop_hl = None;
         self.be.run(self.hwnd, Do::Unwatch); // the hits are all over the disk
         if !again {
+            self.looked = self.scope;
             self.search_info = tf!("Поиск «{}»…", "Searching for \u{201C}{}\u{201D}\u{2026}", ja: "「{}」を検索しています…", pt: "Procurando \u{201C}{}\u{201D}\u{2026}", zh: "正在搜索「{}」…", q);
             self.list = ListState::default();
             self.set_rows(Vec::new());
@@ -1008,7 +1015,7 @@ impl Fm {
         self.set_titles();
         cx.invalidate();
         self.settle(cx);
-        if let Some(found) = self.be.search(self.hwnd, self.search_seq, &self.dir, q) {
+        if let Some(found) = self.be.search(self.hwnd, self.search_seq, &self.dir, q, self.scope) {
             self.found(self.search_seq, found, cx);
         }
     }
@@ -1020,9 +1027,10 @@ impl Fm {
             return;
         }
         self.search_wait = false;
+        self.looked = Some(found.scope);
         self.clock = self.be.clock();
         let n = found.rows.len();
-        let place = if found.indexed { String::new() } else { tf!(" в «{}» и вложенных папках", " in {} and its folders", ja: "（{} とその下）", pt: " em {} e subpastas", zh: "（{} 及其子文件夹）", self.label_of(&self.dir)) };
+        let place = if found.indexed || found.scope != Scope::Folder { String::new() } else { tf!(" в «{}» и вложенных папках", " in {} and its folders", ja: "（{} とその下）", pt: " em {} e subpastas", zh: "（{} 及其子文件夹）", self.label_of(&self.dir)) };
         self.search_info = format!("{}{}{}", tf!("{} для «{}»", "{} for \u{201C}{}\u{201D}", ja: "「{1}」の検索結果: {0}", pt: "{} para \u{201C}{}\u{201D}", zh: "「{1}」的搜索结果：{0}", text::results(n), q), place, found.more);
         self.era = self.be.era();
         self.thumbs.clear();
@@ -1045,6 +1053,25 @@ impl Fm {
         self.nav_fresh = self.hwnd != 0 && !again;
         cx.invalidate();
         self.settle(cx);
+    }
+
+    /// The chips over the results, in order: the folder shown, its drive (a path with a letter only), everything.
+    #[must_use]
+    pub fn scopes(&self) -> Vec<(Scope, String)> {
+        let mut v = vec![(Scope::Folder, t!("В этой папке", "This folder", ja: "このフォルダー", pt: "Esta pasta", zh: "此文件夹").to_string())];
+        if let Some(d) = crate::search::drive_of(&self.dir) {
+            v.push((Scope::Drive, tf!("Диск {}:", "Drive {}:", ja: "{}: ドライブ", pt: "Unidade {}:", zh: "{}: 盘", d)));
+        }
+        v.push((Scope::Pc, t!("Весь компьютер", "This PC", ja: "PC 全体", pt: "Este Computador", zh: "此电脑").to_string()));
+        v
+    }
+
+    /// A chip was picked: the same words are looked for there, and the pick is kept.
+    pub fn set_scope(&mut self, scope: Scope, cx: &mut Cx) {
+        let Some(q) = self.query.take() else { return };
+        self.scope = Some(scope);
+        self.be.set_setting("search-scope", scope.name());
+        self.run_search(&q, cx);
     }
 
     pub fn clear_search(&mut self, cx: &mut Cx) {

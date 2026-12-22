@@ -600,6 +600,11 @@ impl App for Fm {
                 }
             }
             ID_JOB_CANCEL => self.be.run(self.hwnd, Do::JobCancel),
+            i if (ID_SCOPE..ID_SCOPE + 3).contains(&i) => {
+                if let Some((s, _)) = self.scopes().get((i - ID_SCOPE) as usize) {
+                    self.set_scope(*s, cx);
+                }
+            }
             ID_PV_OPEN => {
                 if self.at_bin() {
                     // the preview's button of an item in the bin puts it back
