@@ -165,13 +165,14 @@ pub(crate) unsafe fn observe(wins: &[HWND]) {
     GROUPS.with_borrow_mut(|g| follow(g, &seen, |w| unsafe { IsWindow(w as HWND) != 0 }));
 }
 
-/// The groups that hold one of `wins`, the one in front first; only whole ones (a group with a window on another desktop waits).
+/// The groups that hold one of `wins`, the one in front first; only whole ones (a group with a window on another desktop waits,
+/// and so does one of a screen that was unplugged: its minimized windows still have their places there).
 pub(crate) unsafe fn of(wins: &[HWND]) -> Vec<Group> {
     let mut all: Vec<HWND> = Vec::new();
     EnumWindows(Some(collect), &mut all as *mut _ as LPARAM);
     observe(&all);
     let at = |w: isize| all.iter().position(|&a| a as isize == w);
-    let mut v: Vec<Group> = GROUPS.with_borrow(|g| g.iter().filter(|g| wins.iter().any(|&w| g.has(w as isize)) && g.panes.iter().all(|p| at(p.w).is_some())).cloned().collect());
+    let mut v: Vec<Group> = GROUPS.with_borrow(|g| g.iter().filter(|g| wins.iter().any(|&w| g.has(w as isize)) && g.panes.iter().all(|p| at(p.w).is_some() && arrange::on_screen(p.frame))).cloned().collect());
     v.sort_by_key(|g| at(g.front));
     v
 }
@@ -189,29 +190,34 @@ pub(crate) unsafe fn bring(g: &Group) {
         if let Some(p) = own {
             put(p, None);
         }
-        let mut behind = w;
+        // each behind the front one, not behind the one before it: each call is only posted, so that one may not be there yet
         for p in rest {
-            put(p, Some(behind));
-            behind = p.w as HWND;
+            put(p, Some(w));
         }
     });
 }
 
-/// Restores a pane and puts it in its place, `behind` a window or where it is among the others. Only posted to its program: a busy
-/// one takes its place when it can.
-unsafe fn put(p: Pane, behind: Option<HWND>) {
+/// The window a pane of a group goes right behind (0: on top of the ordinary ones), or None: it stays where it is among the others.
+/// A window kept on top stays so; an ordinary one right behind a front window kept on top would be kept on top as well.
+fn after(front: Option<isize>, front_on_top: bool, on_top: bool) -> Option<isize> {
+    front.filter(|_| !on_top).map(|f| if front_on_top { 0 } else { f })
+}
+
+/// Restores a pane and puts it in its place, behind the `front` window of the group (None: it is that window). Only posted to its
+/// program: a busy one takes its place when it can.
+unsafe fn put(p: Pane, front: Option<HWND>) {
     let w = p.w as HWND;
     if IsIconic(w) != 0 {
-        if behind.is_none() {
+        if front.is_none() {
             return; // the one in front is still on its way back: it goes where it was by itself
         }
         ShowWindowAsync(w, SW_SHOWNOACTIVATE);
     }
-    // a window that is kept on top stays on top: behind an ordinary one it would no longer be
-    let still = behind.is_none() || GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+    let on_top = |w: HWND| GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+    let to = after(front.map(|f| f as isize), front.is_some_and(|f| on_top(f)), on_top(w));
     let [l, t, r, b] = p.rect;
-    let flags = SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | if still { SWP_NOZORDER } else { 0 };
-    SetWindowPos(w, behind.unwrap_or(null_mut()), l, t, r - l, b - t, flags);
+    let flags = SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | if to.is_none() { SWP_NOZORDER } else { 0 };
+    SetWindowPos(w, to.unwrap_or(0) as HWND, l, t, r - l, b - t, flags);
 }
 
 /// The card of a group for the previews: the programs' names, and the screen in small with each window's icon.
@@ -262,6 +268,14 @@ mod tests {
     fn look(groups: &mut Vec<Group>, v: &[(isize, [i32; 4], State)]) -> Vec<Vec<isize>> {
         follow(groups, &v.iter().map(|&(w, r, s)| seen(w, r, s)).collect::<Vec<_>>(), |w| w < 100);
         groups.iter().map(|g| g.panes.iter().map(|p| p.w).collect()).collect()
+    }
+
+    #[test]
+    fn a_pane_goes_right_behind_the_front_window_and_does_not_get_kept_on_top_by_it() {
+        assert_eq!(after(Some(7), false, false), Some(7));
+        assert_eq!(after(Some(7), true, false), Some(0), "the top of the ordinary windows");
+        assert_eq!(after(Some(7), false, true), None, "it is kept on top itself");
+        assert_eq!(after(None, false, false), None, "the one in front");
     }
 
     #[test]

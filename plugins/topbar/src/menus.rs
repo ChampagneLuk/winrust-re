@@ -159,12 +159,20 @@ unsafe fn own_act(a: Act) {
         B::Terminal => open_terminal(None),
         B::Disk => open_disk(),
         B::Cleaner => open_cleaner(),
-        // Windows' own list of what can be pulled out, with the user's rights and not with the bar's
-        B::Eject => _ = winrust_common::proc::spawn_as_user(&winrust_common::system::tool_path("rundll32"), &["shell32.dll,Control_RunDLL".to_string(), "hotplug.dll".to_string()]),
+        B::Eject => safe_removal(|exe, args| winrust_common::proc::spawn_as_user(exe, args).is_ok(), winrust_common::launch::start_as_session_user),
         B::Shot => snip::open(ui::snip::Kind::Shot),
         B::Record => snip::toggle_rec(),
         B::Purge => open_purge(),
         B::CloseBar => close_bar(),
+    }
+}
+/// Windows' own list of what can be pulled out, with the user's rights and not with the bar's. An elevated bar with no
+/// normal-rights program of ours to start it under takes the session's token, as `files::launch` does.
+fn safe_removal(spawn: impl FnOnce(&std::path::Path, &[String]) -> bool, session: impl FnOnce(&str) -> bool) {
+    let exe = winrust_common::system::tool_path("rundll32");
+    let args = ["shell32.dll,Control_RunDLL", "hotplug.dll"].map(str::to_string);
+    if !spawn(&exe, &args) {
+        session(&format!("\"{}\" {}", exe.display(), args.join(" ")));
     }
 }
 /// The program of a command line and what follows it: `"C:\x y\a.exe" --b` gives (`C:\x y\a.exe`, `--b`).
@@ -773,6 +781,17 @@ pub(crate) unsafe fn file_menu(req: &winrust_common::filemenu::Request, from: HW
 
 #[cfg(test)]
 mod close_tests {
+    #[test]
+    fn safe_removal_opens_under_the_sessions_token_when_no_program_of_ours_can_lend_one() {
+        let mut line = String::new();
+        super::safe_removal(|_, _| false, |l| {
+            line = l.to_string();
+            true
+        });
+        assert!(line.starts_with('"') && line.ends_with("rundll32.exe\" shell32.dll,Control_RunDLL hotplug.dll"), "{line}");
+        super::safe_removal(|_, _| true, |_| panic!("it was started already"));
+    }
+
     #[test]
     fn a_process_ended_for_explorer_starts_again_from_its_command_line() {
         assert_eq!(super::split_cmdline(r#""C:\Program Files\WinRust\rs-shell.exe" --overlay"#), (r"C:\Program Files\WinRust\rs-shell.exe", "--overlay"));

@@ -292,7 +292,8 @@ impl Content for PreviewPanel {
 
     fn tip(&self, id: i32) -> Option<(String, Rect)> {
         if id == MORE && self.more > 0 {
-            return Some((tf!("Ещё окон: {}", "{} more windows", ja: "ほか {} 個のウィンドウ", pt: "Mais {} janelas", zh: "还有 {} 个窗口", self.more), self.more_card()));
+            let text = if self.more == 1 { t!("Ещё окон: 1", "1 more window", ja: "ほか 1 個のウィンドウ", pt: "Mais 1 janela", zh: "还有 1 个窗口").into() } else { tf!("Ещё окон: {}", "{} more windows", ja: "ほか {} 個のウィンドウ", pt: "Mais {} janelas", zh: "还有 {} 个窗口", self.more) };
+            return Some((text, self.more_card()));
         }
         let i = usize::try_from(id - GROUP_BASE).ok()?;
         let n = self.groups.get(i)?.panes.len();

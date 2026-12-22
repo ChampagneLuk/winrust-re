@@ -38,6 +38,14 @@ pub struct Bt {
     pub note: Option<(String, bool)>,
 }
 
+/// The item under the pointer or the keys when a new list comes: a device's row is followed to where the device is now (or is
+/// let go when it left), so that Enter never acts on the one that took its place.
+pub(super) fn same_device(hover: Option<i32>, old: &[Dev], new: &[Dev]) -> Option<i32> {
+    let Some(id) = hover.filter(|id| (BT_DEV..BT_DEV + LISTED).contains(id)) else { return hover };
+    let key = &old.get((id - BT_DEV) as usize)?.key;
+    new.iter().position(|d| d.key == *key).map(|i| BT_DEV + i as i32)
+}
+
 /// A block of the list, from the top of its content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Block {
