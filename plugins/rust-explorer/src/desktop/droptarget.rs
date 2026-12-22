@@ -6,7 +6,7 @@ use windows::{core::*, Win32::{Foundation::*, System::{Com::{CLSCTX_INPROC_SERVE
 use crate::sh::hdrop_paths;
 
 #[implement(IDropTarget)]
-struct DropT { main: isize, own: isize, dragged: std::cell::RefCell<Vec<PathBuf>>, lit: std::cell::Cell<isize>, from_bin: std::cell::Cell<bool>, helper: Option<IDropTargetHelper> }
+struct DropT { main: isize, own: isize, dragged: std::cell::RefCell<Vec<PathBuf>>, lit: std::cell::Cell<isize>, from_bin: std::cell::Cell<bool>, virt: std::cell::Cell<bool>, helper: Option<IDropTargetHelper> }
 
 /// Whether what is dragged is items of the Recycle Bin (their `$R` files, see `sh::drag`): they go into a folder as a move, under their
 /// old names, and onto the bin itself (or anywhere that is no folder) nothing happens.
@@ -100,6 +100,11 @@ impl DropT {
 
     unsafe fn offer(&self, k: MODIFIERKEYS_FLAGS, pt: &POINTL, e: *mut DROPEFFECT) {
         let to = self.target(pt);
+        if self.virt.get() {
+            // a mail attachment and the like: written into a folder, never moved and never into the bin
+            unsafe { *e = if to.is_some_and(|t| !crate::recycle::is_bin(&t)) { DROPEFFECT((*e).0 & DROPEFFECT_COPY.0) } else { DROPEFFECT_NONE } };
+            return;
+        }
         if self.from_bin.get() {
             unsafe { *e = bin_effect(&self.dragged.borrow(), to.as_deref()) };
             return;
@@ -119,6 +124,7 @@ impl IDropTarget_Impl for DropT_Impl {
     fn DragEnter(&self, o: Ref<'_, IDataObject>, k: MODIFIERKEYS_FLAGS, pt: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
         *self.dragged.borrow_mut() = o.ok().and_then(hdrop_paths).unwrap_or_default();
         self.from_bin.set(from_bin(&self.dragged.borrow()));
+        self.virt.set(self.dragged.borrow().is_empty() && o.ok().is_ok_and(crate::sh::has_virtual_files));
         unsafe { self.offer(k, pt, e) };
         if let Ok(obj) = o.ok() { self.follow(pt, unsafe { *e }, Some(obj)); }
         Ok(())
@@ -148,6 +154,21 @@ impl IDropTarget_Impl for DropT_Impl {
             self.dropped(&o, pt, DROPEFFECT_NONE);
             return Ok(());
         };
+        if self.virt.get() {
+            let ok = !crate::recycle::is_bin(&to);
+            unsafe { *e = if ok { DROPEFFECT((*e).0 & DROPEFFECT_COPY.0) } else { DROPEFFECT_NONE } };
+            self.dropped(&o, pt, unsafe { *e });
+            if ok {
+                if super::desk() { super::desk::want_near((pt.x, pt.y)); }
+                if let Err(err) = crate::sh::drop_virtual(self.main as *mut c_void, o.ok()?, &to)
+                    && err.code() != E_ABORT
+                {
+                    crate::warn(self.main as *mut c_void, &err.message());
+                }
+                unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), WM_APP, WPARAM(0), LPARAM(0)); }
+            }
+            return Ok(());
+        }
         let paths = hdrop_paths(o.ok()?)?;
         if from_bin(&paths) {
             // done here by a worker: the source is told nothing was moved, and takes nothing away (the `$R` files go as they are put back)
@@ -189,7 +210,7 @@ impl IDropTarget_Impl for DropT_Impl {
 /// Makes `list` (a window of the desktop) take drops. `main` is the desktop window, which is told to list again.
 pub fn register_drop(list: *mut c_void, main: isize) -> Result<()> {
     let helper = unsafe { CoCreateInstance::<_, IDropTargetHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok() };
-    let t: IDropTarget = DropT { main, own: list as isize, dragged: Default::default(), lit: std::cell::Cell::new(-1), from_bin: std::cell::Cell::new(false), helper }.into();
+    let t: IDropTarget = DropT { main, own: list as isize, dragged: Default::default(), lit: std::cell::Cell::new(-1), from_bin: std::cell::Cell::new(false), virt: Default::default(), helper }.into();
     unsafe { RegisterDragDrop(HWND(list), &t) }
 }
 

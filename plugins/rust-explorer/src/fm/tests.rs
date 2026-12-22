@@ -1042,6 +1042,22 @@ fn files_dropped_on_a_program_start_it_and_a_document_takes_no_drop() {
 }
 
 #[test]
+fn a_mail_attachment_is_dropped_into_a_folder_as_a_copy() {
+    let mut t = T::new("folder");
+    assert!(t.fm.takes_virtual());
+    t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
+    t.fm.geo.places = vec![(Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents")), (Rect::new(8.0, 240.0, 200.0, 32.0), bin_dir())];
+    let drag = vec![winrust_ui::dnd::VIRTUAL_DRAG.to_string()];
+    assert!(t.fm.drag_over(&drag, 20.0, 210.0));
+    assert_eq!(t.fm.drag_effect(&drag, false, true), DropFx::Copy, "the mail keeps its attachment, whatever Shift says");
+    assert_eq!(t.fm.virtual_target(20.0, 210.0), Some(PathBuf::from(r"C:\Users\Alex\Documents")));
+    assert!(t.fm.drag_over(&drag, 500.0, 300.0), "the folder shown takes them");
+    assert_eq!(t.fm.virtual_target(500.0, 300.0), Some(PathBuf::from(r"C:\")));
+    assert!(!t.fm.drag_over(&drag, 20.0, 250.0), "nothing into the bin");
+    assert_eq!(t.fm.virtual_target(20.0, 250.0), None);
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];

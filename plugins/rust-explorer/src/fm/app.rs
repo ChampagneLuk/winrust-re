@@ -238,6 +238,11 @@ impl Fm {
         }
     }
 
+    /// The folder that files with no place on disk (a mail attachment) dropped at `(x, y)` would be written into.
+    pub(super) fn virtual_target(&self, x: f32, y: f32) -> Option<PathBuf> {
+        self.drop_at(x, y).filter(|d| !matches!(d, DropAt::Program(..))).map(|d| self.drop_path(&d)).filter(|p| *p != pc_dir() && *p != bin_dir())
+    }
+
     /// Where a drop at `(x, y)` would land, if anywhere: a crumb or place, a folder row, or the folder shown.
     fn drop_at(&self, x: f32, y: f32) -> Option<DropAt> {
         // a tab takes files into its own folder (the shown one is the folder shown: a drop there is a drop "here")
@@ -901,7 +906,13 @@ impl App for Fm {
             self.drop_hl = if ok { at.filter(|d| !matches!(d, DropAt::Here)) } else { None };
             return ok;
         }
-        self.fx_run.set(matches!(at, Some(DropAt::Program(..))));
+        let virt = is_virtual(paths);
+        self.fx_run.set(virt || matches!(at, Some(DropAt::Program(..))));
+        if virt {
+            let ok = self.virtual_target(x, y).is_some();
+            self.drop_hl = at.filter(|d| ok && !matches!(d, DropAt::Here));
+            return ok;
+        }
         if let Some(DropAt::Program(_, exe)) = &at {
             let ok = !paths.iter().any(|p| std::path::Path::new(p) == exe);
             self.drop_hl = at.filter(|_| ok);
@@ -941,6 +952,25 @@ impl App for Fm {
         if from_bin(paths) { DropFx::Handled } else { self.drag_effect(paths, ctrl, shift) }
     }
 
+    fn takes_virtual(&self) -> bool {
+        true
+    }
+
+    fn virtual_drop(&mut self, x: f32, y: f32, cx: &mut Cx) -> Option<winrust_ui::dnd::VirtualWrite> {
+        let to = self.virtual_target(x, y);
+        self.drop_hl = None;
+        cx.invalidate();
+        let (to, hwnd) = (to?, self.hwnd);
+        Some(Box::new(move |data| {
+            if let Err(e) = crate::sh::drop_virtual(hwnd as *mut std::ffi::c_void, data, &to)
+                && e.code() != windows::Win32::Foundation::E_ABORT
+            {
+                super::live::post_boxed(hwnd, super::live::MSG_SAY, e.message());
+            }
+            winrust_ui::window::post(hwnd, MSG_RELOAD, 0, 0);
+        }))
+    }
+
     fn drop(&mut self, paths: Vec<String>, x: f32, y: f32, cx: &mut Cx) {
         let at = self.drop_at(x, y);
         self.drop_hl = None;
@@ -977,6 +1007,11 @@ impl App for Fm {
     fn close(&mut self, _cx: &mut Cx) -> bool {
         true
     }
+}
+
+/// A drag of files with no place on disk (the host's one "path" for it).
+fn is_virtual(paths: &[String]) -> bool {
+    paths.first().is_some_and(|p| p == winrust_ui::dnd::VIRTUAL_DRAG)
 }
 
 /// Files dropped on a row of this name start it with them, as in Explorer (a document takes no drop).
