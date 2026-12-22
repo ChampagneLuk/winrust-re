@@ -124,12 +124,19 @@ const CHIP: i32 = 2000; // + row * 20 + chip (12 is "as in the theme")
 const OPACITY: i32 = 300;
 const RESET_COLORS: i32 = 320;
 const TEMPLATE: i32 = 400; // + n, below MAX_TEMPLATES
-const MAX_TEMPLATES: usize = 50; // the ids from TEMPLATE to SAVE: more rows would answer to Save, Delete and the Language rows
+pub(crate) const MAX_TEMPLATES: usize = 50; // the ids from TEMPLATE to SAVE: more rows would answer to Save, Delete and the Language rows
 const SAVE: i32 = 450;
 const DELETE: i32 = 451;
 const FOLLOW: i32 = 460; // the light mode's template
 const FOLLOW_DARK: i32 = FOLLOW + 1;
 const FIXED: i32 = 462;
+const RENAME: i32 = 465;
+const EXPORT: i32 = 466;
+const IMPORT: i32 = 467;
+/// The field a template's name is typed in.
+const NAME_FIELD: i32 = 468;
+const PENCIL: &str = "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4";
+const UPLOAD: &str = "M12 16V5M7 9.5l5-5 5 5M5 20h14";
 const LANG: i32 = 500;
 const SIDE: i32 = 600;
 const SIZE: i32 = 610;
@@ -270,6 +277,9 @@ pub enum Act {
     ShotFolder,
     ShotOpenFolder,
     ShotEdit,
+    /// The saved looks to a file, and looks from a file (the bar shows the file window).
+    LooksExport,
+    LooksImport,
 }
 
 /// What the panel needs from the program around it.
@@ -432,6 +442,8 @@ enum K {
     Grp,
     Preview,
     Template { name: String, sub: String, th: usize, del: bool },
+    /// The name of a template being typed.
+    Name(String),
     Note(String),
     Action { icon: &'static str, label: String, ink: Tone, h: f32 },
     LangRow { code: &'static str, name: &'static str, on: bool },
@@ -597,6 +609,8 @@ pub struct SettingsPanel {
     open: Option<usize>,
     open_at: Option<u64>,
     del: bool,
+    /// Renaming templates: which one is being typed (`None` while one is still to be chosen), and what has been typed.
+    ren: Option<(Option<usize>, String)>,
     themes: Vec<Theme>,
     /// The "Follow Windows" rows of the templates page.
     follow: style::Follow,
@@ -638,6 +652,7 @@ impl SettingsPanel {
             open: None,
             open_at: None,
             del: false,
+            ren: None,
             themes,
             follow: style::follow(),
             tiled: false,
@@ -712,6 +727,7 @@ impl SettingsPanel {
         self.page_at = None;
         self.open = None;
         self.del = false;
+        self.ren = None;
     }
 
     /// Loads the wallpaper for the three previews, unless the cached one is the file that is the wallpaper now.
@@ -893,7 +909,9 @@ impl SettingsPanel {
     }
 
     fn templates_page(&self, b: &mut B, m: Measure<'_>) -> f32 {
-        let (title, sub) = if self.del {
+        let (title, sub) = if self.ren.is_some() {
+            (t!("Переименовать шаблон", "Rename a template", ja: "テンプレートの名前を変更", pt: "Renomear um modelo", zh: "重命名模板"), t!("Нажмите на шаблон, введите имя и Enter", "Click a template, type a name, press Enter", ja: "テンプレートをクリックし、名前を入力して Enter", pt: "Clique em um modelo, digite o nome e Enter", zh: "点击模板，输入名称后按 Enter"))
+        } else if self.del {
             (t!("Удалить шаблон", "Delete a template", ja: "テンプレートを削除", pt: "Excluir um modelo", zh: "删除模板"), t!("Нажмите на шаблон, чтобы удалить", "Click a template to delete it", ja: "削除するテンプレートをクリック", pt: "Clique em um modelo para excluí-lo", zh: "点击模板即可删除"))
         } else {
             (t!("Шаблоны", "Templates", ja: "テンプレート", pt: "Modelos", zh: "模板"), t!("Свои наборы на любое настроение", "Your own looks for any mood", ja: "気分に合わせたオリジナルの外観", pt: "Suas próprias aparências para qualquer humor", zh: "随心保存自己的外观"))
@@ -907,7 +925,10 @@ impl SettingsPanel {
         }
         for (i, th) in self.themes.iter().enumerate().take(MAX_TEMPLATES) {
             let sub = format!("{} · {}%", style_name(th.style), th.opacity);
-            b.put(TEMPLATE + i as i32, Rect::new(PAD, y, CW, 48.0), K::Template { name: th.name.clone(), sub, th: i, del: self.del });
+            match &self.ren {
+                Some((Some(n), text)) if *n == i => b.put(NAME_FIELD, Rect::new(PAD, y + 4.0, CW, 40.0), K::Name(text.clone())),
+                _ => b.put(TEMPLATE + i as i32, Rect::new(PAD, y, CW, 48.0), K::Template { name: th.name.clone(), sub, th: i, del: self.del }),
+            }
             y += 49.0;
         }
         if !self.themes.is_empty() {
@@ -919,13 +940,29 @@ impl SettingsPanel {
         let save = t!("Сохранить текущий вид как шаблон", "Save the current look as a template", ja: "現在の外観をテンプレートとして保存", pt: "Salvar a aparência atual como modelo", zh: "将当前外观保存为模板");
         b.put(SAVE, Rect::new(PAD, y, CW, 40.0), K::Action { icon: PLUS, label: save.to_string(), ink: Tone::Accent, h: 40.0 });
         y += 40.0;
-        if !self.themes.is_empty() {
-            let label = if self.del { t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "返回") } else { t!("Удалить шаблон…", "Delete a template…", ja: "テンプレートを削除…", pt: "Excluir um modelo…", zh: "删除模板…") };
-            b.put(DELETE, Rect::new(PAD, y + 1.0, CW, 40.0), K::Action { icon: TRASH, label: label.to_string(), ink: Tone::Bad, h: 40.0 });
+        let back = t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "返回");
+        let mut action = |id: i32, icon, label: &str, ink| {
+            b.put(id, Rect::new(PAD, y + 1.0, CW, 40.0), K::Action { icon, label: label.to_string(), ink, h: 40.0 });
             y += 41.0;
+        };
+        let some = !self.themes.is_empty();
+        if some && !self.del {
+            let label = if self.ren.is_some() { back } else { t!("Переименовать шаблон…", "Rename a template…", ja: "テンプレートの名前を変更…", pt: "Renomear um modelo…", zh: "重命名模板…") };
+            action(RENAME, PENCIL, label, Tone::Soft);
+        }
+        if some && self.ren.is_none() {
+            let label = if self.del { back } else { t!("Удалить шаблон…", "Delete a template…", ja: "テンプレートを削除…", pt: "Excluir um modelo…", zh: "删除模板…") };
+            action(DELETE, TRASH, label, Tone::Bad);
+        }
+        let plain = !self.del && self.ren.is_none();
+        if some && plain {
+            action(EXPORT, UPLOAD, t!("Сохранить шаблоны в файл…", "Export templates to a file…", ja: "テンプレートをファイルに書き出す…", pt: "Exportar modelos para um arquivo…", zh: "将模板导出到文件…"), Tone::Soft);
+        }
+        if plain {
+            action(IMPORT, DOWNLOAD, t!("Добавить шаблоны из файла…", "Import templates from a file…", ja: "ファイルからテンプレートを読み込む…", pt: "Importar modelos de um arquivo…", zh: "从文件导入模板…"), Tone::Soft);
         }
         // Follow Windows: a template for the light mode and one for the dark; with both chosen the bar wears the one of its mode
-        if !self.themes.is_empty() && !self.del {
+        if some && plain {
             let val = |name: &str| {
                 let saved = self.themes.iter().any(|t| t.name == name);
                 Val::Text(if saved { name.to_string() } else { t!("Выбрать…", "Choose…", ja: "選択…", pt: "Escolher…", zh: "选择…").to_string() })
@@ -1725,7 +1762,7 @@ impl Content for SettingsPanel {
     /// The main page has the search field: what is typed goes to it. So does the name field of the Screenshots page, once
     /// it is clicked.
     fn typing(&self) -> bool {
-        self.page == Page::Main || self.page == Page::Shot && self.shot.focus || self.page == Page::Calendar && self.cal.form.is_some()
+        matches!(self.ren, Some((Some(_), _))) || self.page == Page::Main || self.page == Page::Shot && self.shot.focus || self.page == Page::Calendar && self.cal.form.is_some()
     }
 
     fn text(&mut self, ch: char, _cx: &mut Cx) {
@@ -1734,6 +1771,15 @@ impl Content for SettingsPanel {
         }
         if self.page == Page::Calendar {
             return self.cal.typed(ch);
+        }
+        if let Some((Some(_), text)) = &mut self.ren {
+            match ch {
+                '\u{8}' => _ = text.pop(),
+                '\u{7f}' => text.clear(),
+                ch if !ch.is_control() && text.chars().count() < style::LOOK_NAME_MAX => text.push(ch),
+                _ => {}
+            }
+            return;
         }
         if self.page != Page::Main {
             return;
@@ -1758,6 +1804,10 @@ impl Content for SettingsPanel {
         if self.page == Page::Calendar && self.cal.form.take().is_some() {
             return true; // Esc closes the form first, and what was typed in it is gone
         }
+        if let Some((pick @ Some(_), _)) = &mut self.ren {
+            *pick = None; // Esc drops the name being typed
+            return true;
+        }
         let used = self.page == Page::Main && !self.query.is_empty();
         self.query.clear();
         used
@@ -1770,6 +1820,9 @@ impl Content for SettingsPanel {
         }
         if self.page == Page::Calendar {
             return self.cal.pulse();
+        }
+        if matches!(self.ren, Some((Some(_), _))) {
+            return 106;
         }
         if self.page == Page::Main && !self.query.is_empty() { 106 } else { 0 }
     }
@@ -1792,6 +1845,19 @@ impl Content for SettingsPanel {
 
     /// The form of the Calendars page: Enter connects, Tab changes the field, Ctrl+V pastes.
     fn key(&mut self, vk: u32, cx: &mut Cx) -> bool {
+        if let Some((Some(n), text)) = &self.ren
+            && vk == 0x0D
+        {
+            // Enter: the typed name; an empty one leaves the old one
+            let (n, name) = (*n, style::look_name(text));
+            if style::rename_theme(&mut self.themes, n, &name) {
+                self.ren = Some((None, String::new()));
+                self.follow = style::follow();
+            } else {
+                self.say(cx, t!("Шаблон с таким именем уже есть", "There is a template with this name already", ja: "同じ名前のテンプレートがあります", pt: "Já existe um modelo com este nome", zh: "已有同名模板"));
+            }
+            return true;
+        }
         self.page == Page::Calendar && self.cal.key(vk, cx.mods.ctrl)
     }
 
@@ -1837,9 +1903,10 @@ impl Content for SettingsPanel {
             c.transformed(0.0, 0.0, 1.0, pdx, 0.0, |c| {
                 if self.scrolls() {
                     // Back and the head stay; the rest scrolls inside the view under them
-                    let (head, body) = items.split_at(shot_page::FIXED.min(items.len()));
+                    let (fixed, top) = self.head_of_scroll();
+                    let (head, body) = items.split_at(fixed.min(items.len()));
                     head.iter().for_each(|it| draw_item(c, f, it, &d));
-                    let view = Rect::new(0.0, shot_page::TOP, W, self.size.1 - PAD - shot_page::TOP);
+                    let view = Rect::new(0.0, top, W, self.size.1 - PAD - top);
                     c.clipped(view, |c| body.iter().for_each(|it| draw_item(c, f, it, &d)));
                     if self.shot.over > 0.0 {
                         let th = view.h * view.h / (view.h + self.shot.over);
@@ -1878,8 +1945,9 @@ impl Content for SettingsPanel {
 
     fn hit(&self, x: f32, y: f32) -> Option<i32> {
         // (what the Screenshots page has scrolled out of its view is not there to click)
-        let seen = !self.scrolls() || (shot_page::TOP..self.size.1 - PAD).contains(&y);
-        self.items.iter().enumerate().rev().find(|(i, it)| it.id != 0 && it.r.contains(x, y) && (seen || *i < shot_page::FIXED)).map(|(_, it)| it.id)
+        let (fixed, top) = self.head_of_scroll();
+        let seen = !self.scrolls() || (top..self.size.1 - PAD).contains(&y);
+        self.items.iter().enumerate().rev().find(|(i, it)| it.id != 0 && it.r.contains(x, y) && (seen || *i < fixed)).map(|(_, it)| it.id)
     }
 
     fn click(&mut self, id: i32, b: Button, cx: &mut Cx) {
@@ -1984,6 +2052,10 @@ impl Content for SettingsPanel {
                 if n >= self.themes.len() {
                     return;
                 }
+                if let Some(ren) = &mut self.ren {
+                    *ren = (Some(n), self.themes[n].name.clone());
+                    return;
+                }
                 if self.del {
                     self.themes.remove(n);
                     style::save_themes(&self.themes);
@@ -2023,6 +2095,9 @@ impl Content for SettingsPanel {
                 self.del = false;
             }
             DELETE => self.del = !self.del,
+            RENAME => self.ren = if self.ren.is_some() { None } else { Some((None, String::new())) },
+            EXPORT => cx.run(move || act(Act::LooksExport)),
+            IMPORT => cx.run(move || act(Act::LooksImport)),
             i if (LANG..LANG + 5).contains(&i) => {
                 let l = [Lang::En, Lang::Ru, Lang::Ja, Lang::Pt, Lang::Zh][(i - LANG) as usize];
                 winrust_common::set_lang(l);
@@ -2223,9 +2298,15 @@ impl Content for SettingsPanel {
 impl SettingsPanel {
     /// The page is longer than the panel may be: what is under its head (Back and the title, `shot_page::FIXED` items down to
     /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page; the glass, calendars, widgets and
-    /// displays pages like it.
+    /// displays, buttons and templates pages like it.
     fn scrolls(&self) -> bool {
-        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets | Page::Displays)
+        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets | Page::Displays | Page::Buttons | Page::Templates)
+    }
+
+    /// What stays of a scrolling page: how many items, and where the rest begins. The templates page has the plain head (Back,
+    /// title, subtitle), the others Back and a page head.
+    fn head_of_scroll(&self) -> (usize, f32) {
+        if self.page == Page::Templates { (3, 94.0) } else { (shot_page::FIXED, shot_page::TOP) }
     }
 
     /// Keeps a new layout and returns the panel's height for it. The Screenshots page is taller than its view: what is under
@@ -2235,11 +2316,12 @@ impl SettingsPanel {
         if !self.scrolls() {
             return h;
         }
-        let all = h - shot_page::TOP - PAD;
+        let (fixed, top) = self.head_of_scroll();
+        let all = h - top - PAD;
         let view = all.min(shot_page::VIEW);
         self.shot.over = all - view;
         self.shot.scroll = self.shot.scroll.clamp(0.0, self.shot.over);
-        for it in self.items.iter_mut().skip(shot_page::FIXED) {
+        for it in self.items.iter_mut().skip(fixed) {
             it.r.y -= self.shot.scroll;
             // (the buttons a row draws inside itself)
             if let K::Shot(shot_page::S::Key { btn, .. }) = &mut it.k {
@@ -2250,7 +2332,7 @@ impl SettingsPanel {
                 btn.y -= self.shot.scroll;
             }
         }
-        shot_page::TOP + view + PAD
+        top + view + PAD
     }
 
     /// One of the switches of the pages (`BEHAVIOR + n`); the ones the bar shows at once say so in a toast.

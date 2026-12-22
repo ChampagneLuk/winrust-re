@@ -56,6 +56,61 @@ unsafe fn pick_folder() -> Option<String> {
     path
 }
 
+/// Windows' own "save as" or "open" window for a file of looks; `None` when it was closed without a choice.
+unsafe fn looks_file(save: bool) -> Option<PathBuf> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FileOpenDialog, FileSaveDialog, IFileDialog, SIGDN_FILESYSPATH};
+    use windows::core::w;
+    let d: IFileDialog = CoCreateInstance(if save { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
+    d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM).ok()?;
+    d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("*.txt"), pszSpec: w!("*.txt") }]).ok()?;
+    d.SetDefaultExtension(w!("txt")).ok()?;
+    if save {
+        d.SetFileName(w!("WinRust looks.txt")).ok()?;
+    }
+    d.Show(None).ok()?;
+    let name = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+    let path = name.to_string().ok();
+    CoTaskMemFree(Some(name.0.cast()));
+    path.map(PathBuf::from)
+}
+
+/// The saved looks into a file the user names; the note to show afterwards.
+unsafe fn export_looks() -> Option<String> {
+    let path = looks_file(true)?;
+    Some(match std::fs::write(path, i18n::style::export_looks(&i18n::style::themes())) {
+        Ok(()) => t!("Шаблоны сохранены в файл", "The templates were saved to the file", ja: "テンプレートをファイルに保存しました", pt: "Os modelos foram salvos no arquivo", zh: "模板已保存到文件").into(),
+        Err(_) => t!("Не удалось записать файл", "Could not write the file", ja: "ファイルに書き込めませんでした", pt: "Não foi possível gravar o arquivo", zh: "无法写入文件").into(),
+    })
+}
+
+/// The looks of a file the user picks, added to the saved ones; the note to show afterwards. No more of the file is read than
+/// the limit, and nothing of it is taken unless all of it is looks.
+unsafe fn import_looks() -> Option<String> {
+    use std::io::Read;
+    let path = looks_file(false)?;
+    let mut text = String::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(i18n::style::LOOKS_MAX_BYTES + 1).read_to_string(&mut text));
+    if text.len() as u64 > i18n::style::LOOKS_MAX_BYTES {
+        return Some(t!("Файл не принят: он больше 64 КБ", "File refused: it is larger than 64 KB", ja: "ファイルは受け付けられません: 64 KB を超えています", pt: "Arquivo recusado: maior que 64 KB", zh: "文件被拒绝：超过 64 KB").into());
+    }
+    Some(match read.ok().map(|_| i18n::style::import_looks(&text)) {
+        None => t!("Файл не принят: это не текстовый файл шаблонов", "File refused: it is not a text file of templates", ja: "ファイルは受け付けられません: テンプレートのテキスト ファイルではありません", pt: "Arquivo recusado: não é um arquivo de texto de modelos", zh: "文件被拒绝：不是模板文本文件").into(),
+        Some(Err(line)) => tf!("Файл не принят: строка {line} — не шаблон WinRust", "File refused: line {line} is not a WinRust template", ja: "ファイルは受け付けられません: {line} 行目は WinRust のテンプレートではありません", pt: "Arquivo recusado: a linha {line} não é um modelo do WinRust", zh: "文件被拒绝：第 {line} 行不是 WinRust 模板"),
+        Some(Ok(new)) => {
+            let mut list = i18n::style::themes();
+            let n = i18n::style::merge_looks(&mut list, new, ui::settings_panel::MAX_TEMPLATES);
+            if n == 0 {
+                t!("В файле нет новых шаблонов", "No new templates in the file", ja: "ファイルに新しいテンプレートはありません", pt: "Nenhum modelo novo no arquivo", zh: "文件中没有新模板").into()
+            } else {
+                i18n::style::save_themes(&list);
+                tf!("Добавлено шаблонов: {n}", "Templates added: {n}", ja: "追加したテンプレート: {n}", pt: "Modelos adicionados: {n}", zh: "已添加模板：{n}")
+            }
+        }
+    })
+}
+
 /// What the panel needs to know about the program around it.
 fn info() -> Info {
     Info { version: version(), auto: auto_update, act, system, wallpaper, displays: || unsafe { bars::displays() }, glass: || match unsafe { glass::now() } { glass::Material::Solid(why) => Some(why), _ => None } }
@@ -186,6 +241,20 @@ fn act(a: Act) {
                 let dir = shot::folder(&shot::cfg());
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = Command::new("explorer.exe").arg(dir).spawn();
+            }
+            Act::LooksExport => {
+                let msg = export_looks();
+                open_page(Page::Templates); // the file window took the focus, and the panel closed
+                if let Some(m) = msg {
+                    say(&m);
+                }
+            }
+            Act::LooksImport => {
+                let msg = import_looks();
+                open_page(Page::Templates);
+                if let Some(m) = msg {
+                    say(&m);
+                }
             }
             Act::ShotFolder => {
                 // the window takes the focus, so the panel closes: it comes back on the same page with the new folder

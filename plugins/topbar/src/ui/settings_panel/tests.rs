@@ -16,12 +16,18 @@ pub(super) fn gfx() -> Gfx {
 fn pages_are_as_tall_as_the_mockups() {
     let mut g = gfx();
     // measured from the mockup's DOM: the pages whose height does not depend on a setting or on how a text wraps
-    for (page, themes, h) in [(Page::Main, 0, 643.0), (Page::Colors, 0, 532.0), (Page::Templates, 0, 240.0), (Page::Lang, 0, 326.0), (Page::Help, 0, 260.0), (Page::Reset, 0, 230.0), (Page::Rollback, 0, 230.0)] {
+    // (the templates page has one row the mockup does not: "Import templates from a file", 41)
+    for (page, themes, h) in [(Page::Main, 0, 643.0), (Page::Colors, 0, 532.0), (Page::Templates, 0, 281.0), (Page::Lang, 0, 326.0), (Page::Help, 0, 260.0), (Page::Reset, 0, 230.0), (Page::Rollback, 0, 230.0)] {
         assert_eq!(panel(page, themes).size(&mut g), (392.0, h), "{page:?}");
     }
     // two templates: rows of 48 with a gap replace the empty note (56 + 8), and "delete a template" joins the save row (41);
     // under them the "Follow Windows" group: its title (4 + 15 + 7) and a card of two rows (4 + 44 + 44 + 2)
-    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 240.0 - 64.0 + 97.0 + 41.0 + 26.0 + 94.0);
+    // and "rename" and "export" come with the templates (41 each)
+    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 281.0 - 64.0 + 97.0 + 3.0 * 41.0 + 26.0 + 94.0);
+    // a long list scrolls under the head, the panel no taller than its view
+    let mut p = panel(Page::Templates, 30);
+    assert_eq!(p.size(&mut g).1, 94.0 + shot_page::VIEW + PAD);
+    assert!(p.shot.over > 0.0 && p.hit(PAD + 10.0, PAD + 10.0) == Some(BACK));
 }
 
 #[test]

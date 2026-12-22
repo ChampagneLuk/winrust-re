@@ -1389,6 +1389,101 @@ pub fn save_themes(t: &[Theme]) {
     }
 }
 
+// ---------- saved looks as a file that travels (#1108, #1147) ----------
+
+/// The first line of a file of looks; the rest are the lines `themes.txt` holds.
+pub const LOOKS_HEADER: &str = "WinRust looks 1";
+/// A file of looks larger than this is not read.
+pub const LOOKS_MAX_BYTES: u64 = 64 * 1024;
+/// The longest name of a look, characters.
+pub const LOOK_NAME_MAX: usize = 40;
+
+/// What was typed or read as the name of a look: no control characters, no blanks around it, no longer than a row holds.
+pub fn look_name(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).collect();
+    s.trim().chars().take(LOOK_NAME_MAX).collect::<String>().trim_end().to_string()
+}
+
+pub fn export_looks(t: &[Theme]) -> String {
+    format!("{LOOKS_HEADER}\n{}", t.iter().map(|t| t.line() + "\n").collect::<String>())
+}
+
+/// The looks of a file someone else made. Untrusted: a look holds a name and values from fixed lists, nothing else, and a file
+/// with anything unknown in it is refused whole (`Err`: the number of the first line that is not a look, 1 = not such a file).
+pub fn import_looks(text: &str) -> Result<Vec<Theme>, usize> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate();
+    if lines.next().is_none_or(|(_, l)| l.trim_end() != LOOKS_HEADER) {
+        return Err(1);
+    }
+    lines.filter(|(_, l)| !l.trim().is_empty()).map(|(n, l)| strict_look(l).ok_or(n + 1)).collect()
+}
+
+/// One line of a file of looks: name, style, opacity, colours, accent, each exactly as `Theme::line` writes it.
+fn strict_look(l: &str) -> Option<Theme> {
+    let f: Vec<&str> = l.split('\t').collect();
+    let &[name, style, opacity, colors, accent] = f.as_slice() else { return None };
+    if name.is_empty() || look_name(name) != name {
+        return None;
+    }
+    let style = ALL.into_iter().find(|v| v.name() == style)?;
+    let opacity = opacity.parse::<u8>().ok().filter(|&v| nearest_opacity(v) == v)?;
+    let accent = Accent::ALL.into_iter().find(|v| v.name() == accent)?;
+    let mut set = [u32::MAX; 7];
+    for pair in colors.split_terminator(';') {
+        let (k, v) = pair.split_once('=')?;
+        let i = COLOR_NAMES.iter().position(|n| *n == k)?;
+        if set[i] != u32::MAX || v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let v = u32::from_str_radix(v, 16).ok()?;
+        set[i] = rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    }
+    Some(Theme { name: name.to_string(), style, colors: set, opacity, accent })
+}
+
+/// Adds `new` to the saved looks, up to `max` in all: one that is there word for word stays out, a taken name gets a number.
+/// Answers how many came in.
+pub fn merge_looks(saved: &mut Vec<Theme>, new: Vec<Theme>, max: usize) -> usize {
+    let before = saved.len();
+    for t in new {
+        if saved.len() >= max || saved.iter().any(|x| x.name == t.name && x.same_look(&t)) {
+            continue;
+        }
+        let taken = |n: &str| saved.iter().any(|x| x.name == n);
+        let name = if taken(&t.name) {
+            (2..).map(|k| format!("{} {k}", t.name.chars().take(LOOK_NAME_MAX - 4).collect::<String>())).find(|n| !taken(n)).unwrap_or_default()
+        } else {
+            t.name.clone()
+        };
+        saved.push(Theme { name, ..t });
+    }
+    saved.len() - before
+}
+
+/// Renames look `i` of the list and saves it; "Follow Windows" goes on wearing it under its new name. False: another look has
+/// that name already.
+pub fn rename_theme(t: &mut [Theme], i: usize, name: &str) -> bool {
+    if t.iter().enumerate().any(|(k, x)| k != i && x.name == name) {
+        return false;
+    }
+    let Some(x) = t.get_mut(i) else { return true };
+    if name.is_empty() || x.name == name {
+        return true;
+    }
+    let was = std::mem::replace(&mut x.name, name.to_string());
+    save_themes(t);
+    let mut f = follow();
+    if f.light == was || f.dark == was {
+        for slot in [&mut f.light, &mut f.dark] {
+            if *slot == was {
+                name.clone_into(slot);
+            }
+        }
+        save_follow(&f);
+    }
+    true
+}
+
 /// Everything the gear menu sets, back to how a fresh install looks (the saved templates stay).
 pub fn reset_all() {
     set_side(Side::Bottom);
@@ -1672,6 +1767,44 @@ mod tests {
         let mut one = [u32::MAX; 7];
         one[0] = rgb(1, 2, 3);
         assert_eq!(parse_colors("bg=010203\nzz=1;text=GG"), one);
+    }
+
+    #[test]
+    fn a_file_of_looks_comes_back_as_it_went_and_anything_else_is_refused_whole() {
+        let mut c = [u32::MAX; 7];
+        c[0] = rgb(1, 2, 3);
+        c[4] = rgb(250, 128, 0);
+        let looks = vec![
+            Theme { name: "Ночь".into(), style: Style::Dock, colors: c, opacity: 70, accent: Accent::Rose },
+            Theme { name: "Day".into(), style: Style::Classic, colors: [u32::MAX; 7], opacity: 100, accent: Accent::Blue },
+        ];
+        let text = export_looks(&looks);
+        assert_eq!(import_looks(&text), Ok(looks.clone()));
+        assert_eq!(import_looks(&format!("\u{feff}{}", text.replace('\n', "\r\n"))), Ok(looks.clone()));
+        assert_eq!(import_looks(LOOKS_HEADER), Ok(vec![]));
+        assert_eq!(import_looks("Day\tclassic\t85\t\tblue"), Err(1), "no header");
+        for bad in [
+            "a\tneon\t85\t\tblue",                        // an unknown style
+            "a\tclassic\t41\t\tblue",                     // an opacity the row does not offer
+            "a\tclassic\t85\t\tpink",                     // an unknown accent
+            "a\tclassic\t85\twall=C:\\x.png;\tblue",      // an unknown key
+            "a\tclassic\t85\tbg=12345;\tblue",            // not six digits
+            "a\tclassic\t85\tbg=000000;bg=ffffff;\tblue", // twice
+            "a\tclassic\t85\t\tblue\textra",
+            "\tclassic\t85\t\tblue",
+            "a\u{7}\tclassic\t85\t\tblue",
+            &format!("{}\tclassic\t85\t\tblue", "n".repeat(LOOK_NAME_MAX + 1)),
+        ] {
+            assert_eq!(import_looks(&format!("{LOOKS_HEADER}\nok\tclassic\t85\t\tblue\n{bad}\n")), Err(3), "{bad:?}");
+        }
+        // merged: the same look stays out, a taken name gets a number, the list has its limit
+        let mut saved = looks.clone();
+        assert_eq!(merge_looks(&mut saved, looks.clone(), 50), 0);
+        let other = Theme { name: "Day".into(), opacity: 55, ..looks[1].clone() };
+        assert_eq!(merge_looks(&mut saved, vec![other.clone(), other.clone()], 4), 2);
+        assert_eq!(saved.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Ночь", "Day", "Day 2", "Day 3"]);
+        assert_eq!(merge_looks(&mut saved, vec![Theme { name: "New".into(), ..other }], 4), 0, "full");
+        assert_eq!(look_name("  a\tb\n "), "ab");
     }
 
     #[test]

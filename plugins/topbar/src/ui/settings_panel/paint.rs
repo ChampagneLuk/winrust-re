@@ -279,6 +279,17 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             let (ic, col) = if *del { (CROSS, BAD) } else { (CHEVRON, DIM) };
             c.icon(ic, (r.x + r.w - 10.0 - 8.0, r.cy()), 16.0, 2.0, col, 0.0);
         }
+        K::Name(text) => {
+            c.fill(r, 11.0, Rgba::white(0.08));
+            c.ring(r, 11.0, 1.5, d.accent.fade(0.65));
+            let tx = Rect::new(r.x + 14.0, r.y, r.w - 28.0, r.h);
+            let w = c.measure(text, BODY);
+            let shown = Rect::new(tx.x - (w - tx.w + 2.0).max(0.0), tx.y, w.max(tx.w), tx.h);
+            c.clipped(tx, |c| c.text(text, shown, BODY, INK, Align::Start));
+            if (d.now / 530).is_multiple_of(2) {
+                c.fill(Rect::new(tx.x + w.min(tx.w - 2.0) + 1.0, r.cy() - 8.0, 1.0, 16.0), 0.0, INK);
+            }
+        }
         K::Note(s) => {
             c.fill(r, 12.0, Rgba::white(0.04));
             c.text(s, r, BODY, DIM, Align::Center);
