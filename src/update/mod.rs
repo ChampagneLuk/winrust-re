@@ -273,6 +273,8 @@ fn from_self(work: &Path) -> Result<String, String> {
             Err(e) => errs.push(e),
         }
     }
+    // swapping debloat.exe does not touch the task it made; a failure is tried again with the rest on the next run
+    errs.extend(debloat_repair().err());
     let msg = if done.is_empty() { String::new() } else { tf!("{own}: обновлено {}", "{own}: updated {}", ja: "{own}: {} を更新しました", pt: "{own}: atualizado {}", zh: "{own}：已更新 {}", done.join(", ")) };
     if errs.is_empty() {
         let _ = fs::write(home().join("plugins.txt"), own); // failed files are retried on the next run

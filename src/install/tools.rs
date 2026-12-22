@@ -298,10 +298,21 @@ fn cleanup_install(exe: &Path, copy: impl FnOnce() -> Result<(), String>, apply:
     if update { Ok(()) } else { apply() }
 }
 
+/// The weekly winget task an older debloat made looked winget up where the user can write; the new exe rewrites its action.
+/// Without the task (or without debloat) nothing happens.
+pub(crate) fn debloat_repair() -> Result<(), String> {
+    match [db_dir(), tm_dir()].map(|d| d.join("debloat.exe")).into_iter().find(|p| p.is_file()) {
+        Some(exe) => out(&exe.display().to_string(), &["--repair"]).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
 /// Installing = applying: debloat.exe --apply writes an undo file first, uninstalling plays it back.
 pub(crate) fn db_install() -> Result<(), String> {
     let exe = db_dir().join("debloat.exe");
-    cleanup_install(&exe, || tool_install("debloat.exe", &db_dir(), None), || out(&exe.display().to_string(), &["--apply"]).map(|_| ()))
+    cleanup_install(&exe, || tool_install("debloat.exe", &db_dir(), None), || out(&exe.display().to_string(), &["--apply"]).map(|_| ()))?;
+    soft("debloat --repair", debloat_repair());
+    Ok(())
 }
 
 pub(crate) fn db_uninstall() -> Result<(), String> {

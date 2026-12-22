@@ -9,6 +9,7 @@
 //   background Store apps kept out of the background, no peer-to-peer update sharing, startup apps without Explorer's delay
 //   vbs        virtualization-based security and memory integrity off (opt-in: faster games, weaker protection; after a reboot)
 // debloat --status <group>     prints on/off; exit code 0 = applied (its undo file exists)
+// debloat --repair             bring a weekly task made by an older version up to date (the installer runs it on an update)
 //
 // Only reversible things. Not touched on purpose: Windows Update, Print Spooler, Xbox/Game services, SysMain, installed apps,
 // browser updaters (a browser must patch itself quickly), Microsoft domains in hosts (Defender flags that as hijacking).
@@ -186,10 +187,18 @@ fn run(prog: &str, args: &[&str]) -> (bool, String) {
     }
 }
 
+fn system32() -> String {
+    format!(r"{}\System32", env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+}
+
+/// Modules come from Windows' own folder: PowerShell looks in the user's Documents first, and a module planted there
+/// under a cmdlet's name would run as administrator.
+const OWN_MODULES: &str = r"$env:PSModulePath=$PSHOME+'\Modules';";
+
 fn ps(script: &str) -> (bool, String) {
     // -ErrorAction does not cover a missing cmdlet: without this the script goes on and exits 0 (#872, after upstream v0.8.7)
-    let script = format!("$ErrorActionPreference='Stop'; {script}");
-    run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &script])
+    let script = format!("{OWN_MODULES} $ErrorActionPreference='Stop'; {script}");
+    run(&format!(r"{}\WindowsPowerShell\v1.0\powershell.exe", system32()), &["-NoProfile", "-NonInteractive", "-Command", &script])
 }
 
 /// A PowerShell single-quoted string.
@@ -439,6 +448,23 @@ fn apply_regs(list: &[(&str, &str, u32, &str)], log: &mut Log) -> Result<u32, St
     Ok(failed)
 }
 
+/// What the weekly task runs, as `$a` of a script. It runs elevated as the user, so nothing is looked up where the user can
+/// write (PATH, the WindowsApps alias, their PowerShell modules): a planted winget.cmd would run as administrator.
+/// winget.exe is the one of the installed App Installer package; no window (conhost --headless).
+fn winget_action() -> String {
+    let system32 = system32();
+    let upgrade = format!(r"{OWN_MODULES} $p=Get-AppxPackage Microsoft.DesktopAppInstaller | Where-Object {{$_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe'}} | Select-Object -First 1; & ($p.InstallLocation+'\winget.exe') upgrade --all --silent --accept-source-agreements --accept-package-agreements --disable-interactivity");
+    let conhost = psq(&format!(r"{system32}\conhost.exe"));
+    let argument = psq(&format!(r#"--headless {system32}\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command "{upgrade}""#));
+    format!("$a=New-ScheduledTaskAction -Execute {conhost} -WorkingDirectory {} -Argument {argument}", psq(&system32))
+}
+
+/// A task made by an earlier debloat gets today's action; its user, time and on/off stay as they are. No task, nothing done.
+fn repair_winget_task() -> bool {
+    let at = r"-TaskPath '\WinRust\' -TaskName 'Update apps'";
+    ps(&format!("if (Get-ScheduledTask {at} -ErrorAction SilentlyContinue) {{ {}; Set-ScheduledTask {at} -Action $a | Out-Null }}", winget_action())).0
+}
+
 fn apply_updaters(log: &mut Log) -> Result<u32, String> {
     let mut failed = apply_services(&upd_services(), log)?;
     for t in updater_tasks() {
@@ -454,17 +480,19 @@ fn apply_updaters(log: &mut Log) -> Result<u32, String> {
     if !has_winget() {
         println!("{}", tf!("пропуск {WINGET_TASK}: winget не установлен (App Installer из Store)", "skip   {WINGET_TASK}: winget is not installed (App Installer from the Store)", ja: "スキップ {WINGET_TASK}: winget がインストールされていません (Store のアプリ インストーラー)", pt: "ignorar {WINGET_TASK}: o winget não está instalado (Instalador de Aplicativos da Store)", zh: "跳过   {WINGET_TASK}：未安装 winget（商店里的应用安装程序）"));
     } else if task_enabled(WINGET_TASK).is_some() {
+        failed += !repair_winget_task() as u32;
         println!("{}", tf!("пропуск {WINGET_TASK}: уже есть", "skip   {WINGET_TASK}: already there", ja: "スキップ {WINGET_TASK}: すでにあります", pt: "ignorar {WINGET_TASK}: já existe", zh: "跳过   {WINGET_TASK}：已存在"));
     } else {
         log.line(&format!("newtask|{WINGET_TASK}"))?;
-        // as the signed-in user (winget is a per-user app), elevated so installers do not ask; no window (conhost --headless)
+        // as the signed-in user (winget is a per-user app), elevated so installers do not ask
         let user = env::var(winrust_common::reg::SID_ENV).ok().filter(|s| winrust_common::reg::valid_sid(s)).map_or("([Security.Principal.WindowsIdentity]::GetCurrent().Name)".to_string(), |s| psq(&s));
         let script = format!(
-            "$a=New-ScheduledTaskAction -Execute 'conhost.exe' -Argument '--headless cmd.exe /c winget upgrade --all --silent --accept-source-agreements --accept-package-agreements --disable-interactivity'; \
+            "{action}; \
              $t=New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12:00; \
              $s=New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2); \
              $p=New-ScheduledTaskPrincipal -UserId {user} -LogonType Interactive -RunLevel Highest; \
-             Register-ScheduledTask -TaskPath '\\WinRust\\' -TaskName 'Update apps' -Action $a -Trigger $t -Settings $s -Principal $p -Force -ErrorAction Stop | Out-Null"
+             Register-ScheduledTask -TaskPath '\\WinRust\\' -TaskName 'Update apps' -Action $a -Trigger $t -Settings $s -Principal $p -Force -ErrorAction Stop | Out-Null",
+            action = winget_action()
         );
         let ok = ps(&script).0;
         failed += !ok as u32;
@@ -736,6 +764,9 @@ fn main() {
         },
     };
     let has = |f: &str| args.iter().any(|a| a == f);
+    if has("--repair") {
+        std::process::exit(!repair_winget_task() as i32);
+    }
     let r = if has("--status") {
         let on = undo_path(group).is_file();
         println!("{}", if on { t!("включено", "on", ja: "オン", pt: "ligado", zh: "开") } else { t!("выключено", "off", ja: "オフ", pt: "desligado", zh: "关") });
@@ -785,6 +816,16 @@ mod tests {
         fs::create_dir(&hosts).unwrap(); // there, but not readable as a file: not the same as not there
         assert!(block_hosts(&hosts, &mut log).is_err());
         fs::remove_dir_all(journal.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_weekly_task_looks_nothing_up_where_the_user_can_write() {
+        let a = winget_action();
+        let system32 = system32();
+        assert!(a.contains(&format!(r"-Execute '{system32}\conhost.exe'")), "{a}");
+        assert!(a.contains(&format!(r"--headless {system32}\WindowsPowerShell\v1.0\powershell.exe")), "{a}");
+        assert!(a.contains(r"($p.InstallLocation+''\winget.exe'')") && a.contains(r"$env:PSModulePath=$PSHOME+''\Modules''"), "{a}");
+        assert!(!a.contains("cmd.exe") && !a.contains(" winget upgrade"), "no search of PATH: {a}");
     }
 
     #[test]
