@@ -290,10 +290,18 @@ pub(crate) fn vv_uninstall() -> Result<(), String> {
     tool_remove("videoview.exe", &vv_dir(), Some("Video player"))
 }
 
+/// The install of a tool that cleans Windows when it arrives. `exe` is where it lands: already there, this is an update and
+/// only the exe is replaced, because cleaning again would take away what the user has put back since (upstream #1259).
+fn cleanup_install(exe: &Path, copy: impl FnOnce() -> Result<(), String>, apply: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let update = exe.is_file();
+    copy()?;
+    if update { Ok(()) } else { apply() }
+}
+
 /// Installing = applying: debloat.exe --apply writes an undo file first, uninstalling plays it back.
 pub(crate) fn db_install() -> Result<(), String> {
-    tool_install("debloat.exe", &db_dir(), None)?;
-    out(&db_dir().join("debloat.exe").display().to_string(), &["--apply"]).map(|_| ())
+    let exe = db_dir().join("debloat.exe");
+    cleanup_install(&exe, || tool_install("debloat.exe", &db_dir(), None), || out(&exe.display().to_string(), &["--apply"]).map(|_| ()))
 }
 
 pub(crate) fn db_uninstall() -> Result<(), String> {
@@ -309,12 +317,14 @@ pub(crate) fn db_uninstall() -> Result<(), String> {
 /// Windows refuses to remove some apps on some builds (#296): that is a warning, not a failed install. What went is gone either way, a
 /// rollback would only take purge.exe away again, and purge.exe stays to be run once more.
 pub(crate) fn pu_install() -> Result<(), String> {
-    tool_install("purge.exe", &pu_dir(), None)?;
-    soft(
-        t!("не все приложения удалось удалить, часть осталась", "some apps could not be removed and stayed", ja: "一部のアプリを削除できず、残っています", pt: "alguns apps não puderam ser removidos e permaneceram", zh: "部分应用未能移除，仍保留在系统中"),
-        out(&pu_dir().join("purge.exe").display().to_string(), &["--apply"]).map(|_| ()),
-    );
-    Ok(())
+    let exe = pu_dir().join("purge.exe");
+    cleanup_install(&exe, || tool_install("purge.exe", &pu_dir(), None), || {
+        soft(
+            t!("не все приложения удалось удалить, часть осталась", "some apps could not be removed and stayed", ja: "一部のアプリを削除できず、残っています", pt: "alguns apps não puderam ser removidos e permaneceram", zh: "部分应用未能移除，仍保留在系统中"),
+            out(&exe.display().to_string(), &["--apply"]).map(|_| ()),
+        );
+        Ok(())
+    })
 }
 
 pub(crate) fn pu_uninstall() -> Result<(), String> {
@@ -323,6 +333,19 @@ pub(crate) fn pu_uninstall() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_update_replaces_the_cleanup_tool_without_running_it_again() {
+        let exe = std::env::temp_dir().join(format!("winrust-cleanup-{}.exe", std::process::id()));
+        let _ = std::fs::remove_file(&exe);
+        let applied = std::cell::Cell::new(0);
+        let install = || super::cleanup_install(&exe, || std::fs::write(&exe, "new").map_err(|e| e.to_string()), || { applied.set(applied.get() + 1); Ok(()) });
+        install().unwrap();
+        assert_eq!(applied.get(), 1, "a first install cleans up");
+        install().unwrap();
+        assert_eq!(applied.get(), 1, "an update must not remove what the user has put back since");
+        let _ = std::fs::remove_file(&exe);
+    }
+
     #[test]
     fn only_the_blocks_winrust_wrote_are_taken_back() {
         let list = concat!(
