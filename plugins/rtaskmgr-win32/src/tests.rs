@@ -185,9 +185,9 @@ fn the_arrows_walk_the_rows_and_the_chevron_keys_open_a_group() {
     let (mut tm, _) = window("processes");
     tm.sel = None;
     key(&mut tm, 0x28);
-    assert_eq!(tm.sel.as_deref(), Some(tm.rows[0].key.as_str()), "Down selects the first");
+    assert_eq!(tm.sel.as_deref(), Some(tm.rows[1].key.as_str()), "Down selects the first, under the heading");
     key(&mut tm, 0x28);
-    assert_eq!(tm.sel.as_deref(), Some(tm.rows[1].key.as_str()));
+    assert_eq!(tm.sel.as_deref(), Some(tm.rows[2].key.as_str()));
     key(&mut tm, 0x23);
     assert_eq!(tm.sel.as_deref(), Some(tm.rows.last().expect("rows").key.as_str()), "End");
     pick(&mut tm, "rustc.exe");
@@ -204,7 +204,8 @@ fn clicking_a_header_sorts_and_clicking_again_turns_the_order() {
     assert_eq!(tm.sort_of(Page::Processes), (3, true));
     click(&mut tm, ID_PHEAD + 2); // CPU
     assert_eq!(tm.sort_of(Page::Processes), (2, true));
-    assert_eq!(tm.rows[0].key, "rustc.exe", "the busiest first");
+    let back = tm.rows.iter().position(|r| r.key == "section:background").expect("the second section");
+    assert_eq!(tm.rows[back + 1].key, "rustc.exe", "the busiest first in its section");
     click(&mut tm, ID_PHEAD + 2);
     assert_eq!(tm.sort_of(Page::Processes), (2, false));
     click(&mut tm, ID_PHEAD + 5); // the network column cannot be sorted
@@ -310,14 +311,15 @@ fn the_performance_page_has_a_menu_a_summary_view_and_copies_the_device() {
     // a right click on the card opens the menu of the page, nothing else happens
     let mut cx = Cx::default();
     tm.click(ID_PERF_CARD, Button::Right, 10.0, 10.0, &mut cx);
-    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Menu { tag, items, .. } if *tag == TAG_ROW_MENU && items.len() == 4)));
-    assert_eq!(tm.menu_acts, [Act::PerfSummary, Act::PerfRefresh, Act::PerfCopy]);
+    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Menu { tag, items, .. } if *tag == TAG_ROW_MENU && items.len() == 11)));
+    let act = |a: Act| tm.menu_acts.iter().position(|x| *x == a).expect("in the menu");
+    let (summary, range, low, picture, monitor) = (act(Act::PerfSummary), act(Act::PerfRange(1800)), act(Act::Speed(2)), act(Act::PerfPicture), act(Act::ResourceMonitor));
     let mut cx = Cx::default();
     tm.click(ID_CHART, Button::Left, 10.0, 10.0, &mut cx);
     assert!(!cx.reqs.iter().any(|r| matches!(r, Req::Menu { .. })), "a left click opens no menu");
     // the summary view: from the menu, saved; a double click on the chart takes it back
     let mut cx = Cx::default();
-    tm.command(TAG_ROW_MENU, 0, &mut cx);
+    tm.command(TAG_ROW_MENU, summary, &mut cx);
     assert!(tm.d.cfg.summary && fake.changes().iter().any(|l| l.starts_with("save settings")));
     tm.double(ID_CHART, &mut cx);
     assert!(!tm.d.cfg.summary);
@@ -326,6 +328,18 @@ fn the_performance_page_has_a_menu_a_summary_view_and_copies_the_device() {
     assert!(tm.key(0x43, Mods { ctrl: true, shift: false }, &mut cx));
     let text = cx.reqs.iter().find_map(|r| if let Req::Clipboard(t) = r { Some(t.clone()) } else { None }).expect("the clipboard");
     assert!(text.lines().count() > 3 && text.contains('\t'), "{text}");
+    // the range of the charts, the update speed (the next look is that far away), the picture and Windows' own monitor
+    tm.command(TAG_ROW_MENU, range, &mut cx);
+    assert_eq!(tm.d.cfg.range, 1800);
+    let mut cx = Cx::default();
+    tm.command(TAG_ROW_MENU, low, &mut cx);
+    assert!(tm.d.cfg.speed == 2 && cx.reqs.iter().any(|r| matches!(r, Req::Wake(4000))));
+    // SAFETY: COM for the renderer on this thread.
+    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+    tm.command(TAG_ROW_MENU, picture, &mut cx);
+    tm.command(TAG_ROW_MENU, monitor, &mut cx);
+    let log = fake.changes();
+    assert!(log.iter().any(|l| l.starts_with("export ") && l.ends_with(".png")) && log.iter().any(|l| l == "resource monitor"), "{log:?}");
     // on another page Ctrl+C is not taken
     let (mut tm, _) = window("processes");
     assert!(!tm.key(0x43, Mods { ctrl: true, shift: false }, &mut Cx::default()));
@@ -842,15 +856,19 @@ impl Drawn {
     }
 }
 
-/// #730: at the smallest window the load card lay over the bottom of the menu; now it follows the menu and the column scrolls.
+/// #730: in a short window the load card lay over the bottom of the menu; now it follows the menu and the column scrolls. The small
+/// window has a column of icons, all of them in view at its least height.
 #[test]
-fn the_smallest_window_scrolls_the_sidebar_instead_of_covering_its_menu() {
+fn a_short_window_scrolls_the_sidebar_and_the_smallest_has_icons_that_all_fit() {
     let settings = ID_NAV + 10;
-    let mut d = Drawn::new("performance", (860.0, 560.0));
+    let mut d = Drawn::new("performance", (1000.0, 560.0));
     assert!(side_card_y(560.0) >= d.rect(settings).y + d.rect(settings).h, "the card starts under the last page");
     let at = d.rect(settings).y;
     d.wheel_at(100.0, 300.0);
     assert!(d.rect(settings).y < at, "the sidebar scrolls");
+    let d = Drawn::new("performance", (860.0, 560.0));
+    let r = d.rect(settings);
+    assert!(r.x + r.w <= 60.0 && r.y + r.h <= 560.0 && !d.has(scroll::bar_id(ID_SCROLL_SIDE)), "{r:?}");
     // the normal size is as designed: the card at the bottom, nothing to scroll
     let mut d = Drawn::new("performance", (1280.0, 780.0));
     assert_eq!(side_card_y(780.0), 780.0 - 155.0);
@@ -859,11 +877,75 @@ fn the_smallest_window_scrolls_the_sidebar_instead_of_covering_its_menu() {
     assert_eq!(d.rect(settings).y, at);
 }
 
+/// The last column of every table ends inside the smallest window, and the widths dragged in a wider one come back with it.
+#[test]
+fn every_table_fits_the_smallest_window_and_the_widths_of_the_user_are_kept_for_the_wider_one() {
+    for (state, page) in [("processes", Page::Processes), ("details", Page::Details), ("startup", Page::Startup), ("history", Page::History), ("rules", Page::Rules), ("services", Page::Services)] {
+        let (mut tm, _) = window(state);
+        tm.d.cfg.colw.insert(page_no(page), vec![300.0; table_spec(page).len()]);
+        tm.size = (860.0, 560.0);
+        let room = 800.0 - if page == Page::Processes { 32.0 } else { 44.0 };
+        let used: f32 = tm.table_cols(page).layout(room).iter().map(|c| c.1).sum();
+        assert!(used <= room + 0.5, "{state}: {used} of {room}");
+        tm.keep_widths();
+        assert_eq!(tm.d.cfg.colw[&page_no(page)][1], 300.0, "nothing of the small window is kept");
+        tm.size = (1280.0, 780.0);
+        assert!(tm.table_cols(page).cols.iter().filter(|c| c.w == 300.0).count() > 1, "{state}: the user's are back");
+    }
+}
+
+#[test]
+fn a_section_folds_with_a_click_on_its_heading_and_a_search_looks_in_it_all_the_same() {
+    let (mut tm, _) = window("processes");
+    assert!(tm.rows[0].header && tm.rows[0].expanded);
+    let (all, windows) = (tm.rows.len(), tm.rows[0].cells[1].parse::<usize>().unwrap());
+    let mut cx = Cx::default();
+    tm.click(ID_PROW, Button::Left, 100.0, 100.0, &mut cx);
+    assert_eq!(tm.rows.len(), all - windows, "its rows are gone, the heading stays");
+    assert!(tm.rows[0].header && !tm.rows[0].expanded && tm.sel.as_deref() != Some("section:windows"));
+    tm.search.set_text("spotify");
+    tm.rebuild();
+    assert!(tm.rows.iter().any(|r| r.key == "spotify.exe"));
+    tm.search.set_text("");
+    tm.click(ID_PROW, Button::Left, 100.0, 100.0, &mut cx);
+    assert_eq!(tm.rows.len(), all);
+}
+
+#[test]
+fn paused_stops_the_numbers_of_a_window_that_is_looked_at_and_not_of_one_in_the_tray() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (mut tm, fake) = window("performance");
+    tm.d.cfg.speed = 3;
+    let reads = |f: &crate::demo::Fake| f.log_of().iter().filter(|l| *l == "read: refresh").count();
+    let before = reads(&fake);
+    tm.wake(&mut Cx::default());
+    assert_eq!(reads(&fake), before);
+    fake.hidden.store(true, Relaxed);
+    tm.wake(&mut Cx::default());
+    assert_eq!(reads(&fake), before + 1, "the rules and the history go on");
+    // and the next start is not paused
+    let kept = crate::store::parse(&crate::store::render(&tm.d.cfg));
+    assert_eq!((kept.speed, kept.range), (1, 60));
+}
+
+/// Half an hour in 500 steps of the screen: every step is the highest of its seconds, the newest at the right edge.
+#[test]
+fn a_long_chart_keeps_its_peaks() {
+    let mut q = std::collections::VecDeque::from(vec![0.0f32; 1800]);
+    q[700] = 100.0;
+    let r = winrust_ui::gfx::Rect::new(0.0, 0.0, 500.0, 100.0);
+    let pts = Tm::chart_points(&q, r, 1800, 100.0, 0.0);
+    assert!(pts.len() <= 500 && pts.last().unwrap().0 == 500.0 && pts[0].0 >= 0.0);
+    assert_eq!(pts.iter().filter(|p| p.1 == 0.0).count(), 1, "one second at the top is seen");
+    // a minute of it: a point a second
+    assert_eq!(Tm::chart_points(&q, r, 60, 100.0, 0.0).len(), 60);
+}
+
 /// #730: the four tiles of the Performance card were 68 wide at the smallest window (every value cut), and what did not fit
 /// was out of reach.
 #[test]
 fn the_performance_page_keeps_tiles_readable_and_reaches_what_does_not_fit() {
-    assert_eq!((tile_cols(296.0), tile_cols(716.0)), (2, 4), "the card at 860 and at 1280 wide");
+    assert_eq!((tile_cols(296.0), tile_cols(716.0)), (2, 4), "the card at 1000 and at 1280 wide");
     // too short for the card: it scrolls, and the chart still takes the right click
     let mut d = Drawn::new("performance", (860.0, 400.0));
     let chart = d.rect(ID_CHART);

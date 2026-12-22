@@ -12,7 +12,7 @@ use std::{
 use winrust_ui::core::App;
 
 use super::{
-    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobView, NewType, Opts, Place, Places, Scope},
+    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobEnd, JobView, How, NewType, Opts, Place, Places, Scope, Wait},
     look::{DriveKind, IconKind, Special},
     model::{Fm, Hook, Ren, View, bin_dir, pc_dir},
     text,
@@ -20,10 +20,10 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 34] = [
-    "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
+pub const STATES: [&str; 47] = [
+    "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copy", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
     "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts", "new-menu", "view-menu", "tab-tear",
-    "copying-queued", "close-ask",
+    "search-pc", "icons-xl", "icons-m", "icons-s", "icons-s-pictures", "close-ask", "copy-details", "copy-paused", "copy-paused-row", "copy-calc", "copy-queue", "copy-queue-row", "copy-failed", "copy-done", "copy-cancelled",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -183,8 +183,8 @@ pub struct Fake {
     pub pins: Mutex<Vec<PathBuf>>,
     flags: Mutex<(bool, bool)>,
     pub job: Mutex<Option<JobView>>,
-    /// How many pastes wait for the job.
-    pub waiting: std::sync::atomic::AtomicUsize,
+    /// The pastes that wait for the job.
+    pub queue: Mutex<Vec<Wait>>,
     /// Every call the window made on the machine, in order, as a line of text.
     pub calls: Mutex<Vec<String>>,
     era: AtomicU32,
@@ -202,7 +202,7 @@ pub struct Fake {
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), waiting: 0.into(), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), queue: Mutex::new(Vec::new()), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
     }
 }
 
@@ -287,7 +287,7 @@ impl Backend for Fake {
             Some(Scope::Drive) => walk(&fs, &drive, &q, 0, &mut rows),
             _ => walk(&fs, dir, &q, 0, &mut rows),
         }
-        Some(Found { rows, more: String::new(), indexed: false, scope: scope.unwrap_or(Scope::Folder) })
+        Some(Found { rows, more: String::new(), scope: scope.unwrap_or(Scope::Folder) })
     }
 
     fn flag(&self, f: Flag) -> bool {
@@ -387,13 +387,13 @@ impl Backend for Fake {
         self.job.lock().unwrap().is_some()
     }
 
-    fn waiting(&self) -> usize {
-        self.waiting.load(Relaxed)
+    fn queue(&self) -> Vec<Wait> {
+        self.queue.lock().unwrap().clone()
     }
 
     fn stop_jobs(&self) -> bool {
         self.note("stop_jobs");
-        self.waiting.store(0, Relaxed);
+        self.queue.lock().unwrap().clear();
         self.busy()
     }
 
@@ -428,6 +428,12 @@ impl Backend for Fake {
     fn run(&self, _owner: isize, d: Do) {
         self.note(format!("{d:?}"));
         match &d {
+            Do::JobPause(on) => {
+                if let Some(j) = self.job.lock().unwrap().as_mut() {
+                    j.paused = *on;
+                }
+            }
+            Do::JobDrop(id) => self.queue.lock().unwrap().retain(|q| q.id != *id),
             Do::BinRestore(ids) | Do::BinPurge(ids) | Do::BinEmpty(ids) | Do::BinTake { ids, .. } => self.bin.lock().unwrap().retain(|i| !ids.contains(&i.info)),
             _ => {}
         }
@@ -436,6 +442,23 @@ impl Backend for Fake {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // the states
+
+/// The board's copy: 46 % of 684 files and 2.6 GB at 112 MB a second.
+fn demo_job(label: String) -> JobView {
+    let all = (2.6 * GIB) as u64;
+    JobView {
+        label,
+        frac: Some(0.46),
+        can_pause: true,
+        keeps: true,
+        rate: 112 << 20,
+        left: Some(13),
+        files: (315, 684),
+        bytes: ((1.2 * GIB) as u64, all),
+        file: r"node_modules\@babel\runtime\helpers\esm\asyncToGenerator.js".into(),
+        ..JobView::default()
+    }
+}
 
 /// A window in a state of the design, and the machine it runs on.
 #[must_use]
@@ -487,16 +510,28 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
             fm.tabs = vec![p(&format!(r"{HOME}\Music"))];
             go(&mut fm, &format!(r"{HOME}\Music"), &mut cx);
         }
-        "search" | "nothing-found" => {
-            go(&mut fm, r"C:\", &mut cx);
-            fm.srch.set_text(if state == "search" { "read" } else { "zzzz" });
-            fm.run_search(if state == "search" { "read" } else { "zzzz" }, &mut cx);
+        "search" | "search-pc" | "nothing-found" => {
+            if state != "nothing-found" {
+                fm.tabs[0] = p(r"C:\Projects\WinRust");
+            }
+            go(&mut fm, if state == "nothing-found" { r"C:\" } else { r"C:\Projects\WinRust" }, &mut cx);
+            fm.scope = Some(if state == "search-pc" { Scope::Pc } else { Scope::Folder });
+            fm.srch.set_text(if state == "nothing-found" { "zzzz" } else { "read" });
+            fm.run_search(if state == "nothing-found" { "zzzz" } else { "read" }, &mut cx);
         }
         "large-icons" => {
             fm.tabs = vec![p(&pics)];
             fm.view = View::Icons;
             go(&mut fm, &pics, &mut cx);
             fm.select_names(&["mountains.jpg".to_string()]);
+        }
+        "icons-xl" | "icons-m" | "icons-s" | "icons-s-pictures" => {
+            fm.view = View::Icons;
+            fm.tile = match state { "icons-xl" => 3, "icons-m" => 1, _ => 0 };
+            let at = if state == "icons-s-pictures" { pics.as_str() } else { r"C:\" };
+            fm.tabs[0] = p(at);
+            go(&mut fm, at, &mut cx);
+            fm.select_names(&[if state == "icons-s-pictures" { "mountains.jpg" } else { "Projects" }.to_string()]);
         }
         "grouped" | "grouped-icons" => {
             fm.view = if state == "grouped" { View::List } else { View::Icons };
@@ -535,6 +570,7 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
         "searching" => {
             fake.slow.store(true, Relaxed);
+            fm.scope = Some(Scope::Pc);
             fm.srch.set_text("report");
             fm.run_search("report", &mut cx);
         }
@@ -566,7 +602,7 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
         "view-menu" => fm.hook = Hook::ViewMenu,
         // the second tab in the hand, pulled off the strip
-        "tab-tear" => (fm.tab_drag, fm.tab_out) = (Some(1), true),
+        "tab-tear" => (fm.tab_drag, fm.tab_out, fm.tab_at) = (Some(1), true, (560.0, 190.0)),
         "new-menu" => {
             let t = |ext: &str, name: &str| super::newtypes::NewType { ext: ext.into(), name: name.into(), make: super::newtypes::Make::Empty };
             fm.new_types = vec![t(".zip", "Compressed (zipped) folder"), t(".xlsx", "Microsoft Excel Worksheet"), t(".docx", "Microsoft Word Document"), t(".rtf", "Rich Text Document")];
@@ -578,15 +614,35 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
                 fm.rename_begin(i, &mut cx);
             }
         }
-        "copying" | "copying-queued" | "close-ask" => {
-            if state != "copying" {
-                fake.waiting.store(2, Relaxed);
+        s if s.starts_with("copy") || s == "close-ask" => {
+            // the names of the board; the verbs are the program's own, in the language of the render
+            let name = |n: &str, cut: bool| crate::jobs::named(&[p(n)], cut).0;
+            let mut job = demo_job(name("Temp", false));
+            job.paused = s.starts_with("copy-paused");
+            if s == "copy-calc" {
+                (job.frac, job.rate, job.left, job.files, job.bytes, job.file) = (None, 0, None, (0, 0), (0, 0), String::new());
             }
-            if state == "close-ask" {
+            if s.contains("queue") || s == "close-ask" {
+                let w = |id: u64, n: &str, cut: bool, to: &str| Wait { id, label: name(n, cut), to: p(to) };
+                *fake.queue.lock().unwrap() = vec![w(1, "Screenshots", true, r"D:\"), w(2, "design-assets", false, r"E:\"), w(3, "Plan 2027.docx", false, &format!(r"{HOME}\Documents"))];
+            }
+            let end = |how: How| JobEnd { id: 7, noun: "Temp".into(), how, frac: 0.92, ..JobEnd::default() };
+            match s {
+                "copy-done" => fm.ended = Some((end(How::Done), u64::MAX)),
+                "copy-cancelled" => fm.ended = Some((end(How::Cancelled), u64::MAX)),
+                "copy-failed" => {
+                    let by = |who: &str| winrust_common::tf!("занят: {}", "in use by {}", ja: "{} が使用中", pt: "em uso por {}", zh: "正被 {} 使用", who);
+                    let denied = winrust_common::t!("нет доступа", "access denied", ja: "アクセスが拒否されました", pt: "acesso negado", zh: "拒绝访问");
+                    let files = [("session.lock", by("Telegram")), (r"cache\index.db", denied.to_string()), ("setup-2026-11.log", by("Installer"))];
+                    fm.fails.push(JobEnd { files: files.into_iter().map(|(n, w)| (format!(r"Temp\{n}"), w)).collect(), retry: true, ..end(How::Failed) });
+                }
+                _ => *fake.job.lock().unwrap() = Some(job),
+            }
+            fm.job = fake.job.lock().unwrap().clone();
+            fm.job_open = matches!(s, "copy-details" | "copy-paused" | "copy-calc" | "copy-queue");
+            if s == "close-ask" {
                 fm.hook = Hook::CloseAsk;
             }
-            *fake.job.lock().unwrap() = Some(JobView { label: "Copying Temp".into(), frac: Some(0.46) });
-            fm.job = fake.job.lock().unwrap().clone();
             fm.select_names(&["Projects".to_string()]);
         }
         "usb-ejected" => {

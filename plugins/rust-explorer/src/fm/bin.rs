@@ -25,13 +25,13 @@ pub const I_BIN_RESTORE: usize = 16;
 const RESTORE_IC: &str = "M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5";
 const DEL_IC: &str = "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13";
 
-/// Puts the items in the order of the header: 0 name, 1 where from, 2 when deleted, 3 size (the ties go by name, then by file).
+/// Puts the items in the order of the header: 0 name, 1 when deleted, 2 where from, 3 size (the ties go by name, then by file).
 pub fn sort_bin(v: &mut [BinItem], (col, asc): (usize, bool)) {
     v.sort_by(|a, b| {
         let (na, nb) = (a.name(), b.name());
         let o = match col {
-            1 => a.from().to_lowercase().cmp(&b.from().to_lowercase()),
-            2 => a.deleted.cmp(&b.deleted),
+            1 => a.deleted.cmp(&b.deleted),
+            2 => a.from().to_lowercase().cmp(&b.from().to_lowercase()),
             3 => a.size.cmp(&b.size),
             _ => crate::natural::natural_cmp(&na, &nb),
         };
@@ -54,10 +54,10 @@ pub fn done_text(d: &BinDone) -> String {
     } else {
         match (d.op, d.done) {
             (_, 0) => t!("Корзина уже пуста", "Nothing left to do", ja: "対象の項目はありません", pt: "Nada a fazer", zh: "没有可处理的项目").to_string(),
-            (BinOp::Restore, 1) => tf!("Восстановлено: «{}»", "Restored \u{201C}{}\u{201D}", ja: "「{}」を元に戻しました", pt: "\u{201C}{}\u{201D} restaurado", zh: "已还原「{}」", d.first),
+            (BinOp::Restore, 1) => tf!("Восстановлено: «{}»", "\u{201C}{}\u{201D} restored", ja: "「{}」を元に戻しました", pt: "\u{201C}{}\u{201D} restaurado", zh: "已还原「{}」", d.first),
             (BinOp::Restore, n) => tf!("Восстановлено: {}", "{} restored", ja: "{} を元に戻しました", pt: "{} restaurados", zh: "已还原 {}", text::items(n)),
-            (BinOp::Purge, 1) => tf!("«{}» удалён навсегда", "\u{201C}{}\u{201D} deleted permanently", ja: "「{}」を完全に削除しました", pt: "\u{201C}{}\u{201D} excluído permanentemente", zh: "已永久删除「{}」", d.first),
-            (BinOp::Purge, n) => tf!("Удалено навсегда: {}", "{} deleted permanently", ja: "{} を完全に削除しました", pt: "{} excluídos permanentemente", zh: "已永久删除 {}", text::items(n)),
+            (BinOp::Purge, 1) => tf!("«{}» удалён навсегда", "\u{201C}{}\u{201D} deleted for good", ja: "「{}」を完全に削除しました", pt: "\u{201C}{}\u{201D} excluído permanentemente", zh: "已永久删除「{}」", d.first),
+            (BinOp::Purge, n) => tf!("Удалено навсегда: {}", "{} deleted for good", ja: "{} を完全に削除しました", pt: "{} excluídos permanentemente", zh: "已永久删除 {}", text::items(n)),
             (BinOp::Empty, _) => tf!("Корзина очищена · освобождено {}", "Recycle Bin emptied \u{00B7} {} freed", ja: "ごみ箱を空にしました · {} 解放", pt: "Lixeira esvaziada \u{00B7} {} liberados", zh: "回收站已清空 · 释放 {}", crate::size_text(d.bytes)),
         }
     }
@@ -95,12 +95,12 @@ impl Fm {
         }
     }
 
-    /// The status line: "5 275 items · 12.4 GB", the count of what the filter leaves, or that the bin is empty.
+    /// The status line: "1 folder, 4 files · 12.4 GB", the count of what the filter leaves, or that the bin is empty.
     #[must_use]
     pub fn bin_status(&self) -> String {
         let (shown, all) = (self.bin.len(), self.bin_all.len());
         if all == 0 && self.bin_wait {
-            return t!("Чтение…", "Loading\u{2026}", ja: "読み込んでいます…", pt: "Carregando\u{2026}", zh: "正在加载…").into();
+            return t!("Чтение…", "Reading\u{2026}", ja: "読み込んでいます…", pt: "Carregando\u{2026}", zh: "正在加载…").into();
         }
         if all == 0 {
             return t!("Пусто", "Empty", ja: "空", pt: "Vazia", zh: "空").into();
@@ -108,7 +108,13 @@ impl Fm {
         if shown != all {
             return tf!("Найдено: {} из {}", "{} of {} items", ja: "{} / {} 個の項目", pt: "{} de {} itens", zh: "{} / {} 个项目", shown, all);
         }
-        format!("{} \u{00B7} {}", text::items(all), crate::size_text(self.bin_all.iter().map(|i| i.size).sum()))
+        let dirs = self.bin_all.iter().filter(|i| i.dir).count();
+        let what = match (dirs, all - dirs) {
+            (0, f) => text::files(f),
+            (d, 0) => text::folders(d),
+            (d, f) => format!("{}, {}", text::folders(d), text::files(f)),
+        };
+        format!("{what} \u{00B7} {}", crate::size_text(self.bin_all.iter().map(|i| i.size).sum()))
     }
 
     /// What the search box asks of the bin is not empty.
@@ -160,7 +166,7 @@ impl Fm {
         let Some(it) = self.bin.get(i) else { return Vec::new() };
         let mut v = vec![(t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小").to_string(), crate::size_text(it.size))];
         v.push((t!("Удалён", "Deleted", ja: "削除日時", pt: "Excluído", zh: "删除时间").to_string(), text::long_date(it.deleted, self.clock)));
-        v.push((t!("Где был", "Was in", ja: "元の場所", pt: "Estava em", zh: "原位置").to_string(), it.from()));
+        v.push((t!("Откуда", "From", ja: "元の場所", pt: "Estava em", zh: "原位置").to_string(), it.from()));
         v
     }
 
@@ -189,12 +195,12 @@ impl Fm {
     /// bin, or files of a folder for Shift+Del), `name` is the one item's name.
     pub fn ask_for_good(&mut self, tag: u32, ids: Vec<PathBuf>, name: Option<String>, cx: &mut Cx) {
         let title = match &name {
-            Some(n) => tf!("Удалить «{}» навсегда?", "Delete \u{201C}{}\u{201D} permanently?", ja: "「{}」を完全に削除しますか?", pt: "Excluir \u{201C}{}\u{201D} permanentemente?", zh: "永久删除「{}」？", n),
-            None => tf!("Удалить навсегда: {}?", "Delete {} permanently?", ja: "{} を完全に削除しますか?", pt: "Excluir {} permanentemente?", zh: "永久删除 {}？", text::items(ids.len())),
+            Some(n) => tf!("Удалить «{}» навсегда?", "Delete \u{201C}{}\u{201D} for good?", ja: "「{}」を完全に削除しますか?", pt: "Excluir \u{201C}{}\u{201D} permanentemente?", zh: "永久删除「{}」？", n),
+            None => tf!("Удалить навсегда: {}?", "Delete {} for good?", ja: "{} を完全に削除しますか?", pt: "Excluir {} permanentemente?", zh: "永久删除 {}？", text::items(ids.len())),
         };
         let body = t!("Восстановить их потом не получится.", "They are gone for good: this can\u{2019}t be undone.", ja: "元に戻すことはできません。", pt: "Eles serão perdidos para sempre: isso não pode ser desfeito.", zh: "它们将被彻底删除，无法撤销。");
         self.bin_ask = ids;
-        cx.dialog(tag, Dialog::new(title, body, &[t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消"), t!("Удалить навсегда", "Delete permanently", ja: "完全に削除", pt: "Excluir permanentemente", zh: "永久删除")]).icon(DEL_IC, true));
+        cx.dialog(tag, Dialog::new(title, body, &[t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消"), t!("Удалить навсегда", "Delete for good", ja: "完全に削除", pt: "Excluir permanentemente", zh: "永久删除")]).icon(DEL_IC, true));
     }
 
     /// Empty the Recycle Bin asks first, and says how much goes.
@@ -239,17 +245,16 @@ impl Fm {
         vec![
             MenuItem::new(t!("Восстановить", "Restore", ja: "元に戻す", pt: "Restaurar", zh: "还原")).icon(RESTORE_IC).value(I_BIN_RESTORE),
             MenuItem::sep(),
-            MenuItem::new(t!("Удалить навсегда", "Delete permanently", ja: "完全に削除", pt: "Excluir permanentemente", zh: "永久删除")).icon(DEL_IC).kbd("Del").danger().value(super::ops::I_DELETE),
+            MenuItem::new(t!("Удалить навсегда", "Delete for good", ja: "完全に削除", pt: "Excluir permanentemente", zh: "永久删除")).icon(DEL_IC).kbd("Del").danger().value(super::ops::I_DELETE),
         ]
     }
 
-    /// What the bin's own menu starts with: Restore all (what the filter leaves, when there is one) and Empty Recycle Bin, which says
-    /// that the bin is empty when it is, as the bar's menu for the bin on the desktop does.
+    /// What the bin's own menu has: Restore everything (what the filter leaves, when there is one) and Empty Recycle Bin.
     #[must_use]
     pub fn bin_actions(&self) -> Vec<MenuItem> {
         let some = !self.bin.is_empty();
-        let all = if self.bin_filtering() { t!("Восстановить найденное", "Restore found", ja: "見つかった項目を元に戻す", pt: "Restaurar encontrados", zh: "还原找到的项目") } else { t!("Восстановить всё", "Restore all", ja: "すべて元に戻す", pt: "Restaurar tudo", zh: "全部还原") };
-        let mut empty = MenuItem::new(if self.bin_all.is_empty() && !self.bin_wait { t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空") } else { t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站") }).icon(DEL_IC).value(F_BIN_EMPTY);
+        let all = if self.bin_filtering() { t!("Восстановить найденное", "Restore found", ja: "見つかった項目を元に戻す", pt: "Restaurar encontrados", zh: "还原找到的项目") } else { t!("Восстановить всё", "Restore everything", ja: "すべて元に戻す", pt: "Restaurar tudo", zh: "全部还原") };
+        let mut empty = MenuItem::new(t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站")).icon(DEL_IC).value(F_BIN_EMPTY);
         if self.bin_all.is_empty() {
             empty = empty.disabled(true);
         } else {

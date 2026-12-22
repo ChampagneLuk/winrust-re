@@ -58,6 +58,9 @@ impl Tm {
         let rule = if self.page == Page::Rules { row.key.parse::<usize>().ok().and_then(|i| self.d.rules.get(i)) } else { None };
         let off = rule.is_some_and(|r| !r.enabled);
         for (k, ((x, w), &(mi, _, _))) in lay.iter().zip(spec.iter()).enumerate() {
+            if *w < 1.0 {
+                continue; // left out of the small window
+            }
             let cell = Rect::new(rr.x + 12.0 + x, rr.y, *w, rr.h);
             let inner = Rect::new(cell.x + 8.0, cell.y, (cell.w - 16.0).max(0.0), cell.h);
             if mi == SWITCH_COL {

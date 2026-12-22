@@ -121,16 +121,46 @@ impl Tm {
         MenuItem::new(label).icon(crate::look::I_CLOCK).kbd(why).disabled(true)
     }
 
-    /// The right-click menu of the Performance page, as Windows' Task Manager has it where this one has the thing to show:
-    /// the graph summary view, a refresh, and copying the chosen device.
+    /// The right-click menu of the Performance page: the chosen device's numbers and its chart, how much time the charts show and how
+    /// often the numbers come, then what Windows' Task Manager has here too (the graph summary view, a refresh).
     pub fn perf_menu(&mut self) -> Vec<MenuItem> {
-        self.menu_acts = vec![Act::PerfSummary, Act::PerfRefresh, Act::PerfCopy];
+        let (range, speed) = (self.d.cfg.range, self.d.cfg.speed);
+        self.menu_acts = vec![Act::PerfCopy, Act::PerfPicture];
+        self.menu_acts.extend(store::RANGES.map(Act::PerfRange));
+        self.menu_acts.extend((0..store::SPEEDS.len()).map(Act::Speed));
+        self.menu_acts.extend([Act::PerfSummary, Act::PerfRefresh, Act::ResourceMonitor]);
+        let ranges = [
+            t!("Последние 60 секунд", "Last 60 seconds", ja: "過去 60 秒", pt: "Últimos 60 segundos", zh: "最近 60 秒"),
+            t!("Последние 5 минут", "Last 5 minutes", ja: "過去 5 分", pt: "Últimos 5 minutos", zh: "最近 5 分钟"),
+            t!("Последние 30 минут", "Last 30 minutes", ja: "過去 30 分", pt: "Últimos 30 minutos", zh: "最近 30 分钟"),
+        ];
         vec![
-            MenuItem::new(t!("Сводка графиков", "Graph summary view", ja: "グラフ概要ビュー", pt: "Exibição de resumo do gráfico", zh: "图表摘要视图")).radio(self.d.cfg.summary),
+            MenuItem::head(self.perf_title()),
+            MenuItem::new(t!("Скопировать показания", "Copy the readings", ja: "測定値をコピー", pt: "Copiar as leituras", zh: "复制读数")).icon(crate::look::I_COPY).kbd("Ctrl+C"),
+            MenuItem::new(t!("Сохранить график как картинку…", "Save the chart as a picture…", ja: "グラフを画像として保存…", pt: "Salvar o gráfico como imagem…", zh: "将图表另存为图片…")).icon(crate::look::I_PICTURE),
             MenuItem::sep(),
+            MenuItem::new(t!("График показывает", "Chart shows", ja: "グラフの範囲", pt: "O gráfico mostra", zh: "图表显示")).icon(crate::look::NAV_PERF).submenu(ranges.iter().zip(store::RANGES).map(|(l, r)| MenuItem::new(*l).radio(r == range)).collect()),
+            MenuItem::new(t!("Скорость обновления", "Update speed", ja: "更新の頻度", pt: "Velocidade de atualização", zh: "更新速度")).icon(crate::look::I_CLOCK).submenu((0..store::SPEEDS.len()).map(|i| MenuItem::new(speed_label(i)).radio(i == speed)).collect()),
+            MenuItem::sep(),
+            MenuItem::new(t!("Сводка графиков", "Graph summary view", ja: "グラフ概要ビュー", pt: "Exibição de resumo do gráfico", zh: "图表摘要视图")).radio(self.d.cfg.summary),
             MenuItem::new(t!("Обновить сейчас", "Refresh now", ja: "今すぐ更新", pt: "Atualizar agora", zh: "立即刷新")).icon(crate::look::I_TW_UPD),
-            MenuItem::new(t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制")).icon(crate::look::I_COPY).kbd("Ctrl+C"),
+            MenuItem::sep(),
+            MenuItem::new(t!("Открыть монитор ресурсов", "Open Resource Monitor", ja: "リソース モニターを開く", pt: "Abrir o Monitor de Recursos", zh: "打开资源监视器")).icon(crate::look::I_OUT),
         ]
+    }
+
+    /// What the chosen device of the Performance page is called ("CPU", "Disk 0 (C:)").
+    fn perf_title(&self) -> String {
+        let items = self.perf_list();
+        items.iter().find(|i| i.kind == self.perf_sel).or_else(|| items.first()).map_or_else(String::new, |i| i.big_title.clone())
+    }
+
+    /// What the toast says was copied: the device and its first two numbers.
+    fn perf_brief(&self) -> String {
+        let items = self.perf_list();
+        let Some(it) = items.iter().find(|i| i.kind == self.perf_sel).or_else(|| items.first()) else { return String::new() };
+        let two: Vec<String> = it.stats.iter().chain(it.facts.iter()).take(2).map(|(k, v)| format!("{} {v}", k.trim_end_matches([':', '\u{ff1a}']).to_lowercase())).collect();
+        format!("{}: {}", it.big_title, two.join(", "))
     }
 
     /// The chosen device of the Performance page as text for the clipboard: title, device, then the numbers and facts.
@@ -263,7 +293,31 @@ impl Tm {
             Act::PerfRefresh => return self.tick(),
             Act::PerfCopy => {
                 cx.set_clipboard_text(self.perf_text());
-                return self.say(t!("Скопировано", "Copied", ja: "コピーしました", pt: "Copiado", zh: "已复制"), crate::look::DOT_OK);
+                let text = tf!("{} · скопировано", "{} · copied", ja: "{} · コピーしました", pt: "{} · copiado", zh: "{} · 已复制", self.perf_brief());
+                return self.say(&text, crate::look::DOT_OK);
+            }
+            Act::PerfPicture => {
+                let file = format!("{}.png", self.perf_title().chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '-' } else { c }).collect::<String>());
+                // asks where to save, like the CSV; the answer is `RunEv::Exported`
+                return match self.perf_picture() {
+                    Some((px, w, h)) => self.m.export_picture(self.hwnd, &file, px, w, h),
+                    None => self.say(t!("Не удалось сделать картинку", "Could not make the picture", ja: "画像を作成できませんでした", pt: "Não foi possível criar a imagem", zh: "无法生成图片"), crate::look::DOT_WARN),
+                };
+            }
+            Act::PerfRange(secs) => {
+                self.d.cfg.range = secs;
+                return self.save_settings();
+            }
+            Act::Speed(i) => {
+                self.d.cfg.speed = i;
+                self.save_settings();
+                let text = tf!("Скорость обновления: {}", "Update speed: {}", ja: "更新の頻度: {}", pt: "Velocidade de atualização: {}", zh: "更新速度：{}", speed_label(i).to_lowercase());
+                self.say(&text, crate::look::DOT_OK);
+                return cx.wake_in(self.pace());
+            }
+            Act::ResourceMonitor => {
+                self.m.resource_monitor();
+                return self.say(t!("Открываем монитор ресурсов", "Opening Resource Monitor", ja: "リソース モニターを開いています", pt: "Abrindo o Monitor de Recursos", zh: "正在打开资源监视器"), crate::look::DOT_OK);
             }
             Act::CheckSlow => return self.slow_check(),
             Act::ClearHistory => {
@@ -544,5 +598,15 @@ impl Tm {
         let file = format!("rtaskmgr-{}-{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}.csv", page_file(self.page));
         // asks where to save; the answer is `RunEv::Exported`, as the Save dialog runs on a thread of its own
         self.m.export(self.hwnd, &file, &out);
+    }
+}
+
+/// The name of an update speed (an index of `store::SPEEDS`).
+fn speed_label(i: usize) -> &'static str {
+    match i {
+        0 => t!("Высокая", "High", ja: "高", pt: "Alta", zh: "高"),
+        1 => t!("Обычная", "Normal", ja: "通常", pt: "Normal", zh: "正常"),
+        2 => t!("Низкая", "Low", ja: "低", pt: "Baixa", zh: "低"),
+        _ => t!("Приостановлено", "Paused", ja: "一時停止", pt: "Pausada", zh: "已暂停"),
     }
 }

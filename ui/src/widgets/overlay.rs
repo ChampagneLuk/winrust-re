@@ -23,6 +23,8 @@ pub struct MenuItem {
     pub radio: Option<bool>,
     pub danger: bool,
     pub sep: bool,
+    /// The name of what the menu is about, over its first row: small and quiet, nothing to choose.
+    pub head: bool,
     pub sub: Vec<MenuItem>,
     pub value: Option<usize>,
 }
@@ -36,6 +38,11 @@ impl MenuItem {
     #[must_use]
     pub fn sep() -> Self {
         Self { sep: true, ..Self::default() }
+    }
+
+    #[must_use]
+    pub fn head(text: impl Into<String>) -> Self {
+        Self { text: text.into(), head: true, ..Self::default() }
     }
 
     #[must_use]
@@ -81,7 +88,11 @@ impl MenuItem {
     }
 
     fn live(&self) -> bool {
-        !self.sep && !self.disabled
+        !self.sep && !self.head && !self.disabled
+    }
+
+    fn height(&self) -> f32 {
+        if self.sep { SEP } else if self.head { HEAD } else { ROW }
     }
 }
 
@@ -100,12 +111,14 @@ pub struct Dialog {
     pub width: f32,
     /// The first button stands apart, at the left edge: another way out than yes or no ("Don't save").
     pub apart: bool,
+    /// A button beside the primary one that is written in red: it does harm, and the primary one is the way out of it.
+    pub red: Option<usize>,
 }
 
 impl Dialog {
     #[must_use]
     pub fn new(title: impl Into<String>, text: impl Into<String>, buttons: &[&str]) -> Self {
-        Self { title: title.into(), text: text.into(), icon: None, danger: false, buttons: buttons.iter().map(|b| (*b).to_string()).collect(), cancel: 0, width: 400.0, apart: false }
+        Self { title: title.into(), text: text.into(), icon: None, danger: false, buttons: buttons.iter().map(|b| (*b).to_string()).collect(), cancel: 0, width: 400.0, apart: false, red: None }
     }
 
     #[must_use]
@@ -151,6 +164,7 @@ const TIP_DELAY: u64 = 500;
 const MARGIN: f32 = 8.0;
 const ROW: f32 = 32.0;
 const SEP: f32 = 11.0;
+const HEAD: f32 = 28.0;
 const PAD: f32 = 6.0;
 
 struct Level {
@@ -213,7 +227,7 @@ pub struct Overlays {
 /// Numbers the rows that have no value yet (leaves, depth first).
 fn number(items: &mut [MenuItem], n: &mut usize) {
     for it in items {
-        if it.sep {
+        if it.sep || it.head {
             continue;
         }
         if it.sub.is_empty() {
@@ -266,7 +280,7 @@ fn place_side(parent: Rect, row: Rect, size: (f32, f32), win: Rect) -> (Rect, (f
 }
 
 fn level_height(items: &[MenuItem]) -> f32 {
-    2.0 * PAD + items.iter().map(|i| if i.sep { SEP } else { ROW }).sum::<f32>()
+    2.0 * PAD + items.iter().map(MenuItem::height).sum::<f32>()
 }
 
 impl Overlays {
@@ -587,7 +601,7 @@ impl Overlays {
             let fit = l
                 .items
                 .iter()
-                .filter(|i| !i.sep)
+                .filter(|i| !i.sep && !i.head) // (a long name does not widen the menu, it is cut)
                 .map(|i| {
                     let (t, k) = (c.measure(&i.text, font), if i.kbd.is_empty() { 0.0 } else { 24.0 + c.measure(&i.kbd, kfont) });
                     PAD + 10.0 + if icons { 25.0 } else { 0.0 } + t + k + if i.sub.is_empty() { 0.0 } else { 24.0 } + 10.0 + PAD
@@ -609,7 +623,7 @@ impl Overlays {
             l.rows.clear();
             let mut y = r.y + PAD;
             for it in &l.items {
-                let h = if it.sep { SEP } else { ROW };
+                let h = it.height();
                 l.rows.push(Rect::new(r.x + PAD, y, r.w - 2.0 * PAD, h));
                 y += h;
             }
@@ -624,6 +638,10 @@ impl Overlays {
                         let row = rows[i];
                         if it.sep {
                             c.fill(Rect::new(row.x + 2.0, row.y + 5.0, row.w - 4.0, 1.0), 0.0, Rgba::white(0.07));
+                            continue;
+                        }
+                        if it.head {
+                            c.text_fit(&it.text, Rect::new(row.x + 10.0, row.y, row.w - 20.0, row.h), Font::new(12.0, 500), look::T3, Align::Start);
                             continue;
                         }
                         let hot: Hot = f.item(menu_row_id(lv, i), row);
@@ -675,7 +693,7 @@ impl Overlays {
         }
         let r = Rect::new(((win.w - d.width) / 2.0).round(), ((win.h - h) / 2.0).round(), d.width, h);
         let widths: Vec<f32> = d.buttons.iter().map(|b| 28.0 + c.measure(b, label_f).ceil()).collect();
-        let (title, text, icon, danger, buttons, focus, apart) = (d.title.clone(), d.text.clone(), d.icon, d.danger, d.buttons.clone(), s.focus, d.apart);
+        let (title, text, icon, danger, buttons, focus, apart, red) = (d.title.clone(), d.text.clone(), d.icon, d.danger, d.buttons.clone(), s.focus, d.apart, d.red);
         c.faded(k, |c| {
             c.transformed(r.cx(), r.cy(), 0.95 + 0.05 * k, 0.0, 0.0, |c| {
                 c.outside(r, 16.0, |c| c.shadow(r, 16.0, 30.0, 80.0, Rgba::css(0, 0, 0, 0.5)));
@@ -711,7 +729,7 @@ impl Overlays {
                         if hot.hover > 0.0 {
                             c.fill(b, 10.0, Rgba::pure_white(0.12 * hot.hover));
                         }
-                        let ink = if primary { if danger { Rgba::pure_white(1.0) } else { look::ON_ACCENT } } else { look::T1 };
+                        let ink = if primary { if danger { Rgba::pure_white(1.0) } else { look::ON_ACCENT } } else if red == Some(i) { look::RED } else { look::T1 };
                         c.text(&buttons[i], b, label_f, ink, Align::Center);
                     });
                     if i == focus {
@@ -773,6 +791,16 @@ mod tests {
         assert_eq!(o.click(menu_row_id(0, 0), 8), None, "a click on the parent only opens it");
         assert_eq!(o.menu.as_ref().unwrap().levels.len(), 2);
         assert_eq!(o.click(menu_row_id(1, 1), 9), Some((1, 1)), "a leaf of the sub-menu: the second leaf");
+    }
+
+    #[test]
+    fn a_heading_is_no_row_to_choose_and_takes_no_number() {
+        let mut o = Overlays::default();
+        o.open_menu(7, vec![MenuItem::head("a.txt"), MenuItem::new("a")], Rect::default(), 0);
+        assert_eq!(level_height(&o.menu.as_ref().unwrap().levels[0].items), 2.0 * PAD + HEAD + ROW);
+        assert_eq!(o.click(menu_row_id(0, 0), 0), None);
+        o.key(0x28, 0);
+        assert_eq!(o.key(0x0D, 0), OvKey::Command(7, 0));
     }
 
     #[test]

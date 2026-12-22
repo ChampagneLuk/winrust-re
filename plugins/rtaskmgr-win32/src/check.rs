@@ -322,7 +322,7 @@ fn selftest() -> i32 {
 
     // ending processes: a group asks first, the dialog's Enter is Cancel, only the red button ends them, and only in the fake
     let before = fake.changes().len();
-    click_id(hwnd, ID_PROW, false); // the first row: a group
+    click_id(hwnd, ID_PROW + 1, false); // the first row under the heading: a group
     key(hwnd, 0x2E); // Delete
     rep.check(soon(hwnd, DLG_PRIMARY), "Delete on a group asks first (a dialog with a red button)");
     rep.check(fake.changes().len() == before, "nothing is ended while the dialog is open");
@@ -341,7 +341,7 @@ fn selftest() -> i32 {
     rep.check(kills > 1, &format!("the red button ends the group, in the fake only ({kills} kills logged)"));
 
     // the menu of a row, and Escape closes it
-    click_id(hwnd, ID_PROW, true);
+    click_id(hwnd, ID_PROW + 1, true);
     let menu0 = winrust_ui::widgets::overlay::menu_row_id(0, 0);
     rep.check(soon(hwnd, menu0), "a right click on a row opens its menu");
     key(hwnd, 0x1B);
@@ -388,7 +388,7 @@ fn selftest() -> i32 {
         probe::pump(300);
         let cycle = |n: usize| {
             for _ in 0..n {
-                click_id(hwnd, ID_PROW, true);
+                click_id(hwnd, ID_PROW + 1, true);
                 key(hwnd, 0x1B);
                 key(hwnd, 0x2E);
                 key(hwnd, 0x1B);

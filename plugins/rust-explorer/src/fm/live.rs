@@ -471,6 +471,10 @@ pub fn run(owner: isize, d: Do) {
         }
         Do::Eject(_) => {}
         Do::JobCancel => _ = crate::jobs::cancel(),
+        Do::JobPause(on) => crate::jobs::pause(on),
+        Do::JobRetry(id) => crate::retry(owner, id),
+        Do::JobForget(id) => drop(crate::jobs::take_retry(id)),
+        Do::JobDrop(id) => crate::drop_queued(id),
         Do::Apps(file) => crate::openwith::gather(owner, file),
         Do::OpenWith { app, file } => crate::openwith::start_app(app, file),
         Do::BrowseApp(file) => crate::openwith::browse(file),

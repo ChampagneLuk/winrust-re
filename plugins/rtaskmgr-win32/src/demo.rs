@@ -32,11 +32,12 @@ use crate::{
 };
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, and every page.
-pub const STATES: [&str; 47] = [
+pub const STATES: [&str; 50] = [
     "processes", "performance", "users", "speed", "settings", "alert", "no-alert", "process-menu", "more-menu", "end-tree", "no-results", "history-cleared", "no-rules",
     "history", "startup", "details", "services", "rules", "slow", "slow-app", "slow-drv", "slow-ok", "slow-checking", "perf-memory", "perf-disk", "perf-network", "perf-gpu", "processes-expanded", "users-collapsed", "speed-open",
     "toast", "tray-question", "processes-webview", "processes-cols",
     "run-empty", "run-typed", "run-admin", "run-history", "run-no-match", "run-error",
+    "processes-shut", "perf-menu", "perf-30min",
     "priority-menu", "priority-system", "priority-several", "priority-toast", "rules-picked", "rule-menu", "rule-off",
 ];
 
@@ -53,6 +54,8 @@ pub enum Hook {
     EndTree,
     /// The "More" button of the head, pressed.
     MoreMenu,
+    /// The menu of the Performance page's chart.
+    PerfMenu,
     /// "Run new task", with the caret in its field.
     Run,
     /// The window's close, asked of a program that has never been asked what to do with it.
@@ -524,7 +527,7 @@ pub fn build(state: &str) -> (Tm, Arc<Fake>) {
         details_all: false,
     };
     let page = match state {
-        "performance" | "perf-memory" | "perf-disk" | "perf-network" | "perf-gpu" => Page::Performance,
+        "performance" | "perf-memory" | "perf-disk" | "perf-network" | "perf-gpu" | "perf-menu" | "perf-30min" => Page::Performance,
         "users" | "users-collapsed" => Page::Users,
         "speed" | "speed-open" => Page::Boost,
         "settings" => Page::Settings,
@@ -591,6 +594,18 @@ pub fn build(state: &str) -> (Tm, Arc<Fake>) {
             tm.select_key("notes.exe");
         }
         "users-collapsed" => {}
+        "processes-shut" => {
+            tm.shut.insert("section:windows".into());
+        }
+        "perf-menu" => {
+            if let Some(d) = tm.demo.as_mut() {
+                d.hook = Hook::PerfMenu;
+            }
+        }
+        "perf-30min" => {
+            tm.d.cfg.range = store::RANGES[2];
+            tm.d.series.cpu = series(1.0, 16.0, 14.0, store::RANGES[2]);
+        }
         "perf-memory" => tm.perf_sel = PerfKind::Mem,
         "perf-disk" => tm.perf_sel = PerfKind::Disk(0),
         "perf-network" => tm.perf_sel = PerfKind::Nic(0),
@@ -616,7 +631,8 @@ pub fn build(state: &str) -> (Tm, Arc<Fake>) {
     }
     tm.rebuild();
     if page == Page::Processes && tm.sel.is_none() && matches!(state, "processes" | "alert" | "no-alert" | "more-menu" | "toast" | "processes-expanded") {
-        tm.select_key("rustc.exe"); // the design opens with rustc picked
+        tm.select_key("rustc.exe"); // the design opens with rustc picked, and at the top of the list
+        tm.reveal = None;
     }
     // the priority rules: the row of the Rules page that is picked, and the menu that stands open
     match state {
@@ -720,7 +736,7 @@ impl Tm {
     /// The items that `--render` clicks to open what the state of the design shows (see [`Hook`] and `App::demo_clicks`).
     pub fn demo_click_ids(&self) -> Vec<i32> {
         match self.demo.as_ref().map(|d| d.hook) {
-            Some(Hook::ProcessMenu | Hook::Menu | Hook::EndTree | Hook::CloseAsk) => vec![crate::app::ID_DEMO],
+            Some(Hook::ProcessMenu | Hook::Menu | Hook::PerfMenu | Hook::EndTree | Hook::CloseAsk) => vec![crate::app::ID_DEMO],
             Some(Hook::MoreMenu) => vec![ID_ACT + 3],
             Some(Hook::Run) => vec![ID_RUN_FIELD],
             _ => Vec::new(),
@@ -788,6 +804,12 @@ impl Fake {
     pub fn changes(&self) -> Vec<String> {
         self.log_of().into_iter().filter(|l| !l.starts_with("read:") && !l.starts_with("window:")).collect()
     }
+}
+
+/// The apps of the design's "Windows" section (and the two made up for WebView2); the rest are background processes.
+#[must_use]
+pub fn has_window(key: &str) -> bool {
+    ["claude", "msedge", "spotify", "discord", "telegram", "rust-explorer", "powershell", "olk", "rtaskmgr-win32", "notes", "chat"].contains(&key.trim_end_matches(".exe"))
 }
 
 impl Machine for Fake {
@@ -919,6 +941,15 @@ impl Machine for Fake {
     fn export(&self, hwnd: isize, file: &str, _text: &str) {
         self.log(format!("export {file}"));
         self.answer(hwnd, vec![RunEv::Exported(Ok(Some(format!("Desktop\\{file}"))))]);
+    }
+
+    fn export_picture(&self, hwnd: isize, file: &str, px: Vec<u32>, w: u32, h: u32) {
+        assert_eq!(px.len(), (w * h) as usize);
+        self.log(format!("export {file}"));
+        self.answer(hwnd, vec![RunEv::Exported(Ok(Some(format!("Desktop\\{file}"))))]);
+    }
+    fn resource_monitor(&self) {
+        self.log("resource monitor".into());
     }
 
     fn window_hidden(&self, _hwnd: isize) -> bool {

@@ -313,7 +313,7 @@ impl App for Tm {
                 if !self.hidden_start {
                     cx.invalidate();
                 }
-                cx.wake_in(if self.hidden_start { 5000 } else { 1000 });
+                cx.wake_in(if self.hidden_start { 5000 } else { self.pace() });
             }
             MSG_TRAY_SHOW => {
                 self.show_window(cx);
@@ -345,11 +345,14 @@ impl App for Tm {
         // a window shown from outside (not by us) is not "away" any more; one that was hidden or minimized is
         self.away = self.hidden();
         self.hover_list = matches!((self.list_hit, cx.pointer), (Some(r), Some((x, y))) if r.contains(x, y));
-        self.tick();
-        if !self.away {
-            cx.invalidate();
+        // paused is for who looks at the window; the rules and the history of one that is away go on
+        if self.away || store::SPEEDS[self.d.cfg.speed] != 0 {
+            self.tick();
+            if !self.away {
+                cx.invalidate();
+            }
         }
-        cx.wake_in(if self.away { 5000 } else { 1000 });
+        cx.wake_in(self.pace());
     }
 
     fn close(&mut self, cx: &mut Cx) -> bool {

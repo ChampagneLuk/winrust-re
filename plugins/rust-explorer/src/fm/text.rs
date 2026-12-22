@@ -96,6 +96,42 @@ pub fn gb(bytes: u64) -> String {
     if g >= 1000.0 { format!("{:.1} TB", g / 1024.0) } else { format!("{} GB", g.round() as u64) }
 }
 
+/// A size in as few digits as say it: "640 KB", "4.2 MB", "112 MB", "2.6 GB".
+#[must_use]
+pub fn size1(b: u64) -> String {
+    let (mb, gb) = (b as f64 / (1u64 << 20) as f64, b as f64 / (1u64 << 30) as f64);
+    if mb < 1.0 { format!("{} KB", b.div_ceil(1024)) } else if mb < 9.95 { format!("{mb:.1} MB") } else if mb < 1023.5 { format!("{mb:.0} MB") } else { format!("{gb:.1} GB") }
+}
+
+/// "112 MB/s".
+#[must_use]
+pub fn rate(bytes: u64) -> String {
+    tf!("{}/с", "{}/s", ja: "{}/秒", pt: "{}/s", zh: "{}/秒", size1(bytes))
+}
+
+/// How long is left: "30 s", "1 min 5 s", "1 h 2 min".
+#[must_use]
+pub fn seconds(s: u64) -> String {
+    match (s / 3600, s / 60 % 60, s % 60) {
+        (0, 0, s) => tf!("{} с", "{} s", ja: "{} 秒", pt: "{} s", zh: "{} 秒", s),
+        (0, m, s) => tf!("{} мин {} с", "{} min {} s", ja: "{} 分 {} 秒", pt: "{} min {} s", zh: "{} 分 {} 秒", m, s),
+        (h, m, _) => tf!("{} ч {} мин", "{} h {} min", ja: "{} 時間 {} 分", pt: "{} h {} min", zh: "{} 小时 {} 分", h, m),
+    }
+}
+
+/// "315 of 684 files".
+#[must_use]
+pub fn files_of(n: u64, all: u64) -> String {
+    let one = all % 10 == 1 && all % 100 != 11;
+    match lang!() {
+        Lang::Ru => format!("{n} из {all} {}", if one { "файла" } else { "файлов" }),
+        Lang::Ja => format!("{n} / {all} 個のファイル"),
+        Lang::Zh => format!("{n} / {all} 个文件"),
+        Lang::Pt => format!("{n} de {all} arquivos"),
+        Lang::En => format!("{n} of {all} files"),
+    }
+}
+
 /// "349 GB free".
 #[must_use]
 pub fn free_text(bytes: u64) -> String {
@@ -256,6 +292,14 @@ mod tests {
         assert_eq!(date(at(2024, 4, 1, 0, 26), c), format!("1 {} 2024", month(4)));
         assert_eq!(date(0, c), "");
         assert_eq!(long_date(at(2026, 11, 26, 8, 12), c), format!("26 {} 2026, 08:12", month(11)));
+    }
+
+    #[test]
+    fn a_time_left_and_a_size_are_said_in_as_few_words_as_they_need() {
+        assert_eq!([13, 59, 60, 65, 3599, 3600, 3725].map(seconds), ["13 с", "59 с", "1 мин 0 с", "1 мин 5 с", "59 мин 59 с", "1 ч 0 мин", "1 ч 2 мин"]);
+        let mb = |x: f64| size1((x * (1u64 << 20) as f64) as u64);
+        assert_eq!([size1(1), size1(5000), mb(4.23), mb(9.96), mb(112.4), mb(1023.4), mb(1023.9), mb(2662.4)], ["1 KB", "5 KB", "4.2 MB", "10 MB", "112 MB", "1023 MB", "1.0 GB", "2.6 GB"]);
+        assert_eq!([files_of(315, 684), files_of(1, 21), files_of(3, 11)], ["315 из 684 файлов", "1 из 21 файла", "3 из 11 файлов"]);
     }
 
     #[test]

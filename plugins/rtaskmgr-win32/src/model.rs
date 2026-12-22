@@ -119,7 +119,7 @@ pub struct Row {
     pub sev: u8,
     pub tip: String,
     pub pids: Vec<u32>,
-    pub header: bool, // a heading of a section ("Current windows" / "Background processes", upstream #680): not selectable, only cells[0] is shown
+    pub header: bool, // a heading of a section ("Windows" / "Background processes", upstream #680): not selectable; its name, how many it has, and whether it is open
     pub aux: String, // служебное: имя службы, ключ автозагрузки и т.п.
 }
 
@@ -474,15 +474,14 @@ fn section(title: &str, key: &str, n: usize, rows: Vec<Row>) -> Vec<Row> {
     if rows.is_empty() {
         return vec![];
     }
-    let head = Row { key: key.into(), header: true, cells: vec![format!("{title} ({n})")], ..Default::default() };
+    let head = Row { key: key.into(), header: true, expanded: true, cells: vec![title.into(), n.to_string()], ..Default::default() };
     std::iter::once(head).chain(rows).collect()
 }
 
-/// The Processes page's rows in two sections: the processes with a visible window first ("Current windows", as Apps in
+/// The Processes page's rows in two sections: the processes with a visible window first ("Windows", as Apps in
 /// Windows 11), then the rest ("Background processes"); each keeps the order it had, and a group keeps its children. A section
-/// with no rows has no heading. (Upstream #680.) Not for the made-up rows of a render, which follow the mockup.
-pub fn in_sections(d: &Data, rows: Vec<Row>) -> Vec<Row> {
-    let titled: HashSet<u32> = d.procs.iter().filter(|p| p.title.is_some()).map(|p| p.pid).collect();
+/// with no rows has no heading. (Upstream #680.) `window` says of a process or a group whether it has one.
+pub fn in_sections(rows: Vec<Row>, window: impl Fn(&Row) -> bool) -> Vec<Row> {
     let mut groups: Vec<Vec<Row>> = vec![];
     for r in rows {
         match groups.last_mut() {
@@ -490,13 +489,34 @@ pub fn in_sections(d: &Data, rows: Vec<Row>) -> Vec<Row> {
             _ => groups.push(vec![r]),
         }
     }
-    let (windows, background): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| g[0].pids.iter().any(|pid| titled.contains(pid)));
+    let (windows, background): (Vec<_>, Vec<_>) = groups.into_iter().partition(|g| window(&g[0]));
     let (nw, nb) = (windows.len(), background.len());
     let (windows, background) = (windows.into_iter().flatten().collect(), background.into_iter().flatten().collect());
-    let mut out = section(t!("Текущие окна", "Current windows", ja: "現在のウィンドウ", pt: "Janelas atuais", zh: "当前窗口"), "section:windows", nw, windows);
+    let mut out = section(t!("Окна", "Windows", ja: "ウィンドウ", pt: "Janelas", zh: "窗口"), "section:windows", nw, windows);
     out.extend(section(t!("Фоновые процессы", "Background processes", ja: "バックグラウンド プロセス", pt: "Processos em segundo plano", zh: "后台进程"), "section:background", nb, background));
     out
 }
+
+/// The rows without those of the sections that are folded; their headings stay, and say so.
+pub fn fold(rows: Vec<Row>, shut: &HashSet<String>) -> Vec<Row> {
+    let mut hide = false;
+    rows.into_iter()
+        .filter_map(|mut r| {
+            if r.header {
+                hide = shut.contains(&r.key);
+                r.expanded = !hide;
+                return Some(r);
+            }
+            (!hide).then_some(r)
+        })
+        .collect()
+}
+
+/// The processes that have a window on the screen.
+pub fn titled(d: &Data) -> HashSet<u32> {
+    d.procs.iter().filter(|p| p.title.is_some()).map(|p| p.pid).collect()
+}
+
 /// The row to land on when the keys point at `t`: `t` itself, or the nearest one that is not a heading (in the direction
 /// of travel, else the other way). `t` stays when every row is a heading.
 pub fn skip_header(rows: &[Row], t: usize, down: bool) -> usize {
@@ -706,7 +726,7 @@ mod tests {
         let rows = section("Current windows", "section:windows", 2, vec![row_keyed("a"), row_keyed("b")]);
         assert_eq!(rows.len(), 3);
         assert!(rows[0].header && !rows[1].header && !rows[2].header);
-        assert_eq!(rows[0].cells[0], "Current windows (2)");
+        assert_eq!((rows[0].cells[0].as_str(), rows[0].cells[1].as_str(), rows[0].expanded), ("Current windows", "2", true));
     }
 
     #[test]
@@ -727,13 +747,18 @@ mod tests {
         let mut d = Data::blank(crate::store::Settings::default());
         d.procs = vec![made_up(1, "bg-low.exe", 1.0, false), made_up(2, "win-low.exe", 2.0, true), made_up(3, "bg-high.exe", 9.0, false), made_up(4, "win-high.exe", 5.0, true)];
         let exp = HashSet::new();
-        let ctx = |q| BuildCtx { page: Page::Processes, search: q, expanded: &exp, sort: default_sort(Page::Processes) };
         let keys = |v: &[Row]| v.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
-        let rows = in_sections(&d, build_rows(&d, &ctx("")));
+        let has = titled(&d);
+        let split = |search: &str| in_sections(build_rows(&d, &BuildCtx { page: Page::Processes, search, expanded: &exp, sort: default_sort(Page::Processes) }), |r| r.pids.iter().any(|p| has.contains(p)));
+        let rows = split("");
         assert_eq!(keys(&rows), ["section:windows", "win-high.exe", "win-low.exe", "section:background", "bg-high.exe", "bg-low.exe"]);
-        assert!(rows[0].cells[0].ends_with("(2)") && rows[3].cells[0].ends_with("(2)"), "the headings say how many");
+        assert!(rows[0].cells[1] == "2" && rows[3].cells[1] == "2", "the headings say how many");
         // a search that only matches a background process leaves just that section
-        assert_eq!(keys(&in_sections(&d, build_rows(&d, &ctx("bg-low")))), ["section:background", "bg-low.exe"]);
+        assert_eq!(keys(&split("bg-low")), ["section:background", "bg-low.exe"]);
+        // a folded section keeps its heading and its number
+        let rows = fold(split(""), &HashSet::from(["section:windows".to_string()]));
+        assert_eq!(keys(&rows), ["section:windows", "section:background", "bg-high.exe", "bg-low.exe"]);
+        assert!(!rows[0].expanded && rows[0].cells[1] == "2" && rows[1].expanded);
     }
 
     #[test]

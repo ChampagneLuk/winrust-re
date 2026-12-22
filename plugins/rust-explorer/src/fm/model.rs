@@ -20,7 +20,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, NewType, Opts, Place, Places, Scope},
+    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobEnd, JobView, NewType, Opts, Place, Places, Scope},
     look::{self, IconKind},
     text,
     thumbcache::Lru,
@@ -72,6 +72,15 @@ pub const ID_MAPDRIVE: Id = 394;
 pub const ID_BIN: Id = 395;
 pub const ID_COLS: Id = 400; // 400..528: the header's titles and grips
 pub const ID_JOB_CANCEL: Id = 530;
+pub const ID_JOB_PAUSE: Id = 545;
+/// More details and Fewer details: the panel of the job.
+pub const ID_JOB_MORE: Id = 546;
+pub const ID_JOB_RETRY: Id = 547;
+pub const ID_JOB_CLOSE: Id = 548;
+pub const ID_JOB_PANEL: Id = 549;
+pub const ID_JOB_ERRS: Id = 550; // the files that did not go through; 551 its bar
+pub const ID_JOB_QUEUE: Id = 552; // what waits; 553 its bar
+pub const ID_JOB_DROP: Id = 560; // 560..1000: the crosses of the queue's rows
 pub const ID_PV_OPEN: Id = 531;
 pub const ID_PV_MORE: Id = 532;
 pub const ID_EMPTY_BTN: Id = 533;
@@ -171,6 +180,8 @@ pub struct Geo {
     pub list: Rect,
     pub more: Rect,
     pub size: (f32, f32),
+    /// The numbers of the pastes whose crosses are `ID_JOB_DROP` and up.
+    pub queue: Vec<u64>,
 }
 
 impl Geo {
@@ -293,6 +304,15 @@ pub struct Fm {
     // the preview
     pub facts: Option<(PathBuf, Facts)>,
     pub job: Option<JobView>,
+    /// The panel with the job's details is open, and since when a panel is there (it slides in; 0: none is).
+    pub job_open: bool,
+    pub job_since: u64,
+    /// The job that ended a moment ago, and until when the line says so.
+    pub ended: Option<(JobEnd, u64)>,
+    /// The jobs that failed and were not answered yet; the last one is on the screen.
+    pub fails: Vec<JobEnd>,
+    pub job_errs: Scroll,
+    pub job_queue: Scroll,
     /// "Stop and close" was chosen: the window goes once the job has stopped.
     pub closing: bool,
     pub geo: Geo,
@@ -314,7 +334,7 @@ pub struct Fm {
     pub link_keys: bool,
     /// F11: the window is full screen.
     pub full: bool,
-    /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
+    /// The step of the icons view's size (`zoom::TILES`), and the wheel notches Ctrl+wheel has not made a step of yet.
     pub tile: usize,
     pub zoom_rest: f32,
     /// The width the sidebar was dragged to (#777), and the grip is held.
@@ -331,6 +351,8 @@ pub struct Fm {
     pub tab_drag: Option<usize>,
     /// The tab in the hand is off the strip: let go there, it becomes a window of its own (or goes to the window under it).
     pub tab_out: bool,
+    /// Where the pointer has it.
+    pub tab_at: (f32, f32),
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
     pub tab_dwell: Option<(usize, u64)>,
     /// When the folder last changed (the rows come in over 260 ms), and whether the first frame of that has been seen.
@@ -417,6 +439,12 @@ impl Fm {
             asked: HashSet::new(),
             facts: None,
             job: None,
+            job_open: false,
+            job_since: 0,
+            ended: None,
+            fails: Vec::new(),
+            job_errs: Scroll::default(),
+            job_queue: Scroll::default(),
             closing: false,
             geo: Geo::default(),
             title: String::new(),
@@ -441,6 +469,7 @@ impl Fm {
             clip: super::clipcue::ClipCue::default(),
             tab_drag: None,
             tab_out: false,
+            tab_at: (0.0, 0.0),
             tab_dwell: None,
             nav_at: 0,
             nav_fresh: false,
@@ -660,14 +689,14 @@ impl Fm {
             if pc {
                 t!("Свободно", "Free space", ja: "空き容量", pt: "Espaço livre", zh: "可用空间")
             } else if bin {
-                t!("Исходное расположение", "Original location", ja: "元の場所", pt: "Local original", zh: "原位置")
+                t!("Дата удаления", "Date deleted", ja: "削除日時", pt: "Data de exclusão", zh: "删除日期")
             } else {
                 t!("Дата изменения", "Date modified", ja: "更新日時", pt: "Data de modificação", zh: "修改日期")
             },
             if hits {
                 t!("Расположение", "Location", ja: "場所", pt: "Local", zh: "位置")
             } else if bin {
-                t!("Дата удаления", "Date deleted", ja: "削除日時", pt: "Data de exclusão", zh: "删除日期")
+                t!("Исходное расположение", "Original location", ja: "元の場所", pt: "Local original", zh: "原位置")
             } else {
                 t!("Тип", "Type", ja: "種類", pt: "Tipo", zh: "类型")
             },
@@ -680,8 +709,8 @@ impl Fm {
         let mode = u8::from(pc) + 2 * u8::from(hits) + 4 * u8::from(bin);
         if mode != self.col_mode {
             self.col_mode = mode;
-            self.cols.cols[1].w = if pc { 220.0 } else if bin { 250.0 } else { 152.0 };
-            self.cols.cols[2].w = if pc { 140.0 } else if hits { 200.0 } else if bin { 150.0 } else { 128.0 };
+            self.cols.cols[1].w = if pc { 220.0 } else { 152.0 };
+            self.cols.cols[2].w = if pc { 140.0 } else if hits || bin { 200.0 } else { 128.0 };
         }
         self.cols.sort = Some(self.sort);
     }
@@ -1046,7 +1075,7 @@ impl Fm {
         self.be.run(self.hwnd, Do::Unwatch); // the hits are all over the disk
         if !again {
             self.looked = self.scope;
-            self.search_info = tf!("Поиск «{}»…", "Searching for \u{201C}{}\u{201D}\u{2026}", ja: "「{}」を検索しています…", pt: "Procurando \u{201C}{}\u{201D}\u{2026}", zh: "正在搜索「{}」…", q);
+            self.search_info = tf!("Поиск «{}»", "Searching for \u{201C}{}\u{201D}", ja: "「{}」を検索しています", pt: "Procurando \u{201C}{}\u{201D}", zh: "正在搜索「{}」", q);
             self.list = ListState::default();
             self.set_rows(Vec::new());
         }
@@ -1068,8 +1097,7 @@ impl Fm {
         self.looked = Some(found.scope);
         self.clock = self.be.clock();
         let n = found.rows.len();
-        let place = if found.indexed || found.scope != Scope::Folder { String::new() } else { tf!(" в «{}» и вложенных папках", " in {} and its folders", ja: "（{} とその下）", pt: " em {} e subpastas", zh: "（{} 及其子文件夹）", self.label_of(&self.dir)) };
-        self.search_info = format!("{}{}{}", tf!("{} для «{}»", "{} for \u{201C}{}\u{201D}", ja: "「{1}」の検索結果: {0}", pt: "{} para \u{201C}{}\u{201D}", zh: "「{1}」的搜索结果：{0}", text::results(n), q), place, found.more);
+        self.search_info = format!("{}{}", tf!("{} для «{}»", "{} for \u{201C}{}\u{201D}", ja: "「{1}」の検索結果: {0}", pt: "{} para \u{201C}{}\u{201D}", zh: "「{1}」的搜索结果：{0}", text::results(n), q), found.more);
         self.era = self.be.era();
         self.thumbs.clear();
         self.asked.clear();
@@ -1102,6 +1130,30 @@ impl Fm {
         }
         v.push((Scope::Pc, t!("Весь компьютер", "This PC", ja: "PC 全体", pt: "Este Computador", zh: "此电脑").to_string()));
         v
+    }
+
+    /// The line under "Searching…": what is looked for and where (nothing of the where before a chip was ever picked: the services of the
+    /// drives are asked, and the folder is walked when there are none).
+    #[must_use]
+    pub fn looking_text(&self) -> String {
+        let q = self.query.as_deref().unwrap_or_default();
+        match (self.scope, crate::search::drive_of(&self.dir)) {
+            (Some(Scope::Pc), _) => tf!("Ищем «{}» на всех дисках", "Looking for \u{201C}{}\u{201D} on every drive", ja: "すべてのドライブで「{}」を探しています", pt: "Procurando \u{201C}{}\u{201D} em todas as unidades", zh: "正在所有驱动器上查找「{}」", q),
+            (Some(Scope::Drive), Some(d)) => tf!("Ищем «{}» на диске {}:", "Looking for \u{201C}{}\u{201D} on drive {}:", ja: "「{0}」を {1}: ドライブで探しています", pt: "Procurando \u{201C}{}\u{201D} na unidade {}:", zh: "正在查找「{}」（{}: 盘）", q, d),
+            (Some(Scope::Folder), _) => tf!("Ищем «{}» в «{}»", "Looking for \u{201C}{}\u{201D} in {}", ja: "「{0}」を {1} で探しています", pt: "Procurando \u{201C}{}\u{201D} em {}", zh: "正在查找「{}」（{}）", q, self.label_of(&self.dir)),
+            _ => tf!("Ищем «{}»", "Looking for \u{201C}{}\u{201D}", ja: "「{}」を探しています", pt: "Procurando por \u{201C}{}\u{201D}", zh: "正在查找「{}」", q),
+        }
+    }
+
+    /// The line under "Nothing found": where there is no such name.
+    #[must_use]
+    pub fn nowhere_text(&self) -> String {
+        let q = self.query.as_deref().unwrap_or_default();
+        match (self.looked, crate::search::drive_of(&self.dir)) {
+            (Some(Scope::Pc), _) => tf!("На этом компьютере нет имён с «{}»", "No names in This PC contain \u{201C}{}\u{201D}", ja: "この PC に「{}」を含む名前はありません", pt: "Nenhum nome neste computador contém \u{201C}{}\u{201D}", zh: "此电脑中没有包含「{}」的名称", q),
+            (Some(Scope::Drive), Some(d)) => tf!("На диске {}: нет имён с «{}»", "No names in drive {}: contain \u{201C}{}\u{201D}", ja: "{}: ドライブに「{}」を含む名前はありません", pt: "Nenhum nome na unidade {}: contém \u{201C}{}\u{201D}", zh: "{}: 盘中没有包含「{}」的名称", d, q),
+            _ => tf!("В «{}» и вложенных папках нет имён с «{}»", "No names in {} and its folders contain \u{201C}{}\u{201D}", ja: "{} とその下に「{}」を含む名前はありません", pt: "Nenhum nome em {} e subpastas contém \u{201C}{}\u{201D}", zh: "{} 及其子文件夹中没有包含「{}」的名称", self.label_of(&self.dir), q),
+        }
     }
 
     /// A chip was picked: the same words are looked for there, and the pick is kept.

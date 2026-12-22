@@ -90,8 +90,11 @@ pub const NAV_PAGES: [Page; 11] = [Page::Processes, Page::Performance, Page::His
 
 pub const ROW_H: f32 = 40.0;
 pub const KID_H: f32 = 36.0;
-/// The heading of a section of the Processes page ("Current windows", "Background processes").
+/// The heading of a section of the Processes page ("Windows", "Background processes"), and the space over all but the first.
 pub const HEAD_ROW_H: f32 = 32.0;
+pub const HEAD_GAP: f32 = 10.0;
+/// Under this width the window is laid out for the smallest: the sidebar is a column of icons, the tables have narrower columns.
+pub const SMALL_W: f32 = 1000.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UMetric {
@@ -144,6 +147,12 @@ pub enum Act {
     PerfRefresh,
     /// The chosen device's numbers as text on the clipboard.
     PerfCopy,
+    /// Its chart as a picture in a file.
+    PerfPicture,
+    /// How many seconds the charts show; an index of `store::SPEEDS`.
+    PerfRange(usize),
+    Speed(usize),
+    ResourceMonitor,
 }
 
 /// What a button of the head does.
@@ -200,12 +209,16 @@ pub struct Tm {
     pub rows: Vec<Row>,
     pub sel: Option<String>,
     pub expanded: HashSet<String>,
+    /// The sections of the Processes page that are folded (the keys of their headings).
+    pub shut: HashSet<String>,
     pub sorts: HashMap<Page, (usize, bool)>,
     pub search: TextField,
     pub proc_sc: Scroll,
     pub list: ListState,
     pub cols: Columns,
+    /// The page `cols` are of, and whether for the small window (whose widths are the design's, and are not kept).
     pub cols_page: Option<Page>,
+    pub cols_small: bool,
     pub perf_sel: PerfKind,
     pub u_open: HashSet<String>,
     pub u_metric: UMetric,
@@ -300,6 +313,18 @@ pub fn table_spec(p: Page) -> &'static [(usize, f32, f32)] {
     }
 }
 
+/// The columns of a table in the small window that are not as wide as in [`table_spec`] (0: left out), so that the rest fits.
+fn small_widths(p: Page) -> &'static [(usize, f32)] {
+    match p {
+        Page::Processes => &[(1, 34.0), (2, 76.0), (3, 92.0), (4, 92.0), (5, 0.0), (6, 60.0), (7, 112.0)],
+        Page::History => &[(1, 138.0), (2, 138.0)],
+        Page::Startup => &[(0, 185.0)],
+        Page::Details => &[(5, 0.0)],
+        Page::Rules => &[(0, 181.0)],
+        _ => &[],
+    }
+}
+
 impl Tm {
     #[must_use]
     pub fn new(m: Arc<dyn Machine>, d: Data, demo: Option<Demo>, hidden_start: bool, page: Page) -> Self {
@@ -316,12 +341,14 @@ impl Tm {
             rows: Vec::new(),
             sel: None,
             expanded: HashSet::new(),
+            shut: HashSet::new(),
             sorts,
             search: TextField::new(),
             proc_sc: Scroll::default(),
             list: ListState::default(),
             cols: Columns::default(),
             cols_page: None,
+            cols_small: false,
             perf_sel: PerfKind::Cpu,
             u_open: HashSet::new(),
             u_metric: UMetric::Mem,
@@ -416,8 +443,12 @@ impl Tm {
             let ctx = BuildCtx { page: self.page, search: &self.search.text, expanded: &self.expanded, sort: self.sort_of(self.page) };
             build_rows(&self.d, &ctx)
         };
-        if self.page == Page::Processes && self.demo.is_none() {
-            self.rows = crate::model::in_sections(&self.d, std::mem::take(&mut self.rows));
+        if self.page == Page::Processes {
+            let (rows, demo) = (std::mem::take(&mut self.rows), self.is_demo());
+            let titled = crate::model::titled(&self.d);
+            let rows = crate::model::in_sections(rows, |r| if demo { crate::demo::has_window(&r.key) } else { r.pids.iter().any(|p| titled.contains(p)) });
+            // a search looks in the folded ones too
+            self.rows = if self.search.text.trim().is_empty() { crate::model::fold(rows, &self.shut) } else { rows };
         }
         if let Some(dm) = &self.demo {
             dm.post_rows(self.page, &mut self.rows);
@@ -452,9 +483,23 @@ impl Tm {
         self.rebuild();
     }
 
+    /// A section of the Processes page is folded, or unfolded.
+    pub fn toggle_section(&mut self, key: &str) {
+        if !self.shut.remove(key) {
+            self.shut.insert(key.to_string());
+        }
+        self.rebuild();
+    }
+
+    #[must_use]
+    pub fn small(&self) -> bool {
+        self.size.0 < SMALL_W
+    }
+
     /// The columns of a generic table: the design's widths with the model's titles; one column takes what the rest leave.
     pub fn table_cols(&mut self, p: Page) -> &Columns {
-        if self.cols_page != Some(p) {
+        let small = self.small();
+        if self.cols_page != Some(p) || self.cols_small != small {
             let mc = columns(p);
             let spec = table_spec(p);
             let cols: Vec<LCol> = spec.iter().map(|&(mi, w, min)| LCol { title: mc.get(mi).map_or(String::new(), |c| c.title.to_string()), w, min: min.min(mc.get(mi).map_or(min, |c| c.w as f32)), align_right: mc.get(mi).is_some_and(|c| c.align == Align::Right) }).collect();
@@ -462,7 +507,14 @@ impl Tm {
             let mut c = Columns::new(cols);
             (c.flex, c.max_w) = (flex, COL_MAX);
             // the widths the user dragged; a list of another length is of other columns: the design's stay
-            if let Some(ws) = self.d.cfg.colw.get(&page_no(p)).filter(|ws| ws.len() == c.cols.len()) {
+            if small {
+                for &(k, w) in small_widths(p) {
+                    let col = &mut c.cols[k];
+                    (col.w, col.min) = (w, col.min.min(w));
+                    if w == 0.0 { col.title.clear(); }
+                }
+                c.cols[flex].min = 100.0;
+            } else if let Some(ws) = self.d.cfg.colw.get(&page_no(p)).filter(|ws| ws.len() == c.cols.len()) {
                 for (k, (col, w)) in c.cols.iter_mut().zip(ws).enumerate() {
                     if k != flex {
                         col.w = w.clamp(col.min, COL_MAX);
@@ -472,14 +524,14 @@ impl Tm {
             let (ci, desc) = self.sort_of(p);
             c.sort = spec.iter().position(|s| s.0 == ci && ci != SWITCH_COL).map(|k| (k, !desc));
             self.cols = c;
-            self.cols_page = Some(p);
+            (self.cols_page, self.cols_small) = (Some(p), small);
         }
         &self.cols
     }
 
     /// A drag of a column's border ended: the page's widths go into the settings (0 for the column that takes what is left).
     pub(super) fn keep_widths(&mut self) {
-        let Some(p) = self.cols_page else { return };
+        let Some(p) = self.cols_page.filter(|_| !self.cols_small) else { return };
         let flex = self.cols.flex;
         let ws: Vec<f32> = self.cols.cols.iter().enumerate().map(|(k, c)| if k == flex { 0.0 } else { c.w }).collect();
         self.d.cfg.colw.insert(page_no(p), ws);
@@ -594,13 +646,22 @@ impl Tm {
         self.m.tray_menu(self.tray_items());
     }
 
+    /// How long until the next look at the machine, ms: the update speed the user chose, slower while nobody looks.
+    fn pace(&self) -> u32 {
+        match store::SPEEDS[self.d.cfg.speed] {
+            _ if self.away => 5000,
+            0 => 1000, // paused: nothing is read, the window only sees whether it went away
+            ms => ms,
+        }
+    }
+
     /// The window comes back from the tray (a click on the icon, or Show in its menu).
     fn show_window(&mut self, cx: &mut Cx) {
         self.m.show_window(self.hwnd);
         self.away = false;
         self.tick();
         cx.invalidate();
-        cx.wake_in(1000);
+        cx.wake_in(self.pace());
     }
 
     /// Hides the window and keeps running: history and rules go on.

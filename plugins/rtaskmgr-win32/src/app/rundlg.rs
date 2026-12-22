@@ -209,7 +209,7 @@ impl Tm {
                 }
                 RunEv::Exported(Ok(Some(path))) => self.say(&tf!("Сохранено: {}", "Saved: {}", ja: "保存しました: {}", pt: "Salvo: {}", zh: "已保存：{}", path), crate::look::DOT_OK),
                 RunEv::Exported(Ok(None)) => {}
-                RunEv::Exported(Err(e)) => self.say(&tf!("Не удалось сохранить CSV: {e}", "Could not save CSV: {e}", ja: "CSV を保存できませんでした: {e}", pt: "Não foi possível salvar o CSV: {e}", zh: "无法保存 CSV：{e}"), crate::look::DOT_WARN),
+                RunEv::Exported(Err(e)) => self.say(&tf!("Не удалось сохранить файл: {e}", "Could not save the file: {e}", ja: "ファイルを保存できませんでした: {e}", pt: "Não foi possível salvar o arquivo: {e}", zh: "无法保存文件：{e}"), crate::look::DOT_WARN),
                 RunEv::Done(serial, line, how) => {
                     let waits = self.run.as_ref().is_some_and(|r| r.busy == Some(serial));
                     match how {

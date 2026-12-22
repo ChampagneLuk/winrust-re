@@ -13,6 +13,7 @@ use super::{
     backend::{Do, Flag, Scope},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE},
     model::{Fm, ID_LIST, Ren, TAG_FOLDER, TAG_ITEM, TAG_PLACE, TAG_PURGE, View, bin_dir, display_name, is_pc_address, pc_dir},
+    text,
 };
 
 // the choices of the folder's menu
@@ -20,7 +21,7 @@ pub const F_VIEW_LIST: usize = 1;
 pub const F_VIEW_ICONS: usize = 2;
 pub const F_PASTE_LINK: usize = 38;
 pub const F_NEW_TYPE: usize = 100; // 100..124: the registered types of "New"
-pub const F_SIZE: usize = 50; // 50..54: small, medium, large and extra large icons (`zoom::SCALE`)
+pub const F_SIZE: usize = 50; // 50..54: small, medium, large and extra large icons (`zoom::TILES`)
 pub const F_SORT: usize = 10; // 10..14: name, date, type, size
 pub const F_ASC: usize = 20;
 pub const F_DESC: usize = 21;
@@ -305,10 +306,13 @@ impl Fm {
     /// The window's own menu for the selection (no bar, an archive, a drive).
     pub fn item_menu_own(&mut self, at: Option<(f32, f32)>, cx: &mut Cx) {
         let (x, y) = at.or(cx.pointer).unwrap_or((self.geo.size.0 / 2.0, self.geo.size.1 / 2.0));
-        let items = if self.at_bin() { self.bin_item_items() } else { self.item_items() };
+        let mut items = if self.at_bin() { self.bin_item_items() } else { self.item_items() };
         if items.is_empty() {
             return;
         }
+        // what the menu is about stands over it
+        let name = self.one().map_or_else(|| text::items(self.list.sel.len()), |i| self.shown_name(i));
+        items.insert(0, MenuItem::head(name));
         cx.menu(TAG_ITEM, items, Rect::new(x, y, 0.0, 0.0));
     }
 
@@ -446,9 +450,9 @@ impl Fm {
         let mut v: Vec<MenuItem> = Vec::new();
         let pc = self.at_pc();
         let bin = self.at_bin();
-        if bin {
-            v.extend(self.bin_actions());
-            v.push(MenuItem::sep());
+        // opened over the folder (not from the "More" button) it says which
+        if at.h == 0.0 {
+            v.push(MenuItem::head(self.label_of(&self.dir)));
         }
         v.push(MenuItem::new(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看")).icon(ic::VIEW).submenu(self.view_items()));
         let (col, asc) = self.sort;
@@ -471,6 +475,10 @@ impl Fm {
             v.push(MenuItem::new(t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴")).icon(ic::PASTE).kbd("Ctrl+V").disabled(self.in_zip() || self.searching() || !self.be.can_paste()).value(F_PASTE));
             v.push(MenuItem::new(t!("Вставить ярлык", "Paste shortcut", ja: "ショートカットの貼り付け", pt: "Colar atalho", zh: "粘贴快捷方式")).disabled(self.in_zip() || self.searching() || self.clip.is_empty()).value(F_PASTE_LINK));
         } else {
+            v.push(MenuItem::sep());
+        }
+        if bin {
+            v.extend(self.bin_actions());
             v.push(MenuItem::sep());
         }
         v.push(MenuItem::new(t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新")).icon(ic::REFRESH).kbd("F5").value(F_REFRESH));
@@ -499,6 +507,7 @@ impl Fm {
             icons(2, t!("Крупные значки", "Large icons", ja: "大アイコン", pt: "Ícones grandes", zh: "大图标"), "Ctrl+Shift+2"),
             icons(1, t!("Обычные значки", "Medium icons", ja: "中アイコン", pt: "Ícones médios", zh: "中等图标"), "Ctrl+Shift+3"),
             icons(0, t!("Мелкие значки", "Small icons", ja: "小アイコン", pt: "Ícones pequenos", zh: "小图标"), "Ctrl+Shift+4"),
+            MenuItem::sep(),
             MenuItem::new(t!("Список", "List", ja: "リスト", pt: "Lista", zh: "列表")).radio(size.is_none()).kbd("Ctrl+Shift+6").value(F_VIEW_LIST),
         ]
     }
@@ -506,7 +515,7 @@ impl Fm {
     /// "New": a folder, a text document, then the registered types.
     pub(super) fn new_items(&self) -> Vec<MenuItem> {
         let mut new = vec![
-            MenuItem::new(t!("Папку", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹")).value(F_NEW_FOLDER),
+            MenuItem::new(t!("Папку", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹")).kbd("Ctrl+Shift+N").value(F_NEW_FOLDER),
             MenuItem::new(t!("Текстовый документ", "Text document", ja: "テキスト ドキュメント", pt: "Documento de texto", zh: "文本文档")).value(F_NEW_TEXT),
         ];
         if !self.new_types.is_empty() {
@@ -520,7 +529,7 @@ impl Fm {
         match choice {
             F_VIEW_LIST => self.set_view(View::List, cx),
             F_VIEW_ICONS => self.set_view(View::Icons, cx),
-            c if (F_SIZE..F_SIZE + super::zoom::SCALE.len()).contains(&c) => self.set_size(Some(c - F_SIZE), cx),
+            c if (F_SIZE..F_SIZE + super::zoom::TILES.len()).contains(&c) => self.set_size(Some(c - F_SIZE), cx),
             c if (F_SORT..F_SORT + 4).contains(&c) => {
                 let col = c - F_SORT;
                 self.set_sort(col, self.sort.1, cx);

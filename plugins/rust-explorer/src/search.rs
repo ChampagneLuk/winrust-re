@@ -126,7 +126,7 @@ pub(crate) fn search_rows(dir: &Path, q: &str, scope: Option<Scope>, stale: &dyn
         rows = local;
         if cut { more += t!(", остановлено: уточните запрос", ", stopped early: narrow the search", ja: "、中断: 検索範囲を狭めてください", pt: ", interrompido: refine a pesquisa", zh: "，已提前停止：请缩小搜索范围"); }
     }
-    fm::backend::Found { rows, more, indexed, scope: looked }
+    fm::backend::Found { rows, more, scope: looked }
 }
 
 /// The roots of this machine's own disks (no sticks, no shares, no discs).
@@ -217,7 +217,7 @@ mod tests {
         std::fs::create_dir_all(d.join("sub")).unwrap();
         std::fs::write(d.join("sub").join("zz-scope-hit.txt"), "x").unwrap();
         let found = super::search_rows(&d, "zz-scope-hit", Some(super::Scope::Folder), &|| false);
-        assert_eq!((found.rows.len(), found.indexed, found.scope), (1, false, super::Scope::Folder));
+        assert_eq!((found.rows.len(), found.scope), (1, super::Scope::Folder));
         assert_eq!(super::drive_of(&d), d.to_string_lossy().chars().next().map(|c| c.to_ascii_uppercase()));
         assert_eq!(super::drive_of(std::path::Path::new(r"\\nas\share\x")), None);
         for s in [super::Scope::Folder, super::Scope::Drive, super::Scope::Pc] {

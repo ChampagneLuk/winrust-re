@@ -398,7 +398,8 @@ fn grid_ys(lines: &[GridLine], pitch: f32, head_pitch: f32) -> Vec<f32> {
 }
 
 /// [`grid_with`] for tiles in groups: each group starts on a line of its own under its heading (`head_h` high, drawn by
-/// `head(c, f, k, rect)`; headings are no items). Tiles are numbered without the headings, as in [`list_grouped`].
+/// `head(c, f, k, rect)`; headings are no items). Tiles are numbered without the headings, as in [`list_grouped`]. `line_gap` is between
+/// two lines, `look.gap` between two tiles of one.
 #[allow(clippy::too_many_arguments)] // the widget's own signature: what, where, which rows, how to draw them
 pub fn grid_grouped(
     c: &mut Canvas<'_>,
@@ -412,6 +413,7 @@ pub fn grid_grouped(
     head_h: f32,
     heads: &[Heading],
     look: &ListLook,
+    line_gap: f32,
     mut head: impl FnMut(&mut Canvas<'_>, &mut Frame<'_>, usize, Rect),
     mut cell: impl FnMut(&mut Canvas<'_>, &mut Frame<'_>, usize, Rect, RowState),
 ) -> usize {
@@ -420,7 +422,7 @@ pub fn grid_grouped(
     let cols = (((inner + look.gap) / (min_w + look.gap)).floor() as usize).max(1);
     st.cols = cols;
     let cell_w = (inner - (cols - 1) as f32 * look.gap) / cols as f32;
-    let (pitch, hp) = (cell_h + look.gap, head_h + look.gap);
+    let (pitch, hp) = (cell_h + line_gap, head_h + line_gap);
     // ponytail: the lines are made again every frame (a few thousand for a folder of 10,000 files); keep them in the state if that shows
     let lines = grid_lines(n, cols, heads);
     let ys = grid_ys(&lines, pitch, hp);

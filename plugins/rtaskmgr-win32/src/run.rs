@@ -355,12 +355,13 @@ pub fn browse(hwnd: isize) -> Option<String> {
     ok.then(|| winrust_common::from_wide(&file))
 }
 
-/// The Save dialog of a CSV export over `hwnd`, starting on the Desktop with `name`; None when it was closed.
-pub fn save_csv_as(hwnd: isize, name: &str) -> Option<PathBuf> {
+/// The Save dialog of an export over `hwnd`, starting on the Desktop with `name` (its extension says of what kind); None when it was closed.
+pub fn save_as(hwnd: isize, name: &str) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
     let dir = wide(&std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Desktop").to_string_lossy());
-    let filter = wide("CSV\0*.csv\0");
-    let ext = wide("csv");
+    let ext = name.rsplit_once('.').map_or("", |n| n.1);
+    let filter = wide(&format!("{}\0*.{ext}\0", ext.to_uppercase()));
+    let ext = wide(ext);
     let mut file = vec![0u16; 4096];
     for (to, c) in file.iter_mut().zip(name.encode_utf16().take(4095)) {
         *to = c;
