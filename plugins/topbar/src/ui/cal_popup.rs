@@ -1325,17 +1325,17 @@ mod tests {
     fn touching_the_notifications_folds_the_calendar_to_its_week_until_it_is_clicked() {
         calendars::demo("none");
         let mut p = panel((2026, 11, 26));
-        assert_eq!(p.week(), 21..28, "Monday 23 to Sunday 29 November 2026");
+        assert_eq!(p.week(), 28..35, "Monday 23 to Sunday 29 November 2026");
         assert_eq!(p.week().map(|i| cell(p.view, i).2).collect::<Vec<_>>(), [23, 24, 25, 26, 27, 28, 29]);
         p.touch();
         p.mini = true; // (the layout sets this once there is a notification to work with)
         p.h = MINI_H;
-        let day = CalPanel::mini_day_rect(21);
-        assert_eq!(p.hit_calendar(day.cx(), day.cy()), Some(21));
+        let day = CalPanel::mini_day_rect(28);
+        assert_eq!(p.hit_calendar(day.cx(), day.cy()), Some(28));
         assert_eq!(p.hit_calendar(PAD + 40.0, PAD + 10.0), Some(EXPAND), "anywhere on the small card");
         assert_eq!(p.hit_calendar(PAD + 40.0, MINI_H + 5.0), None);
         let mut cx = Cx::default();
-        p.click(21, Button::Left, &mut cx);
+        p.click(28, Button::Left, &mut cx);
         assert!(!p.touched && p.sel == (2026, 11, 23), "the day is picked and the calendar unfolds");
     }
 
