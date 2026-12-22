@@ -890,21 +890,21 @@ mod tests {
         let clean = |t: &str| t.contains("угроз не найдено");
         // the history is the same as before the scan: nothing was found
         assert!(clean(&said(true, &log(&[]), &log(&[]))));
-        assert!(clean(&said(true, &log(&[old.clone()]), &log(&[old.clone()]))));
+        assert!(clean(&said(true, &log(std::slice::from_ref(&old)), &log(std::slice::from_ref(&old)))));
         // exit code 0 also means "found and dealt with": the history says so
-        let t = said(true, &log(&[old.clone()]), &log(&[new.clone(), old.clone()]));
+        let t = said(true, &log(std::slice::from_ref(&old)), &log(&[new.clone(), old.clone()]));
         assert!(!clean(&t) && t.contains("1") && t.contains("в карантине") && t.contains("журнал"), "{t}");
         // the same detection with a later action counts too
-        assert!(!clean(&said(true, &log(&[threat("new", 9)]), &log(&[new.clone()]))));
+        assert!(!clean(&said(true, &log(&[threat("new", 9)]), &log(std::slice::from_ref(&new)))));
         // not dealt with: Windows' own window is asked for
-        let t = said(false, &log(&[]), &log(&[new.clone()]));
+        let t = said(false, &log(&[]), &log(std::slice::from_ref(&new)));
         assert!(t.contains("1") && t.contains("Безопасность Windows"), "{t}");
         // the history cannot be read: only that the scan is over
         for (b, a) in [(Log::Error, log(&[])), (log(&[]), Log::Error), (Log::Loading, Log::Loading)] {
             assert_eq!(said(true, &b, &a), "Проверка завершена");
             assert!(!clean(&result_text(&Run::Folder(r"C:\a\b".into()), true, &b, &a)));
         }
-        assert!(!clean(&result_text(&Run::Folder(r"C:\a\b".into()), true, &log(&[]), &log(&[new.clone()]))));
+        assert!(!clean(&result_text(&Run::Folder(r"C:\a\b".into()), true, &log(&[]), &log(std::slice::from_ref(&new)))));
         // more new detections than the page shows are all counted
         let t = said(true, &Log::List(vec![old.clone()], 1), &Log::List(vec![new.clone()], 8));
         assert!(t.contains('7'), "{t}");
