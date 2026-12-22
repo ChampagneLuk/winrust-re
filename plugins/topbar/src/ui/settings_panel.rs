@@ -1326,7 +1326,7 @@ impl SettingsPanel {
                             base: WIN_I,
                             label: t!("Win+I открывает", "Win+I opens", ja: "Win+I で開くもの", pt: "Win+I abre", zh: "Win+I 打开"),
                             opts: vec![t!("Параметры WinRust", "WinRust Settings", ja: "WinRust の設定", pt: "Config. do WinRust", zh: "WinRust 设置"), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Config. do Windows", zh: "Windows 设置")],
-                            cur: usize::from(style::WIN_I_WINDOWS.get()),
+                            cur: usize::from(if cfg!(test) { style::WIN_I_WINDOWS.get() } else { winrust_common::keys::win_i_windows() }),
                         },
                     ],
                 },
@@ -2248,6 +2248,9 @@ impl Content for SettingsPanel {
             }
             i if (WIN_I..WIN_I + 2).contains(&i) => {
                 style::WIN_I_WINDOWS.set(i > WIN_I);
+                if !cfg!(test) {
+                    winrust_common::keys::forget(winrust_common::keys::WIN_I); // (a test never writes the user's file)
+                }
                 self.relook(cx);
             }
             i if (ISLAND_SHAPE..ISLAND_SHAPE + 2).contains(&i) => {

@@ -304,6 +304,24 @@ pub fn pair_poll() -> Vec<PairEvent> {
     EVENTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
 }
 
+/// Whether a request of Windows is held for the person: not once the pairing was cancelled, and not while another waits (its code
+/// is the one on show, and the answer to it must not go to a request nobody has seen).
+const fn may_hold(cancelled: bool, one_waits: bool) -> bool {
+    !cancelled && !one_waits
+}
+
+/// The window has closed: a pairing it cancelled gets a moment to hear of it, or Windows would go on without us and the device might
+/// be paired after all.
+pub fn pair_settle() {
+    let running = || ACTIVE.lock().is_ok_and(|a| a.is_some());
+    for _ in 0..40 {
+        if !running() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Lets a request go without accepting it (Windows then treats it as refused).
 fn release(h: Hold) {
     let _ = h.deferral.Complete();
@@ -368,14 +386,15 @@ pub fn pair(id: String, session: u32, notify: Notify) {
                 let pin = a.Pin().map(|p| p.to_string()).unwrap_or_default();
                 let deferral = a.GetDeferral()?;
                 let no = REQUESTS.fetch_add(1, Relaxed) + 1;
+                // one request at a time: a second one while the first waits would be what the "Codes match" of the first accepts
                 let held = ACTIVE.lock().ok().is_some_and(|mut g| {
-                    g.as_mut().filter(|x| x.session == session && !x.cancelled).is_some_and(|x| {
+                    g.as_mut().filter(|x| x.session == session && may_hold(x.cancelled, x.hold.is_some())).is_some_and(|x| {
                         x.hold = Some(Hold { args: a.clone(), deferral: deferral.clone(), no });
                         true
                     })
                 });
                 if !held {
-                    let _ = deferral.Complete(); // nobody is asking any more: not accepted
+                    let _ = deferral.Complete(); // nobody is asking any more, or another code is on show: not accepted
                     return Ok(());
                 }
                 say(session, PairWhat::Request { kind, pin });
@@ -671,6 +690,13 @@ mod tests {
         assert_eq!(o(S::RequiredHandlerNotRegistered), (PairOutcome::Unsupported, "RequiredHandlerNotRegistered"));
         assert_eq!(o(S::HardwareFailure), (PairOutcome::Other, "HardwareFailure"));
         assert_eq!(outcome_of(12345), (PairOutcome::Other, "Unknown"));
+    }
+
+    #[test]
+    fn a_second_request_never_takes_the_place_of_the_one_on_show() {
+        assert!(may_hold(false, false));
+        assert!(!may_hold(false, true), "\"Codes match\" was said of the first code");
+        assert!(!may_hold(true, false) && !may_hold(true, true));
     }
 
     #[test]

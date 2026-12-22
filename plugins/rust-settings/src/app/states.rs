@@ -3,6 +3,12 @@
 use super::*;
 
 impl Settings {
+    /// A line of the Shortcuts page waits for a combination, or says why the last one was not taken.
+    pub fn demo_key(&mut self, act: winrust_common::keys::Act, why: Option<String>) {
+        self.rec = Some((act, u64::MAX));
+        self.rec_err = why.map(|w| (act, w));
+    }
+
     /// Reads the page again (a state has changed what the source says).
     pub fn reread(&mut self) {
         self.read_page();

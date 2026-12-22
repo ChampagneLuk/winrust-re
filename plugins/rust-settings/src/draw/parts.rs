@@ -6,26 +6,53 @@ use super::*;
 /// Words of two weights wrapped into `r` line by line (19.5 apart): the seconds of the dialog are bold. A part that starts with
 /// punctuation sticks to the word before it.
 pub(super) fn paint_rich(c: &mut Canvas<'_>, r: Rect, parts: &[(&str, bool)]) {
+    rich(c, r, parts, true);
+}
+
+/// The lines `paint_rich` needs in a column `w` wide.
+pub(super) fn rich_lines(c: &mut Canvas<'_>, w: f32, parts: &[(&str, bool)]) -> usize {
+    rich(c, Rect::new(0.0, 0.0, w, 0.0), parts, false)
+}
+
+/// Japanese and Chinese have no spaces to break a line at: it breaks between any two of their characters, but not before a full
+/// stop or a comma.
+fn breaks(word: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for ch in word.chars() {
+        let wide = |c: char| c >= '\u{3000}';
+        match v.last_mut() {
+            Some(l) if matches!(ch, '。' | '、' | '，' | '」' | '”') || !(wide(ch) || l.chars().last().is_some_and(wide)) => l.push(ch),
+            _ => v.push(ch.to_string()),
+        }
+    }
+    v
+}
+
+fn rich(c: &mut Canvas<'_>, r: Rect, parts: &[(&str, bool)], paint: bool) -> usize {
     let space = c.measure(" ", BODY);
-    let (mut x, mut y) = (0.0, 0.0);
+    let (mut x, mut y, mut lines) = (0.0, 0.0, 1);
     for (text, bold) in parts {
         let font = if *bold { Font::new(13.0, 600).tabular() } else { BODY };
         let ink = if *bold { T1 } else { T2 };
         let glued = text.starts_with([',', '.', ';', ':']);
         for (i, word) in text.split_whitespace().enumerate() {
-            let w = c.measure(word, font).ceil();
-            let sticks = glued && i == 0;
-            let lead = if x == 0.0 || sticks { 0.0 } else { space };
-            if x + lead + w > r.w && x > 0.0 {
-                (x, y) = (0.0, y + 19.5);
+            for (k, word) in breaks(word).iter().enumerate() {
+                let w = if k == 0 && word.is_ascii() { c.measure(word, font).ceil() } else { c.measure(word, font) };
+                let sticks = (glued && i == 0) || k > 0;
+                let lead = if x == 0.0 || sticks { 0.0 } else { space };
+                if x + lead + w > r.w && x > 0.0 {
+                    (x, y, lines) = (0.0, y + 19.5, lines + 1);
+                }
+                let at = if x == 0.0 { 0.0 } else { x + lead };
+                if paint {
+                    c.text(word, Rect::new(r.x + at, r.y + y, w + 2.0, 19.5), font, ink, Align::Start);
+                }
+                x = at + w;
             }
-            let at = if x == 0.0 { 0.0 } else { x + lead };
-            c.text(word, Rect::new(r.x + at, r.y + y, w + 2.0, 19.5), font, ink, Align::Start);
-            x = at + w;
         }
     }
+    lines
 }
-
 pub(super) trait Weight {
     fn weight600(self) -> Self;
 }
@@ -41,6 +68,8 @@ impl Weight for Font {
 
 pub(super) enum RItem {
     Sig(u32),
+    /// The keys of a combination.
+    Caps(Vec<String>, crate::keyspage::Look),
     Val(String),
     Spin(f32),
     Chev(bool),
@@ -68,6 +97,7 @@ pub(super) fn btn_width(c: &mut Canvas<'_>, b: &RBtn) -> f32 {
 pub(super) fn item_width(c: &mut Canvas<'_>, it: &RItem) -> f32 {
     match it {
         RItem::Sig(_) => 18.0,
+        RItem::Caps(caps, _) => super::keys::caps_width(c, caps),
         RItem::Val(s) => c.measure(s, BODY.tabular()).ceil(),
         RItem::Spin(d) => *d,
         RItem::Chev(_) => 12.0,

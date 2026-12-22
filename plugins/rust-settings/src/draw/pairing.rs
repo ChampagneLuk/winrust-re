@@ -28,6 +28,17 @@ enum PairBtn {
     None,
 }
 
+/// Where a paragraph of the dialog names the device.
+const NAME: &str = "\u{1}";
+
+/// A paragraph as `paint_rich` takes it: the device's name bold.
+fn with_name<'a>(text: &'a str, name: &'a str) -> Vec<(&'a str, bool)> {
+    match text.split_once(NAME) {
+        Some((a, b)) => vec![(a, false), (name, true), (b, false)],
+        None => vec![(text, false)],
+    }
+}
+
 /// How a failure reads on the row.
 fn fail_row_text(f: Fail) -> String {
     match f {
@@ -82,7 +93,7 @@ type PairWords = (String, String, Vec<PairItem>, Option<String>, Option<(String,
 /// What the dialog holds under its header, top to bottom.
 enum PairItem {
     Code(String),
-    /// A paragraph of 13 px, and the note of 12 px under it.
+    /// A paragraph of 13 px, and the note of 12 px under it. The device's name, where the paragraph has `NAME`, is bold.
     Text(String, Option<String>),
     /// The PIN's label, the field, and the hint (or the error) under it.
     Pin(String, bool),
@@ -154,7 +165,7 @@ impl Settings {
                     vec![
                         PairItem::Code(d.code.clone()),
                         PairItem::Text(
-                            tf!("Убедитесь, что на {} показан этот же код.", "Make sure {} shows the same code.", ja: "{} に同じコードが表示されていることを確認してください。", pt: "Confirme que {} mostra o mesmo código.", zh: "请确认 {} 上显示的是同一个代码。", name),
+                            tf!("Убедитесь, что на {} показан этот же код.", "Make sure {} shows the same code.", ja: "{} に同じコードが表示されていることを確認してください。", pt: "Confirme que {} mostra o mesmo código.", zh: "请确认 {} 上显示的是同一个代码。", NAME),
                             Some(t!("Если коды разные, нажмите «Отмена».", "If the codes are different, press Cancel.", ja: "コードが異なる場合は［キャンセル］を押してください。", pt: "Se os códigos forem diferentes, pressione Cancelar.", zh: "如果代码不一致，请按“取消”。").to_string()),
                         ),
                     ],
@@ -167,7 +178,7 @@ impl Settings {
                     kind.to_string(),
                     vec![
                         PairItem::Code(d.code.clone()),
-                        PairItem::Text(tf!("Наберите этот код на клавиатуре {} и нажмите Enter.", "Type this code on the {} keyboard, then press Enter.", ja: "{} のキーボードでこのコードを入力し、Enter を押してください。", pt: "Digite este código no teclado de {} e pressione Enter.", zh: "请在 {} 的键盘上输入此代码，然后按 Enter。", name), None),
+                        PairItem::Text(tf!("Наберите этот код на клавиатуре {} и нажмите Enter.", "Type this code on the {} keyboard, then press Enter.", ja: "{} のキーボードでこのコードを入力し、Enter を押してください。", pt: "Digite este código no teclado de {} e pressione Enter.", zh: "请在 {} 的键盘上输入此代码，然后按 Enter。", NAME), None),
                     ],
                     Some(t!("Ждём ввода с клавиатуры…", "Waiting for the keyboard…", ja: "キーボードの入力を待っています…", pt: "Aguardando o teclado…", zh: "正在等待键盘输入…").to_string()),
                     cancel(),
@@ -223,7 +234,7 @@ impl Settings {
         for it in &items {
             heights.push(match it {
                 PairItem::Code(_) => 76.0,
-                PairItem::Text(t, note) => 19.5 * c.lines(t, body_font, cw) as f32 + note.as_ref().map_or(0.0, |n| 6.0 + 17.4 * c.lines(n, SMALL, cw) as f32),
+                PairItem::Text(t, note) => 19.5 * rich_lines(c, cw, &with_name(t, &name)) as f32 + note.as_ref().map_or(0.0, |n| 6.0 + 17.4 * c.lines(n, SMALL, cw) as f32),
                 PairItem::Pin(hint, _) => 17.0 + 6.0 + 36.0 + 6.0 + 17.4 * c.lines(hint, SMALL, cw - 19.0) as f32,
                 PairItem::Bar => 4.0,
                 PairItem::Fail(reason, explain, status) => {
@@ -238,7 +249,7 @@ impl Settings {
         let shift = 4.0 * (1.0 - f.tween(ID_PAIR_DLG + 600_000 + (d.stage_no % 100) as i32 * 1000, 22, 1.0, 240, EASE).clamp(0.0, 1.0));
         let ring = d.ring(now);
         let late = ring.is_some_and(|k| k < 0.25);
-        let icon_ink = if late { AMBER } else { T1 };
+        let icon_ink = if late { AMBER } else { acc().accent_text() };
         let arc_ink = if late { AMBER } else { acc().accent_fill() };
         if ring.is_some() {
             f.due(f.now + 100); // the ring runs down
@@ -306,8 +317,9 @@ impl Settings {
                                 }
                             }
                             PairItem::Text(t, note) => {
-                                let n1 = c.lines(t, body_font, cw);
-                                c.text_wrapped(t, Rect::new(x, y, cw, 19.5 * n1 as f32), body_font, T2, 19.5, n1);
+                                let parts = with_name(t, &name);
+                                let n1 = rich_lines(c, cw, &parts);
+                                paint_rich(c, Rect::new(x, y, cw, 19.5 * n1 as f32), &parts);
                                 if let Some(n) = note {
                                     let n2 = c.lines(n, SMALL, cw);
                                     c.text_wrapped(n, Rect::new(x, y + 19.5 * n1 as f32 + 6.0, cw, 17.4 * n2 as f32), SMALL, T3, 17.4, n2);
@@ -317,7 +329,7 @@ impl Settings {
                                 c.text("PIN", Rect::new(x, y, cw, 17.0), Font::new(12.0, 500), T2, Align::Start);
                                 let fr = Rect::new(x, y + 17.0 + 6.0, cw, 36.0);
                                 let st = winrust_ui::widgets::field::FieldStyle { font: Font::new(16.0, 500).tracking(0.14), radius: 9.0, pad: 12.0, ..winrust_ui::widgets::field::FieldStyle::INPUT };
-                                field_with(c, f, ID_PAIR_PIN, fr, &mut self.fields.pin, "", &st);
+                                field_with(c, f, ID_PAIR_PIN, fr, &mut self.fields.pin, t!("PIN устройства", "Device PIN", ja: "デバイスの PIN", pt: "PIN do dispositivo", zh: "设备 PIN"), &st);
                                 if *err {
                                     c.ring(fr, 9.0, 1.5, RED);
                                 }

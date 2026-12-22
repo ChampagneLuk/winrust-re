@@ -660,6 +660,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_HOTKEY => {
             // id 1: our Alt+Space; 2: the topbar asks for Run mode (Win+R). The same key again closes, the other switches.
             let run = wp == 2;
+            // the search has another key, or none (the Shortcuts page of the settings): this old card does not come in its place
+            if wp == 1 && winrust_common::keys::Keys::read().moved(winrust_common::keys::Act::Search) {
+                return 0;
+            }
             if IsWindowVisible(h) != 0 && st(|s| s.ta > 0.0 && s.run == run) { hide(h) } else { show(h, run) }
             0
         }

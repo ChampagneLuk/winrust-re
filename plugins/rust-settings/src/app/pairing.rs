@@ -79,6 +79,9 @@ impl Settings {
                     Some(Left::Connected) => format!("bt:{}", d.id),
                     _ => format!("near:{}", d.id),
                 };
+                if left == Some(Left::Connected) {
+                    self.say(tf!("{} сопряжено", "{} paired", ja: "{} とペアリングしました", pt: "{} pareado", zh: "{} 已配对", d.name), cx);
+                }
                 if let Some(l) = left {
                     self.pair_note = Some((d.id, l));
                 }

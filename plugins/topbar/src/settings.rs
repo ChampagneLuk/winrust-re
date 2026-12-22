@@ -178,7 +178,9 @@ pub(crate) fn alt_space() -> bool {
     // SAFETY: a plain clock read.
     let now = unsafe { GetTickCount64() };
     if ALT_SPACE_ON.load(Relaxed) == 0 || now.saturating_sub(ALT_SPACE_AT.load(Relaxed)) > 1000 {
-        let off = alt_space_file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|s| s.trim() == "0");
+        // what the Shortcuts page of the settings says about the search is before this switch
+        let (keys, search) = (winrust_common::keys::now(), winrust_common::keys::Act::Search);
+        let off = if keys.said(search).is_some() { keys.moved(search) } else { alt_space_file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|s| s.trim() == "0") };
         ALT_SPACE_ON.store(if off { 2 } else { 1 }, Relaxed);
         ALT_SPACE_AT.store(now, Relaxed);
     }
@@ -186,6 +188,7 @@ pub(crate) fn alt_space() -> bool {
 }
 
 fn set_alt_space(on: bool) {
+    winrust_common::keys::forget("search");
     ALT_SPACE_ON.store(if on { 1 } else { 2 }, Relaxed);
     // SAFETY: a plain clock read.
     ALT_SPACE_AT.store(unsafe { GetTickCount64() }, Relaxed);

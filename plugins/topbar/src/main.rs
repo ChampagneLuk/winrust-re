@@ -181,6 +181,7 @@ const WIN_ARROW: u32 = WM_APP + 28; // posted by the keyboard hook: Win+arrow wi
 const WIN_MIN: u32 = WM_APP + 31; // posted by the keyboard hook with no explorer: wp 0 Win+M, 1 Win+Shift+M, 2 Win+Home (snap::min_windows)
 const WIN_V: u32 = WM_APP + 18; // posted by the keyboard hook: Win+V with no explorer (our clipboard history, #171)
 const WIN_RUN: u32 = WM_APP + 51; // posted by the keyboard hook: Win+R = the Run box (run::run_box)
+const SHORTCUT: u32 = WM_APP + 60; // posted by the keyboard hook: a key of the Shortcuts page (wp: its place in keys::ACTIONS) (run::shortcut)
 const WIN_EMOJI: u32 = WM_APP + 29; // posted by the keyboard hook: Win+. or Win+; with no explorer (our emoji picker, #581)
 const ALT_SPACE: u32 = WM_APP + 19; // posted by the keyboard hook: Alt+Space = our search panel (not rs-launcher's card)
 const SHOT_UPLOADED: u32 = WM_APP + 33; // posted by the upload's thread: curl has answered (shot::upload_notice)

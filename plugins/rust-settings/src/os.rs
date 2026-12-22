@@ -104,6 +104,8 @@ pub trait Os {
     fn bt_pair_accept(&self, session: u32, pin: Option<String>);
     /// Lets the request of `session` go unaccepted and cancels the pairing (also when the window closes).
     fn bt_pair_cancel(&self, session: u32);
+    /// The window has closed: waits a moment for a pairing it cancelled to be over.
+    fn bt_pair_settle(&self);
     fn bt_unpair(&self, id: String, done: Ping);
     /// Connects a paired device that is in range; the note (`bt_take_note`) says what came of it.
     fn bt_connect(&self, id: String, said: Ping, done: Ping);
@@ -211,6 +213,16 @@ pub trait Os {
     fn search_old(&self) -> bool;
     /// Looks for such a service off the window's thread; `done` says it is known.
     fn search_probe(&self, done: Ping);
+
+    // ---- the Shortcuts page (keyspage.rs)
+    /// The text of `%APPDATA%\WinRust\shortcuts.txt` (empty when there is none, or it is no text of ours).
+    fn keys_text(&self) -> String;
+    /// Writes the file whole; the bar reads it within a second. False when it could not be written.
+    fn keys_save(&self, text: &str) -> bool;
+    /// Who has the default keys now, and what the bar's own settings say of some.
+    fn keys_env(&self) -> crate::keyspage::Env;
+    /// The window `hwnd` starts or stops waiting for a combination: until it stops, keys pressed in it come as `MSG_KEY`.
+    fn keys_record(&self, hwnd: isize, on: bool);
 
     // ---- personalization, about
     fn night_kelvin(&self) -> u32;
@@ -468,6 +480,9 @@ impl Os for Live {
     fn bt_pair_cancel(&self, session: u32) {
         bt::pair_cancel(session);
     }
+    fn bt_pair_settle(&self) {
+        bt::pair_settle();
+    }
     fn bt_unpair(&self, id: String, done: Ping) {
         bt::unpair(id, done);
     }
@@ -666,6 +681,35 @@ impl Os for Live {
         menu::set(clsid, on)
     }
 
+    fn keys_text(&self) -> String {
+        winrust_common::keys::text()
+    }
+    fn keys_save(&self, text: &str) -> bool {
+        winrust_common::keys::save(text).is_ok()
+    }
+    fn keys_env(&self) -> crate::keyspage::Env {
+        use winrust_common::{keys, style};
+        // the bar's own files: its capture key and its switch of Alt+Space (what they say is checked as the page's own file is)
+        let read = |name: &str| winrust_common::data_file(name).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+        let shot = read("shot.txt");
+        let said = |k: &str| shot.lines().filter_map(|l| l.split_once('=')).find(|(a, _)| a.trim() == k).map(|(_, v)| v.trim());
+        let running: Vec<String> = winrust_common::proc::list().into_iter().map(|p| p.1).collect();
+        crate::keyspage::Env {
+            explorer: winrust_common::settings::explorer_ready(),
+            capture: style::CAPTURE_KEYS.get(),
+            always: said("always") == Some("1"),
+            shot_key: said("key").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).filter(|&k| keys::refuse(keys::Act::Screen, k).is_none()).unwrap_or(0),
+            other_capture: running.iter().any(|e| keys::takes_prtscn(e)),
+            search_off: read("alt-space.txt").trim() == "0",
+            reshell: running.iter().any(|e| e.eq_ignore_ascii_case("reshell.exe")),
+            manager: winrust_common::replacement_file_manager().is_some(),
+            terminal: winrust_common::terminal::exe().is_some(),
+            win_i_windows: style::WIN_I_WINDOWS.get(),
+        }
+    }
+    fn keys_record(&self, hwnd: isize, on: bool) {
+        crate::keyrec::record(hwnd, on);
+    }
     fn excl_text(&self) -> String {
         winrust_common::search::exclude_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
     }
