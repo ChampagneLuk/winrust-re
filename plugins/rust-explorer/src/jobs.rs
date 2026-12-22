@@ -2,13 +2,14 @@
 //! ZIP packing (files compressed on all cores, by our own deflate) and unpacking ZIP / 7z. Progress shows in the status line (`status_text`),
 //! the end comes to the window as WM_JOB.
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed},
     },
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 use winrust_common::{t, tf};
 
@@ -58,11 +59,19 @@ pub fn busy() -> bool {
 }
 
 /// Asks the running job to stop: a copy stops inside the file it is on (what was copied before stays, a move deletes nothing), a pack
-/// or unpack removes its half-made archive or folder. Only a 7z unpack cannot be stopped (its library has no hook).
+/// or unpack removes its half-made archive or folder.
 pub fn cancel() {
     if let Some(p) = JOB.lock().unwrap().as_ref() {
         p.cancel.store(true, Relaxed);
     }
+}
+
+/// Puts a job's thread into background mode: lowest disk priority, lower CPU and memory priority, so that a long copy does not starve
+/// the window, the taskbar and other programs (upstream #1280). A thread's own mode: each copy thread takes it too.
+fn background_io() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    // SAFETY: the calling thread's own pseudo handle.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
 }
 
 /// Runs `f` on a worker thread; its error (or None) is posted to `h` as WM_JOB (wp = Box<Option<String>>).
@@ -84,6 +93,7 @@ fn spawn(h: isize, what: String, f: impl FnOnce(&Progress) -> Result<(), String>
         }
     });
     std::thread::spawn(move || {
+        background_io(); // the walk, the delete of a moved source, the packing: all of it behind the window and other programs
         let r = f(&p);
         *JOB.lock().unwrap() = None;
         p.done.store(true, Relaxed);
@@ -97,8 +107,8 @@ fn spawn(h: isize, what: String, f: impl FnOnce(&Progress) -> Result<(), String>
 
 // ---------- walking ----------
 
-/// A file or folder to create: (source, path relative to the destination, size; None = folder).
-type Entry = (PathBuf, PathBuf, Option<u64>);
+/// A file or folder to create: (source, path relative to the destination, size; None = folder, the file's time when it was found).
+type Entry = (PathBuf, PathBuf, Option<u64>, Option<SystemTime>);
 
 /// Everything under `src`, folders before their contents. Links and junctions to folders are not followed (no loops).
 fn walk(src: &Path, rel: PathBuf, out: &mut Vec<Entry>) -> std::io::Result<()> {
@@ -109,7 +119,7 @@ fn walk(src: &Path, rel: PathBuf, out: &mut Vec<Entry>) -> std::io::Result<()> {
 fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let md = fs::symlink_metadata(src)?;
     if md.is_dir() {
-        out.push((src.to_path_buf(), rel.clone(), None));
+        out.push((src.to_path_buf(), rel.clone(), None, None));
         for e in fs::read_dir(src)? {
             let e = e?;
             walk_links(&e.path(), rel.join(e.file_name()), out, links)?;
@@ -118,7 +128,8 @@ fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<Pa
         // a directory link: skipped on purpose
         links.push(src.to_path_buf());
     } else {
-        out.push((src.to_path_buf(), rel, Some(fs::metadata(src).map_or(md.len(), |m| m.len()))));
+        let md = fs::metadata(src).unwrap_or(md);
+        out.push((src.to_path_buf(), rel, Some(md.len()), md.modified().ok()));
     }
     Ok(())
 }
@@ -130,16 +141,46 @@ pub fn has_invalid_name_chars(name: &str) -> bool {
 
 /// `name`, or "name (2).ext", "name (3).ext"... the first that does not exist in `dir`.
 pub fn free_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
+    dir.join(numbered_name(name, is_dir, |c| absent(&dir.join(c))))
+}
+
+/// Only "not found" means a name is free: access denied or a network glitch on a name that is there must not hand it out (the copy
+/// would merge into that folder).
+fn absent(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// `name` or its first numbered form that `free` accepts. After 10,000 tries (a name Windows refuses outright, which no number helps)
+/// the last candidate is returned and the operation reports the real error.
+fn numbered_name(name: &str, is_dir: bool, free: impl Fn(&str) -> bool) -> String {
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !is_dir && !s.is_empty() => (s.to_string(), format!(".{e}")),
         _ => (name.to_string(), String::new()),
     };
-    // only "not found" means the name is free: access denied or a network glitch on a name that is there must not hand it out (the copy
-    // would merge into that folder). Any other error counts as taken; after 10,000 tries (a name Windows refuses outright, which no
-    // number helps) the last candidate is returned and the operation reports the real error.
-    let free = |p: &Path| fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    let cand = |n: u32| dir.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") });
-    (1..10_000).map(cand).find(|p| free(p)).unwrap_or_else(|| cand(10_000))
+    let cand = |n: u32| if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") };
+    (1..10_000).map(cand).find(|c| free(c)).unwrap_or_else(|| cand(10_000))
+}
+
+/// The name a source of a batch gets: `name` or a numbered form of it, not given to another source yet (`taken`, lower case: NTFS
+/// compares names without case) and `free` at the destination.
+fn apart(name: &str, is_dir: bool, taken: &mut HashSet<String>, free: impl Fn(&str) -> bool) -> String {
+    let got = numbered_name(name, is_dir, |c| !taken.contains(&c.to_lowercase()) && free(c));
+    taken.insert(got.to_lowercase());
+    got
+}
+
+/// The name each of `from` gets when the shell puts them into `to`: its own, so that the shell asks about what is there already, except
+/// for a later source of a name the batch holds already (two `a.txt` of different folders in search results): that one is numbered, so
+/// that neither replaces nor joins the other.
+pub fn batch_names(from: &[PathBuf], to: &Path) -> Vec<(PathBuf, String)> {
+    let mut taken = HashSet::new();
+    from.iter()
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            let got = if taken.insert(name.to_lowercase()) { name } else { apart(&name, p.is_dir(), &mut taken, |c| absent(&to.join(c))) };
+            Some((p.clone(), got))
+        })
+        .collect()
 }
 
 /// Creates the file `path` for writing, or "name (2).ext"... when that name is taken. The name is claimed by the creation itself
@@ -169,7 +210,17 @@ fn reserve<T>(path: &Path, is_dir: bool, make: impl Fn(&Path) -> std::io::Result
 
 /// Plain paths on a drive (not shell items like a phone or a library), and the destination not inside a source.
 pub fn can_fast_copy(from: &[PathBuf], to: &Path) -> bool {
-    to.is_dir() && to.has_root() && !from.is_empty() && from.iter().all(|p| p.has_root() && fs::symlink_metadata(p).is_ok() && !to.starts_with(p))
+    to.is_dir() && to.has_root() && !from.is_empty() && from.iter().all(|p| p.has_root() && fs::symlink_metadata(p).is_ok()) && into_itself(from, to).is_none()
+}
+
+/// Why nothing may be copied or moved: `to` is one of `from` or lies in it, however either is spelled (another case, a junction,
+/// `\\?\`, a mapped or substituted drive).
+pub fn into_itself(from: &[PathBuf], to: &Path) -> Option<String> {
+    let parts = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (plain, target) = (parts(to), parts(&real(to)));
+    let src = from.iter().find(|s| !s.as_os_str().is_empty() && (plain.starts_with(&parts(s)) || target.starts_with(&parts(&real(s)))))?;
+    Some(tf!("Папку нельзя скопировать или переместить в неё саму: {}", "A folder cannot be copied or moved into itself: {}", ja: "フォルダーを自身の中にコピーまたは移動することはできません: {}", pt: "Uma pasta não pode ser copiada ou movida para dentro dela mesma: {}", zh: "无法将文件夹复制或移动到其自身内部：{}", src.display()))
 }
 
 /// `p` is the very item sitting at `dst` (the same folder, maybe spelled differently: the clipboard and the address bar can differ).
@@ -236,35 +287,67 @@ pub(crate) fn clear_seek_cache() {
 
 /// Whether the volume of `p` is a spinning disk (seeking costs time: copy and pack one file at a time there, no walks of whole trees).
 pub fn seek_penalty(p: &Path) -> bool {
-    use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::{IO::DeviceIoControl, Ioctl::*}};
-    let Some(slot) = drive_slot(p) else { return false };
+    seek_probe(p) == Some(true)
+}
+
+/// [`seek_penalty`], or None when that cannot be told (no drive letter, the volume would not answer).
+fn seek_probe(p: &Path) -> Option<bool> {
+    use windows_sys::Win32::System::Ioctl::*;
+    let slot = drive_slot(p)?;
     match SEEK_CACHE[slot].load(Relaxed) {
-        1 => return false,
-        2 => return true,
+        1 => return Some(false),
+        2 => return Some(true),
         _ => {}
     }
+    let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
+    let d: DEVICE_SEEK_PENALTY_DESCRIPTOR = volume_query(slot, IOCTL_STORAGE_QUERY_PROPERTY, Some(&q))?;
+    // an answer is kept, a failure is asked again next time
+    SEEK_CACHE[slot].store(if d.IncursSeekPenalty { 2 } else { 1 }, Relaxed);
+    Some(d.IncursSeekPenalty)
+}
+
+/// The physical disk the drive letter of `p` is on (two partitions of one share it).
+fn physical_disk(p: &Path) -> Option<u32> {
+    use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
+    volume_query::<(), STORAGE_DEVICE_NUMBER>(drive_slot(p)?, IOCTL_STORAGE_GET_DEVICE_NUMBER, None).map(|d| d.DeviceNumber)
+}
+
+/// One DeviceIoControl on the volume of drive letter `slot`, with no access rights needed.
+fn volume_query<I, O: Copy>(slot: usize, code: u32, input: Option<&I>) -> Option<O> {
+    use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::IO::DeviceIoControl};
     let letter = (b'A' + slot as u8) as char;
     let dev: Vec<u16> = format!(r"\\.\{letter}:").encode_utf16().chain([0]).collect();
+    // SAFETY: the buffers are given with their sizes; `O` is a plain C struct, for which zeroes are a value.
     unsafe {
         let h = CreateFileW(dev.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut());
         if h == INVALID_HANDLE_VALUE {
-            return false;
+            return None;
         }
-        let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
-        let mut d: DEVICE_SEEK_PENALTY_DESCRIPTOR = std::mem::zeroed();
+        let mut out: O = std::mem::zeroed();
         let mut n = 0u32;
-        let ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q as *const _ as _, size_of::<STORAGE_PROPERTY_QUERY>() as u32, &mut d as *mut _ as _, size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32, &mut n, std::ptr::null_mut()) != 0;
+        let (in_ptr, in_len) = input.map_or((std::ptr::null(), 0), |i| (std::ptr::from_ref(i).cast(), size_of::<I>() as u32));
+        let ok = DeviceIoControl(h, code, in_ptr, in_len, std::ptr::from_mut(&mut out).cast(), size_of::<O>() as u32, &mut n, std::ptr::null_mut()) != 0;
         CloseHandle(h);
-        // an answer is kept, a failure (the volume would not open) is asked again next time
-        if ok { SEEK_CACHE[slot].store(if d.IncursSeekPenalty { 2 } else { 1 }, Relaxed); }
-        ok && d.IncursSeekPenalty
+        ok.then_some(out)
+    }
+}
+
+/// How many files are copied at once, from what is known about both ends (Some(true) = spinning, and the physical disk): one on a
+/// spinning disk or between two places of one disk, two when something cannot be told, up to eight between two solid-state disks.
+fn io_threads(from: (Option<bool>, Option<u32>), to: (Option<bool>, Option<u32>)) -> usize {
+    match (from, to) {
+        ((Some(true), _), _) | (_, (Some(true), _)) => 1,
+        ((Some(false), Some(a)), (Some(false), Some(b))) if a == b => 1,
+        ((Some(false), Some(_)), (Some(false), Some(_))) => std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(3, 8),
+        _ => 2,
     }
 }
 
 const BIG: u64 = 256 << 20;
 
-/// CopyFileExW; big files without the cache (faster for them, and they do not push everything else out of memory).
-fn copy_file(src: &Path, dst: &Path, size: u64, p: &Progress) -> std::io::Result<()> {
+/// CopyFileExW; with `unbuffered` (two different solid-state disks) big files go past the cache (faster there, and they do not push
+/// everything else out of memory). On one disk, or a spinning one, that makes the head go back and forth between small reads and writes.
+fn copy_file(src: &Path, dst: &Path, size: u64, unbuffered: bool, p: &Progress) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, CopyFileExW};
     unsafe extern "system" fn cb(_total: i64, done: i64, _st: i64, _sd: i64, _id: u32, _r: u32, _s: *mut core::ffi::c_void, _d: *mut core::ffi::c_void, data: *const core::ffi::c_void) -> u32 {
         let (prog, last) = unsafe { &mut *(data as *mut (&Progress, u64)) };
@@ -275,20 +358,39 @@ fn copy_file(src: &Path, dst: &Path, size: u64, p: &Progress) -> std::io::Result
     // a path past MAX_PATH goes to CopyFileExW in its \\?\ form (it would not find the file otherwise)
     let w = |p: &Path| -> Vec<u16> { crate::longpath::wide(p) };
     let mut state: (&Progress, u64) = (p, 0);
-    let flags = COPY_FILE_FAIL_IF_EXISTS | if size >= BIG { COPY_FILE_NO_BUFFERING } else { 0 };
-    let ok = unsafe { CopyFileExW(w(src).as_ptr(), w(dst).as_ptr(), Some(cb), &mut state as *mut _ as _, std::ptr::null_mut(), flags) } != 0;
+    let copied = with_cache_if_refused(dst, unbuffered && size >= BIG, p, |raw| {
+        p.bytes.fetch_sub(state.1, Relaxed); // what a refused first attempt reported is counted again
+        state = (p, 0);
+        let flags = COPY_FILE_FAIL_IF_EXISTS | if raw { COPY_FILE_NO_BUFFERING } else { 0 };
+        let ok = unsafe { CopyFileExW(w(src).as_ptr(), w(dst).as_ptr(), Some(cb), &mut state as *mut _ as _, std::ptr::null_mut(), flags) } != 0;
+        if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    });
     p.bytes.fetch_add(size.saturating_sub(state.1), Relaxed); // empty files and anything the callback did not report
-    if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    copied
 }
 
-/// Moves `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own boxes ask about every
-/// clash): the window keeps answering, and the end comes as WM_JOB like the copier's. A cancelled move is an error, so a cut stays.
-pub fn shell_move(h: isize, from: Vec<PathBuf>, to: PathBuf) -> bool {
+/// `copy(true)` = past the cache. Not every file system or card reader can (exFAT cards answer with an error, #1015): the file is then
+/// copied once more through it. A file that was at `dst` before, or appeared there, is never removed.
+fn with_cache_if_refused(dst: &Path, raw: bool, p: &Progress, mut copy: impl FnMut(bool) -> std::io::Result<()>) -> std::io::Result<()> {
+    let existed = fs::symlink_metadata(dst).is_ok();
+    let first = copy(raw);
+    // 80, 183: the file exists
+    if !raw || existed || first.as_ref().err().is_none_or(|e| matches!(e.raw_os_error(), Some(80 | 183))) || p.cancelled() {
+        return first;
+    }
+    let _ = fs::remove_file(dst); // no half file of the refused attempt
+    copy(false)
+}
+
+/// Moves (`cut`) or copies `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own
+/// boxes ask about every clash): the window keeps answering, and the end comes as WM_JOB like the copier's. A cancelled one is an
+/// error, so a cut stays.
+pub fn shell_transfer(h: isize, from: Vec<PathBuf>, to: PathBuf, cut: bool) -> bool {
     use windows::Win32::{Foundation::E_ABORT, System::Ole::{OleInitialize, OleUninitialize}};
-    let what = t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动").to_string();
+    let what = if cut { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制") }.to_string();
     spawn(h, what, move |_| {
         unsafe { OleInitialize(None) }.map_err(|e| e.message())?; // the shell's boxes want a COM apartment of their own
-        let r = crate::sh::fileop(h as _, crate::sh::Op::Move, &from, &to);
+        let r = crate::sh::fileop(h as _, if cut { crate::sh::Op::Move } else { crate::sh::Op::Copy }, &from, &to);
         crate::undo::record_unsupported(); // it merges folders: file by file, with the shell's own answers; no way back from here
         unsafe { OleUninitialize() };
         r.map_err(|e| if e.code() == E_ABORT { t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string() } else { e.message() })
@@ -319,12 +421,16 @@ fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Res
 
 /// [`copy_now`] that says where each of `from` went (source, the path it got in `to`).
 fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    if let Some(why) = into_itself(from, to) {
+        return Err(why);
+    }
     let mut entries = vec![];
     let mut links = vec![];
     let mut placed = vec![];
+    let mut taken = HashSet::new();
     for src in from {
         let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?.to_string_lossy().into_owned();
-        let top = free_name(to, &name, src.is_dir());
+        let top = to.join(apart(&name, src.is_dir(), &mut taken, |c| absent(&to.join(c))));
         placed.push((src.clone(), top.clone()));
         walk_links(src, PathBuf::from(top.file_name().unwrap()), &mut entries, &mut links).map_err(|e| format!("{}: {e}", src.display()))?;
     }
@@ -334,25 +440,29 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
     }
     p.total_files.store(entries.iter().filter(|e| e.2.is_some()).count() as u64, Relaxed);
     p.total_bytes.store(entries.iter().filter_map(|e| e.2).sum(), Relaxed);
-    for (_, rel, size) in &entries {
+    for (_, rel, size, _) in &entries {
         if size.is_none() {
             fs::create_dir_all(to.join(rel)).map_err(|e| format!("{}: {e}", to.join(rel).display()))?;
         }
     }
     let mut files: Vec<&Entry> = entries.iter().filter(|e| e.2.is_some()).collect();
     files.sort_by_key(|e| std::cmp::Reverse(e.2)); // big ones first: the small ones fill the gaps at the end
-    let threads = if seek_penalty(&from[0]) || seek_penalty(to) { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8) };
+    let end = |p: &Path| (seek_probe(p), physical_disk(p));
+    // ponytail: the first source stands for all of them; sources of several disks in one batch are rare (search results)
+    let threads = io_threads(end(&from[0]), end(to));
+    let unbuffered = threads > 2;
     let next = AtomicU64::new(0);
     let errors: Mutex<Vec<String>> = Mutex::new(vec![]);
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
+                background_io();
                 while let Some(e) = files.get(next.fetch_add(1, Relaxed) as usize) {
                     if p.cancelled() {
                         break;
                     }
                     let dst = to.join(&e.1);
-                    match copy_file(&e.0, &dst, e.2.unwrap(), p) {
+                    match copy_file(&e.0, &dst, e.2.unwrap(), unbuffered, p) {
                         Ok(()) => _ = p.files.fetch_add(1, Relaxed),
                         Err(err) => errors.lock().unwrap().push(format!("{}: {err}", e.0.display())),
                     }
@@ -371,8 +481,12 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
         let kept = if then_delete { t!("\nИз источника ничего не удалено.", "\nNothing was deleted from the source.", ja: "\nコピー元からは何も削除されていません。", pt: "\nNada foi excluído da origem.", zh: "\n源位置未删除任何内容。") } else { "" };
         return Err(tf!("Не скопировано файлов: {}\n{}{}{}", "{} file(s) were not copied:\n{}{}{}", ja: "{} 個のファイルをコピーできませんでした:\n{}{}{}", pt: "{} arquivo(s) não copiado(s):\n{}{}{}", zh: "{} 个文件未复制：\n{}{}{}", errors.len(), errors[..errors.len().min(5)].join("\n"), more, kept));
     }
+    // the hidden / system / read-only marks of the folders (files keep theirs through CopyFileExW)
+    for (src, rel, ..) in entries.iter().filter(|e| e.2.is_none()) {
+        keep_marks(src, &to.join(rel));
+    }
     if then_delete {
-        let stayed = remove_moved(&entries);
+        let stayed = remove_moved(&entries, to);
         if !stayed.is_empty() {
             let more = if stayed.len() > 5 { tf!("\n… и ещё {}", "\n… and {} more", ja: "\n… ほか {} 件", pt: "\n… e mais {}", zh: "\n… 还有 {} 个", stayed.len() - 5) } else { String::new() };
             return Err(tf!("Скопировано, но в источнике осталось объектов: {} (изменены или добавлены после начала переноса либо не удалились):\n{}{}", "Copied, but {} item(s) stayed in the source (changed or added after the move began, or could not be removed):\n{}{}", ja: "コピーしましたが、{} 個の項目がコピー元に残りました (移動開始後に変更・追加されたか、削除できませんでした):\n{}{}", pt: "Copiado, mas {} item(ns) ficaram na origem (alterados ou adicionados após o início da movimentação, ou não puderam ser removidos):\n{}{}", zh: "已复制，但有 {} 个项目留在源位置（移动开始后被更改或添加，或无法删除）：\n{}{}", stayed.len(), stayed[..stayed.len().min(5)].join("\n"), more));
@@ -381,21 +495,57 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
     Ok(placed)
 }
 
-/// After a move across drives: deletes from the source only what was scanned and copied (a file whose size changed since the scan was
-/// copied as it was then, so it stays), and a folder only when it is empty by then. Gives what stayed, with why.
-fn remove_moved(entries: &[Entry]) -> Vec<String> {
+/// The source is not what was scanned any more (another size, or written to since), or its copy is not there: it must not be deleted.
+/// The source is compared with itself, so no file system's rounding of times gets in the way.
+fn changed_since_copy(e: &Entry, copy: &Path) -> bool {
+    let Ok(now) = fs::metadata(&e.0) else { return false }; // gone already: nothing to keep
+    Some(now.len()) != e.2 || now.modified().ok() != e.3 || !fs::metadata(copy).is_ok_and(|c| Some(c.len()) == e.2)
+}
+
+/// After a move across drives: deletes from the source only what was scanned and copied into `to` (a file changed since the scan stays),
+/// and a folder only when it is empty by then. Gives what stayed, with why.
+fn remove_moved(entries: &[Entry], to: &Path) -> Vec<String> {
     let mut stayed = vec![];
-    for (src, _, size) in entries.iter().rev() { // contents before their folder
+    for e in entries.iter().rev() { // contents before their folder
+        let (src, size) = (&e.0, e.2);
         let r = match size {
-            Some(n) if fs::metadata(src).is_ok_and(|m| m.len() != *n) => Err(std::io::Error::other("it changed after it was scanned")),
+            Some(_) if changed_since_copy(e, &to.join(&e.1)) => Err(std::io::Error::other("it changed after it was scanned, or its copy is gone")),
             Some(_) => fs::remove_file(src),
-            None => fs::remove_dir(src), // not empty = something new is in it
+            None => remove_folder(src), // not empty = something new is in it
         };
         if let Err(e) = r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
             stayed.push(format!("{}: {e}", src.display()));
         }
     }
     stayed
+}
+
+fn keep_marks(src: &Path, dst: &Path) {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW};
+    let Ok(m) = fs::metadata(src) else { return };
+    let marks = m.file_attributes() & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+    if marks != 0 {
+        // SAFETY: a NUL-terminated path that outlives the call.
+        unsafe { SetFileAttributesW(crate::longpath::wide(dst).as_ptr(), marks) };
+    }
+}
+
+/// `remove_dir` that takes a read-only folder too (`remove_file` does that for files by itself); one that stays keeps its mark.
+fn remove_folder(p: &Path) -> std::io::Result<()> {
+    fs::remove_dir(p).or_else(|e| {
+        let Ok(mut perm) = fs::symlink_metadata(p).map(|m| m.permissions()) else { return Err(e) };
+        if !perm.readonly() {
+            return Err(e);
+        }
+        #[allow(clippy::permissions_set_readonly_false)] // Windows only: this clears the read-only attribute, nothing more
+        perm.set_readonly(false);
+        fs::set_permissions(p, perm.clone())?;
+        fs::remove_dir(p).inspect_err(|_| {
+            perm.set_readonly(true);
+            let _ = fs::set_permissions(p, perm);
+        })
+    })
 }
 
 // ---------- ZIP / 7z ----------
@@ -423,8 +573,10 @@ fn zip_now(from: &[PathBuf], dest: &Path, p: &Progress) -> Result<(), String> {
 fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Result<(), String> {
     use crate::zipx::{self, Prepared, Writer};
     let mut entries = vec![];
+    let mut taken = HashSet::new();
     for src in from {
-        let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?;
+        let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?.to_string_lossy().into_owned();
+        let name = apart(&name, src.is_dir(), &mut taken, |_| true);
         walk(src, PathBuf::from(name), &mut entries).map_err(|e| format!("{}: {e}", src.display()))?;
     }
     entries.retain(|e| e.0 != dest); // packing the folder the archive is written into
@@ -432,7 +584,7 @@ fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Resu
     p.total_bytes.store(entries.iter().filter_map(|e| e.2).sum(), Relaxed);
     let mut w = Writer::new(std::io::BufWriter::with_capacity(1 << 20, file));
     let err = |e: &dyn std::fmt::Display, path: &Path| format!("{}: {e}", path.display());
-    for (src, rel, size) in &entries {
+    for (src, rel, size, _) in &entries {
         if size.is_none() {
             w.add_dir(&zip_name(rel), zipx::dos_time(src)).map_err(|e| err(&e, src))?;
         }
@@ -470,7 +622,7 @@ fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Resu
         Ok(())
     });
     written?;
-    for (src, rel, _) in entries.iter().filter(|e| e.2.is_some_and(|s| s > PAR_MAX)) {
+    for (src, rel, ..) in entries.iter().filter(|e| e.2.is_some_and(|s| s > PAR_MAX)) {
         w.add_stream(zip_name(rel), src, |n| { p.bytes.fetch_add(n, Relaxed); !p.cancelled() }).map_err(|e| err(&e, src))?;
         p.files.fetch_add(1, Relaxed);
     }
@@ -521,6 +673,17 @@ fn extract_selected_now(archive: &Path, names: &[String], want: &Path) -> Result
     })
 }
 
+/// An entry's data that stops when the job is cancelled.
+struct Stoppable<'a>(&'a mut dyn std::io::Read, &'a Progress);
+
+impl std::io::Read for Stoppable<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // not `Interrupted`: io::copy would just try again
+        if self.1.cancelled() { return Err(std::io::Error::other("cancelled")); }
+        self.0.read(buf)
+    }
+}
+
 /// Entry names that would land outside `out` are refused (zip-slip).
 #[cfg(test)]
 fn extract_one(archive: &Path, out: &Path) -> Result<(), String> {
@@ -530,7 +693,19 @@ fn extract_one(archive: &Path, out: &Path) -> Result<(), String> {
 fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> {
     let is7z = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z"));
     if is7z {
-        return sevenz_rust2::decompress_file(archive, out).map_err(|e| e.to_string());
+        // the library's own writing truncates what is there, so a name an earlier entry took gets "(2)" first
+        let mut files = HashSet::new();
+        let r = sevenz_rust2::decompress_file_with_extract_fn(archive, out, |entry, data, path| {
+            if p.cancelled() {
+                return Ok(false);
+            }
+            let path = if entry.is_directory() { path.clone() } else { crate::zipx::beside_earlier(path.clone(), &mut files) };
+            sevenz_rust2::default_entry_extract_fn(entry, &mut Stoppable(data, p), &path)
+        });
+        if p.cancelled() {
+            return Err("cancelled".into());
+        }
+        return r.map_err(|e| e.to_string());
     }
     crate::zipx::extract(archive, out, |t| _ = p.total_bytes.fetch_add(t, Relaxed), |n| { p.bytes.fetch_add(n, Relaxed); !p.cancelled() })
 }
@@ -607,6 +782,78 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// A selection from search results holds the same name twice: each source gets its own place (case aside, as NTFS compares).
+    #[test]
+    fn same_named_sources_stay_apart() {
+        let d = tmp("samename");
+        for s in ["x/sub", "y/sub", "dst", "back"] { fs::create_dir_all(d.join(s)).unwrap(); }
+        fs::write(d.join("x/a.txt"), "first").unwrap();
+        fs::write(d.join("y/a.txt"), "second").unwrap();
+        fs::write(d.join("x/Photo.jpg"), "big").unwrap();
+        fs::write(d.join("y/photo.jpg"), "small").unwrap();
+        fs::write(d.join("x/sub/one.txt"), "one").unwrap();
+        fs::write(d.join("y/sub/two.txt"), "two").unwrap();
+        let from: Vec<PathBuf> = ["x/a.txt", "y/a.txt", "x/Photo.jpg", "y/photo.jpg", "x/sub", "y/sub"].iter().map(|p| d.join(p)).collect();
+        let placed = copy_placed(&from, &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+        let read = |p: &str| fs::read_to_string(d.join("dst").join(p)).unwrap();
+        assert_eq!((read("a.txt"), read("a (2).txt")), ("first".into(), "second".into()));
+        assert_eq!((read("Photo.jpg"), read("photo (2).jpg")), ("big".into(), "small".into()));
+        assert!(d.join("dst/sub/one.txt").is_file() && d.join("dst/sub (2)/two.txt").is_file() && !d.join("dst/sub/two.txt").exists());
+        let targets: std::collections::HashSet<String> = placed.iter().map(|p| p.1.to_string_lossy().to_lowercase()).collect();
+        assert_eq!(targets.len(), from.len(), "the undo journal gets one place for each source");
+        // and in an archive they are two entries, not one name twice
+        zip_now(&from, &d.join("out.zip"), &Progress::new(String::new())).unwrap();
+        extract_one(&d.join("out.zip"), &d.join("back")).unwrap();
+        assert_eq!(fs::read_to_string(d.join("back/a (2).txt")).unwrap(), "second");
+        assert!(d.join("back/sub (2)/two.txt").is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_is_never_put_into_itself_however_it_is_spelled() {
+        let d = tmp("intoself");
+        let (src, sub, alias) = (d.join("src"), d.join("src").join("sub"), d.join("alias"));
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir(d.join("other")).unwrap();
+        fs::write(src.join("keep.txt"), "safe").unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&alias).arg(&src).output().unwrap().status.success());
+        let from = std::slice::from_ref(&src);
+        assert!(!can_fast_copy(from, &d.join("SRC").join("Sub")), "another case");
+        assert!(!can_fast_copy(from, &alias.join("sub")), "through a junction");
+        assert!(!can_fast_copy(from, &fs::canonicalize(&sub).unwrap()), r"a \\?\ spelling");
+        assert!(!can_fast_copy(std::slice::from_ref(&alias), &sub), "the source is the junction");
+        assert!(can_fast_copy(from, &d.join("other")) && can_fast_copy(&[src.join("keep.txt")], &sub), "no folder into itself here");
+        // the copier and the shell's operation refuse on their own, before anything is touched
+        assert!(copy_now(from, &alias.join("sub"), true, &Progress::new(String::new())).is_err());
+        assert!(crate::sh::fileop(std::ptr::null_mut(), crate::sh::Op::Move, from, &alias.join("sub")).is_err());
+        assert_eq!(fs::read_to_string(src.join("keep.txt")).unwrap(), "safe");
+        assert_eq!(fs::read_dir(&sub).unwrap().count(), 0);
+        let _ = fs::remove_dir(&alias);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_move_across_drives_keeps_read_only_and_hidden_marks_and_takes_read_only_items_away() {
+        use std::os::windows::fs::MetadataExt;
+        let d = tmp("marks");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let attrib = |f: &str, p: PathBuf| assert!(std::process::Command::new("attrib").arg(f).arg(p).status().unwrap().success());
+        attrib("+r", d.join("src/one.txt"));
+        attrib("+h", d.join("src/a"));
+        attrib("+r", d.join("src/a/b"));
+        attrib("+s", d.join("src/a/b"));
+        copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new())).unwrap();
+        assert!(!d.join("src").exists(), "nothing is left behind");
+        let marks = |p: &str| fs::metadata(d.join("dst").join(p)).unwrap().file_attributes() & 0x7;
+        assert_eq!((marks("src/one.txt"), marks("src/a"), marks("src/a/b"), marks("src")), (0x1, 0x2, 0x5, 0));
+        for p in ["dst/src/one.txt", "dst/src/a/b"] {
+            attrib("-r", d.join(p));
+        }
+        attrib("-s", d.join("dst/src/a/b"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn copies_a_tree_and_moves_it() {
         let d = tmp("copy");
@@ -638,8 +885,35 @@ mod tests {
         f.set_len(size).unwrap();
         drop(f);
         let p = Progress::new(String::new());
-        copy_file(&src, &d.join("copy.bin"), size, &p).unwrap();
+        copy_file(&src, &d.join("copy.bin"), size, true, &p).unwrap();
         assert_eq!(fs::metadata(d.join("copy.bin")).unwrap().len(), size);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_refused_unbuffered_copy_is_made_through_the_cache_and_never_removes_what_was_there() {
+        let d = tmp("refused");
+        let dst = d.join("big.bin");
+        let p = Progress::new(String::new());
+        // the card: no unbuffered I/O, and it leaves a half file behind
+        let card = |raw: bool| {
+            if raw {
+                fs::write(&dst, "half").unwrap();
+                return Err(std::io::Error::from_raw_os_error(87));
+            }
+            assert!(!dst.exists(), "the half file is gone before the second attempt");
+            fs::write(&dst, "whole")
+        };
+        with_cache_if_refused(&dst, true, &p, card).unwrap();
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "whole");
+        // a file that was there: no second attempt, nothing removed
+        let mut tries = 0;
+        assert!(with_cache_if_refused(&dst, true, &p, |_| { tries += 1; Err(std::io::Error::from_raw_os_error(87)) }).is_err());
+        assert_eq!((tries, fs::read_to_string(&dst).unwrap().as_str()), (1, "whole"));
+        // and the real call onto it
+        fs::write(d.join("src.bin"), "new").unwrap();
+        assert!(copy_file(&d.join("src.bin"), &dst, BIG, true, &p).is_err());
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "whole");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -658,10 +932,10 @@ mod tests {
         // cancelled inside a file (the callback of CopyFileExW says stop): an error and no half-written target
         let (src, dst) = (d.join("big.bin"), d.join("big-copy.bin"));
         fs::write(&src, vec![3u8; 8 << 20]).unwrap();
-        assert!(copy_file(&src, &dst, 8 << 20, &p).is_err());
+        assert!(copy_file(&src, &dst, 8 << 20, false, &p).is_err());
         assert!(!dst.exists(), "Windows deletes the half-written file");
         // not cancelled: the same call works
-        assert!(copy_file(&src, &dst, 8 << 20, &Progress::new(String::new())).is_ok());
+        assert!(copy_file(&src, &dst, 8 << 20, false, &Progress::new(String::new())).is_ok());
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -720,9 +994,11 @@ mod tests {
         tree(&d);
         let mut entries = vec![];
         walk(&d.join("src"), PathBuf::from("src"), &mut entries).unwrap();
+        fs::create_dir(d.join("dst")).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new())).unwrap();
         fs::write(d.join("src/a/late.txt"), "made after the scan").unwrap();
         fs::write(d.join("src/one.txt"), "hello, and more than it was").unwrap(); // grew after the scan
-        let stayed = remove_moved(&entries);
+        let stayed = remove_moved(&entries, &d.join("dst"));
         assert_eq!(fs::read_to_string(d.join("src/a/late.txt")).unwrap(), "made after the scan");
         assert_eq!(fs::read_to_string(d.join("src/one.txt")).unwrap(), "hello, and more than it was");
         assert!(!d.join("src/a/two.bin").exists() && !d.join("src/a/b").exists(), "what was copied is gone, an emptied folder too");
@@ -733,9 +1009,31 @@ mod tests {
         tree(&d2);
         let mut e2 = vec![];
         walk(&d2.join("src"), PathBuf::from("src"), &mut e2).unwrap();
-        assert!(remove_moved(&e2).is_empty() && !d2.join("src").exists());
+        fs::create_dir(d2.join("dst")).unwrap();
+        copy_now(&[d2.join("src")], &d2.join("dst"), false, &Progress::new(String::new())).unwrap();
+        assert!(remove_moved(&e2, &d2.join("dst")).is_empty() && !d2.join("src").exists());
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&d2);
+    }
+
+    #[test]
+    fn a_source_rewritten_at_the_same_size_after_it_was_copied_is_kept() {
+        let d = tmp("rewritten");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let mut entries = vec![];
+        walk(&d.join("src"), PathBuf::from("src"), &mut entries).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+        fs::write(d.join("src/one.txt"), "HELLO").unwrap(); // the same five bytes, new content
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::options().write(true).open(d.join("src/one.txt")).unwrap().set_modified(later).unwrap();
+        fs::remove_file(d.join("dst/src/a/two.bin")).unwrap(); // and a copy that is gone again
+        let stayed = remove_moved(&entries, &d.join("dst"));
+        assert_eq!(fs::read_to_string(d.join("src/one.txt")).unwrap(), "HELLO");
+        assert!(d.join("src/a/two.bin").is_file(), "no copy, no delete");
+        assert!(!d.join("src/a/b/empty").exists(), "what did arrive is moved");
+        assert!(stayed.iter().any(|s| s.contains("one.txt")) && stayed.iter().any(|s| s.contains("two.bin")), "{stayed:?}");
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// Review finding: unpacking a few things from a browsed archive ran on a bare thread and its error was dropped.
@@ -759,6 +1057,47 @@ mod tests {
         let e = extract_selected_now(&d.join("half.zip"), &["src".to_string()], &d.join("half")).unwrap_err();
         assert!(d.join("half").is_dir() && e.contains("is in"), "{e}");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// By hand, on real disks: `RX_BENCH_SRC` and `RX_BENCH_DST` are scratch folders (made and removed here), then
+    /// `cargo test -p rust-explorer --release bench_copy -- --ignored --nocapture`. One 1 GiB file and 1000 of 64 KiB, the source
+    /// pushed out of the cache first and the copy flushed to the disk inside the time.
+    #[test]
+    #[ignore = "writes 1 GiB into the folders named by RX_BENCH_SRC and RX_BENCH_DST"]
+    fn bench_copy() {
+        use std::{io::Write, os::windows::fs::OpenOptionsExt};
+        let (Some(src), Some(dst)) = (std::env::var_os("RX_BENCH_SRC").map(PathBuf::from), std::env::var_os("RX_BENCH_DST").map(PathBuf::from)) else { return };
+        assert!(!src.exists() && !dst.exists(), "scratch folders only");
+        fs::create_dir_all(src.join("small")).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        let block: Vec<u8> = (0..1 << 20).map(|i: u32| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        let mut big = fs::File::create(src.join("big.bin")).unwrap();
+        for _ in 0..1024 { big.write_all(&block).unwrap(); }
+        big.sync_all().unwrap();
+        drop(big);
+        for i in 0..1000 { fs::write(src.join(format!("small/{i}")), &block[..64 << 10]).unwrap(); }
+        let mut files = vec![];
+        walk(&src, PathBuf::from("src"), &mut files).unwrap();
+        let mut times = vec![];
+        for round in 0..3 {
+            for f in files.iter().filter(|e| e.2.is_some()) {
+                drop(fs::OpenOptions::new().read(true).custom_flags(0x2000_0000).open(&f.0)); // FILE_FLAG_NO_BUFFERING: drops its cache
+            }
+            let to = dst.join(round.to_string());
+            fs::create_dir(&to).unwrap();
+            let t = Instant::now();
+            copy_now(std::slice::from_ref(&src), &to, false, &Progress::new(String::new())).unwrap();
+            let mut made = vec![];
+            walk(&to, PathBuf::new(), &mut made).unwrap();
+            for f in made.iter().filter(|e| e.2.is_some()) {
+                fs::OpenOptions::new().write(true).open(&f.0).unwrap().sync_all().unwrap();
+            }
+            times.push(t.elapsed().as_secs_f64());
+            fs::remove_dir_all(&to).unwrap();
+        }
+        let mb = files.iter().filter_map(|e| e.2).sum::<u64>() as f64 / 1e6;
+        println!("BENCH {} -> {}: {times:.1?} s, {:.0} MB/s median", src.display(), dst.display(), { let mut s = times.clone(); s.sort_by(f64::total_cmp); mb / s[1] });
+        let _ = (fs::remove_dir_all(&src), fs::remove_dir_all(&dst));
     }
 
     #[test]
@@ -810,6 +1149,34 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// An archive from a case-sensitive system holds a.txt and A.txt: both arrive, neither on top of the other. And a cancel stops.
+    #[test]
+    fn archive_entries_that_differ_only_in_case_both_arrive() {
+        let d = tmp("casearc");
+        let mut z = crate::zipx::Writer::new(fs::File::create(d.join("t.zip")).unwrap());
+        fs::write(d.join("one"), "first").unwrap();
+        fs::write(d.join("two"), "second").unwrap();
+        z.add_prepared(crate::zipx::prepare("dir/a.txt".into(), &d.join("one")).unwrap()).unwrap();
+        z.add_prepared(crate::zipx::prepare("DIR/A.txt".into(), &d.join("two")).unwrap()).unwrap();
+        z.finish().unwrap();
+        let mut z = sevenz_rust2::ArchiveWriter::create(d.join("t.7z")).unwrap();
+        for (name, data) in [("dir/a.txt", "first"), ("DIR/A.txt", "second")] {
+            z.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file(name), Some(data.as_bytes())).unwrap();
+        }
+        z.finish().unwrap();
+        for a in ["t.zip", "t.7z"] {
+            let out = d.join(format!("out-{a}"));
+            extract_one(&d.join(a), &out).unwrap();
+            let read = |n: &str| fs::read_to_string(out.join("dir").join(n)).unwrap();
+            assert_eq!((read("a.txt"), read("A (2).txt")), ("first".into(), "second".into()), "{a}");
+            let p = Progress::new(String::new());
+            p.cancel.store(true, Relaxed);
+            extract_now(&[d.join(a)], &d, &p).unwrap(); // a cancel is not an error
+            assert!(!d.join("t").exists(), "{a}: nothing is left of a cancelled unpack");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn unpacks_7z() {
         let d = tmp("7z");
@@ -858,7 +1225,7 @@ mod tests {
         extract_one(&z, &c).unwrap();
         println!("LIVE ours unpacked in {:?}", t.elapsed());
         let mut bad = 0;
-        for (path, rel, size) in &files {
+        for (path, rel, size, _) in &files {
             if size.is_none() {
                 continue;
             }
@@ -912,6 +1279,15 @@ mod tests {
         assert!(!same_volume(Path::new(r"C:\a"), Path::new(r"D:\a")));
         assert_eq!(zip_name(Path::new(r"a\b\c.txt")), "a/b/c.txt");
         assert!(is_archive(Path::new("x.ZIP")) && is_archive(Path::new("y.7z")) && !is_archive(Path::new("z.rar")));
+    }
+
+    #[test]
+    fn one_file_at_a_time_on_a_spinning_or_a_shared_disk_and_many_only_between_two_ssds() {
+        let (hdd, ssd0, ssd1, unknown) = ((Some(true), Some(1)), (Some(false), Some(0)), (Some(false), Some(2)), (None, None));
+        assert_eq!((io_threads(hdd, ssd0), io_threads(ssd0, hdd), io_threads(unknown, hdd)), (1, 1, 1));
+        assert_eq!(io_threads(ssd0, ssd0), 1);
+        assert_eq!((io_threads(ssd0, unknown), io_threads(unknown, unknown), io_threads((Some(false), None), ssd0)), (2, 2, 2));
+        assert!((3..=8).contains(&io_threads(ssd0, ssd1)));
     }
 
     #[test]

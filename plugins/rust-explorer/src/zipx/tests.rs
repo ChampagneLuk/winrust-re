@@ -181,10 +181,13 @@ fn times_survive_a_round_trip() {
 
 #[test]
 fn old_dos_names_and_cancel() {
-    assert_eq!(CP437_HIGH.chars().count(), 128);
-    assert_eq!(decode_name(&[0x82, b'a', 0x94], 0), "éaö");
-    assert_eq!(decode_name("é.txt".as_bytes(), 0), "é.txt");
-    assert_eq!(decode_name(&[b'a', 0xFF], 0x800), "a\u{FFFD}");
+    assert_eq!(decode_name(&[0x82, b'a', 0x94], 0, 437), "éaö");
+    assert_eq!(decode_name("é.txt".as_bytes(), 0, 437), "é.txt");
+    assert_eq!(decode_name(&[b'a', 0xFF], 0x800, 437), "a\u{FFFD}");
+    // an archive made on a Russian or Chinese Windows without the UTF-8 flag (#1115): that system's DOS code page
+    assert_eq!(decode_name(&[0x8E, 0xE2, 0xE7, 0xF1, 0xE2], 0, 866), "Отчёт");
+    assert_eq!(decode_name(&[0xD7, 0xEE, 0xD0, 0xC2, 0xB0, 0xE6], 0, 936), "\u{6700}\u{65b0}\u{7248}");
+    assert_eq!(decode_name(&[b'c', 0x82], 0, 936), "c\u{e9}", "not valid in the system's page: 437, as before");
     let d = tmp("cancel");
     fs::write(d.join("a.txt"), sample(3_000_000, 31)).unwrap();
     let mut w = Writer::new(fs::File::create(d.join("o.zip")).unwrap());
@@ -294,4 +297,26 @@ fn browses_an_archive_like_folders() {
     assert_eq!(split_zip(&z), Some((z.clone(), String::new())));
     assert_eq!(split_zip(&d), None);
     let _ = fs::remove_dir_all(&d);
+}
+
+/// #1245: the data of stored blocks is written (and a cancel seen) as it comes, not held until the entry ends.
+#[test]
+fn stored_blocks_are_written_as_they_come() {
+    // stored blocks by hand: a header byte, LEN, NLEN, the bytes
+    let data = noise(2_000_000);
+    let mut z = vec![];
+    let chunks: Vec<&[u8]> = data.chunks(60_000).collect();
+    for (i, c) in chunks.iter().enumerate() {
+        z.push(u8::from(i + 1 == chunks.len()));
+        z.extend_from_slice(&(c.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(c.len() as u16)).to_le_bytes());
+        z.extend_from_slice(c);
+    }
+    let (mut back, mut calls) = (vec![], 0);
+    let (crc, total) = inflate(&z[..], &mut back, &mut |_| { calls += 1; true }).unwrap();
+    assert!(back == data && total == data.len() as u64 && crc == crc32(0, &data));
+    assert!(calls >= 2, "written in {calls} step(s)");
+    let mut seen = 0;
+    let e = inflate(&z[..], &mut io::sink(), &mut |n| { seen += n; false }).unwrap_err();
+    assert!(e.kind() == io::ErrorKind::Interrupted && seen < data.len() as u64, "{seen}");
 }

@@ -163,9 +163,9 @@ fn lower(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
 
-/// `paths` pasted or dropped into `dir` as (source, where it lands by its own name).
+/// `paths` pasted or dropped into `dir` as (source, where the shell puts it: `sh::fileop` names them the same way).
 fn by_name(paths: &[PathBuf], dir: &Path) -> Vec<(PathBuf, PathBuf)> {
-    paths.iter().filter_map(|p| p.file_name().map(|n| (p.clone(), dir.join(n)))).collect()
+    jobs::batch_names(paths, dir).into_iter().map(|(p, n)| (p, dir.join(n))).collect()
 }
 
 /// A move or a copy of `paths` into `dir` through the shell (a paste, a drop): what is recorded depends on how it came out. A name that
@@ -178,6 +178,13 @@ pub fn shell_paste(h: *mut c_void, cut: bool, paths: &[PathBuf], dir: &PathBuf) 
     let plan = by_name(paths, dir);
     let clear = plan.len() != paths.len() || jobs::clashes(paths, dir) || plan.iter().any(|(a, b)| lower(a) == lower(b));
     let r = sh::fileop(h, if cut { sh::Op::Move } else { sh::Op::Copy }, paths, dir);
+    // said here: the callers (a drop, a paste) drop the error, and the shell has no box of its own for a folder into itself or a
+    // source that is not there any more (a cancel says nothing)
+    if let Err(e) = &r
+        && let Some(text) = cancelled_or(e, dir)
+    {
+        crate::warn(h, &text);
+    }
     let landed = plan.iter().all(|(_, to)| exists(to));
     let sources_gone = plan.iter().all(|(from, _)| !exists(from));
     if r.is_ok() {
@@ -337,16 +344,14 @@ fn move_back(h: *mut c_void, p: &Pair) -> Step<Pair> {
     if p.seen.as_ref().is_some_and(|s| *s != now) {
         return Step::Refused(changed_text(cur));
     }
-    let case_only = lower(cur) == lower(want); // Foo -> foo is the same file under another spelling
+    let case_only = lower(cur) == lower(want); // Foo -> foo may be the same file under another spelling: NTFS decides (move_new)
     if !case_only && exists(want) {
         return Step::Refused(taken_text(want));
     }
     if let Some(dir) = want.parent().filter(|d| !d.as_os_str().is_empty() && !exists(d)) {
         return Step::Refused(folder_missing_text(dir));
     }
-    let r = if case_only {
-        fs::rename(cur, want).map_err(|e| failed_text(want, &e))
-    } else if jobs::same_volume(cur, want) {
+    let r = if case_only || jobs::same_volume(cur, want) {
         recycle::move_new(cur, want).map_err(|e| failed_text(want, &e))
     } else {
         match sh::place_as(h, false, cur, want) {
@@ -687,6 +692,24 @@ mod tests {
     }
 
     #[test]
+    fn an_undo_does_not_take_a_lookalike_name_for_a_change_of_case() {
+        let d = tmp("kelvin");
+        fs::write(d.join("k.txt"), "mine").unwrap();
+        let act = moved(&d.join("k.txt"), &d.join("\u{212A}.txt")); // two files to NTFS, one to to_lowercase
+        fs::write(d.join("k.txt"), "someone else's").unwrap();
+        let r = reverse(NO_WINDOW, act);
+        assert!(r.done.is_none() && r.notes.len() == 1, "{:?}", r.notes);
+        assert_eq!(fs::read_to_string(d.join("k.txt")).unwrap(), "someone else's");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_journal_of_a_shell_paste_gives_same_named_sources_a_place_each() {
+        let plan = by_name(&[PathBuf::from(r"C:\x\a.txt"), PathBuf::from(r"C:\y\A.txt")], Path::new(r"C:\wr-no-such-folder"));
+        assert_ne!(lower(&plan[0].1), lower(&plan[1].1), "{plan:?}");
+    }
+
+    #[test]
     fn an_item_that_changed_after_the_move_is_left_where_it_is() {
         let d = tmp("changed");
         fs::create_dir_all(d.join("to")).unwrap();
@@ -810,6 +833,23 @@ mod tests {
         assert!(r.left.is_none() && r.done.is_none() && r.notes.len() == 1);
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    #[ignore = "runs the shell's file operation (COM) on temp folders; run it by hand with --ignored"]
+    fn the_shell_keeps_same_named_sources_apart_and_undo_takes_each_back() {
+        sh::init();
+        let d = tmp("shellsame");
+        for s in ["x", "y", "dst"] { fs::create_dir_all(d.join(s)).unwrap(); }
+        fs::write(d.join("x/a.txt"), "first").unwrap();
+        fs::write(d.join("y/a.txt"), "second").unwrap();
+        shell_paste(NO_WINDOW, true, &[d.join("x").join("a.txt"), d.join("y").join("a.txt")], &d.join("dst")).unwrap();
+        assert_eq!(fs::read_to_string(d.join("dst/a.txt")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(d.join("dst/a (2).txt")).unwrap(), "second");
+        undo(NO_WINDOW).unwrap();
+        assert_eq!(fs::read_to_string(d.join("x/a.txt")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(d.join("y/a.txt")).unwrap(), "second");
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// The shell does the placing (a COM apartment, its own copy engine) in a temp folder; nothing goes near the Recycle Bin.

@@ -42,17 +42,26 @@ fn purge_flags(op: Op) -> Option<FILEOPERATION_FLAGS> {
 /// into the folder it came from still becomes "name - Copy". Renaming every clash on the quiet doubled folders and left the old file
 /// under the name people open (#433).
 pub fn fileop(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Result<()> {
+    if matches!(op, Op::Copy | Op::Move)
+        && let Some(why) = crate::jobs::into_itself(from, to)
+    {
+        return Err(Error::new(E_INVALIDARG, why));
+    }
     unsafe {
         let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         fo.SetOwnerWindow(HWND(h))?;
         fo.SetOperationFlags(purge_flags(op).unwrap_or(if matches!(op, Op::Delete) { FOF_ALLOWUNDO } else { FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR }))?;
         let item = |p: &PathBuf| SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wide(p).as_ptr()), None);
         let dest = if matches!(op, Op::Delete | Op::Purge { .. }) { None } else { Some(item(to)?) };
+        // a second source of one name goes in under a numbered one: never onto, or into, the first (a delete has no names)
+        let names = if dest.is_some() { crate::jobs::batch_names(from, to) } else { Vec::new() };
         for p in from {
             let it = item(p)?;
+            let renamed = names.iter().find(|(s, n)| s == p && p.file_name().is_some_and(|own| own.to_string_lossy() != *n)).map(|(_, n)| wide(std::path::Path::new(n)));
+            let new = renamed.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
             match (op, &dest) {
-                (Op::Copy, Some(d)) => fo.CopyItem(&it, d, PCWSTR::null(), None)?,
-                (Op::Move, Some(d)) => fo.MoveItem(&it, d, PCWSTR::null(), None)?,
+                (Op::Copy, Some(d)) => fo.CopyItem(&it, d, new, None)?,
+                (Op::Move, Some(d)) => fo.MoveItem(&it, d, new, None)?,
                 _ => fo.DeleteItem(&it, None)?,
             }
         }

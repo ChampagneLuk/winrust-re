@@ -73,7 +73,20 @@ pub(crate) fn protected(p: &str) -> bool {
     }
     let profile = var("USERPROFILE");
     let users = profile.as_ref().and_then(|p| p.rsplit_once('\\').map(|(d, _)| d.to_string()));
-    ["ProgramFiles", "ProgramFiles(x86)", "ProgramData"].iter().filter_map(|k| var(k)).chain(profile).chain(users).any(|x| l == x)
+    // any user's profile, Public and Default included
+    if users.as_ref().is_some_and(|u| l.rsplit_once('\\').is_some_and(|(d, _)| d == u.as_str())) {
+        return true;
+    }
+    // the folders themselves, not what is in them
+    const OWN: [&str; 13] = ["appdata", r"appdata\local", r"appdata\local\programs", r"appdata\locallow", r"appdata\roaming", "desktop", "documents", "downloads", "pictures", "music", "videos", "favorites", "onedrive"];
+    let homes = [profile.clone(), var("OneDrive"), var("PUBLIC")];
+    if homes.iter().flatten().any(|h| l.strip_prefix(h.as_str()).and_then(|r| r.strip_prefix('\\')).is_some_and(|r| OWN.contains(&r))) {
+        return true;
+    }
+    if var("ProgramFiles").is_some_and(|p| l == format!("{p}\\windowsapps")) {
+        return true;
+    }
+    ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "OneDrive", "PUBLIC"].iter().filter_map(|k| var(k)).chain(profile).chain(users).any(|x| l == x)
 }
 
 // The menu is drawn inside the card (no system popup: that one is light-themed and its modal loop
@@ -179,12 +192,21 @@ pub(crate) unsafe fn finish_rename(h: HWND) {
     }
     let dst = format!("{dir}\\{new}");
     if new != cur
-        && let Err(e) = fs::rename(&old, &dst)
+        && let Err(e) = rename_keep(&old, &dst)
     {
         ask_box(h, &format!("Cannot rename:\n{e}"), MB_OK | MB_ICONERROR);
         return;
     }
     end_rename(h, Some(dst));
+}
+
+/// Renames `from` to `to` without replacing anything: `fs::rename` takes the old file's place on Windows. A change of letter case
+/// only goes through (NTFS knows the file as itself).
+fn rename_keep(from: &str, to: &str) -> std::io::Result<()> {
+    // past MAX_PATH the call wants the \\?\ form
+    let long = |p: &str| if p.len() >= 248 && p.as_bytes().get(1) == Some(&b':') { wide(&format!(r"\\?\{p}")) } else { wide(p) };
+    // SAFETY: two NUL-terminated paths that outlive the call. No MOVEFILE_REPLACE_EXISTING.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(long(from).as_ptr(), long(to).as_ptr(), 0) } == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
 pub(crate) fn recycle(p: &str) -> Result<(), String> {
@@ -219,4 +241,42 @@ pub(crate) unsafe fn remove(h: HWND, p: &str, purge: bool) {
             note(&format!("Cannot delete:\n{e}"), MB_OK | MB_ICONERROR);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_folders_are_protected_but_not_their_files() {
+        let home = std::env::var("USERPROFILE").unwrap();
+        for f in ["AppData", r"AppData\Roaming", r"AppData\Local", "Documents", "desktop", "Downloads", "OneDrive"] {
+            assert!(protected(&format!("{home}\\{f}")), "{f}");
+        }
+        let users = home.rsplit_once('\\').unwrap().0;
+        assert!(protected(&format!(r"{users}\Somebody Else")), "another user's profile");
+        assert!(protected(&std::env::var("CommonProgramFiles").unwrap()));
+        assert!(!protected(&format!(r"{home}\Documents\a.txt")) && !protected(&format!(r"{home}\Projects")));
+    }
+
+    #[test]
+    fn a_rename_never_replaces_another_file() {
+        let d = std::env::temp_dir().join(format!("rs-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let p = |n: &str| format!(r"{}\{n}", d.display());
+        fs::write(p("a.txt"), "a").unwrap();
+        fs::write(p("Отчёт.txt"), "theirs").unwrap();
+        assert!(rename_keep(&p("a.txt"), &p("отчёт.txt")).is_err());
+        assert_eq!(fs::read_to_string(p("Отчёт.txt")).unwrap(), "theirs");
+        rename_keep(&p("a.txt"), &p("A.txt")).unwrap(); // its own name in another case
+        assert!(fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name() == "A.txt"));
+        // a path past MAX_PATH
+        let deep = p(&["a-rather-long-folder-name-to-pass-the-limit-of-windows-paths"; 5].join(r"\"));
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(format!(r"{deep}\x.txt"), "x").unwrap();
+        rename_keep(&format!(r"{deep}\x.txt"), &format!(r"{deep}\y.txt")).unwrap();
+        assert!(fs::metadata(format!(r"{deep}\y.txt")).is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

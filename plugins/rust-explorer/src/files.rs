@@ -192,25 +192,78 @@ pub(crate) fn paste(h: HWND, dir: &PathBuf) {
     if zipx::split_zip(dir).is_some() { return; } // an archive is read-only here
     let Some((paths, cut)) = sh::clip_get() else {
         // no file paths: shell items (copied in Explorer from a .zip or a phone) are copied by the shell, anything else is ignored
-        let _ = sh::paste_items(h, dir);
+        if let Err(e) = sh::paste_items(h, dir)
+            && e.code() != windows::Win32::Foundation::E_ABORT
+        {
+            warn(h, &e.message());
+        }
         return;
     };
+    // the clipboard keeps a cut until it has arrived: pasting it again meanwhile must not move the same files a second time
+    if cut && on_its_way(&paths) { return; }
+    let merge = cut && folder_merge(&paths, dir);
+    let fast = direct_copy(&paths, dir, cut);
+    if jobs::busy() && (merge || fast) {
+        // one job at a time: this one waits for the running one (the shell, on this thread, would freeze the window, or find a
+        // folder that is still being copied onto itself, #985)
+        QUEUE.lock().unwrap().push(Queued { h: h as isize, paths, dir: dir.clone(), cut });
+        return;
+    }
     // A move on the same drive is a rename, quick on the calling thread; only a taken folder name makes it a merge, which the shell does
     // file by file: that goes to a worker (the shell's own boxes and undo stay), and the window keeps answering (#842)
-    if cut && folder_merge(&paths, dir) && !jobs::busy() {
+    if merge {
         *PENDING_CUT.lock().unwrap() = paths.clone();
-        if jobs::shell_move(h as isize, paths.clone(), dir.clone()) { return; }
+        if jobs::shell_transfer(h as isize, paths.clone(), dir.clone(), true) { return; }
         PENDING_CUT.lock().unwrap().clear();
     }
-    // a name taken by another item in `dir` goes to the shell, which asks what to do with it (replace, skip, decide for each); our copier
-    // would only rename (#433). A copy into the folder the item is already in is not a clash: our copier makes "name (2)" (#831)
-    let fast = jobs::can_fast_copy(&paths, dir) && !(cut && paths.iter().all(|p| jobs::same_volume(p, dir))) && !jobs::clashes(&paths, dir) && jobs::writable(dir);
-    if fast && !jobs::busy() {
-        // the clipboard is emptied when the move has arrived (cut_finished, from WM_JOB), not before: a failed or cancelled move keeps its cut
-        if cut { *PENDING_CUT.lock().unwrap() = paths.clone(); }
-        if !jobs::copy(h as isize, paths, dir.clone(), cut) { PENDING_CUT.lock().unwrap().clear(); }
+    if fast {
+        start_copy(h as isize, paths, dir.clone(), cut);
     } else if undo::shell_paste(h, cut, &paths, dir).is_ok() && cut {
         sh::clip_clear();
+    }
+}
+
+/// Our own copier can take `paths` into `dir`: not a rename on one drive, no name taken by another item (that goes to the shell, which
+/// asks what to do with it: replace, skip, decide for each; our copier would only rename, #433; a copy into the folder the item is
+/// already in is no clash, our copier makes "name (2)", #831), and no elevation needed.
+fn direct_copy(paths: &[PathBuf], dir: &Path, cut: bool) -> bool {
+    jobs::can_fast_copy(paths, dir) && !(cut && paths.iter().all(|p| jobs::same_volume(p, dir))) && !jobs::clashes(paths, dir) && jobs::writable(dir)
+}
+
+/// The clipboard is emptied when a move has arrived (cut_finished, from WM_JOB), not before: a failed or cancelled move keeps its cut.
+fn start_copy(h: isize, paths: Vec<PathBuf>, dir: PathBuf, cut: bool) -> bool {
+    if cut { *PENDING_CUT.lock().unwrap() = paths.clone(); }
+    let started = jobs::copy(h, paths, dir, cut);
+    if !started { PENDING_CUT.lock().unwrap().clear(); }
+    started
+}
+
+/// A paste that came while a job was running.
+struct Queued { h: isize, paths: Vec<PathBuf>, dir: PathBuf, cut: bool }
+
+static QUEUE: std::sync::Mutex<Vec<Queued>> = std::sync::Mutex::new(Vec::new());
+
+/// A cut of exactly these is being moved, or waits for its turn.
+fn on_its_way(paths: &[PathBuf]) -> bool {
+    *PENDING_CUT.lock().unwrap() == paths || QUEUE.lock().unwrap().iter().any(|q| q.cut && q.paths == paths)
+}
+
+/// Starts the next paste that waited. The disk may have changed meanwhile, so it is judged again; what is the shell's goes to a
+/// worker too: this runs inside the window's WM_JOB, where no box may come up.
+fn run_queued() {
+    while !jobs::busy() {
+        let q = {
+            let mut list = QUEUE.lock().unwrap();
+            if list.is_empty() { return; }
+            list.remove(0)
+        };
+        let started = if direct_copy(&q.paths, &q.dir, q.cut) {
+            start_copy(q.h, q.paths, q.dir, q.cut)
+        } else {
+            if q.cut { *PENDING_CUT.lock().unwrap() = q.paths.clone(); }
+            jobs::shell_transfer(q.h, q.paths, q.dir, q.cut)
+        };
+        if started { return; }
     }
 }
 
@@ -229,10 +282,11 @@ pub(crate) fn clears_cut(pending: &[PathBuf], ok: bool, clip: Option<(Vec<PathBu
     ok && !pending.is_empty() && clip.is_some_and(|(paths, cut)| cut && paths == pending)
 }
 
-/// The copier's job ended (WM_JOB), `ok` = with no error: empties the clipboard of a cut that arrived.
+/// The copier's job ended (WM_JOB), `ok` = with no error: empties the clipboard of a cut that arrived, and starts what waited.
 pub(crate) fn cut_finished(ok: bool) {
     let pending = std::mem::take(&mut *PENDING_CUT.lock().unwrap());
     if clears_cut(&pending, ok, if pending.is_empty() { None } else { sh::clip_get() }) { sh::clip_clear(); }
+    run_queued();
 }
 
 pub(crate) fn warn(h: HWND, text: &str) {
@@ -256,14 +310,40 @@ pub(crate) fn zip_names(paths: &[PathBuf]) -> Option<(PathBuf, Vec<String>)> {
 pub(crate) fn materialize(arc: &Path, names: &[String]) -> Result<Vec<PathBuf>, String> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let root = env::temp_dir().join("WinRust-zip");
-    for e in fs::read_dir(&root).into_iter().flatten().flatten() {
-        if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > std::time::Duration::from_secs(86_400)) {
+    sweep_taken_out(&root, std::time::Duration::from_secs(86_400));
+    // never into a folder an earlier run left behind under the same process id
+    let out = loop {
+        let out = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
+        if !out.exists() { break out; }
+    };
+    zipx::extract_some(arc, names, &out)?;
+    let _ = fs::write(out.with_extension("done"), ""); // newer than anything just taken out
+    Ok(names.iter().map(|n| out.join(n.rsplit('/').next().unwrap_or(n))).collect())
+}
+
+/// Removes the folders under `root` that are older than `older`, except those somebody has worked in since: a file opened out of an
+/// archive and edited exists nowhere else.
+fn sweep_taken_out(root: &Path, older: std::time::Duration) {
+    for e in fs::read_dir(root).into_iter().flatten().flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_dir() || !m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > older) { continue; }
+        let marker = e.path().with_extension("done");
+        // a folder of an older version has no marker: what was written a minute after it was made is the user's
+        let since = fs::metadata(&marker).and_then(|m| m.modified()).or_else(|_| m.created().map(|t| t + std::time::Duration::from_secs(60)));
+        if since.is_ok_and(|since| !changed_after(&e.path(), since)) {
             let _ = fs::remove_dir_all(e.path());
+            let _ = fs::remove_file(marker);
         }
     }
-    let out = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
-    zipx::extract_some(arc, names, &out)?;
-    Ok(names.iter().map(|n| out.join(n.rsplit('/').next().unwrap_or(n))).collect())
+}
+
+/// Some file under `dir` was written after `since` (or cannot be looked at).
+fn changed_after(dir: &Path, since: std::time::SystemTime) -> bool {
+    fs::read_dir(dir).map_or(true, |mut it| it.any(|e| match e.and_then(|e| Ok((e.metadata()?, e.path()))) {
+        Ok((m, p)) if m.is_dir() => changed_after(&p, since),
+        Ok((m, _)) => m.modified().map_or(true, |t| t > since),
+        Err(_) => true,
+    }))
 }
 
 /// `paths` as files on disk: unchanged, or taken out of the archive they are in first.
@@ -353,6 +433,26 @@ mod tests {
         assert!(!super::clears_cut(&pending, true, Some((vec![p(r"C:\a"), p(r"C:\b")], false))), "it was copied again meanwhile");
         assert!(!super::clears_cut(&pending, true, Some((vec![p(r"C:\z")], true))), "something else was cut meanwhile");
         assert!(!super::clears_cut(&pending, true, None));
+    }
+
+    /// Copies only: the clipboard is not touched.
+    #[test]
+    fn a_paste_made_while_a_job_runs_waits_and_starts_when_it_ends() {
+        let d = env::temp_dir().join(format!("rx-queue-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("dst")).unwrap();
+        fs::write(d.join("a.txt"), "a").unwrap();
+        let cut = vec![d.join("never-moved")];
+        QUEUE.lock().unwrap().push(Queued { h: 0, paths: cut.clone(), dir: d.join("dst"), cut: true });
+        assert!(on_its_way(&cut) && !on_its_way(&[d.join("a.txt")]), "the queued cut is not pasted twice");
+        QUEUE.lock().unwrap().clear();
+        QUEUE.lock().unwrap().push(Queued { h: 0, paths: vec![d.join("a.txt")], dir: d.join("dst"), cut: false });
+        cut_finished(true);
+        let t = std::time::Instant::now();
+        while jobs::busy() && t.elapsed().as_secs() < 10 { std::thread::sleep(std::time::Duration::from_millis(20)); }
+        assert_eq!(fs::read_to_string(d.join("dst/a.txt")).unwrap(), "a");
+        assert!(QUEUE.lock().unwrap().is_empty());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -448,6 +548,25 @@ mod tests {
         assert_eq!(new_entry_named(&d, "Dir", true).as_deref(), Some("Dir"));
         assert_eq!(new_entry_named(&d, "Dir", true).as_deref(), Some("Dir (2)"));
         assert_eq!(fs::read_to_string(d.join("New.txt")).unwrap(), "theirs");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_was_taken_out_of_an_archive_and_edited_is_not_swept_away() {
+        let d = std::env::temp_dir().join(format!("rx-sweep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (edited, untouched) = (d.join("1-0"), d.join("1-1"));
+        for out in [&edited, &untouched] {
+            fs::create_dir_all(out.join("sub")).unwrap();
+            fs::write(out.join("sub/a.txt"), "as unpacked").unwrap();
+            // the marker is written after the unpacking, and everything unpacked is older than it
+            fs::write(out.with_extension("done"), "").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        fs::write(edited.join("sub/a.txt"), "the user's own words").unwrap();
+        sweep_taken_out(&d, std::time::Duration::ZERO);
+        assert_eq!(fs::read_to_string(edited.join("sub/a.txt")).unwrap(), "the user's own words");
+        assert!(!untouched.exists() && !untouched.with_extension("done").exists());
         let _ = fs::remove_dir_all(&d);
     }
 

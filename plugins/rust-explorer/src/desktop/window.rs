@@ -303,11 +303,11 @@ pub(crate) fn renamed_row(row: &str, typed: &str, is_dir: bool) -> String {
 }
 
 /// Renames `from` to `to` without replacing anything: a name that is taken is an error (`fs::rename` takes the old file's place on
-/// Windows, and renaming a.txt to an existing b.txt would lose b.txt). A change of letter case only is the same file: that one is
-/// the rename of a name onto itself.
+/// Windows, and renaming a.txt to an existing b.txt would lose b.txt). A change of letter case only needs no special way: NTFS knows
+/// the file as itself. What counts as "the same name" is left to NTFS, whose table is narrower than Rust's lower case (the Kelvin
+/// sign and "k" are two files).
 pub(crate) fn rename_keep(from: &Path, to: &Path) -> std::io::Result<()> {
     if from == to { return Ok(()); }
-    if from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase() { return fs::rename(from, to); }
     recycle::move_new(from, to)
 }
 
@@ -837,6 +837,12 @@ mod tests {
         assert!(!a.exists() && d.join("c.txt").exists());
         rename_keep(&b, &b).unwrap();
         rename_keep(&b, &d.join("B.txt")).unwrap();
+        // two files to NTFS, one to Rust's to_lowercase
+        let (k, kelvin) = (d.join("k.txt"), d.join("\u{212A}.txt"));
+        std::fs::write(&k, "k").unwrap();
+        std::fs::write(&kelvin, "kelvin").unwrap();
+        assert!(rename_keep(&k, &kelvin).is_err());
+        assert_eq!(std::fs::read_to_string(&kelvin).unwrap(), "kelvin");
         assert!(std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name() == "B.txt"));
         let _ = std::fs::remove_dir_all(&d);
     }
