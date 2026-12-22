@@ -20,9 +20,9 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 28] = [
+pub const STATES: [&str; 29] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
-    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share",
+    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -88,6 +88,7 @@ fn tree() -> HashMap<PathBuf, Vec<Row>> {
     put(r"Z:\Design", vec![f("winrust-redesign.fig", "2026-11-26 09:30", 38_797_312)]);
     put(HOME, vec![d("Desktop", "2026-11-26 08:13"), d("Documents", "2026-11-25 18:44"), d("Downloads", "2026-11-26 08:15"), d("Music", "2026-10-02 12:00"), d("Pictures", "2026-11-26 07:44"), d("Videos", "2026-09-28 21:15")]);
     put(&format!(r"{HOME}\Desktop"), vec![f("WinRust.lnk", "2026-11-26 08:13", 1100), f("todo.txt", "2026-11-24 22:15", 640)]);
+
     put(&format!(r"{HOME}\Documents"), vec![d("Contracts", "2026-10-12 11:20"), f("Plan 2027.docx", "2026-11-25 18:44", 49_152), f("budget.xlsx", "2026-11-19 09:05", 31_744), f("Client brief.pdf", "2026-11-03 15:40", 812_000)]);
     put(&format!(r"{HOME}\Documents\Contracts"), vec![f("lease.pdf", "2026-09-14 12:00", 420_000)]);
     put(&format!(r"{HOME}\Downloads"), vec![f("WinRust.exe", "2026-11-26 08:15", 8_178_892), f("wallpaper.jpg", "2026-11-26 07:58", 4_299_161), f("invoice-november.pdf", "2026-11-25 16:02", 225_280), f("setup-logs.zip", "2026-11-22 10:41", 1_363_148), f("Inter-4.0.zip", "2026-11-04 09:12", 5_872_025), f("screenshot-2026-10-29.png", "2026-10-29 14:20", 812_000)]);
@@ -491,6 +492,13 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
     }
     match state {
+        "shortcuts" => {
+            // the desktop's shortcut, shown as Explorer shows it
+            let desktop = format!(r"{HOME}\Desktop");
+            fm.tabs = vec![p(&desktop)];
+            go(&mut fm, &desktop, &mut cx);
+            fm.select_names(&["WinRust.lnk".to_string()]);
+        }
         "recycle-bin-loading" => {
             fake.slow.store(true, Relaxed);
             go(&mut fm, "bin", &mut cx);

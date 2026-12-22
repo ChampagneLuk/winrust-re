@@ -178,6 +178,15 @@ impl Geo {
     }
 }
 
+/// The name of a file as the window shows it: a shortcut without its `.lnk`, as Explorer has it.
+#[must_use]
+pub fn display_name(name: &str, dir: bool) -> &str {
+    match name.len().checked_sub(4).filter(|&cut| !dir && cut > 0 && name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".lnk")) {
+        Some(cut) => &name[..cut],
+        None => name,
+    }
+}
+
 /// Where a drop would land.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropAt {
@@ -532,7 +541,8 @@ impl Fm {
         if self.at_bin() {
             return self.bin.get(i).map_or_else(|| r.name.clone(), BinItem::name);
         }
-        if self.searching() { Path::new(&r.name).file_name().map_or_else(|| r.name.clone(), |n| n.to_string_lossy().into_owned()) } else { r.name.clone() }
+        let name = if self.searching() { Path::new(&r.name).file_name().map_or_else(|| r.name.clone(), |n| n.to_string_lossy().into_owned()) } else { r.name.clone() };
+        display_name(&name, r.dir).to_string()
     }
 
     // -----------------------------------------------------------------------------------------------------------------

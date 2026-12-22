@@ -12,7 +12,7 @@ use winrust_ui::{
 use super::{
     backend::{Do, Flag},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE},
-    model::{Fm, ID_LIST, Ren, TAG_FOLDER, TAG_ITEM, TAG_PLACE, TAG_PURGE, View, bin_dir, is_pc_address, pc_dir},
+    model::{Fm, ID_LIST, Ren, TAG_FOLDER, TAG_ITEM, TAG_PLACE, TAG_PURGE, View, bin_dir, display_name, is_pc_address, pc_dir},
 };
 
 // the choices of the folder's menu
@@ -197,10 +197,12 @@ impl Fm {
             return;
         }
         let Some(r) = self.rows.get(i) else { return };
+        // a shortcut is renamed without its hidden `.lnk`
+        let shown = display_name(&r.name, r.dir);
         let mut field = TextField::new();
-        field.set_text(&r.name);
+        field.set_text(shown);
         // a file's name is selected without its extension, as in Explorer
-        let stem = if r.dir { r.name.len() } else { r.name.rfind('.').filter(|&d| d > 0).unwrap_or(r.name.len()) };
+        let stem = if r.dir || shown != r.name { shown.len() } else { shown.rfind('.').filter(|&d| d > 0).unwrap_or(shown.len()) };
         field.anchor = 0;
         field.caret = stem;
         self.ren = Some(Ren { name: r.name.clone(), field, bad: 0 });
@@ -221,7 +223,11 @@ impl Fm {
     /// Enter in the box, or the box losing the pointer: renames when the name is good, shakes and says why when it is not.
     pub fn rename_commit(&mut self, cx: &mut Cx) {
         let Some(r) = self.ren.as_mut() else { return };
-        let (old, new) = (r.name.clone(), r.field.text.trim().to_string());
+        let (old, typed) = (r.name.clone(), r.field.text.trim().to_string());
+        // what the box did not show stays on the name
+        let hidden = old.len() - display_name(&old, self.rows.iter().any(|x| x.dir && x.name == old)).len();
+        let new = if typed.is_empty() { typed } else { format!("{typed}{}", &old[old.len() - hidden..]) };
+        let Some(r) = self.ren.as_mut() else { return };
         if new.is_empty() || new == old {
             return self.rename_cancel(cx);
         }

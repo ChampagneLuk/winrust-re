@@ -712,9 +712,9 @@ impl Fm {
                     } else if let Some(b) = bin.get(i) {
                         b.name()
                     } else if hits {
-                        std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned())
+                        display_name(&std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned()), row.dir).to_string()
                     } else {
-                        row.name.clone()
+                        display_name(&row.name, row.dir).to_string()
                     };
                     let renaming = ren.as_ref().is_some_and(|rn| rn.name == row.name) && !pc && st.cursor;
                     if renaming {
@@ -828,9 +828,9 @@ impl Fm {
                 } else if let Some(b) = bin.get(i) {
                     b.name()
                 } else if hits {
-                    std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned())
+                    display_name(&std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned()), row.dir).to_string()
                 } else {
-                    row.name.clone()
+                    display_name(&row.name, row.dir).to_string()
                 };
                 let renaming = ren.as_ref().is_some_and(|rn| rn.name == row.name) && !pc && st.cursor;
                 let nfont = Font::new(12.0, 500);

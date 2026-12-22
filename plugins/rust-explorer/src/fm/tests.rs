@@ -1065,6 +1065,26 @@ fn a_mail_attachment_is_dropped_into_a_folder_as_a_copy() {
 }
 
 #[test]
+fn a_shortcut_is_shown_and_renamed_without_its_lnk() {
+    assert_eq!(display_name("WinRust.LNK", false), "WinRust");
+    assert_eq!(display_name("folder.lnk", true), "folder.lnk");
+    assert_eq!(display_name(".lnk", false), ".lnk");
+    assert_eq!(display_name("ярлык.lnk", false), "ярлык");
+    let mut t = T::new("shortcuts");
+    let i = t.row("WinRust.lnk");
+    assert_eq!(t.fm.shown_name(i), "WinRust");
+    assert!(t.press(VK_F2));
+    let ren = t.fm.ren.as_ref().unwrap();
+    assert_eq!((ren.field.text.as_str(), ren.field.caret), ("WinRust", 7));
+    t.press(VK_RETURN);
+    assert!(t.calls().is_empty(), "the same name: nothing is renamed");
+    t.press(VK_F2);
+    t.fm.ren.as_mut().unwrap().field.set_text("Start v1.2");
+    t.press(VK_RETURN);
+    assert_eq!(t.calls()[0], "rename WinRust.lnk -> Start v1.2.lnk");
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];
