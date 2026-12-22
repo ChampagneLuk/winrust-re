@@ -121,6 +121,50 @@ pub(crate) unsafe fn activate_here(aumid: &str) -> bool {
         .is_ok()
 }
 
+/// "Edit" of a screenshot: opens it in an editor with the desktop user's token, never with the bar's: `topbar --edit <file>` does it
+/// (see `edit_here`). On a thread of its own: it waits for the helper to say that something was started.
+pub(crate) fn edit_picture(path: String) {
+    std::thread::spawn(move || {
+        // SAFETY: lets the editor's window come to the front.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        let helper = std::env::current_exe().ok().filter(|_| !path.contains('"')).and_then(|exe| {
+            winrust_common::proc::spawn_as_user(&exe, &["--edit".to_string(), path.clone()]).ok().or_else(|| winrust_common::launch::session_process(&format!("\"{}\" --edit \"{path}\"", exe.display())))
+        });
+        if !helper.is_some_and(|h| !h.wait_for(15_000) || h.exit_code() == 0) {
+            snip::outcome(snip::Outcome::NoEditor);
+        }
+    });
+}
+
+/// `topbar --edit <file>`: the file after the flag, None without one.
+pub(crate) fn edit_request(args: &[String]) -> Option<&str> {
+    let i = args.iter().position(|a| a == "--edit")?;
+    args.get(i + 1).map(String::as_str).filter(|f| !f.trim().is_empty())
+}
+
+/// Opens a picture with this process's own token: in the Snipping Tool, else in what is registered to edit pictures (Paint, as a
+/// rule), else Windows asks which program to use.
+pub(crate) unsafe fn edit_here(path: &str) -> bool {
+    use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, IShellItem, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem};
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let file = wide(path);
+    let snipping = || -> windows::core::Result<u32> {
+        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(file.as_ptr()), None)?;
+        let items = SHCreateShellItemArrayFromShellItem::<_, windows::Win32::UI::Shell::IShellItemArray>(&item)?;
+        let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+        m.ActivateForFile(windows::core::w!("Microsoft.ScreenSketch_8wekyb3d8bbwe!App"), &items, windows::core::w!("open"))
+    };
+    snipping().is_ok()
+        || ["edit", "openas"].iter().any(|verb| {
+            let verb = wide(verb);
+            let mut x: SHELLEXECUTEINFOW = zeroed();
+            x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+            x.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+            (x.lpVerb, x.lpFile, x.nShow) = (verb.as_ptr(), file.as_ptr(), SW_SHOWNORMAL);
+            ShellExecuteExW(&mut x) != 0
+        })
+}
+
 /// Opens a file, shortcut, URI or program with the desktop user's normal token: the bar itself may run elevated (see the
 /// launcher), and everything started from it must not inherit that.
 pub(crate) unsafe fn open(path: &[u16]) {

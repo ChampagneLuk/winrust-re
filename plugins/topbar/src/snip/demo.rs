@@ -1,5 +1,5 @@
 //! The picker and the recording drawn into PNGs from a made-up desktop (`--render-panel shot|shot-window|shot-full|shot-opts|
-//! shot-count|rec-pick|rec-live`), and the live windows checked on a stage (`--render-panel shot-live`).
+//! shot-marks|shot-pin|shot-count|rec-pick|rec-live`), and the live windows checked on a stage (`--render-panel shot-live`).
 use super::*;
 
 /// A desktop to work on: a bright wallpaper with three light windows, so the dimming of the picker shows (1:1 at `k`).
@@ -117,6 +117,31 @@ unsafe fn demo_strip(scale: f32, mon: Mon, screen: &[u32], n: usize) -> (Vec<Pic
     (strip, thumbs)
 }
 
+fn tool_named(s: &str) -> Option<Tool> {
+    model::TOOLS.into_iter().find(|t| format!("{t:?}").eq_ignore_ascii_case(s))
+}
+
+/// The design's four marks on the selection whose corner is `at` (DIPs).
+fn demo_marks(snip: &mut Snip, at: (f32, f32), k: f32, now: u64) {
+    let ink = (snip.opts.ink, snip.opts.width);
+    let marks: [(Tool, u8, &[(f32, f32)]); 4] = [
+        (Tool::Box, 0, &[(48.0, 40.0), (248.0, 142.0)]),
+        (Tool::Arrow, 1, &[(428.0, 282.0), (278.0, 152.0)]),
+        (Tool::Pen, 2, &[(68.0, 232.0), (88.0, 216.0), (110.0, 238.0), (132.0, 216.0), (154.0, 238.0), (176.0, 216.0), (198.0, 236.0)]),
+        (Tool::Blur, 0, &[(308.0, 34.0), (488.0, 74.0)]),
+    ];
+    for (t, ink, pts) in marks {
+        let p = |i: usize| (((at.0 + pts[i].0) * k) as i32, ((at.1 + pts[i].1) * k) as i32);
+        snip.opts.ink = ink;
+        snip.press((0, 0), Hit::Ctl(Ctl::Tool(t)), now);
+        snip.press(p(0), Hit::Canvas, now);
+        (1..pts.len()).for_each(|i| snip.move_to(p(i), now));
+        snip.release(now);
+        snip.press((0, 0), Hit::Ctl(Ctl::Tool(t)), now);
+    }
+    (snip.opts.ink, snip.opts.width) = ink;
+}
+
 /// Renders one picker state to `file` (device pixels, the monitor is 1440 x 900 DIPs at `scale`).
 pub(crate) unsafe fn render(args: &[String]) {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -125,9 +150,13 @@ pub(crate) unsafe fn render(args: &[String]) {
     let scale: f32 = get("scale").and_then(|v| v.parse().ok()).unwrap_or(1.0);
     let t: u64 = get("t").and_then(|v| v.parse().ok()).unwrap_or(5000);
     let lang = get("lang").unwrap_or("en");
+    // the language and the accent are written to the settings folder: a picture has one of its own, as `render::render_panel` does
+    std::env::set_var("ProgramData", std::env::temp_dir().join("topbar-render"));
     i18n::set_lang(i18n::Lang::parse(lang));
     i18n::style::set_accent(i18n::style::Accent::parse(get("accent").unwrap_or("blue")));
-    let (w, h) = ((1440.0 * scale).round() as i32, (900.0 * scale).round() as i32);
+    // `size=640x360`: a monitor of another size (DIPs)
+    let dip = get("size").and_then(|v| v.split_once('x')).and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))).unwrap_or((1440.0, 900.0));
+    let (w, h) = ((dip.0 * scale).round() as i32, (dip.1 * scale).round() as i32);
     let mon = Mon { rect: IRect::new(0, 0, w, h), scale };
     let mut gfx = Gfx::new(scale).expect("the renderer");
     let screen = demo_screen(w, h, scale);
@@ -161,7 +190,7 @@ pub(crate) unsafe fn render(args: &[String]) {
     let mut out: Vec<u32>;
     let mut size = (w, h);
     match what.as_str() {
-        "shot" | "shot-window" | "shot-full" | "shot-opts" | "rec-pick" | "shot-strip" | "rec-strip" => {
+        "shot" | "shot-marks" | "shot-window" | "shot-full" | "shot-opts" | "rec-pick" | "shot-strip" | "rec-strip" => {
             match what.as_str() {
                 "shot-strip" | "rec-strip" => {
                     snip.set_mode(Mode::Window, base);
@@ -195,12 +224,34 @@ pub(crate) unsafe fn render(args: &[String]) {
                 "shot-full" => snip.set_mode(Mode::Full, base),
                 _ => {
                     if !flag("empty") {
-                        let (x, y, ww, hh) = (452.0, 188.0, 520.0, 330.0);
+                        // `sel=x,y,w,h` (DIPs)
+                        let v: Vec<f32> = get("sel").map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).filter(|v: &Vec<f32>| v.len() == 4).unwrap_or(vec![452.0, 188.0, 520.0, 330.0]);
+                        let (x, y, ww, hh) = (v[0], v[1], v[2], v[3]);
                         let r = if what == "rec-pick" { region(300.0, 120.0, 840.0, 560.0) } else { region(x, y, ww, hh) };
                         let p = (r.l, r.t);
                         snip.press(p, Hit::Canvas, base);
                         snip.move_to((r.r, r.b), base + 1);
                         snip.release(base + 2);
+                        if what == "shot-marks" {
+                            demo_marks(&mut snip, (x, y), scale, base + 2);
+                            snip.hide_parts(std::slice::from_ref(&screen));
+                        }
+                        // `tool=pen|box|arrow|blur`, `palette`, `ink=`, `width=`, `tab=<n>`: n presses of Tab
+                        if let Some(t) = get("tool").and_then(tool_named) {
+                            snip.press((0, 0), Hit::Ctl(Ctl::Tool(t)), base + 3);
+                        }
+                        if let Some(i) = get("ink").and_then(|v| v.parse().ok()) {
+                            snip.press((0, 0), Hit::Ctl(Ctl::Ink(i)), base + 3);
+                        }
+                        if let Some(i) = get("width").and_then(|v| v.parse().ok()) {
+                            snip.press((0, 0), Hit::Ctl(Ctl::Width(i)), base + 3);
+                        }
+                        if flag("palette") {
+                            snip.press((0, 0), Hit::Ctl(Ctl::Palette), base + 3);
+                        }
+                        for _ in 0..get("tab").and_then(|v| v.parse().ok()).unwrap_or(0) {
+                            snip.key(Key::Tab { back: false }, base + 3);
+                        }
                     } else if let Some(p) = get("cur").and_then(|v| v.split_once(',')).and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))) {
                         snip.move_to(((p.0 * scale) as i32, (p.1 * scale) as i32), base);
                     }
@@ -210,7 +261,7 @@ pub(crate) unsafe fn render(args: &[String]) {
                 }
             }
             if let Some(i) = get("hover").and_then(|v| v.parse::<usize>().ok()) {
-                let c = [Ctl::Kind(Kind::Shot), Ctl::Kind(Kind::Rec), Ctl::Mode(Mode::Region), Ctl::Mode(Mode::Window), Ctl::Mode(Mode::Full), Ctl::Gear, Ctl::Close, Ctl::Cancel, Ctl::Copy, Ctl::Go][i.min(9)];
+                let c = [Ctl::Kind(Kind::Shot), Ctl::Kind(Kind::Rec), Ctl::Mode(Mode::Region), Ctl::Mode(Mode::Window), Ctl::Mode(Mode::Full), Ctl::Gear, Ctl::Close, Ctl::Cancel, Ctl::Copy, Ctl::Go, Ctl::Tool(Tool::Blur), Ctl::Palette, Ctl::Undo, Ctl::Pin, Ctl::Text, Ctl::Ink(1)][i.min(15)];
                 snip.point_at(Some(c), base + 3);
             }
             if flag("flash") {
@@ -226,6 +277,32 @@ pub(crate) unsafe fn render(args: &[String]) {
                 let text: String = lay.items.iter().map(|(c, r)| format!("{c:?} {:.1},{:.1},{:.1},{:.1}\n", r.x, r.y, r.w, r.h)).chain([format!("tool {:?}\npop {:?}\nbar {:?}\nlabel {:?}\n", lay.tool, lay.pop, lay.bar, lay.label)]).collect();
                 let _ = std::fs::write(f, text);
             }
+        }
+        "shot-pin" => {
+            // the pinned picture over the desktop: as it leaves the tool, `z=.8` its size, `hover`
+            out = screen.clone();
+            let sel = region(452.0, 188.0, 520.0, 330.0);
+            snip.press((sel.l, sel.t), Hit::Canvas, base);
+            snip.move_to((sel.r, sel.b), base + 1);
+            snip.release(base + 2);
+            demo_marks(&mut snip, (452.0, 188.0), scale, base + 2);
+            snip.hide_parts(std::slice::from_ref(&screen));
+            let (mut px, ..) = crop(&screen, mon.rect, sel);
+            model::bake(&mut gfx, &mut px, sel, snip.marks(), true);
+            let mut p = model::Pinned::new(region(860.0, 120.0, 520.0, 330.0), mon);
+            p.wheel(((get("z").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.8) - 1.0) * 10.0).round(), (p.at.r, p.at.t));
+            let room = (model::PIN_ROOM * scale).round() as i32;
+            let (win, hover) = (p.at.grown(room), f32::from(flag("hover")));
+            let shade = (80.0 * scale).round() as i32;
+            let (under, r) = (p.at.grown(shade), ui::gfx::Rect::new(80.0, 80.0, p.at.w() as f32 / scale, p.at.h() as f32 / scale));
+            let _ = gfx.paint(&mut surf, under.w(), under.h(), |c| c.outside(r, 4.0, |c| c.shadow(r, 4.0, 16.0, 40.0, ui::gfx::Rgba::new(0.0, 0.0, 0.0, 0.45))));
+            crate::render::blend(&mut out, (w, h), surf.pixels(), under.w(), (under.l, under.t), 255);
+            let mut top = Surface::new();
+            let _ = gfx.paint(&mut top, win.w(), win.h(), |c| {
+                let pic = c.pixels(&px, sel.w(), sel.h());
+                model::paint_pinned(c, &p, pic.as_ref(), hover, 0.0);
+            });
+            crate::render::blend(&mut out, (w, h), top.pixels(), win.w(), (win.l, win.t), 255);
         }
         "shot-count" => {
             // what the screen shows during a countdown: the desktop and the disc
@@ -304,6 +381,7 @@ pub(crate) unsafe fn smoke(args: &[String]) {
     let mon = Mon { rect: IRect::new(0, 0, 480, 300), scale: 1.0 };
     let (red, blue) = ((200, 60, 60), (60, 60, 200));
     let frozen: Vec<u32> = (0..480 * 300).map(|i| if i % 480 < 240 { 0xff00_0000 | (200 << 16) | (60 << 8) | 60 } else { 0xff00_0000 | (60 << 16) | (60 << 8) | 200 }).collect();
+    let frozen2 = frozen.clone();
     STAGED.store(true, Relaxed);
     *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Stage { mons: vec![mon], wins: Vec::new(), frozen: vec![frozen] });
     open(Kind::Shot);
@@ -344,6 +422,42 @@ pub(crate) unsafe fn smoke(args: &[String]) {
     cancel();
     thread::sleep(Duration::from_millis(500));
     check("the picker is gone", FindWindowW(class.as_ptr(), null()).is_null(), String::new());
+    // a region with a hidden part over the border of the colours, pinned: it stays when the picker has gone
+    *STAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Stage { mons: vec![mon], wins: Vec::new(), frozen: vec![frozen2] });
+    open(Kind::Shot);
+    thread::sleep(Duration::from_millis(500));
+    send(Cmd::Run(Box::new(|h| unsafe {
+        h.on_press((100, 100));
+        h.on_move((400, 220));
+        h.on_release();
+        if let Some(p) = &mut h.pick {
+            p.snip.press((0, 0), Hit::Ctl(Ctl::Tool(Tool::Blur)), now());
+        }
+        h.on_press((200, 140));
+        h.on_move((280, 200));
+        h.on_release();
+        h.pin();
+    })));
+    thread::sleep(Duration::from_millis(700));
+    let pin = wide(pin::CLASS);
+    check("the picker is gone and the pinned picture is up", FindWindowW(class.as_ptr(), null()).is_null() && !FindWindowW(pin.as_ptr(), null()).is_null(), String::new());
+    let (l, r, mid) = (pixel(150, 180), pixel(350, 180), pixel(245, 175));
+    check("it shows the picture where it was taken, not dimmed", near(l, red, 6) && near(r, blue, 6), format!("{l:?} {r:?}"));
+    check("the hidden part is neither colour", !near(mid, red, 30) && !near(mid, blue, 30), format!("{mid:?}"));
+    let ring = pixel(99, 170);
+    check("the accent ring is round it", ring.2 > ring.0 + 40, format!("{ring:?}"));
+    send(Cmd::Run(Box::new(|h| {
+        for p in &mut h.pins {
+            p.zoomed(-2.0, (100, 100));
+        }
+        h.request();
+    })));
+    thread::sleep(Duration::from_millis(300));
+    let small = pixel(330, 170);
+    check("the wheel makes it smaller", near(small, blue, 8) && !near(pixel(380, 210), blue, 30), format!("{small:?} {:?}", pixel(380, 210)));
+    send(Cmd::Run(Box::new(|h| h.pins.clear())));
+    thread::sleep(Duration::from_millis(300));
+    check("it is gone with its shadow and the thread has ended", FindWindowW(pin.as_ptr(), null()).is_null() && LINK.lock().unwrap_or_else(|e| e.into_inner()).hwnd == 0, String::new());
     // the recording's frame and control, without a recorder
     let area = IRect::new(60, 60, 420, 240);
     let (tx, rx) = mpsc::channel();

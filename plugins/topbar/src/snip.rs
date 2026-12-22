@@ -13,7 +13,7 @@ use super::*;
 use crate::ui::{
     self,
     gfx::{self, Gfx, Picture, Surface},
-    snip::{self as model, Act, Ctl, Hit, IRect, Key, Kind, Mode, Mon, Opts, PickWin, RawWin, RecView, Snip, Where, Win},
+    snip::{self as model, Act, Ctl, Hit, IRect, Key, Kind, Mode, Mon, Opts, PickWin, RawWin, RecView, Snip, Tool, Where, Win},
 };
 use std::{
     collections::VecDeque,
@@ -34,8 +34,12 @@ use windows_sys::Win32::{
 
 mod demo;
 mod host;
+pub(crate) mod ocr;
+mod pin;
 mod screen;
 pub(crate) use demo::*;
+use pin::PinWin;
+pub(crate) use screen::bitmap_of;
 use screen::*;
 
 const WM_CMD: u32 = WM_APP + 1;
@@ -94,6 +98,12 @@ pub enum Outcome {
     ShotUnsaved(String),
     Rec { path: String, secs: u64, bytes: u64, thumb: Option<String>, notify: bool },
     RecFailed(String),
+    /// "Text": how the reading goes.
+    Text(ocr::Text),
+    /// A button of a note that needs a file: whether it is there (`notify::act`).
+    File { id: u64, act: notify::Do, end: notify::FileEnd },
+    /// No editor could be started for a picture.
+    NoEditor,
 }
 
 fn send(c: Cmd) {
@@ -155,7 +165,7 @@ pub fn outcomes() -> Vec<Outcome> {
     std::mem::take(&mut *OUTCOMES.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn outcome(o: Outcome) {
+pub(crate) fn outcome(o: Outcome) {
     OUTCOMES.lock().unwrap_or_else(|e| e.into_inner()).push(o);
     // SAFETY: a message to the bar's window.
     unsafe { PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 2, 0) };
@@ -192,12 +202,13 @@ struct View {
 unsafe fn make_window(class: &str, ex: u32, r: IRect, interactive: bool) -> Option<HWND> {
     let name = wide(class);
     let hi = GetModuleHandleW(null());
-    ui::panel::register_class(hi, &name, Some(pick_proc), false);
+    ui::panel::register_class(hi, &name, Some(if class.starts_with(pin::CLASS) { pin::pin_proc } else { pick_proc }), false);
     let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | ex | if interactive { gfx::window_ex() } else { gfx::window_ex_through() }, name.as_ptr(), null(), WS_POPUP, r.l, r.t, r.w(), r.h(), null_mut(), null_mut(), hi, null());
     if h.is_null() {
         return None;
     }
-    if !STAGED.load(Relaxed) {
+    // a pinned picture is a thing of the user's on the screen like any window: it is in the next screenshot
+    if !STAGED.load(Relaxed) && !class.starts_with(pin::CLASS) {
         SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
     }
     if !interactive {
@@ -250,6 +261,20 @@ impl Pick {
     fn locked(&self) -> bool {
         self.busy || self.snip.counting
     }
+
+    /// The part `sel` of the frozen screen as it leaves the tool: what was hidden is gone from it, and with `lines` it has the marks.
+    /// Also its place on the desktop and its monitor.
+    fn picture(&mut self, sel: IRect, lines: bool) -> Option<(Vec<u32>, IRect, Mon)> {
+        let mi = model::mon_at(&self.snip.mons, (sel.l, sel.t));
+        let mon = self.snip.mons[mi];
+        let sel = sel.intersect(mon.rect)?;
+        let (mut px, ..) = crop(&self.frozen[mi], mon.rect, sel);
+        if !self.snip.marks().is_empty() {
+            self.snip.hide_parts(&self.frozen);
+            model::bake(&mut self.views.iter_mut().find(|v| v.mon == mi)?.gfx, &mut px, sel, self.snip.marks(), lines);
+        }
+        Some((px, sel, mon))
+    }
 }
 
 struct Count {
@@ -293,6 +318,8 @@ struct Host {
     /// A recording is being started on a thread of its own (the microphone and the first picture can take a while): the flag is
     /// set when Esc cancels it. The overlay thread stays alive meanwhile.
     starting: Option<std::sync::Arc<AtomicBool>>,
+    /// The pictures pinned on top; the thread lives while there is one.
+    pins: Vec<PinWin>,
 }
 
 thread_local! {
@@ -324,7 +351,7 @@ fn thread_main() {
             l.queue.clear();
             return;
         }
-        HOST.set(Some(Host { ctl, pick: None, count: None, rec: None, starting: None }));
+        HOST.set(Some(Host { ctl, pick: None, count: None, rec: None, starting: None, pins: Vec::new() }));
         {
             let mut l = LINK.lock().unwrap_or_else(|e| e.into_inner());
             l.hwnd = ctl as isize;
@@ -389,16 +416,24 @@ fn cursor_pos() -> (i32, i32) {
     (p.x, p.y)
 }
 
+fn grip_cursor(g: model::Grip) -> *const u16 {
+    use model::Grip;
+    match g {
+        Grip::Move => IDC_SIZEALL,
+        Grip::N | Grip::S => IDC_SIZENS,
+        Grip::E | Grip::W => IDC_SIZEWE,
+        Grip::Nw | Grip::Se => IDC_SIZENWSE,
+        Grip::Ne | Grip::Sw => IDC_SIZENESW,
+    }
+}
+
 fn cursor_for(s: &Snip, pt: (i32, i32), hit: Hit) -> usize {
     use model::Grip;
     let c = match hit {
         Hit::Canvas => match s.opts.mode {
             Mode::Region => match s.grip_at(pt).filter(|_| s.editable()) {
-                Some(Grip::Move) => IDC_SIZEALL,
-                Some(Grip::N | Grip::S) => IDC_SIZENS,
-                Some(Grip::E | Grip::W) => IDC_SIZEWE,
-                Some(Grip::Nw | Grip::Se) => IDC_SIZENWSE,
-                Some(Grip::Ne | Grip::Sw) => IDC_SIZENESW,
+                Some(Grip::Move) if s.tool().is_some() => IDC_CROSS,
+                Some(g) => grip_cursor(g),
                 None => IDC_CROSS,
             },
             Mode::Window => IDC_HAND,
@@ -521,6 +556,9 @@ pub(crate) fn tell() {
                 }
             }
             Outcome::RecFailed(e) => notify::recording_failed(&e),
+            Outcome::Text(t) => ocr::tell(t),
+            Outcome::File { id, act, end } => notify::file_done(id, &act, end),
+            Outcome::NoEditor => alarms_live::say_as(ui::toast::Sign::Nothing, t!("Не удалось открыть редактор", "Could not open an editor", ja: "エディターを開けませんでした", pt: "Não foi possível abrir um editor", zh: "无法打开编辑器")),
         }
     }
 }

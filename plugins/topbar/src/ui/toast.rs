@@ -29,6 +29,19 @@ const ROOM: f32 = 84.0;
 const GAP: f32 = 12.0;
 /// `t2` lasts this long, ms.
 pub const LIFE: u64 = 2400;
+/// The pill of something that is still going on stays until it is done, and no longer than this.
+const WAIT_LIFE: u64 = 30_000;
+const FAINT: Rgba = Rgba::css(125, 131, 148, 1.0);
+
+/// What stands before the words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sign {
+    Done,
+    /// A turning ring: it goes on ([`done`] ends it).
+    Wait,
+    /// A dash: there was nothing.
+    Nothing,
+}
 
 /// `t2`: opacity and the drift (DIPs down) `age` ms in.
 fn keyframes(age: u64) -> (f32, f32) {
@@ -47,6 +60,9 @@ fn keyframes(age: u64) -> (f32, f32) {
 /// The pill's state and painting, without a window.
 pub struct Toast {
     text: String,
+    sign: Sign,
+    /// How long this one stays, ms.
+    life: u64,
     width: f32,
     side: Side,
     /// The bar where it rests, device pixels.
@@ -65,6 +81,8 @@ impl Toast {
     pub fn new(scale: f32, screen: (i32, i32)) -> Self {
         Self {
             text: String::new(),
+            sign: Sign::Done,
+            life: LIFE,
             width: 0.0,
             side: Side::Bottom,
             bar: (0, 0, 0, 0),
@@ -78,14 +96,28 @@ impl Toast {
     }
 
     /// Shows `text` over the bar (the one on screen is replaced and the animation starts again).
-    pub fn show(&mut self, g: &mut Gfx, text: &str, side: Side, bar: (i32, i32, i32, i32), now: u64) {
+    pub fn show(&mut self, g: &mut Gfx, sign: Sign, text: &str, side: Side, bar: (i32, i32, i32, i32), now: u64) {
         self.text = text.to_string();
+        (self.sign, self.life) = (sign, if sign == Sign::Wait { WAIT_LIFE } else { LIFE });
         // padding 16 + icon 16 + gap 10 + text + padding 16
         self.width = (g.measure(text, FONT) + 58.0).ceil();
         self.side = side;
         self.bar = bar;
         self.since = Some(now);
         self.painted = None;
+    }
+
+    /// What was going on is over: its pill leaves.
+    pub fn done(&mut self, now: u64) {
+        if let Some(t) = self.since.filter(|_| self.sign == Sign::Wait) {
+            self.life = (now.saturating_sub(t) + LIFE * 15 / 100).min(self.life);
+        }
+    }
+
+    /// Where in `t2` it is `age` ms in: the ends are played as they are, a longer life is a longer rest between them.
+    fn phase(&self, age: u64) -> u64 {
+        let left = self.life - age;
+        if left <= LIFE * 15 / 100 { LIFE - left } else { age.min(LIFE / 2) }
     }
 
     /// The pill is shown on the monitor `mon` (left, top, width, height, device pixels) from now on.
@@ -100,7 +132,11 @@ impl Toast {
     pub fn busy(&self, now: u64) -> bool {
         self.since.is_some_and(|t| {
             let age = now.saturating_sub(t);
-            age < LIFE && style::anim() == Anim::Full && (age * 100 < LIFE * 12 || age * 100 >= LIFE * 85)
+            if age >= self.life || style::anim() != Anim::Full {
+                return false;
+            }
+            let at = self.phase(age);
+            self.sign == Sign::Wait || at * 100 < LIFE * 12 || at * 100 >= LIFE * 85
         })
     }
 
@@ -109,22 +145,22 @@ impl Toast {
     #[must_use]
     pub fn wake(&self, now: u64) -> Option<u64> {
         let t = self.since?;
-        if now.saturating_sub(t) >= LIFE || self.busy(now) {
+        if now.saturating_sub(t) >= self.life || self.busy(now) {
             return None;
         }
-        Some(t + if style::anim() == Anim::Full { LIFE * 85 / 100 } else { LIFE })
+        Some(t + if style::anim() == Anim::Full { self.life - LIFE * 15 / 100 } else { self.life })
     }
 
     /// Opacity and the drift (DIPs down) at `now`: the keyframes of `t2`. A reduced or off motion setting keeps the pill still.
     fn pose(&self, now: u64) -> Option<(f32, f32)> {
         let age = now.saturating_sub(self.since?);
-        if age >= LIFE {
+        if age >= self.life {
             return None;
         }
         if style::anim() != Anim::Full {
             return Some((1.0, 0.0));
         }
-        Some(keyframes(age))
+        Some(keyframes(self.phase(age)))
     }
 
     /// Where the pill rests: centred on the room the bar leaves along the screen's bottom, `GAP` above a bottom bar.
@@ -152,11 +188,13 @@ impl Toast {
         let (bx, by) = self.rest();
         let (wx, wy) = (((bx - ROOM) * s).round() as i32, ((by - ROOM) * s).round() as i32);
         let (ww, wh) = (((self.width + 2.0 * ROOM) * s).round() as i32, ((HEIGHT + 2.0 * ROOM) * s).round() as i32);
-        let key = (ww, wh, dy.to_bits());
+        // `t2sp`: a turn in .8 s
+        let turn = if self.sign == Sign::Wait && style::anim() == Anim::Full { (now.saturating_sub(self.since.unwrap_or(now)) % 800) as f32 * 0.45 } else { 0.0 };
+        let key = (ww, wh, dy.to_bits() ^ turn.to_bits().rotate_left(16));
         if self.painted != Some(key) || !self.surf.is_current() {
             self.painted = Some(key);
             let r = Rect::new(ROOM, ROOM + dy, self.width, HEIGHT);
-            let text = &self.text;
+            let (text, sign) = (&self.text, self.sign);
             let accent = Rgba::colorref(pal().accent);
             let _ = g.paint(&mut self.surf, ww, wh, |c: &mut Canvas<'_>| {
                 c.shadow(r, 20.0, 16.0, 40.0, Rgba::css(0, 0, 0, 0.5));
@@ -164,7 +202,15 @@ impl Toast {
                 c.erase(r, 20.0);
                 c.fill(r, 20.0, TINT);
                 c.ring(r, 20.0, 1.0, Rgba::white(0.1));
-                c.icon(CHECK, (r.x + 16.0 + 8.0, r.cy()), 16.0, 2.4, accent, 0.0);
+                let at = (r.x + 16.0 + 8.0, r.cy());
+                match sign {
+                    Sign::Done => c.icon(CHECK, at, 16.0, 2.4, accent, 0.0),
+                    Sign::Nothing => c.icon("M5 12h14", at, 16.0, 2.0, FAINT, 0.0),
+                    Sign::Wait => {
+                        c.ring(Rect::new(at.0 - 7.0, at.1 - 7.0, 14.0, 14.0), 7.0, 2.0, Rgba::white(0.2));
+                        c.arc(at, 6.0, turn - 45.0, 90.0, 2.0, INK);
+                    }
+                }
                 c.text(text, Rect::new(r.x + 42.0, r.y, self.width - 42.0 - 16.0 + 8.0, HEIGHT), FONT, INK, Align::Start);
             });
         }
@@ -233,10 +279,24 @@ pub fn init(hi: HINSTANCE, scale: f32, screen: (i32, i32)) -> bool {
 
 /// Shows `text` over the bar (`bar`: where it rests, device pixels) on the monitor `mon` (left, top, width, height).
 pub fn show(text: &str, side: Side, bar: (i32, i32, i32, i32), mon: (i32, i32, i32, i32)) {
+    show_as(Sign::Done, text, side, bar, mon);
+}
+
+/// [`show`] with another sign than the check mark.
+pub fn show_as(sign: Sign, text: &str, side: Side, bar: (i32, i32, i32, i32), mon: (i32, i32, i32, i32)) {
     with(|h| {
         let t = now();
         h.toast.on(mon);
-        h.toast.show(&mut h.gfx, text, side, bar, t);
+        h.toast.show(&mut h.gfx, sign, text, side, bar, t);
+        h.frame(t);
+    });
+}
+
+/// Takes the pill of something that was going on away.
+pub fn done() {
+    with(|h| {
+        let t = now();
+        h.toast.done(t);
         h.frame(t);
     });
 }
@@ -317,6 +377,20 @@ mod tests {
             assert!(t.busy(1000 + 2100) && t.wake(1000 + 2100).is_none(), "leaving");
         }
         assert!(!t.busy(1000 + LIFE) && t.wake(1000 + LIFE).is_none(), "over");
+    }
+
+    #[test]
+    fn the_pill_of_something_that_goes_on_stays_until_it_is_done() {
+        let mut t = Toast::new(1.0, (1440, 900));
+        (t.since, t.sign, t.life) = (Some(1000), Sign::Wait, WAIT_LIFE);
+        assert!(t.pose(1000 + 10_000).is_some(), "longer than a notice");
+        assert!(t.pose(1000 + WAIT_LIFE).is_none(), "and not for ever");
+        t.done(6000);
+        assert!(t.pose(6100).is_some() && t.pose(6000 + 360).is_none(), "it goes the way every pill goes");
+        // a notice is not cut short by it
+        (t.since, t.sign, t.life) = (Some(1000), Sign::Done, LIFE);
+        t.done(1500);
+        assert!(t.pose(1000 + 2000).is_some());
     }
 
     #[test]

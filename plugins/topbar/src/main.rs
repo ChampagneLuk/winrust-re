@@ -779,6 +779,11 @@ fn run() {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             quit(if activate_here(id) { 0 } else { 1 }); // the exit code tells whether the app started
         }
+        // `topbar --edit <picture>`: the same for "Edit" on a screenshot's notification (launch::edit_picture)
+        if let Some(f) = edit_request(&argv) {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            quit(if edit_here(f) { 0 } else { 1 });
+        }
         if std::env::args().any(|a| a == "--restore") {
             // the windows a killed bar had hidden for its desktops: shown when the bar ends for good (uninstall, the give-back to
             // Explorer); a plain --restore (an update, the watchdog's restart) leaves them to the bar that starts next

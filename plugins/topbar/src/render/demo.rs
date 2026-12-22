@@ -247,13 +247,22 @@ pub(super) fn demo_notes(popups: bool, which: &str, expand: &str, reply: Option<
     let chat = || acts(&[("Reply", Do::Reply), ("Mark as read", Do::Read)]);
     let go = |s: &str| Do::Open(s.into());
     let mk = |app: &str, title: &str, body: &str, a: Vec<Act>| Note::new(demo_app(app), title, body).acts(a);
+    let shot_demo = |size: (u32, u32)| {
+        let f = crate::shot::screenshots_dir().join("Screenshot 2026-11-26 207.png");
+        notify::shot_note(Some(&f.to_string_lossy()), true, Some(size), None).image(wall)
+    };
     let asel = || mk("telegram", "Asel", "Скинула новые макеты установщика, глянь когда будет минутка", chat()).avatar('A', 0xf472b6, 0xbe185d);
     notify::with(|s| {
         *s = notify::Store::new();
         if popups {
             for (k, name) in pops.split(',').enumerate() {
                 let n = match name {
-                    "shot" => mk("snip", "Screenshot saved", "Copied to clipboard \u{b7} Pictures \u{203a} Screenshots", acts(&[("Open", go("x")), ("Show in folder", Do::Show("x".into()))])).image(wall),
+                    // the screenshot's own notes: saved, on the clipboard alone, and one whose file is gone when a button is pressed
+                    "shot" | "shotgone" => shot_demo(if k == 0 { (520, 330) } else if k == 1 { (640, 360) } else { (480, 300) }),
+                    "shotclip" => notify::shot_note(None, false, Some((520, 330)), Some(wall.into())),
+                    // the text of a picture that could not be had
+                    "textpack" => notify::text_note(&crate::snip::ocr::Text::NoPack),
+                    "textfail" => notify::text_note(&crate::snip::ocr::Text::Failed("The recognition service stopped responding (0x80070005)".into())),
                     "rec" => mk("rec", "Screen recording saved", "Videos \u{203a} Captures \u{203a} Recording 2026-11-26 207.mp4 \u{b7} 2.4 MB", acts(&[("Open", go("x")), ("Show in folder", Do::Show("x".into()))])).image(wall).video("0:24"),
                     // the notes of the Screenshots page, as the bar words them in the language given
                     "shotjpg" => notify::shot_note(Some(r"D:\Lime\Screenshots\Screenshot 2026-12-20 14-05-33.jpg"), true, None, None).image(wall),
@@ -265,7 +274,10 @@ pub(super) fn demo_notes(popups: bool, which: &str, expand: &str, reply: Option<
                     "sus" => mk("tm", "winhelper.exe looks suspicious", "Unsigned, runs from %TEMP% and opens outbound connections.", acts(&[("End task", go("x")), ("Show", Do::Show("x".into()))])).danger(),
                     _ => mk("telegram", "Asel", "Ты тут? Созвонимся в 19:30?", chat()).avatar('A', 0xf472b6, 0xbe185d),
                 };
-                s.push(n, base + [0, 500, 950][k.min(2)]);
+                let id = s.push(n, base + [0, 500, 950][k.min(2)]);
+                if name == "shotgone" {
+                    s.fail(id, notify::gone_text(), base);
+                }
             }
         } else {
             s.open_centre(); // the centre is on show: nothing pops up
@@ -274,7 +286,7 @@ pub(super) fn demo_notes(popups: bool, which: &str, expand: &str, reply: Option<
                 let list = [
                     (180, mk("discord", "#design-review", "Kira: the new Alt+Tab looks great, ship it", vec![]).avatar('#', 0x818cf8, 0x4338ca), false),
                     (120, mk("telegram", "WinRust chat", "Lemxy: new nightly is up, please test the topbar on 2 monitors", chat()).avatar('W', 0x34d399, 0x047857), false),
-                    (60, mk("snip", "Screenshot saved", "Pictures \u{203a} Screenshots \u{203a} desktop.png", acts(&[("Open", go("x")), ("Show in folder", Do::Show("x".into()))])).image(wall), false),
+                    (60, shot_demo((1920, 1080)), false),
                     (60, mk("winrust", "WinRust 0.5.2 is ready", "Faster search indexing and a new Terminal. Restart the bar to update.", acts(&[("Update now", go("x")), ("Later", Do::Read)])), false),
                     (21, mk("tm", "winhelper.exe looks suspicious", "Unsigned, runs from %TEMP% and opens outbound connections.", acts(&[("End task", go("x")), ("Show", Do::Show("x".into()))])).danger(), true),
                     (14, mk("telegram", "Dima", "PR с фото-вьюером посмотрел, пара комментов по анимации", chat()).avatar('D', 0x60a5fa, 0x1d4ed8), true),
@@ -289,6 +301,11 @@ pub(super) fn demo_notes(popups: bool, which: &str, expand: &str, reply: Option<
             }
             if which == "rec" {
                 s.push(mk("rec", "Screen recording saved", "Videos \u{203a} Captures \u{203a} Recording 2026-11-26 207.mp4 \u{b7} 2.4 MB", acts(&[("Open", go("x")), ("Show in folder", Do::Show("x".into()))])).image(wall).video("0:24"), base);
+            }
+            // `notes=shot`: three screenshots, a closed stack (`expand=winrust-screenshot` opens it); the oldest one's file is gone
+            if which == "shot" {
+                let ids: Vec<u64> = [(480, 300), (640, 360), (520, 330)].map(|size| s.push(shot_demo(size), base)).to_vec();
+                s.fail(ids[0], notify::gone_text(), base);
             }
             if undo {
                 s.clear_all(base);

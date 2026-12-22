@@ -691,7 +691,6 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             // SAFETY: the shell makes the icon; the handle lives as long as the process.
             unsafe { item_icon(p, 32) as isize }
         });
-        demo_notes(what == "popups", notes_arg, expand, reply_text, (dnd_flag, undo_flag), pops_arg, base);
         crate::alarms_live::demo(|_| ()); // the header's alarms button shows the demo's alarms, not the user's
     }
     let sandbox = what.starts_with("settings") || what == "alarms" || what == "ring" || what == "toast" || what == "osd" || what == "load" || what == "tray2" || notifying || lang_arg != "en"; // a language is the scratch folder's too
@@ -717,6 +716,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         if !t_given && matches!(what.as_str(), "toast" | "osd") {
             t = 800;
         }
+    }
+    if notifying {
+        demo_notes(what == "popups", notes_arg, expand, reply_text, (dnd_flag, undo_flag), pops_arg, base); // worded in the language chosen above
     }
     SCALE.set(scale);
     let Ok(mut bar) = barui::Bar::new(scale) else { return };
@@ -912,7 +914,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let crop = if what == "toast" || (what == "clipboard" && fm_state == "admin") {
         let text = if what == "clipboard" { hist::admin_text() } else { text }; // `clipboard state=admin`: what a pick for an elevated window says
         let mut toast = ui::toast::Toast::new(scale, (sw, sh));
-        toast.show(&mut gfx, text, side, (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3), 0);
+        let sign = if args.iter().any(|a| a == "wait") { ui::toast::Sign::Wait } else if args.iter().any(|a| a == "none") { ui::toast::Sign::Nothing } else { ui::toast::Sign::Done };
+        toast.show(&mut gfx, sign, text, side, (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3), 0);
         let (win, _, alpha) = toast.frame(&mut gfx, t);
         blend(&mut canvas, (sw, sh), toast.surface().pixels(), win.2, (win.0, win.1), alpha);
         around(win)

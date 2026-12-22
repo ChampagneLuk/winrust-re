@@ -14,9 +14,13 @@ use super::gfx::{Align, Canvas, Font, Picture, Rect, Rgba};
 use super::icons;
 
 mod geom;
+mod marks;
 mod paint;
+mod pinned;
 mod rec;
 pub use geom::*;
+pub use marks::*;
+pub use pinned::*;
 pub use rec::*;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -48,13 +52,16 @@ pub struct Opts {
     pub mic: bool,
     /// Seconds before a recording starts: 0, 3 or 5.
     pub countdown: u8,
+    /// The colour and the width a mark is drawn with (indexes into `INKS` and `WIDTHS`).
+    pub ink: u8,
+    pub width: u8,
 }
 
 pub const DELAYS: [u8; 3] = [0, 3, 5];
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { kind: Kind::Shot, mode: Mode::Region, clip: true, save: true, notify: true, delay: 0, mic: true, countdown: 3 }
+        Self { kind: Kind::Shot, mode: Mode::Region, clip: true, save: true, notify: true, delay: 0, mic: true, countdown: 3, ink: 0, width: 1 }
     }
 }
 
@@ -63,7 +70,7 @@ impl Opts {
     pub fn to_text(self) -> String {
         let b = |v: bool| u8::from(v);
         format!(
-            "kind={}\nmode={}\nclip={}\nsave={}\nnotify={}\ndelay={}\nmic={}\ncountdown={}\n",
+            "kind={}\nmode={}\nclip={}\nsave={}\nnotify={}\ndelay={}\nmic={}\ncountdown={}\nink={}\nwidth={}\n",
             if self.kind == Kind::Rec { "rec" } else { "shot" },
             match self.mode {
                 Mode::Region => "region",
@@ -75,7 +82,9 @@ impl Opts {
             b(self.notify),
             self.delay,
             b(self.mic),
-            self.countdown
+            self.countdown,
+            self.ink,
+            WIDTHS[usize::from(self.width) % WIDTHS.len()]
         )
     }
 
@@ -100,6 +109,8 @@ impl Opts {
                 "delay" => o.delay = secs(o.delay),
                 "mic" => o.mic = flag(o.mic),
                 "countdown" => o.countdown = secs(o.countdown),
+                "ink" => o.ink = v.parse().ok().filter(|&i| usize::from(i) < INKS.len()).unwrap_or(o.ink),
+                "width" => o.width = WIDTHS.iter().position(|w| w.to_string() == v).map_or(o.width, |i| i as u8),
                 _ => {}
             }
         }
@@ -169,6 +180,15 @@ pub enum Ctl {
     Close,
     /// The `x` of the action bar.
     Cancel,
+    /// A mark-up tool, the button of the colours and widths, a colour and a width of its popover (indexes), and Undo.
+    Tool(Tool),
+    Palette,
+    Ink(usize),
+    Width(usize),
+    Undo,
+    /// The picture stays on the screen, on top of the windows; and the text that is in it.
+    Pin,
+    Text,
     Copy,
     /// Done (a screenshot) or Record.
     Go,
@@ -197,6 +217,10 @@ pub enum Act {
     None,
     Cancel,
     Capture { copy_only: bool },
+    /// Like Done, with a file whatever the popover says (Ctrl+S).
+    Save,
+    Pin,
+    Text,
     /// A card of the strip was picked (an index into `Snip::strip`): the host brings the window and takes it.
     Window(usize),
 }
@@ -206,6 +230,11 @@ pub enum Key {
     Esc,
     Enter,
     Char(char),
+    /// Tab, backwards with Shift.
+    Tab { back: bool },
+    Space,
+    /// A letter with Ctrl; Ctrl+Shift+Z comes as `Y`.
+    Ctrl(char),
 }
 
 /// Where the chrome of one monitor stands, DIPs of that monitor.
@@ -215,8 +244,13 @@ pub struct Layout {
     pub tool: Option<Rect>,
     pub pop: Option<Rect>,
     pub bar: Option<Rect>,
+    /// The action bar shows icons alone (the monitor is too narrow for the words), and where the lines between its groups are.
+    pub narrow: bool,
+    pub seps: Vec<f32>,
+    /// The popover of the colours and widths.
+    pub palette: Option<Rect>,
     pub items: Vec<(Ctl, Rect)>,
-    /// The size label and, in the action bar's place, where the coordinates tip goes.
+    /// The size label, above the selection.
     pub label: Option<Rect>,
     /// The strip of windows, the part of it the cards scroll in, each card (its index into `Snip::strip`) where it stands now, and
     /// how far they can scroll.
@@ -237,7 +271,7 @@ impl Layout {
         if let Some((c, _)) = self.items.iter().rev().find(|(_, r)| r.contains(x, y)) {
             return Hit::Ctl(*c);
         }
-        if [self.pop, self.tool, self.bar].into_iter().flatten().any(|r| r.contains(x, y)) {
+        if [self.pop, self.tool, self.bar, self.palette].into_iter().flatten().any(|r| r.contains(x, y)) {
             return Hit::Chrome;
         }
         Hit::Canvas
@@ -267,6 +301,7 @@ const F_CARD: Font = Font::new(12.0, 500);
 const F_TAG: Font = Font::new(11.0, 500);
 const F_BODY: Font = Font::new(13.0, 400);
 const F_BTN: Font = Font::new(13.0, 500);
+const F_TIP: Font = Font::new(12.0, 500);
 /// The strip (`.shpick`): 20 from the bottom, 10 / 12 / 12 of padding, a 32 high head, cards of 150 x 117 with 8 between, 1160 at most.
 const STRIP_BOTTOM: f32 = 20.0;
 const STRIP_MAX: f32 = 1160.0;
@@ -295,6 +330,11 @@ const I_FULL: &str = "M4 5h16v12H4zM9 21h6M12 17v4";
 const I_X: &str = "M7 7l10 10M17 7L7 17";
 const I_COPY: &str = "M8 8h11v11H8zM5 15V5h10";
 const I_CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
+const I_UNDO: &str = "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3";
+const I_PIN: &str = "M12 16.5V21M9 3.5h6l-.8 5.5 3.3 3.5v2h-11v-2L9.8 9z";
+const I_TEXT: &str = "M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8.5 9h7M12 9v6.5";
+/// How long the pointer rests on a button before its hint comes.
+const TIP_MS: u64 = 450;
 
 pub(crate) fn accent() -> Rgba {
     Rgba::colorref(pal().accent)
@@ -344,6 +384,8 @@ enum Ani {
 struct Drag {
     /// `None`: a new selection.
     grip: Option<Grip>,
+    /// The last of the marks is being drawn.
+    mark: bool,
     from: (i32, i32),
     orig: IRect,
 }
@@ -360,7 +402,17 @@ pub struct Snip {
     pub active: usize,
     hover: Option<usize>,
     hot: Option<Ctl>,
+    /// When the pointer came to `hot`: its hint shows a moment later.
+    hot_at: u64,
+    /// The button of the action bar the keyboard is on.
+    focus: Option<Ctl>,
     drag: Option<Drag>,
+    /// What is drawn on the picture, and what Undo took back (Ctrl+Y brings it again).
+    marks: Vec<Mark>,
+    undone: Vec<Mark>,
+    tool: Option<Tool>,
+    palette: bool,
+    palette_at: u64,
     ani: HashMap<Ani, Transition>,
     opened: u64,
     tool_at: u64,
@@ -398,7 +450,8 @@ impl Snip {
     #[must_use]
     pub fn new(mons: Vec<Mon>, wins: Vec<Win>, opts: Opts, active: usize, now: u64) -> Self {
         let mut s = Self {
-            mons, wins, opts, sel: None, cur: None, opts_open: false, active, hover: None, hot: None, drag: None, ani: HashMap::new(),
+            mons, wins, opts, sel: None, cur: None, opts_open: false, active, hover: None, hot: None, hot_at: now, focus: None, drag: None, ani: HashMap::new(),
+            marks: Vec::new(), undone: Vec::new(), tool: None, palette: false, palette_at: now,
             opened: now, tool_at: now, bar_at: None, pop_at: now, flash: None, closing: None, counting: false, dirty: true,
             strip: Vec::new(), thumbs: HashMap::new(), pics: RefCell::new(HashMap::new()), strip_hover: None, scroll: 0.0, strip_at: now, strip_up: false, on_strip: false,
         };
@@ -540,6 +593,72 @@ impl Snip {
         self.dirty = true;
     }
 
+    // -----------------------------------------------------------------------------------------------------------------
+    // the marks
+
+    /// The selection can be marked up: a screenshot of a region that is taken from the picture on the screen. After a delay the
+    /// screen is taken anew, and marks made on this picture would land on another one.
+    #[must_use]
+    pub fn marking(&self) -> bool {
+        self.opts.kind == Kind::Shot && self.opts.mode == Mode::Region && self.opts.delay == 0
+    }
+
+    /// The marks that show, which are the ones that go into the picture.
+    #[must_use]
+    pub fn marks(&self) -> &[Mark] {
+        if self.marking() { &self.marks } else { &[] }
+    }
+
+    /// The tool that a press inside the selection draws with.
+    #[must_use]
+    pub fn tool(&self) -> Option<Tool> {
+        self.tool.filter(|_| self.marking())
+    }
+
+    /// The squares of the hidden parts that were drawn or changed, from the frozen pictures of the monitors.
+    pub fn hide_parts(&mut self, frozen: &[Vec<u32>]) {
+        for m in self.marks.iter_mut().filter(|m| m.tool == Tool::Blur && m.cells.as_ref().is_none_or(|c| c.r != m.rect())) {
+            let i = mon_at(&self.mons, m.pts[0]);
+            m.cells = frozen.get(i).and_then(|px| Cells::of(px, self.mons[i].rect, m.rect(), self.mons[i].scale));
+        }
+    }
+
+    fn drop_marks(&mut self) {
+        self.marks.clear();
+        self.undone.clear();
+        self.palette = false;
+    }
+
+    /// Undo takes back the last mark, redo brings the last one taken back again.
+    fn undo(&mut self, redo: bool) {
+        let (from, to) = if redo { (&mut self.undone, &mut self.marks) } else { (&mut self.marks, &mut self.undone) };
+        to.extend(from.pop());
+        if self.marks.is_empty() && self.focus == Some(Ctl::Undo) {
+            self.focus = Some(Ctl::Palette); // the button goes away with the last mark
+        }
+    }
+
+    /// The buttons of the action bar from left to right, as Tab goes through them; those of the open popover come after its button.
+    fn stops(&self) -> Vec<Ctl> {
+        let mut v = vec![Ctl::Cancel];
+        if self.marking() {
+            v.extend(TOOLS.map(Ctl::Tool));
+            v.push(Ctl::Palette);
+            if self.palette {
+                v.extend((0..INKS.len()).map(Ctl::Ink));
+                v.extend((0..WIDTHS.len()).map(Ctl::Width));
+            }
+            if !self.marks.is_empty() {
+                v.push(Ctl::Undo);
+            }
+        }
+        if self.opts.kind == Kind::Shot {
+            v.extend([Ctl::Pin, Ctl::Text, Ctl::Copy]);
+        }
+        v.push(Ctl::Go);
+        v
+    }
+
     /// Whether the pointer is over a selection that can be dragged about (a region).
     #[must_use]
     pub fn editable(&self) -> bool {
@@ -551,6 +670,8 @@ impl Snip {
             return;
         }
         self.opts.kind = k;
+        self.palette = false;
+        self.focus = None;
         self.go(Ani::KindX, if k == Kind::Rec { 40.0 } else { 0.0 }, now, 320, SPRING);
         for kk in KINDS {
             self.go(Ani::Tint(Ctl::Kind(kk)), f32::from(kk == k), now, 160, EASE);
@@ -568,6 +689,8 @@ impl Snip {
     pub fn set_mode(&mut self, m: Mode, now: u64) {
         self.opts.mode = m;
         self.sel = if m == Mode::Full { Some(self.mon_rect(self.active)) } else { None };
+        self.drop_marks();
+        self.focus = None;
         self.hover = None;
         self.drag = None;
         self.bar_at = self.sel.map(|_| now);
@@ -601,6 +724,9 @@ impl Snip {
         self.dirty = true;
         if let Some(d) = &self.drag {
             let mon = self.mon_rect(mon_at(&self.mons, d.from));
+            if let (true, Some(s), Some(m)) = (d.mark, self.sel, self.marks.last_mut()) {
+                return m.draw_to((p.0.clamp(s.l, s.r), p.1.clamp(s.t, s.b)));
+            }
             self.sel = Some(match d.grip {
                 None => drag_new(d.from, p, mon),
                 Some(g) => drag_grip(d.orig, g, (p.0 - d.from.0, p.1 - d.from.1), mon),
@@ -657,6 +783,7 @@ impl Snip {
     pub fn press(&mut self, p: (i32, i32), hit: Hit, now: u64) -> Act {
         self.cur = Some(p);
         self.dirty = true;
+        self.focus = None;
         match hit {
             Hit::Ctl(c) => {
                 if let Ctl::Pick(i) = c {
@@ -670,6 +797,9 @@ impl Snip {
         if self.opts_open {
             self.opts_open = false;
             self.sync_strip(now);
+            return Act::None;
+        }
+        if std::mem::take(&mut self.palette) {
             return Act::None;
         }
         let mon = mon_at(&self.mons, p);
@@ -690,11 +820,16 @@ impl Snip {
             self.tool_at = now;
         }
         self.bar_at = None;
-        self.drag = Some(match self.grip_at(p) {
-            Some(g) => Drag { grip: Some(g), from: p, orig: self.sel.unwrap_or_default() },
-            None => {
+        self.drag = Some(match (self.grip_at(p), self.tool()) {
+            (Some(Grip::Move), Some(t)) => {
+                self.marks.push(Mark::new(t, INKS[usize::from(self.opts.ink)], WIDTHS[usize::from(self.opts.width)], p));
+                Drag { grip: None, mark: true, from: p, orig: IRect::default() }
+            }
+            (Some(g), _) => Drag { grip: Some(g), mark: false, from: p, orig: self.sel.unwrap_or_default() },
+            (None, _) => {
                 self.sel = None;
-                Drag { grip: None, from: p, orig: IRect::default() }
+                self.drop_marks();
+                Drag { grip: None, mark: false, from: p, orig: IRect::default() }
             }
         });
         Act::None
@@ -724,6 +859,15 @@ impl Snip {
         let Some(d) = self.drag.take() else { return };
         self.dirty = true;
         let k = self.mons[mon_at(&self.mons, d.from)].scale;
+        if d.mark {
+            self.bar_at = Some(now);
+            if self.marks.last().is_some_and(|m| m.tiny(k)) {
+                self.marks.pop();
+            } else {
+                self.undone.clear();
+            }
+            return;
+        }
         // a click that dragged nothing (under 6 DIPs each way) is no selection
         if d.grip.is_none() && self.sel.is_none_or(|s| (s.w() as f32) < 6.0 * k || (s.h() as f32) < 6.0 * k) {
             self.sel = None;
@@ -739,6 +883,7 @@ impl Snip {
             Ctl::Mode(m) => self.set_mode(m, now),
             Ctl::Gear => {
                 self.opts_open = !self.opts_open;
+                self.palette = false;
                 self.pop_at = now;
                 self.sync_strip(now);
             }
@@ -746,6 +891,19 @@ impl Snip {
             Ctl::Pick(i) => return Act::Window(i),
             Ctl::ToFull => self.set_mode(Mode::Full, now),
             Ctl::Close | Ctl::Cancel => return Act::Cancel,
+            Ctl::Tool(t) => {
+                self.tool = if self.tool == Some(t) { None } else { Some(t) };
+                self.palette = false;
+            }
+            Ctl::Palette => {
+                self.palette = !self.palette;
+                self.palette_at = now;
+            }
+            Ctl::Ink(i) => self.opts.ink = i as u8,
+            Ctl::Width(i) => self.opts.width = i as u8,
+            Ctl::Undo => self.undo(false),
+            Ctl::Pin => return Act::Pin,
+            Ctl::Text => return Act::Text,
             Ctl::Copy => return Act::Capture { copy_only: true },
             Ctl::Go => return Act::Capture { copy_only: false },
             Ctl::Switch(i) => {
@@ -765,9 +923,37 @@ impl Snip {
                 self.opts_open = false;
                 self.sync_strip(now);
             }
+            Key::Esc if self.palette => {
+                self.palette = false;
+                self.focus = self.focus.map(|_| Ctl::Palette);
+            }
+            // a chosen region goes first, with its marks (Full screen is chosen by itself, so there is nothing to let go of)
+            Key::Esc if self.sel.is_some() && self.opts.mode == Mode::Region && !self.counting => {
+                (self.sel, self.drag, self.bar_at, self.focus) = (None, None, None, None);
+                self.drop_marks();
+            }
             Key::Esc => return Act::Cancel,
+            Key::Enter | Key::Space if self.focus.is_some() && self.ready() => {
+                if let Some(c) = self.focus {
+                    return self.click(c, now);
+                }
+            }
             Key::Enter if self.sel.is_some() => return Act::Capture { copy_only: false },
-            Key::Enter => {}
+            Key::Enter | Key::Space => {}
+            Key::Tab { back } if self.ready() => {
+                let v = self.stops();
+                let at = self.focus.and_then(|f| v.iter().position(|&c| c == f));
+                self.focus = Some(v[at.map_or(if back { v.len() - 1 } else { 0 }, |i| (i + if back { v.len() - 1 } else { 1 }) % v.len())]);
+            }
+            Key::Tab { .. } => {}
+            Key::Ctrl(c) if self.drag.is_none() => match c.to_ascii_lowercase() {
+                'z' if self.marking() => self.undo(false),
+                'y' if self.marking() => self.undo(true),
+                'c' if self.ready() && self.opts.kind == Kind::Shot => return Act::Capture { copy_only: true },
+                's' if self.ready() && self.opts.kind == Kind::Shot => return Act::Save,
+                _ => {}
+            },
+            Key::Ctrl(_) => {}
             Key::Char(c) => match c.to_ascii_lowercase() {
                 'v' => self.set_kind(Kind::Rec, now),
                 's' => self.set_kind(Kind::Shot, now),
@@ -805,6 +991,7 @@ impl Snip {
             self.go(Ani::Hover(new), 1.0, now, 140, SPRING);
         }
         self.hot = c;
+        self.hot_at = now;
     }
 
     pub fn flash(&mut self, now: u64) {
@@ -837,6 +1024,8 @@ impl Snip {
             || self.bar_at.is_some_and(|a| early(a, 220))
             || (self.strip_up && early(self.strip_at, 280))
             || (self.opts_open && early(self.pop_at, 200))
+            || (self.palette && early(self.palette_at, 160))
+            || (self.ready() && self.hot.is_some() && now.saturating_sub(self.hot_at) < TIP_MS + 200)
             || self.flash.is_some_and(|a| early(a, 320))
             || self.closing.is_some()
     }
@@ -889,39 +1078,103 @@ impl Snip {
                 let sd = vis.dip(m.rect, m.scale);
                 let ready = self.ready();
                 if ready && self.flash.is_none() && !self.counting {
-                    let enter = measure("Enter", F_KBD) + 10.0;
-                    let cancel = 32.0;
-                    let bw = if self.opts.kind == Kind::Rec {
-                        let rec = 10.0 + 10.0 + 8.0 + measure(rec_label(), F_GO) + 8.0 + enter + 12.0;
-                        4.0 + cancel + 4.0 + rec + 4.0
-                    } else {
-                        let copy = 11.0 + 14.0 + 7.0 + measure(copy_label(), F_MODE) + 11.0;
-                        let done = 12.0 + 14.0 + 7.0 + measure(done_label(), F_GO) + 7.0 + enter + 12.0;
-                        4.0 + cancel + 4.0 + copy + 4.0 + done + 4.0
-                    };
-                    let by = if sd.y + sd.h + 56.0 < h { sd.y + sd.h + 12.0 } else { (sd.y - 52.0).max(8.0) };
-                    let bx = (sd.x + sd.w - 222.0).min(w - 230.0).max(8.0);
-                    let bar = Rect::new(bx, by, bw, 40.0);
-                    let mut x = bar.x + 4.0;
-                    lay.items.push((Ctl::Cancel, Rect::new(x, bar.y + 4.0, 32.0, 32.0)));
-                    x += 36.0;
-                    if self.opts.kind == Kind::Shot {
-                        let copy = 11.0 + 14.0 + 7.0 + measure(copy_label(), F_MODE) + 11.0;
-                        lay.items.push((Ctl::Copy, Rect::new(x, bar.y + 4.0, copy, 32.0)));
-                        x += copy + 4.0;
-                    }
-                    lay.items.push((Ctl::Go, Rect::new(x, bar.y + 4.0, bar.x + bar.w - 4.0 - x, 32.0)));
-                    lay.bar = Some(bar);
+                    self.bar_layout(&mut lay, sd, measure);
                 }
                 let lw = measure(&self.label_text(), F_LABEL) + 18.0;
-                let ly = if sd.y + sd.h + 36.0 < free && self.opts.mode != Mode::Full {
-                    sd.y + sd.h + if ready && self.opts.mode == Mode::Region { 60.0 } else { 10.0 }
-                } else {
-                    (sd.y + 8.0).max(8.0)
-                };
+                // above it, unless the action bar is there
+                let taken = lay.bar.is_some_and(|b| b.y < sd.y && b.x < sd.x + lw);
+                let ly = if sd.y >= 40.0 && self.opts.mode != Mode::Full && !taken { (sd.y - 32.0).min(free - 24.0) } else { (sd.y + 8.0).max(8.0) };
                 lay.label = Some(Rect::new(sd.x, ly, lw, 24.0));
         }
         lay
+    }
+
+    /// The action bar of the selection `sd`: 12 below it, else 12 above, else (both ends of the monitor are taken) inside at its foot;
+    /// its right end is the selection's. The words go when the monitor has no room for them.
+    fn bar_layout(&self, lay: &mut Layout, sd: Rect, measure: &mut dyn FnMut(&str, Font) -> f32) {
+        let (w, h) = lay.size;
+        let rec = self.opts.kind == Kind::Rec;
+        let enter = measure("Enter", F_KBD) + 10.0;
+        let (copy, done) = (measure(copy_label(), F_MODE), measure(if rec { rec_label() } else { done_label() }, F_GO));
+        let group = |c: Ctl| match c {
+            Ctl::Cancel => 0,
+            Ctl::Tool(_) | Ctl::Palette | Ctl::Undo => 1,
+            _ => 2,
+        };
+        // each button's place from the bar's left end: groups stand 13 apart with a line between, the tools 2, the rest 4
+        let plan = |narrow: bool| {
+            let (mut items, mut seps, mut x): (Vec<(Ctl, f32, f32)>, Vec<f32>, f32) = (Vec::new(), Vec::new(), 4.0);
+            for c in self.stops().into_iter().filter(|c| !matches!(c, Ctl::Ink(_) | Ctl::Width(_))) {
+                if let Some(&(last, ..)) = items.last() {
+                    if group(last) != group(c) && !rec {
+                        seps.push(x + 6.0);
+                        x += 13.0;
+                    } else {
+                        x += if group(c) == 1 { 2.0 } else { 4.0 };
+                    }
+                }
+                let bw = match c {
+                    Ctl::Copy if !narrow => 12.0 + 14.0 + 8.0 + copy + 12.0,
+                    Ctl::Go if rec => 10.0 + 10.0 + 8.0 + done + 8.0 + enter + 12.0,
+                    Ctl::Go if !narrow => 12.0 + 14.0 + 8.0 + done + 8.0 + enter + 12.0,
+                    _ => 32.0,
+                };
+                items.push((c, x, bw));
+                x += bw;
+            }
+            (items, seps, x + 4.0)
+        };
+        let mut p = plan(false);
+        if p.2 + 16.0 > w && !rec {
+            p = plan(true);
+            lay.narrow = true;
+        }
+        let (items, seps, bw) = p;
+        let right = sd.x + sd.w;
+        let bx = |inset: f32| (right - if rec { 222.0 } else { bw + inset }).min(w - bw - 8.0).max(8.0);
+        let below = sd.y + sd.h + 56.0 < h;
+        let above = Rect::new(bx(0.0), sd.y - 52.0, bw, 40.0);
+        // over the selection there may be no room, or the toolbar in the way
+        let blocked = above.y < 8.0 || lay.tool.is_some_and(|t| above.y < t.y + t.h + 4.0 && above.x < t.x + t.w && above.x + above.w > t.x);
+        let bar = if below {
+            Rect { y: sd.y + sd.h + 12.0, ..above }
+        } else if blocked {
+            Rect::new(bx(12.0), sd.y + sd.h - 52.0, bw, 40.0)
+        } else {
+            above
+        };
+        lay.items.extend(items.into_iter().map(|(c, x, bw)| (c, Rect::new(bar.x + x, bar.y + 4.0, bw, 32.0))));
+        lay.seps = seps.into_iter().map(|x| bar.x + x).collect();
+        lay.bar = Some(bar);
+        if self.palette && self.marking() {
+            let n = |k: usize, side: f32, gap: f32| k as f32 * (side + gap) - gap;
+            let (inks, widths) = (n(INKS.len(), 32.0, 4.0), n(WIDTHS.len(), 32.0, 2.0));
+            let pw = 4.0 + inks + 13.0 + widths + 4.0;
+            // away from the selection, where the monitor has room for it
+            let py = if below && bar.y + 88.0 <= h { bar.y + 48.0 } else { bar.y - 48.0 };
+            let pal = Rect::new((bar.x + 150.0).min(w - pw - 8.0).max(8.0), py, pw, 40.0);
+            lay.items.extend((0..INKS.len()).map(|i| (Ctl::Ink(i), Rect::new(pal.x + 4.0 + i as f32 * 36.0, py + 4.0, 32.0, 32.0))));
+            lay.items.extend((0..WIDTHS.len()).map(|i| (Ctl::Width(i), Rect::new(pal.x + 4.0 + inks + 13.0 + i as f32 * 34.0, py + 4.0, 32.0, 32.0))));
+            lay.palette = Some(pal);
+        }
+    }
+
+    /// The hint of a button of the action bar: what it is, and its key.
+    fn tip(&self, c: Ctl) -> Option<String> {
+        let keyed = |s: &str, k: &str| Some(format!("{s} ({k})"));
+        match c {
+            Ctl::Cancel => Some(t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消").into()),
+            Ctl::Tool(t) => Some(tool_label(t).into()),
+            Ctl::Palette => Some(t!("Цвет и толщина", "Colour and thickness", ja: "色と太さ", pt: "Cor e espessura", zh: "颜色和粗细").into()),
+            Ctl::Ink(i) => Some(ink_label(i).into()),
+            Ctl::Width(i) => Some(width_label(i).into()),
+            Ctl::Undo => keyed(t!("Отменить", "Undo", ja: "元に戻す", pt: "Desfazer", zh: "撤销"), "Ctrl+Z"),
+            Ctl::Pin => Some(t!("Закрепить поверх окон", "Pin on top", ja: "手前に固定", pt: "Fixar por cima", zh: "固定在最前").into()),
+            Ctl::Text => Some(t!("Скопировать текст с картинки", "Copy text from the picture", ja: "画像のテキストをコピー", pt: "Copiar o texto da imagem", zh: "复制图片中的文字").into()),
+            Ctl::Copy => keyed(copy_label(), "Ctrl+C"),
+            Ctl::Go => keyed(if self.opts.kind == Kind::Rec { rec_label() } else { done_label() }, "Enter"),
+            _ => None,
+        }
     }
 
     /// The strip of windows at the bottom middle of the active monitor, and where each card of it stands now.

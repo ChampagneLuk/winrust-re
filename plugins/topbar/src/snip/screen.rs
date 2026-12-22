@@ -138,7 +138,7 @@ pub(super) fn crop(px: &[u32], mon: IRect, r: IRect) -> (Vec<u32>, i32, i32) {
 }
 
 /// A bitmap of opaque `w * h` pixels (a DIB section; the clipboard or the PNG encoder takes it from here).
-pub(super) unsafe fn bitmap_of(px: &[u32], w: i32, h: i32) -> HBITMAP {
+pub(crate) unsafe fn bitmap_of(px: &[u32], w: i32, h: i32) -> HBITMAP {
     let bi = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..zeroed() }, ..zeroed() };
     let mut bits = null_mut();
     let bmp = CreateDIBSection(null_mut(), &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
