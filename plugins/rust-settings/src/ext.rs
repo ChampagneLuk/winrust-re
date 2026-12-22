@@ -404,8 +404,8 @@ impl Calibrations {
     }
 
     fn parse(bytes: &[u8]) -> Calibrations {
-        let words: Vec<u16> = bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-        Calibrations(words.chunks_exact(CALIBRATION).map(|e| (std::array::from_fn(|i| e[i]), std::array::from_fn(|c| std::array::from_fn(|i| e[32 + c * 256 + i])))).collect())
+        let words: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        Calibrations(words.as_chunks::<CALIBRATION>().0.iter().map(|e| (std::array::from_fn(|i| e[i]), std::array::from_fn(|c| std::array::from_fn(|i| e[32 + c * 256 + i])))).collect())
     }
 
     fn bytes(&self) -> Vec<u8> {

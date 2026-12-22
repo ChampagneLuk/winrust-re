@@ -257,7 +257,7 @@ pub fn meter_start(hidden: impl Fn() -> bool + Send + 'static, changed: impl Fn(
                 std::thread::sleep(LOOK * 4);
                 continue;
             }
-            if turn % LIST_EVERY == 0 || meters.is_empty() {
+            if turn % LIST_EVERY == 0 {
                 meters = all_meters();
             }
             let mut now: Vec<(Src, u8)> = Vec::new();

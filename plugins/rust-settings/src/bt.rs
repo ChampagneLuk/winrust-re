@@ -466,7 +466,7 @@ fn batteries() -> Vec<(String, u8)> {
                 (SetupDiGetDevicePropertyW(set, &info, key, &mut ty, buf.as_mut_ptr(), buf.len() as u32, &mut n, 0) != 0).then(|| buf[..(n as usize).min(buf.len())].to_vec())
             };
             let Some(&level) = read(&BATTERY).as_ref().and_then(|b| b.first()) else { continue };
-            let name: Vec<u16> = read(&DEVPKEY_Device_FriendlyName).unwrap_or_default().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+            let name: Vec<u16> = read(&DEVPKEY_Device_FriendlyName).unwrap_or_default().as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|&c| c != 0).collect();
             out.push((String::from_utf16_lossy(&name), level));
         }
         SetupDiDestroyDeviceInfoList(set);
