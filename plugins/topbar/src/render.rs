@@ -564,7 +564,8 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
 /// menu-app|menu-app-pinned|menu-hit|menu-hit-pinned|menu-folder|menu-tab|recent|recent-img|norecent|kb|many|notabs|toast>`, `q` what is typed, `desks` how many desktops;
 /// with `real` it shows this machine's apps and account instead. For `search`: `q` is what is typed; the apps and the recent
 /// files are the machine's; `state=all|long|load|icons|end|silent|cut|wait|none|text` is the long list of files (see `SearchPanel::demo`). `jumplist` and `preview` belong to app button `at`
-/// (`wins` windows, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`), the clock's or Win+X, and
+/// (`wins` windows, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`,
+/// `state=undo|all|locked|locked-hidden|win10|one|nokeys|recording`), the clock's or Win+X, and
 /// `taskview` shows `wins` windows on `desks` desktops; the live thumbnails are faked here (there is no window to show).
 /// `bluetooth` is the Bluetooth page of quick settings: `bt=few|many|off|none|load|fail|note|up|down` (the board's states), `scroll=<px>`; `noadapter` (with
 /// `quick`) a PC without Bluetooth. `devs` is the card over the devices' charge on the bar.
@@ -905,6 +906,14 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     };
     let r = bar.screen_rect(key).unwrap_or((0, 0, 0, 0));
     let anchor = Anchor { side, button: r, bar: (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3), screen: (sw, sh), origin: (0, 0) };
+    // the bar's own menu stands at a click on an empty spot: where the board has it
+    let anchor = if what == "menu" && kind == "ctx" {
+        let (x, y) = ((330.0 * scale) as i32, (420.0 * scale) as i32);
+        let button = if side == Side::Bottom { (x, anchor.bar.1, x + 1, anchor.bar.3) } else { (anchor.bar.0, y, anchor.bar.2, y + 1) };
+        menus::own_anchor(Anchor { button, ..anchor }, scale)
+    } else {
+        anchor
+    };
     let around = |b: (i32, i32, i32, i32)| {
         let m = (110.0 * scale) as i32;
         let (x0, y0, x1, y1) = (b.0 - m, b.1 - m, b.0 + b.2 + m, b.1 + b.3 + m);
@@ -1261,7 +1270,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             let room = if side == Side::Bottom { p.rest.1 as f32 / scale - 20.0 } else { screen_h - 24.0 };
             Box::new(ui::menu::MenuPanel::titled(Some(menus::tray_list_title().to_string()), items, 288.0, room, side, |_| {}))
         } else if what == "menu" {
-            demo_menu(kind, side, (sh as f32 / scale) - 130.0, side == Side::Right)
+            demo_menu(kind, fm_state, side, (sh as f32 / scale) - 130.0, side == Side::Right)
         } else if let Some(which) = what.strip_prefix("remove-") {
             // the question before a Store app is removed (`remove-ask`, `remove-working`, `remove-failed`); nothing is removed
             // `remove-portable`, `remove-portable-nolnk`: an app that has no uninstaller (with a shortcut to take off, or without one)

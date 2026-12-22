@@ -9,13 +9,15 @@ use std::rc::Rc;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winrust_common::style::Side;
 
-use super::anim::{SNAP, SPRING};
+use super::anim::{CubicBezier, SNAP, SPRING};
 use super::gfx::{Align, Canvas, Font, Gfx, Rect, Rgba};
 use super::panel::{Button, Content, Cx, Dir, Entry, Exit, Frame, Id, Inset, Look, Origin, Place, Pose, Shadow};
 
 pub const INK: Rgba = Rgba::css(236, 238, 244, 1.0);
 pub const DIM: Rgba = Rgba::css(163, 169, 184, 1.0);
 pub const MUTED: Rgba = Rgba::css(138, 144, 162, 1.0);
+/// `--t1b`: the letters of a key cap.
+const CAP_INK: Rgba = Rgba::pair(0xc9cdd8, 0x343848);
 pub const DANGER: Rgba = Rgba::pair(0xff8a8f, 0xc8333a); // `--dangerT`: pink on the dark style, deep red on the light one
 
 pub const PAD: f32 = 8.0;
@@ -31,6 +33,12 @@ pub enum Hint {
     Keys(&'static [&'static str]),
     /// The check mark of a row that is switched on (the file menu's: 13 px, stroke 2.2); a row that is off keeps its room.
     Check(bool),
+    /// The check mark of the bar's own menu: 15 px, in the accent; a click flips it and leaves the menu open.
+    On(bool),
+    /// A combination (`winrust_common::keys`) in one cap: "Win Shift S".
+    Combo(u32),
+    /// The bar's opacity: a click goes on to the next of the Colors page's and leaves the menu open.
+    Opacity(u8),
 }
 
 pub struct Item {
@@ -42,12 +50,14 @@ pub struct Item {
     pub rule: bool,
     /// A program's own icon in the glyph's place (16 px, as the file menu draws a bitmap).
     pub pic: Option<HICON>,
+    /// In the bar's own menu: a tile of a strip, its picture over this short word (the label is its tooltip).
+    pub tile: Option<&'static str>,
 }
 
 impl Item {
     #[must_use]
     pub fn new(icon: &'static str, label: impl Into<String>) -> Self {
-        Self { icon, label: label.into(), hint: Hint::None, danger: false, rule: false, pic: None }
+        Self { icon, label: label.into(), hint: Hint::None, danger: false, rule: false, pic: None, tile: None }
     }
 
     /// A row that is switched on and off: a click flips its check mark and leaves the menu open.
@@ -64,20 +74,8 @@ impl Item {
     }
 
     #[must_use]
-    pub const fn keys(mut self, k: &'static [&'static str]) -> Self {
-        self.hint = Hint::Keys(k);
-        self
-    }
-
-    #[must_use]
     pub const fn danger(mut self) -> Self {
         self.danger = true;
-        self
-    }
-
-    #[must_use]
-    pub const fn rule(mut self) -> Self {
-        self.rule = true;
         self
     }
 }
@@ -155,7 +153,26 @@ pub fn draw_row_ink(c: &mut Canvas<'_>, r: Rect, plate: Rgba, icon: &'static str
             }
             right -= 13.0 + 3.0;
         }
-        Hint::None => {}
+        Hint::On(true) => {
+            c.icon(crate::filemenu::CHECK, (right - 7.5, r.cy()), 15.0, 2.4, Rgba::colorref(winrust_common::style::pal().accent), 0.0);
+            right -= 15.0 + 4.0;
+        }
+        Hint::Combo(combo) => {
+            let caps = winrust_common::keys::caps(combo).join(" ");
+            let w = cap_width(c, &caps);
+            // (a long name of the row comes before its keys: "Gerenciador de Tarefas")
+            if !caps.is_empty() && c.measure(label, Font::new(13.0, 400)) <= right - w - 12.0 - (r.x + 39.0) {
+                cap(c, right - w, r.cy(), &caps, CAP_INK, 0.08);
+                right -= w + 4.0;
+            }
+        }
+        Hint::Opacity(v) => {
+            let (text, font) = (format!("{v}%"), Font::new(12.0, 400));
+            let w = c.measure(&text, font).ceil();
+            c.text(&text, Rect::new(right - w, r.y, w, r.h), font, MUTED, Align::End);
+            right -= w + 4.0;
+        }
+        Hint::None | Hint::On(false) => {}
     }
     let x = r.x + 10.0 + 17.0 + 12.0;
     c.text_fit(label, Rect::new(x, r.y, (right - 8.0 - x).max(10.0), r.h), Font::new(13.0, 400), ink, Align::Start);
@@ -181,7 +198,16 @@ pub struct MenuPanel {
     /// the room even with its rows at 30 scrolls in it.
     view: Rect,
     scroll: Cell<f32>,
+    /// The menu of the bar itself, in the look of its own board (`.bmm`).
+    own: bool,
 }
+
+/// The menu of the bar itself: 300 wide, rows of 36 that touch and 6 px round a rule; with more than 13 lines 32 and 4 (`.dense`).
+pub const BAR_W: f32 = 300.0;
+const MANY: usize = 13;
+/// Its tiles (`.bmt`): 56 high, 4 apart.
+const TILE_H: f32 = 56.0;
+const TILE_GAP: f32 = 4.0;
 
 /// The caption's line: the jump list's 26.
 const TITLE: f32 = 26.0;
@@ -216,7 +242,62 @@ impl MenuPanel {
         }
         let h = (y + PAD).min(max_h.max(top + 30.0 + PAD));
         let view = Rect::new(0.0, top, width, h - PAD - top);
-        Self { items, rows, rules: rule_ys, size: (width, h), side, place: Place { gap: 8.0, ..Place::default() }, pick: Rc::new(pick), title, view, scroll: Cell::new(0.0) }
+        Self { items, rows, rules: rule_ys, size: (width, h), side, place: Place { gap: 8.0, ..Place::default() }, pick: Rc::new(pick), title, view, scroll: Cell::new(0.0), own: false }
+    }
+
+    /// The menu of the bar itself. Its [`Item::tile`]s stand side by side, a strip for every run of them.
+    #[must_use]
+    pub fn bar(items: Vec<Item>, max_h: f32, side: Side, pick: impl Fn(usize) + 'static) -> Self {
+        // the runs: a row alone, or the tiles up to the next rule
+        let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+        for (i, it) in items.iter().enumerate() {
+            match runs.last_mut() {
+                Some(r) if it.tile.is_some() && !it.rule && items[r.start].tile.is_some() => r.end = i + 1,
+                _ => runs.push(i..i + 1),
+            }
+        }
+        let dense = runs.len() > MANY;
+        let (row, gap) = if dense { (32.0, 4.0) } else { (36.0, 6.0) };
+        let rules = items.iter().skip(1).filter(|i| i.rule).count() as f32;
+        let strips = runs.iter().filter(|r| items[r.start].tile.is_some()).count() as f32;
+        let fixed = 2.0 * PAD + rules * (2.0 * gap + 1.0) + strips * TILE_H;
+        let row = ((max_h - fixed) / (runs.len() as f32 - strips).max(1.0)).clamp(28.0, row);
+        let (mut y, mut section, inner) = (PAD, 0, BAR_W - 2.0 * PAD);
+        let (mut rows, mut rule_ys) = (Vec::new(), Vec::new());
+        for r in runs {
+            if items[r.start].rule && r.start > 0 {
+                rule_ys.push(y + gap);
+                y += 2.0 * gap + 1.0;
+                section += 1;
+            }
+            let tiles = items[r.start].tile.is_some();
+            let n = r.len() as f32;
+            let (w, h) = if tiles { ((inner - (n - 1.0) * TILE_GAP) / n, TILE_H) } else { (inner, row) };
+            rows.extend((0..r.len()).map(|k| Placed { rect: Rect::new(PAD + k as f32 * (w + TILE_GAP), y, w, h), section }));
+            y += h;
+        }
+        let h = (y + PAD).min(max_h.max(28.0 + 2.0 * PAD));
+        // from the click: 20 px to the right of the box's edge, beside a side bar 60 px under its top (see `menus::bar_menu`)
+        let place = Place { along: super::panel::Along::Start, gap: if side == Side::Bottom { 8.0 } else { 12.0 } };
+        Self { items, rows, rules: rule_ys, size: (BAR_W, h), side, place, pick: Rc::new(pick), title: None, view: Rect::new(0.0, PAD, BAR_W, h - 2.0 * PAD), scroll: Cell::new(0.0), own: true }
+    }
+
+    /// The bar's own menu: its rows, tiles and rules, all at once.
+    fn draw_own(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
+        for (i, (it, p)) in self.items.iter().zip(&self.rows).enumerate() {
+            let (r, hot) = (p.rect, f.hover(i as i32, 140, SPRING));
+            if let Some(word) = it.tile {
+                c.fill(r, 11.0, Rgba::white(0.05 + 0.04 * hot));
+                // the picture (18) and the word (its line 13) with 5 between them, in the middle
+                c.icon(it.icon, (r.cx(), r.y + 10.0 + 9.0), 18.0, 1.7, INK, 0.0);
+                c.text_fit(word, Rect::new(r.x + 2.0, r.y + 33.0, r.w - 4.0, 13.0), Font::new(11.0, 400), DIM, Align::Center);
+            } else {
+                draw_row(c, r, hot, it.danger, it.icon, &it.label, it.hint);
+            }
+        }
+        for &y in &self.rules {
+            c.fill(Rect::new(PAD + 10.0, y, self.size.0 - 2.0 * PAD - 20.0, 1.0), 0.0, Rgba::white(0.08));
+        }
     }
 
     /// How far the rows can be scrolled: 0 for a list that fits.
@@ -226,6 +307,9 @@ impl MenuPanel {
 
     /// The rows, each section rising after the one before.
     fn draw_rows(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
+        if self.own {
+            return self.draw_own(c, f);
+        }
         let sections = self.rows.last().map_or(0, |r| r.section + 1);
         for s in 0..sections {
             let rise = f.rise(DELAYS[s.min(DELAYS.len() - 1)], 300, SNAP, 12.0, 1.0);
@@ -261,14 +345,21 @@ impl Content for MenuPanel {
     }
 
     fn look(&self) -> Look {
-        look()
+        if self.own { Look { saturate: 1.5, ..Look::glass(18.0, 0.9, Shadow { dy: 24.0, blur: 64.0, color: Rgba::css(0, 0, 0, 0.5) }) } } else { look() }
     }
 
     fn entry(&self) -> Entry {
+        if self.own {
+            // `ovIn`: from `opacity: 0; translateY(6px)` in .18 s
+            return Entry { from: Pose { opacity: 0.0, dx: 0.0, dy: 6.0, k: 1.0, clip: None }, dur: 180, ease: CubicBezier::new(0.2, 0.8, 0.2, 1.0), origin: Origin::Frac(0.5, 1.0) };
+        }
         reveal(self.side, self.size).0
     }
 
     fn exit(&self) -> Exit {
+        if self.own {
+            return Exit::none();
+        }
         reveal(self.side, self.size).1
     }
 
@@ -281,7 +372,17 @@ impl Content for MenuPanel {
     }
 
     fn settle(&self) -> u32 {
-        500
+        if self.own { 0 } else { 500 }
+    }
+
+    fn tip(&self, id: i32) -> Option<(String, Rect)> {
+        // a tile has room for a short word: its tooltip has the whole
+        let i = id as usize;
+        self.items.get(i).filter(|it| it.tile.is_some()).map(|it| (it.label.clone(), self.rows[i].rect))
+    }
+
+    fn tip_at_item(&self, _id: i32) -> bool {
+        true
     }
 
     fn draw(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
@@ -314,11 +415,12 @@ impl Content for MenuPanel {
         }
         let pick = Rc::clone(&self.pick);
         let i = id as usize;
-        if let Some(Hint::Check(on)) = self.items.get_mut(i).map(|it| &mut it.hint) {
-            *on = !*on;
-            return cx.run(move || pick(i)); // the menu stays: several rows are switched in one go
+        match self.items.get_mut(i).map(|it| &mut it.hint) {
+            Some(Hint::Check(on) | Hint::On(on)) => *on = !*on,
+            Some(Hint::Opacity(v)) => *v = crate::menus::next_opacity(*v),
+            _ => return cx.close_then(move || pick(i)),
         }
-        cx.close_then(move || pick(i));
+        cx.run(move || pick(i)); // the menu stays: several rows are switched in one go
     }
 
     fn wheel(&mut self, _x: f32, _y: f32, up: bool) {
@@ -327,10 +429,17 @@ impl Content for MenuPanel {
 
     fn nav(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
         let n = self.items.len() as i32;
+        let (tile, top) = (|i: i32| self.items.get(i as usize).is_some_and(|it| it.tile.is_some()), |i: i32| self.rows[i as usize].rect.y);
         let i = match (from, dir) {
             (_, Dir::First) | (None, Dir::Down | Dir::Right) => 0,
             (_, Dir::Last) | (None, Dir::Up | Dir::Left) => n - 1,
-            (Some(i), Dir::Up | Dir::Left) => i - 1,
+            // out of a strip of tiles, and into one by its first
+            (Some(i), Dir::Down) if tile(i) => (i..n).find(|&k| top(k) > top(i)).unwrap_or(i),
+            (Some(i), Dir::Up) => {
+                let up = (0..i).rev().find(|&k| top(k) < top(i)).unwrap_or(if tile(i) { i } else { 0 });
+                if tile(up) && up != i { (0..=up).find(|&k| top(k) == top(up)).unwrap_or(up) } else { up }
+            }
+            (Some(i), Dir::Left) => i - 1,
             (Some(i), Dir::Down | Dir::Right) => i + 1,
         };
         let i = (n > 0).then(|| i.clamp(0, n - 1))?;
@@ -388,7 +497,7 @@ mod tests {
     }
 
     fn items(n: usize) -> Vec<Item> {
-        (0..n).map(|i| if i == n - 4 { Item::new("M0 0", "x").rule() } else { Item::new("M0 0", "x") }).collect()
+        (0..n).map(|i| Item { rule: i == n - 4, ..Item::new("M0 0", "x") }).collect()
     }
 
     #[test]
@@ -398,6 +507,52 @@ mod tests {
         assert_eq!(roomy.rows[0].rect.h, ROW);
         assert!(tight.rows[0].rect.h < ROW && tight.rows[0].rect.h >= 30.0);
         assert!(tight.height() <= 450.5, "{}", tight.height());
+    }
+
+    #[test]
+    fn the_bars_menu_has_tiles_rows_and_a_denser_shape_when_it_is_long() {
+        let row = |rule| Item { rule, ..Item::new("M0 0", "row") };
+        let tile = || Item { tile: Some("t"), ..Item::new("M0 0", "tile") };
+        let menu = |rows: usize, tiles: usize, room: f32| {
+            let items = (0..tiles).map(|_| tile()).chain((0..rows).map(|i| row(i % 5 == 0))).collect();
+            MenuPanel::bar(items, room, Side::Bottom, |_| {})
+        };
+        // the board: 12 rows of 36, three rules of 13
+        let items = (0..12).map(|i| row(matches!(i, 4 | 8 | 11))).collect();
+        let m = MenuPanel::bar(items, 800.0, Side::Bottom, |_| {});
+        assert_eq!((m.size, m.rows[0].rect.h), ((300.0, 16.0 + 12.0 * 36.0 + 3.0 * 13.0), 36.0));
+        // four tiles over 14 rows
+        let m = menu(14, 4, 800.0);
+        assert_eq!((m.rows[4].rect.h, m.rows[0].rect), (32.0, Rect::new(8.0, 8.0, 68.0, 56.0)));
+        assert_eq!((m.rows[3].rect.x + m.rows[3].rect.w, m.rows[4].rect.y), (292.0, 8.0 + 56.0 + 9.0));
+        assert_eq!(m.tip(2).map(|t| t.0).as_deref(), Some("tile"), "the whole name of a tile is its tooltip");
+        assert!(m.tip(4).is_none() && m.max_scroll() == 0.0);
+        // everything on, on a screen 720 high, fits without a scroll bar; a very low one scrolls
+        assert!(menu(15, 4, 646.0).max_scroll() == 0.0 && menu(15, 4, 300.0).max_scroll() > 0.0);
+    }
+
+    #[test]
+    fn the_arrows_walk_the_tiles_and_step_over_the_strip() {
+        let tile = |rule| Item { tile: Some("t"), rule, ..Item::new("M0 0", "tile") };
+        let items = vec![Item::new("", "undo"), tile(true), tile(false), tile(false), Item { rule: true, ..Item::new("", "a") }, Item::new("", "b")];
+        let m = MenuPanel::bar(items, 800.0, Side::Bottom, |_| {});
+        assert_eq!(m.nav(None, Dir::Down), Some(0));
+        assert_eq!(m.nav(Some(0), Dir::Down), Some(1), "into the strip by its first");
+        assert_eq!((m.nav(Some(1), Dir::Right), m.nav(Some(3), Dir::Right), m.nav(Some(2), Dir::Left)), (Some(2), Some(4), Some(1)));
+        assert_eq!((m.nav(Some(2), Dir::Down), m.nav(Some(4), Dir::Up), m.nav(Some(3), Dir::Up)), (Some(4), Some(1), Some(0)));
+        assert_eq!((m.nav(Some(0), Dir::Up), m.nav(Some(5), Dir::Down), m.nav(None, Dir::Last)), (Some(0), Some(5), Some(5)));
+    }
+
+    #[test]
+    fn a_switch_and_the_opacity_leave_the_menu_open_and_show_what_they_are_now() {
+        let items = vec![Item { hint: Hint::On(false), ..Item::new("", "lock") }, Item { hint: Hint::Opacity(40), ..Item::new("", "opacity") }];
+        let mut m = MenuPanel::bar(items, 800.0, Side::Bottom, |_| {});
+        for i in 0..2 {
+            let mut cx = Cx::default();
+            m.click(i, Button::Left, &mut cx);
+            assert!(!cx.close);
+        }
+        assert!(matches!((m.items[0].hint, m.items[1].hint), (Hint::On(true), Hint::Opacity(0))));
     }
 
     #[test]

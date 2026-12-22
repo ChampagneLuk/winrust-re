@@ -504,12 +504,15 @@ fn demo_snapshot() -> Option<Hi> {
     }
 }
 
-pub(super) fn demo_menu(kind: &str, side: Side, max_h: f32, sub_left: bool) -> Box<dyn ui::panel::Content> {
+pub(super) fn demo_menu(kind: &str, state: &str, side: Side, max_h: f32, sub_left: bool) -> Box<dyn ui::panel::Content> {
     if kind == "winx" {
         // SAFETY: reads the machine's icons for the tiles, on the renderer's thread.
         return unsafe { menus::winx_content(side, max_h, sub_left) };
     }
-    let (items, w) = menus::bar_menu_items(kind);
+    if kind == "ctx" {
+        return Box::new(ui::menu::MenuPanel::bar(menus::own_demo(state), max_h, side, |_| {}));
+    }
+    let (items, w) = menus::clock_items();
     Box::new(ui::menu::MenuPanel::new(items, w, max_h, side, |_| {}))
 }
 

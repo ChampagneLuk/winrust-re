@@ -80,6 +80,7 @@ mod fullscreen;
 mod drag_hover;
 mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod snap;
+mod arrange; // cascade, stack, side by side, and the way back
 mod gesture; // three-finger touchpad gestures: the rule (pure) and the touchpad's Raw Input
 mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
