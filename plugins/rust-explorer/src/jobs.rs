@@ -2,6 +2,7 @@
 //! ZIP packing (files compressed on all cores, by our own deflate) and unpacking ZIP / 7z. Progress shows in the status line (`status_text`),
 //! the end comes to the window as WM_JOB.
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -131,16 +132,46 @@ pub fn has_invalid_name_chars(name: &str) -> bool {
 
 /// `name`, or "name (2).ext", "name (3).ext"... the first that does not exist in `dir`.
 pub fn free_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
+    dir.join(numbered_name(name, is_dir, |c| absent(&dir.join(c))))
+}
+
+/// Only "not found" means a name is free: access denied or a network glitch on a name that is there must not hand it out (the copy
+/// would merge into that folder).
+fn absent(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// `name` or its first numbered form that `free` accepts. After 10,000 tries (a name Windows refuses outright, which no number helps)
+/// the last candidate is returned and the operation reports the real error.
+fn numbered_name(name: &str, is_dir: bool, free: impl Fn(&str) -> bool) -> String {
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !is_dir && !s.is_empty() => (s.to_string(), format!(".{e}")),
         _ => (name.to_string(), String::new()),
     };
-    // only "not found" means the name is free: access denied or a network glitch on a name that is there must not hand it out (the copy
-    // would merge into that folder). Any other error counts as taken; after 10,000 tries (a name Windows refuses outright, which no
-    // number helps) the last candidate is returned and the operation reports the real error.
-    let free = |p: &Path| fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    let cand = |n: u32| dir.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") });
-    (1..10_000).map(cand).find(|p| free(p)).unwrap_or_else(|| cand(10_000))
+    let cand = |n: u32| if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") };
+    (1..10_000).map(cand).find(|c| free(c)).unwrap_or_else(|| cand(10_000))
+}
+
+/// The name a source of a batch gets: `name` or a numbered form of it, not given to another source yet (`taken`, lower case: NTFS
+/// compares names without case) and `free` at the destination.
+fn apart(name: &str, is_dir: bool, taken: &mut HashSet<String>, free: impl Fn(&str) -> bool) -> String {
+    let got = numbered_name(name, is_dir, |c| !taken.contains(&c.to_lowercase()) && free(c));
+    taken.insert(got.to_lowercase());
+    got
+}
+
+/// The name each of `from` gets when the shell puts them into `to`: its own, so that the shell asks about what is there already, except
+/// for a later source of a name the batch holds already (two `a.txt` of different folders in search results): that one is numbered, so
+/// that neither replaces nor joins the other.
+pub fn batch_names(from: &[PathBuf], to: &Path) -> Vec<(PathBuf, String)> {
+    let mut taken = HashSet::new();
+    from.iter()
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            let got = if taken.insert(name.to_lowercase()) { name } else { apart(&name, p.is_dir(), &mut taken, |c| absent(&to.join(c))) };
+            Some((p.clone(), got))
+        })
+        .collect()
 }
 
 /// Creates the file `path` for writing, or "name (2).ext"... when that name is taken. The name is claimed by the creation itself
@@ -323,9 +354,10 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
     let mut entries = vec![];
     let mut links = vec![];
     let mut placed = vec![];
+    let mut taken = HashSet::new();
     for src in from {
         let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?.to_string_lossy().into_owned();
-        let top = free_name(to, &name, src.is_dir());
+        let top = to.join(apart(&name, src.is_dir(), &mut taken, |c| absent(&to.join(c))));
         placed.push((src.clone(), top.clone()));
         walk_links(src, PathBuf::from(top.file_name().unwrap()), &mut entries, &mut links).map_err(|e| format!("{}: {e}", src.display()))?;
     }
@@ -432,8 +464,10 @@ fn zip_now(from: &[PathBuf], dest: &Path, p: &Progress) -> Result<(), String> {
 fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Result<(), String> {
     use crate::zipx::{self, Prepared, Writer};
     let mut entries = vec![];
+    let mut taken = HashSet::new();
     for src in from {
-        let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?;
+        let name = src.file_name().ok_or_else(|| format!("{}: no name", src.display()))?.to_string_lossy().into_owned();
+        let name = apart(&name, src.is_dir(), &mut taken, |_| true);
         walk(src, PathBuf::from(name), &mut entries).map_err(|e| format!("{}: {e}", src.display()))?;
     }
     entries.retain(|e| e.0 != dest); // packing the folder the archive is written into
@@ -613,6 +647,33 @@ mod tests {
         copy_now(&from, &d, false, &Progress::new(String::new())).unwrap();
         assert_eq!(fs::read_to_string(d.join("a (2).txt")).unwrap(), "x");
         assert!(d.join("sub (2)").is_dir());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A selection from search results holds the same name twice: each source gets its own place (case aside, as NTFS compares).
+    #[test]
+    fn same_named_sources_stay_apart() {
+        let d = tmp("samename");
+        for s in ["x/sub", "y/sub", "dst", "back"] { fs::create_dir_all(d.join(s)).unwrap(); }
+        fs::write(d.join("x/a.txt"), "first").unwrap();
+        fs::write(d.join("y/a.txt"), "second").unwrap();
+        fs::write(d.join("x/Photo.jpg"), "big").unwrap();
+        fs::write(d.join("y/photo.jpg"), "small").unwrap();
+        fs::write(d.join("x/sub/one.txt"), "one").unwrap();
+        fs::write(d.join("y/sub/two.txt"), "two").unwrap();
+        let from: Vec<PathBuf> = ["x/a.txt", "y/a.txt", "x/Photo.jpg", "y/photo.jpg", "x/sub", "y/sub"].iter().map(|p| d.join(p)).collect();
+        let placed = copy_placed(&from, &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+        let read = |p: &str| fs::read_to_string(d.join("dst").join(p)).unwrap();
+        assert_eq!((read("a.txt"), read("a (2).txt")), ("first".into(), "second".into()));
+        assert_eq!((read("Photo.jpg"), read("photo (2).jpg")), ("big".into(), "small".into()));
+        assert!(d.join("dst/sub/one.txt").is_file() && d.join("dst/sub (2)/two.txt").is_file() && !d.join("dst/sub/two.txt").exists());
+        let targets: std::collections::HashSet<String> = placed.iter().map(|p| p.1.to_string_lossy().to_lowercase()).collect();
+        assert_eq!(targets.len(), from.len(), "the undo journal gets one place for each source");
+        // and in an archive they are two entries, not one name twice
+        zip_now(&from, &d.join("out.zip"), &Progress::new(String::new())).unwrap();
+        extract_one(&d.join("out.zip"), &d.join("back")).unwrap();
+        assert_eq!(fs::read_to_string(d.join("back/a (2).txt")).unwrap(), "second");
+        assert!(d.join("back/sub (2)/two.txt").is_file());
         let _ = fs::remove_dir_all(&d);
     }
 

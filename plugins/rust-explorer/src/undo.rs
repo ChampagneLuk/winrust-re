@@ -163,9 +163,9 @@ fn lower(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
 
-/// `paths` pasted or dropped into `dir` as (source, where it lands by its own name).
+/// `paths` pasted or dropped into `dir` as (source, where the shell puts it: `sh::fileop` names them the same way).
 fn by_name(paths: &[PathBuf], dir: &Path) -> Vec<(PathBuf, PathBuf)> {
-    paths.iter().filter_map(|p| p.file_name().map(|n| (p.clone(), dir.join(n)))).collect()
+    jobs::batch_names(paths, dir).into_iter().map(|(p, n)| (p, dir.join(n))).collect()
 }
 
 /// A move or a copy of `paths` into `dir` through the shell (a paste, a drop): what is recorded depends on how it came out. A name that
@@ -697,6 +697,12 @@ mod tests {
     }
 
     #[test]
+    fn the_journal_of_a_shell_paste_gives_same_named_sources_a_place_each() {
+        let plan = by_name(&[PathBuf::from(r"C:\x\a.txt"), PathBuf::from(r"C:\y\A.txt")], Path::new(r"C:\wr-no-such-folder"));
+        assert_ne!(lower(&plan[0].1), lower(&plan[1].1), "{plan:?}");
+    }
+
+    #[test]
     fn an_item_that_changed_after_the_move_is_left_where_it_is() {
         let d = tmp("changed");
         fs::create_dir_all(d.join("to")).unwrap();
@@ -820,6 +826,23 @@ mod tests {
         assert!(r.left.is_none() && r.done.is_none() && r.notes.len() == 1);
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    #[ignore = "runs the shell's file operation (COM) on temp folders; run it by hand with --ignored"]
+    fn the_shell_keeps_same_named_sources_apart_and_undo_takes_each_back() {
+        sh::init();
+        let d = tmp("shellsame");
+        for s in ["x", "y", "dst"] { fs::create_dir_all(d.join(s)).unwrap(); }
+        fs::write(d.join("x/a.txt"), "first").unwrap();
+        fs::write(d.join("y/a.txt"), "second").unwrap();
+        shell_paste(NO_WINDOW, true, &[d.join("x").join("a.txt"), d.join("y").join("a.txt")], &d.join("dst")).unwrap();
+        assert_eq!(fs::read_to_string(d.join("dst/a.txt")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(d.join("dst/a (2).txt")).unwrap(), "second");
+        undo(NO_WINDOW).unwrap();
+        assert_eq!(fs::read_to_string(d.join("x/a.txt")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(d.join("y/a.txt")).unwrap(), "second");
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// The shell does the placing (a COM apartment, its own copy engine) in a temp folder; nothing goes near the Recycle Bin.
