@@ -28,6 +28,13 @@ fn main() {
     std::process::exit(code);
 }
 
+/// `%LOCALAPPDATA%\reshell`: the saver's saved refresh rate and the watchdog's log.
+fn data_dir() -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("reshell");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// Leaves the console reshell was started with (the logon task and the Run key give a console exe one of its own).
 /// FreeConsole closes the console's handles but leaves them set as the std handles, and `Command` hands the std handles to
 /// every child: each start failed with "The handle is invalid" (os error 6), so the watchdog never brought anything back.
