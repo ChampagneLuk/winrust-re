@@ -237,21 +237,24 @@ unsafe fn owns_guid(x: &TIcon, h: HWND) -> bool {
 /// WM_COPYDATA (dwData 1) from Shell_NotifyIcon: u32 magic, u32 NIM_*, then the platform-neutral NOTIFYICONDATA
 /// (32-bit handles): hWnd@12 uID@16 uFlags@20 callback@24 hIcon@28 dwState@288 mask@292 version@808 guid@944.
 /// The bar builds with panic = "abort": one bad slice here would end it, so a short payload is dropped here too.
-/// True when what the bar draws changed (an icon added, removed, replaced or shown/hidden, or its tip), so the caller repaints at
-/// once: apps flash their icon by toggling NIM_MODIFY, which the one-second tick cannot show (#545).
-pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
+/// Tells `(accepted, changed)`: what Shell_NotifyIcon answers its caller, and whether what the bar draws changed (an icon
+/// added, removed, replaced or shown/hidden, or its tip), so the caller repaints at once: apps flash their icon by toggling
+/// NIM_MODIFY, which the one-second tick cannot show (#545). Not accepted above all: NIM_MODIFY of an icon that was never
+/// added. A program that modifies first and adds only when that fails got no icon at all from a yes (upstream #1297).
+pub(crate) unsafe fn tray_request(d: &[u8]) -> (bool, bool) {
     if d.len() < TRAY_DATA {
-        return false;
+        return (false, false);
     }
     let u = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
     let (op, flags, uid) = (u(4), u(20), u(16));
     let h = u(12) as i32 as isize as HWND;
     let guid: [u8; 16] = if flags & 0x20 != 0 { d[944..960].try_into().unwrap() } else { [0; 16] };
     if op == 0 && h.is_null() {
-        return false; // NIM_ADD without a callback window: a click would post to the bar's own message queue
+        return (false, false); // NIM_ADD without a callback window: a click would post to the bar's own message queue
     }
     let mut balloon = None;
     let mut changed = false;
+    let mut accepted = true;
     TAPPS.with_borrow_mut(|t| {
         // A GUID icon is identified by its GUID alone: H.NotifyIcon (Wave Link) sends modify, set version and delete with
         // hWnd = 0 and uID = 0. Without a GUID, window and id identify the icon (#688).
@@ -261,6 +264,7 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
             t.iter().position(|x| x.hwnd == h && x.uid == uid && x.guid == guid)
         };
         if guid != [0; 16] && pos.is_some_and(|i| !owns_guid(&t[i], h)) {
+            accepted = false; // another program's GUID icon
             return;
         }
         match (op, pos) {
@@ -272,7 +276,10 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
             (0 | 1, _) => {
                 let i = match pos {
                     Some(i) => i,
-                    None if op == 1 => return, // modify of an icon we never saw
+                    None if op == 1 => {
+                        accepted = false; // modify of an icon we never saw: the program adds it then
+                        return;
+                    }
                     None => {
                         let exe = exe_of(h);
                         let n = exe.rsplit('\\').next().unwrap_or("");
@@ -333,7 +340,7 @@ pub(crate) unsafe fn tray_msg(d: &[u8]) -> bool {
     if let Some((b, hwnd, uid)) = balloon {
         balloon_note(&b, hwnd, uid);
     }
-    changed
+    (accepted, changed)
 }
 
 /// A tray balloon as a note: the app's own face and name; a click on it is a click on the balloon.
@@ -455,10 +462,11 @@ pub(crate) unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         // any process may send this (it passes UIPI), so nothing is read before the pointer and the length are known (#423)
         let Some(c) = (lp as *const Cds).as_ref() else { return 0 };
         if c.dw == 1 && let Some(d) = copy_payload(c, TRAY_DATA) {
-            if tray_msg(d) {
+            let (accepted, changed) = tray_request(d);
+            if changed {
                 crate::bars::invalidate_all();
             }
-            return 1;
+            return accepted as LRESULT;
         }
         if c.dw == 3 && let Some(d) = copy_payload(c, 40) {
             // Shell_NotifyIconGetRect: apps (Tauri tray-icon, Epic Games Launcher) ask where an icon is before they open a menu
@@ -776,6 +784,32 @@ pub(crate) unsafe fn tray_toggle() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether what the bar draws changed.
+    unsafe fn tray_msg(d: &[u8]) -> bool {
+        tray_request(d).1
+    }
+
+    #[test]
+    fn a_modify_before_add_is_answered_with_no_so_the_program_adds_its_icon() {
+        unsafe {
+            let w = CreateWindowExW(WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), null(), WS_POPUP, -28000, -24700, 10, 10, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+            let send = |op: u8, uid: u8| {
+                let mut m = vec![0u8; TRAY_DATA];
+                m[4] = op;
+                m[12..16].copy_from_slice(&(w as isize as i32).to_le_bytes());
+                m[16] = uid;
+                tray_request(&m)
+            };
+            TAPPS.set(Vec::new());
+            assert_eq!(send(1, 5), (false, false), "an unknown icon cannot be modified");
+            assert_eq!(send(0, 5), (true, true));
+            assert_eq!(send(1, 5), (true, false), "now it is there");
+            assert_eq!(send(2, 6), (true, false), "deleting an icon that is not there is no failure");
+            TAPPS.set(Vec::new());
+            DestroyWindow(w);
+        }
+    }
 
     fn query(sig: u32, corner: u32) -> Vec<u8> {
         let mut d = [sig, corner, 40, 0, 0x1234, 7].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
