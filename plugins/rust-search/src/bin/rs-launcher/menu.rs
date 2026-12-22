@@ -179,12 +179,21 @@ pub(crate) unsafe fn finish_rename(h: HWND) {
     }
     let dst = format!("{dir}\\{new}");
     if new != cur
-        && let Err(e) = fs::rename(&old, &dst)
+        && let Err(e) = rename_keep(&old, &dst)
     {
         ask_box(h, &format!("Cannot rename:\n{e}"), MB_OK | MB_ICONERROR);
         return;
     }
     end_rename(h, Some(dst));
+}
+
+/// Renames `from` to `to` without replacing anything: `fs::rename` takes the old file's place on Windows. A change of letter case
+/// only goes through (NTFS knows the file as itself).
+fn rename_keep(from: &str, to: &str) -> std::io::Result<()> {
+    // past MAX_PATH the call wants the \\?\ form
+    let long = |p: &str| if p.len() >= 248 && p.as_bytes().get(1) == Some(&b':') { wide(&format!(r"\\?\{p}")) } else { wide(p) };
+    // SAFETY: two NUL-terminated paths that outlive the call. No MOVEFILE_REPLACE_EXISTING.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(long(from).as_ptr(), long(to).as_ptr(), 0) } == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
 pub(crate) fn recycle(p: &str) -> Result<(), String> {
@@ -219,4 +228,30 @@ pub(crate) unsafe fn remove(h: HWND, p: &str, purge: bool) {
             note(&format!("Cannot delete:\n{e}"), MB_OK | MB_ICONERROR);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rename_never_replaces_another_file() {
+        let d = std::env::temp_dir().join(format!("rs-rename-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let p = |n: &str| format!(r"{}\{n}", d.display());
+        fs::write(p("a.txt"), "a").unwrap();
+        fs::write(p("Отчёт.txt"), "theirs").unwrap();
+        assert!(rename_keep(&p("a.txt"), &p("отчёт.txt")).is_err());
+        assert_eq!(fs::read_to_string(p("Отчёт.txt")).unwrap(), "theirs");
+        rename_keep(&p("a.txt"), &p("A.txt")).unwrap(); // its own name in another case
+        assert!(fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name() == "A.txt"));
+        // a path past MAX_PATH
+        let deep = p(&["a-rather-long-folder-name-to-pass-the-limit-of-windows-paths"; 5].join(r"\"));
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(format!(r"{deep}\x.txt"), "x").unwrap();
+        rename_keep(&format!(r"{deep}\x.txt"), &format!(r"{deep}\y.txt")).unwrap();
+        assert!(fs::metadata(format!(r"{deep}\y.txt")).is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
 }
