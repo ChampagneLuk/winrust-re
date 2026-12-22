@@ -136,12 +136,14 @@ pub(super) fn paint_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, h: &Her
     let (bg, fg) = match h.tone {
         Tone::Good => (Rgba::css(76, 195, 138, 0.16), GREEN),
         Tone::Bad => (Rgba::css(229, 72, 77, 0.14), RED),
-        _ => (acc_at(0.18), acc().accent_text()),
+        Tone::Warn => (Rgba::css(255, 163, 72, 0.16), AMBER),
+        Tone::Dim | Tone::Faint => (ink(0.08), T2),
+        Tone::Accent => (acc_at(0.18), acc().accent_text()),
     };
     c.fill(t, 12.0, bg);
     c.icon(h.d, (t.cx(), t.cy()), 24.0, 1.9, fg, 0.0);
     let mut right = r.x + r.w - 18.0;
-    if let Some((label, _)) = &h.act {
+    if let Some(label) = h.act.as_ref().map(|a| &a.0).or(h.cmd.as_ref().map(|c| &c.0)) {
         let bw = c.measure(label, BODY_M).ceil() + 24.0;
         let b = Rect::new(right - bw, r.cy() - 15.0, bw, 30.0);
         let hot = f.focusable(ID_HERO, b);

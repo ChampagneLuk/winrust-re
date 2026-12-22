@@ -7,7 +7,6 @@ use std::{
     os::windows::process::CommandExt,
     process::{Command, Stdio},
     ptr::{null, null_mut},
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
 use windows_sys::Win32::{
@@ -22,8 +21,8 @@ use windows_sys::Win32::{
 };
 
 use crate::{
-    more::{AboutInfo, Assoc, CApp, Cap, Consent, DefApp, DefKind, RawDesk, group_desktop, DATE_PATS, Flag, Gauge, Layout, NOC, NotifyApp, Opt, Security, When, Who, app_name, fmt_date},
-    os::{Note, Ping},
+    more::{AboutInfo, Assoc, CApp, Cap, Consent, DefApp, DefKind, RawDesk, group_desktop, DATE_PATS, Flag, Gauge, Layout, NOC, NotifyApp, Opt, When, Who, app_name, fmt_date},
+    os::Note,
     sys::{self, wide},
 };
 
@@ -35,8 +34,6 @@ const TZ: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones";
 const W32TIME: &str = r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters";
 const DEFENDER: &str = r"SOFTWARE\Microsoft\Windows Defender";
 
-static SCANNING: AtomicBool = AtomicBool::new(false);
-static SCANNED: AtomicBool = AtomicBool::new(false);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // the registry
@@ -498,34 +495,11 @@ pub fn consent(cap: Cap) -> Consent {
     Consent { apps }
 }
 
-pub fn security() -> Security {
-    let hklm = HKEY_LOCAL_MACHINE;
-    let present = !sys::subkeys(hklm, DEFENDER).is_empty();
-    let fw = |p: &str| sys::dword(hklm, &format!(r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\{p}"), "EnableFirewall");
-    let fws: Vec<u32> = ["StandardProfile", "PublicProfile"].iter().filter_map(|p| fw(p)).collect();
+/// The version of Defender's definitions and when they were last updated.
+pub fn signatures() -> (String, Option<When>) {
     let upd = format!(r"{DEFENDER}\Signature Updates");
-    Security {
-        av: present.then(|| sys::dword(hklm, &format!(r"{DEFENDER}\Real-Time Protection"), "DisableRealtimeMonitoring").unwrap_or(0) == 0),
-        fw: (!fws.is_empty()).then(|| fws.iter().all(|&v| v != 0)),
-        sig: sys::string(hklm, &upd, "AVSignatureVersion").unwrap_or_default(),
-        sig_when: binary_time(hklm, &upd, "SignaturesLastUpdated").or_else(|| binary_time(hklm, &upd, "AVSignatureApplied")).and_then(when),
-        smart: sys::string(hklm, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer", "SmartScreenEnabled").unwrap_or_else(|| "Warn".into()), // no value: Windows' default
-        scanning: SCANNING.load(Relaxed),
-        scanned: SCANNED.load(Relaxed),
-    }
-}
-
-pub fn quick_scan(done: Ping) {
-    if SCANNING.swap(true, Relaxed) {
-        return;
-    }
-    std::thread::spawn(move || {
-        let exe = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"Windows Defender\MpCmdRun.exe");
-        let ok = Command::new(exe).args(["-Scan", "-ScanType", "1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
-        SCANNED.store(ok, Relaxed);
-        SCANNING.store(false, Relaxed);
-        done();
-    });
+    let hklm = HKEY_LOCAL_MACHINE;
+    (sys::string(hklm, &upd, "AVSignatureVersion").unwrap_or_default(), binary_time(hklm, &upd, "SignaturesLastUpdated").or_else(|| binary_time(hklm, &upd, "AVSignatureApplied")).and_then(when))
 }
 
 pub fn open_security() {

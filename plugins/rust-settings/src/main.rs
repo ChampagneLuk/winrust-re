@@ -5,8 +5,9 @@
 // radio, connect with a password or 802.1X user name/password, hidden networks, disconnect/forget; VPN; proxy), Bluetooth (radio,
 // airplane mode, paired and nearby devices), Apps (installed programs, uninstall), Search (what the search leaves out: folders, drives, names; excl.rs), Right-click menu (the extensions programs add to it: a
 // switch hides one for this user), Notifications (the master switch, Do not disturb, how long a
-// pop-up stays, a sound, how each app notifies), Windows Update (check, install), Personalization, Privacy & security (who uses the camera,
-// microphone and location, what Windows Security says, a quick scan, what each app may use), Keyboard & mouse (layouts, the key that switches
+// pop-up stays, a sound, how each app notifies), Windows Update (check, install), Personalization, Privacy (who uses the camera,
+// microphone and location, what each app may use), Security (what Windows Security Center says, Defender's scans and update of the
+// definitions, the threat history, a quarantined file put back; security.rs), Keyboard & mouse (layouts, the key that switches
 // them, key repeat, pointer speed and precision, the main button, the wheel), Date & time (12/24 hours, date format, first day of the week,
 // time zone, the time service), About. Not here, because Windows has no way to set them from a program: the design's Default apps page
 // (Windows protects the choice of each file type), its Shortcuts page (WinRust's hotkeys are fixed in the bar), the automatic Do-not-disturb
@@ -19,8 +20,9 @@
 // Search page: the lines of %APPDATA%\WinRust\search-exclude.txt (the other lines stay); for the
 // Right-click menu page: values of `HKCU\...\Shell Extensions\Blocked` with the data "WinRust" (menu.rs); for the
 // new pages (sysx.rs): the notification and consent-store values of `HKCU`, the keyboard, mouse and international values, the bar's own
-// dnd.txt, and with administrator rights the time service's type and the PC-wide permission; `tzutil /s`, `w32tm /resync` and Defender's
-// `MpCmdRun -Scan -ScanType 1` are started with fixed arguments; About's "Update automatically" runs WinRust's installer with
+// dnd.txt, and with administrator rights the time service's type and the PC-wide permission; `tzutil /s`, `w32tm /resync`, `wevtutil qe` (Defender's
+// log) and Defender's `MpCmdRun` (`-Scan -ScanType 1|2|3 [-File <chosen folder>]`, `-SignatureUpdate`, and after a second click and
+// Windows' own prompt `-Restore -FilePath <a path of the log>`) are started with fixed arguments; protection is never turned off here; About's "Update automatically" runs WinRust's installer with
 // `autoupdate on|off` and administrator rights (Windows asks) and shows what the installer's value says afterwards;
 // started: a program's own uninstaller after a second click, and this exe again for the night-light filter. No shell, no strings run as commands.
 // Display: resolution, refresh rate, scale (undocumented DisplayConfig type -4, the one Windows' Settings uses), orientation, HDR.
@@ -54,6 +56,7 @@ mod page_rows;
 mod pair;
 mod power;
 mod search;
+mod security;
 mod sys;
 mod sysx;
 mod wall;
@@ -182,8 +185,17 @@ pub enum Cmd {
     NotifyMode(String, usize),
     /// A line of the Privacy page's "Right now": opens its tab of App access.
     PrivGo(more::Cap),
-    QuickScan,
     OpenSecurity,
+    /// The Security page: a scan or an update of the definitions by Defender's own tool.
+    Sec(security::Run),
+    /// Puts the quarantined file of a detection back (its id and the path the log has); a second click confirms, Windows asks.
+    SecRestore(String, String),
+    /// Windows' own window, where protection is turned on and off.
+    SecSettings,
+    /// Reads the state and the threat history again.
+    SecReload,
+    /// The Privacy page's summary: opens the Security page.
+    SecPage,
     SyncTime,
     /// The About page's Computer name: a click unfolds the name field.
     Rename,
@@ -383,6 +395,8 @@ pub struct Hero {
     pub sub: String,
     /// A button and what it does.
     pub act: Option<(String, Op)>,
+    /// Or a button that runs a command (the Security page).
+    pub cmd: Option<(String, Cmd)>,
 }
 
 /// The colour of a part of a drive's bar.
@@ -512,7 +526,7 @@ pub fn gb(bytes: u64) -> String {
 }
 
 /// Words that select each page, in the order of `pages()`.
-const PAGE_KEYS: [&[&str]; 16] = [
+const PAGE_KEYS: [&[&str]; 17] = [
     &["display"],
     &["sound"],
     &["power", "battery", "storage"],
@@ -524,7 +538,8 @@ const PAGE_KEYS: [&[&str]; 16] = [
     &["defaultapps"],
     &["notification"],
     &["personal", "color", "theme"],
-    &["privacy", "webcam", "microphone", "location", "windowsdefender"],
+    &["privacy", "webcam", "microphone", "location"],
+    &["security", "windowsdefender"],
     &["keyboard", "mouse", "typing"],
     &["dateandtime", "time", "region"],
     &["update"],
@@ -847,10 +862,11 @@ pub const DEFAULTS_PAGE: usize = 8;
 pub const NOTIFY_PAGE: usize = 9;
 pub const PERSONAL_PAGE: usize = 10;
 pub const PRIVACY_PAGE: usize = 11;
-pub const KEYBOARD_PAGE: usize = 12;
-pub const TIME_PAGE: usize = 13;
-pub const WU_PAGE: usize = 14;
-pub const ABOUT_PAGE: usize = 15;
+pub const SECURITY_PAGE: usize = 12;
+pub const KEYBOARD_PAGE: usize = 13;
+pub const TIME_PAGE: usize = 14;
+pub const WU_PAGE: usize = 15;
+pub const ABOUT_PAGE: usize = 16;
 pub const POWER_PAGE: usize = 2;
 
 /// The titles of the pages, in the order of the sidebar.
@@ -868,7 +884,8 @@ pub fn page_title(i: usize) -> String {
         DEFAULTS_PAGE => t!("Приложения по умолчанию", "Default apps", ja: "既定のアプリ", pt: "Apps padrão", zh: "默认应用"),
         NOTIFY_PAGE => t!("Уведомления", "Notifications", ja: "通知", pt: "Notificações", zh: "通知"),
         PERSONAL_PAGE => t!("Персонализация", "Personalization", ja: "個人用設定", pt: "Personalização", zh: "个性化"),
-        PRIVACY_PAGE => t!("Конфиденциальность и защита", "Privacy & security", ja: "プライバシーとセキュリティ", pt: "Privacidade e segurança", zh: "隐私和安全"),
+        PRIVACY_PAGE => t!("Конфиденциальность", "Privacy", ja: "プライバシー", pt: "Privacidade", zh: "隐私"),
+        SECURITY_PAGE => t!("Безопасность", "Security", ja: "セキュリティ", pt: "Segurança", zh: "安全"),
         KEYBOARD_PAGE => t!("Клавиатура и мышь", "Keyboard & mouse", ja: "キーボードとマウス", pt: "Teclado e mouse", zh: "键盘和鼠标"),
         TIME_PAGE => t!("Дата и время", "Date & time", ja: "日付と時刻", pt: "Data e hora", zh: "日期和时间"),
         WU_PAGE => t!("Центр обновления", "Windows Update", ja: "Windows Update", pt: "Windows Update", zh: "Windows 更新"),
@@ -900,6 +917,7 @@ fn page_with(i: usize, apps: &str) -> Page {
         NOTIFY_PAGE => more::notify_rows(),
         PERSONAL_PAGE => personal_rows(),
         PRIVACY_PAGE => more::privacy_rows(),
+        SECURITY_PAGE => security::rows(),
         KEYBOARD_PAGE => more::keyboard_rows(),
         TIME_PAGE => more::time_rows(),
         WU_PAGE => wupage::wu_rows(),

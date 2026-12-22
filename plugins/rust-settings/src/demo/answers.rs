@@ -625,13 +625,28 @@ impl Os for Demo {
     fn consent(&self, cap: Cap) -> Consent {
         Consent { apps: self.with(|s| s.consent.iter().find(|c| c.0 == cap).map(|c| c.1.clone()).unwrap_or_default()) }
     }
-    fn security(&self) -> Security {
-        self.with(|s| s.security.clone())
+    fn sec(&self) -> crate::security::Sec {
+        self.with(|s| s.sec.clone())
     }
-    fn quick_scan(&self, _done: Ping) {
-        self.note("quick_scan");
-        // the demo's scan is over at once
-        self.with(|s| (s.security.scanning, s.security.scanned) = (false, true));
+    fn sec_read(&self, _done: Ping) {}
+    fn sec_log(&self, _done: Ping) {
+        self.note("sec_log");
+    }
+    fn sec_run(&self, what: crate::security::Run, done: Note) {
+        self.note(format!("sec_run {what:?}"));
+        // the demo's command is over at once
+        done(crate::security::result_text(&what, true));
+    }
+    fn sec_restore(&self, id: String, path: String, done: Note) {
+        self.note(format!("sec_restore {id} {path}"));
+        // a declined UAC prompt puts nothing back
+        let ok = self.with(|s| {
+            if !s.deny_admin {
+                s.sec.restored.push(id);
+            }
+            !s.deny_admin
+        });
+        done(crate::security::restore_text(ok));
     }
     fn open_security(&self) {
         self.note("open_security");

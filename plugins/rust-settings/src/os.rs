@@ -8,8 +8,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use crate::{
     audio, bt, display, ext, menu,
-    more::{Assoc, Cap, Consent, DefApp, DefKind, Flag, Gauge, Layout, NotifyApp, Opt, Security},
-    net, power, sys, sysx, wifi, wu,
+    more::{Assoc, Cap, Consent, DefApp, DefKind, Flag, Gauge, Layout, NotifyApp, Opt},
+    net, power,
+    security::{self, Run, Sec},
+    sys, sysx, wifi, wu,
 };
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
@@ -237,10 +239,18 @@ pub trait Os {
     fn notify_apps(&self) -> Vec<NotifyApp>;
     fn notify_set(&self, id: &str, mode: usize) -> bool;
     fn consent(&self, cap: Cap) -> Consent;
-    fn security(&self) -> Security;
-    /// Starts Defender's quick scan off the window's thread; `done` says it ended.
-    fn quick_scan(&self, done: Ping);
     fn open_security(&self);
+    // ---- the Security page (security.rs)
+    /// The last reading of the protection state and the threat history; nothing is read by this call.
+    fn sec(&self) -> Sec;
+    /// Reads the state again, off the window's thread; `done` says it is in.
+    fn sec_read(&self, done: Ping);
+    /// Reads the threat history again, off the window's thread; `done` says it is in.
+    fn sec_log(&self, done: Ping);
+    /// Starts a scan or an update of the definitions (one at a time), off the window's thread; `done` gets what to say.
+    fn sec_run(&self, what: Run, done: Note);
+    /// Puts the quarantined file of detection `id` back to `path`: Windows asks for administrator rights.
+    fn sec_restore(&self, id: String, path: String, done: Note);
     fn layouts(&self) -> Vec<Layout>;
     /// The bar's clock as the formats say it now.
     fn clock_text(&self) -> String;
@@ -702,11 +712,20 @@ impl Os for Live {
     fn consent(&self, cap: Cap) -> Consent {
         sysx::consent(cap)
     }
-    fn security(&self) -> Security {
-        sysx::security()
+    fn sec(&self) -> Sec {
+        security::live::get()
     }
-    fn quick_scan(&self, done: Ping) {
-        sysx::quick_scan(done);
+    fn sec_read(&self, done: Ping) {
+        security::live::read(done);
+    }
+    fn sec_log(&self, done: Ping) {
+        security::live::read_log(done);
+    }
+    fn sec_run(&self, what: Run, done: Note) {
+        security::live::run(what, done);
+    }
+    fn sec_restore(&self, id: String, path: String, done: Note) {
+        security::live::restore(id, path, done);
     }
     fn open_security(&self) {
         sysx::open_security();

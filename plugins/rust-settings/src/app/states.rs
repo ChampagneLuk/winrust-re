@@ -18,6 +18,12 @@ impl Settings {
         self.confirm = Some(Confirm { left: CONFIRM_SECS, what: tf!("Разрешение: {}", "Resolution: {}", "1920 \u{d7} 1200"), since: anim::now_ms() });
     }
 
+    /// The line `key` after its first click: it waits for the second.
+    pub fn demo_arm(&mut self, key: &str) {
+        self.armed = Some(key.to_string());
+        self.armed_until = Some(anim::now_ms() + u64::from(CONFIRM_SECS) * 1000);
+    }
+
     /// A line unfolded, with an error under its fields.
     pub fn demo_open(&mut self, key: &str, err: Option<&str>) {
         self.open = Some(key.to_string());
