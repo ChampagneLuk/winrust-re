@@ -148,6 +148,13 @@ pub enum Do {
     Thumb { path: PathBuf, icon: bool, size: i32 },
     Eject(PathBuf),
     JobCancel,
+    /// The "Choose an app" window (`crate::openwith`): what can open the file. A worker gathers it and the window gets `MSG_APPS`
+    /// twice (the apps of the file's type, then all the others) and a `MSG_APP_ICON` for each app.
+    Apps(PathBuf),
+    /// The file in this app, this once (no association is written). The window that asked is told when it does not start.
+    OpenWith { app: crate::openwith::AppEntry, file: PathBuf },
+    /// Windows' file dialog for a program, which then gets the file.
+    BrowseApp(PathBuf),
     /// The folder shown changed: other programs that ask the shell what this window shows are told, and the folder is watched.
     Navigated(PathBuf),
     /// Nothing is watched (This PC, search results).

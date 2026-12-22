@@ -169,6 +169,13 @@ unsafe extern "system" fn subclass(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
             unsafe { PostMessageW(h, crate::shellwin::WM_SHELL_SELECT, 0, Box::into_raw(Box::new(path)) as LPARAM) };
             return 1;
         }
+        // the "Choose an app" window (a process of its own) could not start what was chosen: this window, which asked, says so
+        if cds.dwData == crate::openwith::COPY_SAY && !cds.lpData.is_null() {
+            // SAFETY: cbData bytes of UTF-16 at lpData, as the chooser sent them; a toast's worth of them is read.
+            let w = unsafe { std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(300)) };
+            post_boxed(h as isize, MSG_SAY, String::from_utf16_lossy(w));
+            return 1;
+        }
     }
     // what the bar's menu answered: the host knows no registered message
     if m == filemenu::act_msg() {
@@ -409,6 +416,9 @@ pub fn run(owner: isize, d: Do) {
         }
         Do::Eject(_) => {}
         Do::JobCancel => crate::jobs::cancel(),
+        Do::Apps(file) => crate::openwith::gather(owner, file),
+        Do::OpenWith { app, file } => crate::openwith::start_app(app, file),
+        Do::BrowseApp(file) => crate::openwith::browse(file),
         Do::Navigated(dir) => {
             crate::shellwin::navigated(&dir);
             // the same folder listed again is watched already
@@ -670,6 +680,28 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
         }
         tx
     })
+}
+
+/// The picture the shell has for the file at `path` (a program's icon, a picture itself), `size` pixels or bigger, as premultiplied
+/// BGRA: what the picture worker asks for a row, for one file (the icons of the "Choose an app" window). The caller's thread has COM.
+pub(crate) fn shell_picture(path: &std::path::Path, size: i32) -> Option<(i32, i32, Vec<u32>)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        Win32::{
+            Foundation::SIZE,
+            UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK},
+        },
+        core::PCWSTR,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a NUL-terminated path that outlives the call; the bitmap is ours to read and delete.
+    unsafe {
+        let f = SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(PCWSTR(wide.as_ptr()), None).ok()?;
+        let bmp = f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_BIGGERSIZEOK).ok()?;
+        let got = pixels_of(bmp.0);
+        DeleteObject(bmp.0);
+        got
+    }
 }
 
 /// The pixels of a 32-bit bitmap as premultiplied BGRA (a thumbnail with no alpha at all is opaque).
