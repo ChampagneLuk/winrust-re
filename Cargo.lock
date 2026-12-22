@@ -552,6 +552,7 @@ dependencies = [
 name = "rs-mmc"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "windows-sys",
  "winrust-common",
 ]

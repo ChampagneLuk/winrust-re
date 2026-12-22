@@ -58,7 +58,20 @@ pub(crate) unsafe fn reload_resized() {
 
 /// Icon of a file, shortcut (its target's icon, no arrow) or shell item ("shell:AppsFolder\<app id>") rendered by the
 /// shell at exactly `px` pixels, the way Explorer gets its icons. Null if the shell has none.
+/// A program the board draws itself (`apps::glass_art`) gets that picture instead, at the frame's size at or above `px`.
 pub(crate) unsafe fn item_icon(path: &str, px: i32) -> HICON {
+    // where a shortcut leads; without a file (a Store app's), its app id
+    let led = || {
+        let lnk = wide(path);
+        let target = lnk_target(&lnk);
+        if target.is_empty() { lnk_aumid(&lnk) } else { target }
+    };
+    if let Some(art) = apps::glass_art(path, led) {
+        let ic = winrust_common::glass::hicon(art, px) as HICON;
+        if !ic.is_null() {
+            return ic;
+        }
+    }
     use windows::Win32::{
         Foundation::SIZE,
         UI::Shell::{IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY},

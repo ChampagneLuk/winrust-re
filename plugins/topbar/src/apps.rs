@@ -345,7 +345,15 @@ fn rank_all(list: &[(String, Vec<u16>)], targets: &[String]) -> HashMap<Vec<u16>
         })
         .collect();
     let browser = pick_browser(default_browser_exe().as_deref(), &exes);
-    list.iter().zip(&exes).enumerate().map(|(i, ((_, p), exe))| (p.clone(), if Some(i) == browser { BROWSER_RANK } else { rank_of(exe, glyph_ready(p).is_some()) })).collect()
+    list.iter()
+        .zip(targets)
+        .zip(&exes)
+        .enumerate()
+        .map(|(i, (((_, p), target), exe))| {
+            let built_in = || builtin_glyph(&wstr_of(p), || target.clone()).is_some();
+            (p.clone(), if Some(i) == browser { BROWSER_RANK } else { rank_of(exe, built_in()) })
+        })
+        .collect()
 }
 
 // ---------- Steam games ----------
@@ -1279,8 +1287,13 @@ const BUILTIN: &[(&str, &str)] = &[
 /// The design's glyph for a built-in app, if `what` is one: a `shell:AppsFolder\<id>` path or a bare app id, an exe path, or a
 /// `.lnk` (its target is asked from `target`, which is only called for a shortcut). Case and language do not matter.
 pub fn builtin_glyph(what: &str, target: impl FnOnce() -> String) -> Option<&'static str> {
+    by_key(BUILTIN, what, target)
+}
+
+/// `what`'s entry in a table of app ids and exe names (the keys of [`BUILTIN`]).
+fn by_key<T: Copy>(table: &[(&str, T)], what: &str, target: impl FnOnce() -> String) -> Option<T> {
     let w = what.trim().to_lowercase();
-    let by = |k: &str| BUILTIN.iter().find(|(name, _)| *name == k).map(|(_, d)| *d);
+    let by = |k: &str| table.iter().find(|(name, _)| *name == k).map(|(_, v)| *v);
     let by_file = |p: &str| by(p.rsplit(['\\', '/']).next().unwrap_or(p));
     if w.ends_with(".lnk") {
         return by_file(&target().to_lowercase());
@@ -1290,7 +1303,83 @@ pub fn builtin_glyph(what: &str, target: impl FnOnce() -> String) -> Option<&'st
         let family = family.split('_').next().unwrap_or(family);
         return by(&format!("{family}!{app}")).or_else(|| by(family));
     }
-    if id.ends_with(".exe") { by_file(id) } else { by(id) }
+    if id.ends_with(".exe") || id.ends_with(".msc") { by_file(id) } else { by(id) }
+}
+
+// ---------- the design board's glass icons (assets/icons) ----------
+
+/// Our exes among [`GLASS`]: they are ours wherever they are installed. Any other exe name only counts in Windows' own folders.
+const OURS_ANYWHERE: [&str; 7] = ["rust-settings.exe", "warp-oss.exe", "rs-term.exe", "photoview.exe", "videoview.exe", "winrust-disk.exe", "wiztree.exe"];
+
+/// The programs, tools and places of Windows the board draws itself, and ours that the line glyphs stood for, by the keys of
+/// [`BUILTIN`] (also the file name of a console). Every other program keeps its own icon. control.exe is left out: it also opens
+/// other folders.
+#[rustfmt::skip]
+const GLASS: &[(&str, &[u8])] = {
+    use winrust_common::glass::*;
+    &[
+        ("rust-settings.exe", SETTINGS), ("warp-oss.exe", TERM), ("rs-term.exe", TERM), ("photoview.exe", PHOTO),
+        ("videoview.exe", VIDEO), ("winrust-disk.exe", DMAP), ("wiztree.exe", DMAP),
+        // apps of Windows
+        ("windows.immersivecontrolpanel", SETTINGS),
+        ("microsoft.windowsterminal", TERM), ("microsoft.windowsterminalpreview", TERM), ("wt.exe", TERM), ("windowsterminal.exe", TERM),
+        ("microsoft.windows.photos", PHOTO),
+        ("microsoft.windowscalculator", CALC), ("calc.exe", CALC),
+        ("microsoft.windowsnotepad", NOTEPAD), ("notepad.exe", NOTEPAD),
+        ("microsoft.windowscommunicationsapps!microsoft.windowslive.calendar", CALENDAR),
+        ("microsoft.windowscommunicationsapps!microsoft.windowslive.mail", MAIL),
+        ("microsoft.windowsalarms", CLOCK),
+        ("microsoft.windowscamera", CAMERA),
+        ("microsoft.paint", PAINT), ("mspaint.exe", PAINT),
+        ("microsoft.screensketch", SNIP), ("snippingtool.exe", SNIP),
+        ("microsoft.windowsmaps", MAPS),
+        ("microsoft.bingweather", WEATHER),
+        ("microsoft.windowsstore", STORE),
+        ("microsoft.windowssoundrecorder", RECORDER), ("soundrecorder.exe", RECORDER),
+        ("microsoft.zunemusic", MUSIC), ("microsoft.zunevideo", MOVIES),
+        ("microsoft.microsoftstickynotes", STICKY),
+        ("microsoft.people", PEOPLE),
+        ("microsoft.yourphone", PHONE),
+        ("microsoft.getstarted", TIPS),
+        ("microsoft.gethelp", HELP),
+        ("microsoft.windowsfeedbackhub", FEEDBACK),
+        ("microsoft.xboxgamingoverlay", GAMEBAR),
+        ("microsoft.sechealthui", SECURITY), ("microsoft.windows.sechealthui", SECURITY),
+        // system tools and places
+        ("microsoft.windows.explorer", EXPLORER), ("explorer.exe", EXPLORER),
+        ("taskmgr.exe", TM),
+        ("microsoft.windows.controlpanel", CONTROL),
+        ("microsoft.windows.shell.rundialog", RUN),
+        ("microsoft.windows.remotedesktop", REMOTE), ("mstsc.exe", REMOTE),
+        ("regedit.exe", REGEDIT),
+        ("cmd.exe", CMD), ("powershell.exe", POWERSHELL), ("pwsh.exe", POWERSHELL),
+        ("services.msc", SERVICES), ("taskschd.msc", SCHEDULER), ("compmgmt.msc", COMPMGMT),
+        ("eventvwr.msc", EVENTS), ("eventvwr.exe", EVENTS), ("devmgmt.msc", DEVICES), ("diskmgmt.msc", DM),
+        ("perfmon.msc", PERFMON), ("perfmon.exe", PERFMON), ("resmon.exe", RESMON), ("msinfo32.exe", SYSINFO),
+        ("filehistory.exe", BACKUP),
+        ("magnify.exe", MAGNIFIER), ("narrator.exe", NARRATOR), ("osk.exe", OSK), ("charmap.exe", CHARMAP),
+    ]
+};
+
+/// The glass icon a program wears in place of its own, None for the rest. `what` and `target` as for [`builtin_glyph`].
+/// A shortcut with arguments keeps its own icon (a developer prompt, a site as an app); a console's arguments are mmc's switches.
+pub(crate) fn glass_art(what: &str, target: impl FnOnce() -> String) -> Option<&'static [u8]> {
+    let w = what.trim().to_lowercase();
+    let lnk = w.ends_with(".lnk");
+    let led = if lnk { target().to_lowercase() } else { w.strip_prefix(r"shell:appsfolder\").unwrap_or(&w).to_string() };
+    let art = by_key(GLASS, if lnk { &led } else { &w }, String::new)?;
+    let file = led.rsplit(['\\', '/']).next().unwrap_or(&led);
+    if file.ends_with(".exe") && !OURS_ANYWHERE.contains(&file) && led.contains(r":\") {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase() + r"\";
+        if !led.starts_with(&windows) && !led.contains(r"\windowsapps\") {
+            return None;
+        }
+    }
+    // SAFETY: a shell link read on this thread, which read its target.
+    if lnk && !file.ends_with(".msc") && !unsafe { lnk_args(&wide(what)) }.is_empty() {
+        return None;
+    }
+    Some(art)
 }
 
 static GLYPHS: Mutex<Option<HashMap<Vec<u16>, Option<&'static str>>>> = Mutex::new(None); // by path; None = it keeps its real icon
@@ -1299,7 +1388,10 @@ fn glyph_with(path: &[u16], target: impl FnOnce() -> String) -> Option<&'static 
     if let Some(&g) = GLYPHS.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
         return g;
     }
-    let g = builtin_glyph(&wstr_of(path), target);
+    let what = wstr_of(path);
+    let target = if what.to_lowercase().ends_with(".lnk") { target() } else { String::new() };
+    // one with a glass icon is drawn with that, as any app with its own
+    let g = if glass_art(&what, || target.clone()).is_some() { None } else { builtin_glyph(&what, || target.clone()) };
     GLYPHS.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.to_vec(), g);
     g
 }
@@ -1439,6 +1531,23 @@ mod tests {
         assert_eq!(glyph_tint(G_VIDEO), (0xff8a65, 0xd6452b), "the orange of the player's tile, not the dark default");
         assert_eq!(builtin_glyph(r"C:\x\winrust-disk.exe", no), Some(G_DISK));
         assert_eq!(builtin_glyph(r"C:\x\wiztree.exe", no), Some(G_DISK), "a pin made under the old name");
+    }
+
+    #[test]
+    fn a_glass_icon_goes_by_id_or_by_an_exe_of_windows_own_folders() {
+        use winrust_common::glass;
+        let is = |what: &str, led: &str, art: &[u8]| assert!(glass_art(what, || led.into()) == Some(art), "{what}");
+        let own = |what: &str, led: &str| assert!(glass_art(what, || led.into()).is_none(), "{what}");
+        is(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "", glass::CALC);
+        is(r"C:\Windows\System32\Taskmgr.exe", "", glass::TM);
+        is(r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe", "", glass::NOTEPAD);
+        is(r"shell:AppsFolder\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe", "", glass::CMD);
+        is(r"D:\Apps\videoview\VideoView.exe", "", glass::VIDEO); // ours, wherever it is
+        is(r"C:\Start\Services.lnk", r"c:\windows\system32\services.msc", glass::SERVICES);
+        own(r"D:\Games\calc.exe", ""); // somebody else's
+        own(r"C:\Start\Calc.lnk", r"d:\games\calc.exe");
+        own(r"C:\Windows\System32\control.exe", "");
+        own("Chrome", "");
     }
 
     #[test]

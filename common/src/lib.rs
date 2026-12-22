@@ -21,6 +21,7 @@ pub mod extract;
 pub mod fg;
 pub mod filemenu;
 pub mod files;
+pub mod glass;
 pub mod ifeo;
 pub mod journal;
 pub mod launch;

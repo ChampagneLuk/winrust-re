@@ -9,3 +9,6 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 winrust-common = { path = "../../common" }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Environment", "Win32_System_Threading"] }
+
+[build-dependencies]
+embed-resource = "3"

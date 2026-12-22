@@ -133,6 +133,25 @@ pub fn apps_for(state: &str) -> Vec<App> {
     v
 }
 
+/// The glass icon of a demo app the board draws one for, made once.
+fn glass_icon(id: &str) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    use winrust_common::glass::*;
+    #[rustfmt::skip]
+    let art = [
+        ("files", EXPLORER), ("tm", TM), ("settings", SETTINGS), ("terminal", TERM), ("photos", PHOTO), ("disk", DMAP),
+        ("notepad", NOTEPAD), ("calendar", CALENDAR), ("camera", CAMERA), ("paint", PAINT), ("maps", MAPS), ("weather", WEATHER),
+        ("store", STORE), ("calc", CALC), ("clock", CLOCK), ("snip", SNIP), ("rec", RECORDER), ("cpanel", CONTROL),
+    ]
+    .into_iter()
+    .find(|a| a.0.eq_ignore_ascii_case(id))?
+    .1;
+    thread_local! {
+        static MADE: std::cell::RefCell<std::collections::HashMap<usize, isize>> = Default::default();
+    }
+    let ic = MADE.with_borrow_mut(|m| *m.entry(art.as_ptr() as usize).or_insert_with(|| hicon(art, 96)));
+    Some(crate::wicon(ic as _))
+}
+
 /// The tile of a demo app, by the name the tabs know it under (a game by its address).
 #[must_use]
 pub fn art(name: &str) -> Art {
@@ -140,6 +159,9 @@ pub fn art(name: &str) -> Art {
         return GAMES.iter().find(|g| g.0 == id).map_or(Art::Wait, |&(_, _, d, (a, b))| Art::Tile(d, a, b));
     }
     let id = name.strip_prefix(PREFIX).unwrap_or(name);
+    if let Some(icon) = glass_icon(id) {
+        return Art::Icon(icon);
+    }
     APPS.iter().find(|a| a.0.eq_ignore_ascii_case(id)).map_or(Art::Wait, |&(_, _, d, (a, b))| Art::Tile(d, a, b))
 }
 
