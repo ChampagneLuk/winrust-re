@@ -346,7 +346,7 @@ impl Demo {
             bt: bt::State {
                 bt: Some(true),
                 air: Some(false),
-                paired: vec![bt::Dev { id: "xm5".into(), name: "WH-1000XM5".into(), connected: true, battery: Some(80), audio: true }, bt::Dev { id: "mx".into(), name: "MX Master 3S".into(), connected: true, battery: Some(55), audio: false }, bt::Dev { id: "k3".into(), name: "Keychron K3".into(), ..bt::Dev::default() }],
+                paired: vec![bt::Dev { id: "xm5".into(), name: "WH-1000XM5".into(), connected: true, battery: Some(80), audio: true, container: None }, bt::Dev { id: "mx".into(), name: "MX Master 3S".into(), connected: true, battery: Some(55), audio: false, container: None }, bt::Dev { id: "k3".into(), name: "Keychron K3".into(), ..bt::Dev::default() }],
                 nearby: Vec::new(),
                 scanning: false,
                 note: String::new(),

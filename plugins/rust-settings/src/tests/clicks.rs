@@ -345,7 +345,7 @@ fn a_destructive_row_needs_a_second_click_on_the_same_row() {
     s.number_lines();
     let connect = id(&s, |l| l.row.label() == "Keychron K3", P_ACT);
     click(&mut s, connect);
-    assert_eq!(d.log(), vec!["bt_connect Keychron K3"]);
+    assert_eq!(d.log(), vec!["bt_connect k3"], "the device's id: two may be called the same");
     let (mut s, d) = win("bt-paired");
     let row = id(&s, |l| l.row.label() == "Keychron K3", P_BODY_FOR_TEST);
     click(&mut s, row);

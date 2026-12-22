@@ -184,7 +184,7 @@ fn a_connected_device_shows_its_charge_and_only_an_audio_one_can_be_let_go() {
     assert!(sub(&s, "bt:xm5").ends_with("80%") && sub(&s, "bt:mx").ends_with("55%"));
     assert!(!sub(&s, "bt:k3").contains('%'), "not connected: no charge to show");
     press(&mut s, line("bt:xm5"), P_ACT);
-    assert_eq!(d.log(), vec!["bt_disconnect WH-1000XM5"]);
+    assert_eq!(d.log(), vec!["bt_disconnect xm5"]);
     // a mouse has nothing to let go: its first button is Remove, which asks twice
     let (mut s, d) = win("bt-paired");
     press(&mut s, line("bt:mx"), P_ACT);
