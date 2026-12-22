@@ -7,7 +7,7 @@
 //! and the new one is used from the program's next start (sign-in, reboot, or when rs-shell restarts it).
 use crate::*;
 mod manifest;
-mod swap;
+pub(crate) mod swap;
 pub(crate) use manifest::{is_not_found, sha256_hex, ver}; // also the terminal's download (install/terminal.rs)
 use manifest::{marker_outdated, own_version, verify};
 pub(crate) use swap::swap_all; // also the installer's update of the terminal, which must not end the open windows

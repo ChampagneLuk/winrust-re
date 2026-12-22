@@ -1,6 +1,8 @@
-//! Copies an unpacked plugin exe into place (after upstream v0.8.4). Also a test target (std and the t!/tf! texts only).
+//! Copies an unpacked plugin exe into place (after upstream v0.8.4), the way the updater does: beside it, then a rename.
 use std::{fs, path::Path, thread, time::Duration};
 use winrust_common::tf;
+
+use crate::update::swap;
 
 /// The unpacked exe is still there. An antivirus may delete it between unpacking and copying; the copy would then fail
 /// with "cannot find the file" next to the destination's name, as if the installed program were missing.
@@ -11,19 +13,35 @@ pub(crate) fn staged(src: &Path) -> Result<(), String> {
     Err(tf!("{}: распакованного файла нет, возможно, его удалил антивирус", "{}: the unpacked file is gone, an antivirus may have removed it", ja: "{}: 展開したファイルがありません。ウイルス対策ソフトが削除した可能性があります", pt: "{}: o arquivo descompactado sumiu; talvez um antivírus o tenha removido", zh: "{}：解压的文件不见了，可能已被杀毒软件删除", src.display()))
 }
 
-/// Copies over an exe that was just killed: taskkill returns before Windows (or an antivirus scan) releases the file, so retry ~6 s.
+/// The new exe is written beside `dst` and moved in by a rename (`swap`): an install cut short leaves a whole exe, the old
+/// or the new. The one just killed may not be released yet (taskkill returns early, an antivirus looks), so retry ~6 s.
 pub(crate) fn put(src: &Path, dst: &Path) -> Result<(), String> {
     staged(src)?;
-    let mut r = fs::copy(src, dst).map(|_| ());
+    let mut r = place(src, dst);
     for _ in 0..30 {
-        if !matches!(&r, Err(e) if e.raw_os_error() == Some(32) || e.raw_os_error() == Some(5)) {
+        if !matches!(&r, Err(e) if e.contains("(os error 32)") || e.contains("(os error 5)")) {
             break;
         }
         thread::sleep(Duration::from_millis(200));
-        r = fs::copy(src, dst).map(|_| ());
+        r = place(src, dst);
     }
     // the source can also go while the copy is retried
-    r.map_err(|e| staged(src).err().unwrap_or_else(|| format!("{}: {e}", dst.display())))
+    r.map_err(|e| staged(src).err().unwrap_or(e))
+}
+
+fn place(src: &Path, dst: &Path) -> Result<(), String> {
+    swap::restore_missing(dst); // an earlier swap cut between its two renames
+    if dst.exists() {
+        swap::swap_all(src, &[dst.to_path_buf()])?;
+    } else {
+        let new = format!("{}.new", dst.display());
+        fs::copy(src, &new).and_then(|_| fs::rename(&new, dst)).map_err(|e| {
+            let _ = fs::remove_file(&new);
+            format!("{}: {e}", dst.display())
+        })?;
+    }
+    let _ = swap::sweep_target(dst); // the old copy; one that still runs stays until the next time
+    Ok(())
 }
 
 #[cfg(test)]
@@ -46,6 +64,25 @@ mod tests {
         fs::write(&dst, b"old").unwrap();
         put(&src, &dst).unwrap();
         assert_eq!(fs::read(&dst).unwrap(), b"new");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_installed_exe_is_replaced_not_written_into() {
+        let d = dir("swap");
+        let (src, dst) = (d.join("tmp.exe"), d.join("installed.exe"));
+        fs::write(&src, b"new").unwrap();
+        fs::write(&dst, b"old").unwrap();
+        let mut held = fs::File::open(&dst).unwrap(); // stands for whoever still has the old file
+        put(&src, &dst).unwrap();
+        let mut old = String::new();
+        std::io::Read::read_to_string(&mut held, &mut old).unwrap();
+        assert_eq!((old.as_str(), fs::read(&dst).unwrap()), ("old", b"new".to_vec()), "an install cut short must leave a whole exe");
+        drop(held);
+        let fresh = d.join("first.exe");
+        put(&src, &fresh).unwrap();
+        assert_eq!(fs::read(&fresh).unwrap(), b"new");
+        assert!(!d.join("first.exe.new").exists() && !d.join("installed.exe.new").exists());
         let _ = fs::remove_dir_all(&d);
     }
 
