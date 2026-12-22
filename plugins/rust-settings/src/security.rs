@@ -526,7 +526,7 @@ pub mod live {
     }
 
     fn mpcmdrun() -> PathBuf {
-        PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"Windows Defender\MpCmdRun.exe")
+        crate::folders::program_files().join(r"Windows Defender\MpCmdRun.exe")
     }
 
     #[link(name = "wscapi")]
@@ -633,7 +633,7 @@ pub mod live {
     }
 
     fn store_log() {
-        let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\wevtutil.exe");
+        let exe = crate::folders::system32().join("wevtutil.exe");
         let args = ["qe", "Microsoft-Windows-Windows Defender/Operational", "/q:*[System[(EventID=1116 or EventID=1117)]]", "/c:100", "/rd:true", "/f:xml", "/uni:true"];
         let log = match Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).output() {
             Ok(o) if o.status.success() => {

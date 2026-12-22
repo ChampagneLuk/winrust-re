@@ -45,6 +45,7 @@ mod display;
 mod draw;
 mod excl;
 mod ext;
+mod folders;
 mod identify;
 mod look;
 mod menu;

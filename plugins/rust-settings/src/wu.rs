@@ -509,13 +509,13 @@ pub fn info() -> Info {
 /// A restart in `secs` seconds (`shutdown /r /t`), so the user can leave; `cancel_restart` takes it back. Fixed arguments, a number only.
 pub fn schedule_restart(secs: u32, at: &str) -> bool {
     use std::os::windows::process::CommandExt;
-    let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\shutdown.exe");
+    let exe = crate::folders::system32().join("shutdown.exe");
     std::process::Command::new(exe).args(["/r", "/t", &secs.min(315_360_000).to_string(), "/c", "Windows Update"]).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success()).then(|| with(|s| s.sched = Some(at.to_string()))).is_some()
 }
 
 pub fn cancel_restart() -> bool {
     use std::os::windows::process::CommandExt;
-    let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\shutdown.exe");
+    let exe = crate::folders::system32().join("shutdown.exe");
     let ok = std::process::Command::new(exe).arg("/a").creation_flags(0x0800_0000).status().is_ok_and(|s| s.success());
     with(|s| s.sched = None);
     ok

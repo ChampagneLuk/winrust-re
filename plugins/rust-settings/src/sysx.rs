@@ -276,7 +276,7 @@ pub fn opt_set(o: Opt, i: usize) -> bool {
         Opt::Zone => {
             // the key comes from the registry's own list, never from a typed string
             let Some((key, _)) = zones().into_iter().nth(i) else { return false };
-            let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\tzutil.exe");
+            let exe = crate::folders::system32().join("tzutil.exe");
             Command::new(exe).args(["/s", &key]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success())
         }
     }
@@ -323,7 +323,7 @@ const WINRUST_UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Unin
 
 /// The installed WinRust.exe (the installer, which also takes `autoupdate on|off`), when it is there.
 fn winrust_exe() -> Option<std::path::PathBuf> {
-    std::env::var_os("ProgramFiles").map(|p| std::path::PathBuf::from(p).join(r"WinRust\WinRust.exe")).filter(|p| p.is_file())
+    Some(crate::folders::program_files().join(r"WinRust\WinRust.exe")).filter(|p| p.is_absolute() && p.is_file())
 }
 
 /// What the installer's `AutoUpdate` value means: WinRust updates itself unless the value is there and 0.
@@ -567,7 +567,7 @@ pub fn time_server() -> String {
 
 pub fn time_sync(done: Note) {
     std::thread::spawn(move || {
-        let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\w32tm.exe");
+        let exe = crate::folders::system32().join("w32tm.exe");
         let ok = Command::new(exe).arg("/resync").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
         done(if ok { t!("Часы синхронизированы", "Clock synced").into() } else { t!("Не удалось синхронизировать: нужны права администратора", "Could not sync: it needs administrator rights").into() });
     });
@@ -665,7 +665,7 @@ fn computer_name_ex(kind: i32) -> String {
 
 /// WinRust's version as the bar's panel says it: the one the updater wrote when it last swapped files, else this release's.
 fn winrust_version() -> String {
-    let file = std::env::var_os("ProgramFiles").map(|p| std::path::PathBuf::from(p).join(r"WinRust\version.txt"));
+    let file = Some(crate::folders::program_files().join(r"WinRust\version.txt")).filter(|p| p.is_absolute());
     let release = include_str!("../../../Cargo.toml").lines().find_map(|l| l.strip_prefix("version = \"")?.split('"').next()).unwrap_or("0").to_string();
     file.and_then(|f| std::fs::read_to_string(f).ok()).map(|s| s.trim().trim_start_matches('v').to_string()).filter(|s| !s.is_empty()).unwrap_or(release)
 }
@@ -818,7 +818,7 @@ pub fn assoc_pick(_a: &Assoc, _owner: isize, _done: Note) {
 
 /// What WinRust's own file manager and terminal are on this PC: not a Windows setting, what is installed.
 pub fn own_default(k: DefKind) -> String {
-    let pf = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default());
+    let pf = crate::folders::program_files();
     match k {
         DefKind::Files => if pf.join(r"rust-explorer\rust-explorer.exe").is_file() { "WinRust Explorer" } else { "Windows Explorer" }.into(),
         _ => {
