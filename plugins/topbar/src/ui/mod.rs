@@ -21,6 +21,7 @@ pub mod lang_popup;
 pub mod live;
 pub mod load_card;
 pub mod menu;
+pub mod more_popup;
 pub mod notice;
 pub mod notice_pop;
 pub mod panel;

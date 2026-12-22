@@ -111,11 +111,13 @@ fn apps_of(icon: &dyn Fn(&str) -> windows::Win32::UI::WindowsAndMessaging::HICON
 
 fn view(style: Style, side: Side, apps: Vec<barui::AppView>) -> View {
     View {
+        glass: None,
         style,
         side,
         size: 1,
         align_left: false,
         fit: false,
+        shrink: true,
         start_left: false,
         buttons: [true; 6],
         recycle: false,

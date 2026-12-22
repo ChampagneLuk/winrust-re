@@ -16,6 +16,20 @@ impl Palette {
         let p = style::pal();
         Self { bg: Rgba::colorref(p.bg), line: Rgba::colorref(p.line), text: Rgba::colorref(p.text), dim: Rgba::colorref(p.dim), accent: Rgba::colorref(p.accent) }
     }
+
+    /// The colours on the bar's material: the theme's, and on glass the plate's own colour behind the badges; light glass has
+    /// the design's ink whatever the theme's text is (`fg: '#15171d'`, the date at 68 % of it).
+    pub(super) fn on(glass: Option<Glass>) -> Self {
+        let mut p = Self::now();
+        if let Some(g) = glass {
+            p.bg = g.plate(p.bg).alpha(1.0);
+            if g.light() {
+                p.text = Rgba::new(21.0 / 255.0, 23.0 / 255.0, 29.0 / 255.0, 1.0);
+                p.dim = p.text.alpha(0.68);
+            }
+        }
+        p
+    }
 }
 
 pub(super) struct Look {
@@ -51,20 +65,53 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
     let now = live.now;
     let bar = lay.bar;
     c.fill(bar, look.radius, look.bg);
-    // the edge facing the windows: a hairline for the flat bar, a ring for the floating ones
-    if look.edge > 0.0 {
-        let r = match (vert, v.side == Side::Left) {
-            (false, _) => Rect::new(bar.x, bar.y, bar.w, 1.0),
-            (true, true) => Rect::new(bar.x + bar.w - 1.0, bar.y, 1.0, bar.h),
-            (true, false) => Rect::new(bar.x, bar.y, 1.0, bar.h),
-        };
-        c.fill(r, 0.0, pal.line.fade(look.edge));
-    }
-    if look.ring > 0.0 {
-        c.ring(bar, look.radius, 1.0, pal.line.fade(look.ring));
+    // the edge facing the windows, w thick
+    let edge = |w: f32| match (vert, v.side == Side::Left) {
+        (false, _) => Rect::new(bar.x, bar.y, bar.w, w),
+        (true, true) => Rect::new(bar.x + bar.w - w, bar.y, w, bar.h),
+        (true, false) => Rect::new(bar.x, bar.y, w, bar.h),
+    };
+    if let Some(g) = v.glass {
+        // glass (`.bar.gl`): the sheen over the tint; inside the floating bars a hairline ring (half a pixel, a whole one of 8 % on
+        // the solid plate) and over it the lit edge, bright at the top, gone at 60 % of the height, back to a third at the bottom;
+        // on the flat bar a lit hairline along the edge facing the windows, and the lit edge is one more pixel of 22 % there
+        let (light, white) = (g.light(), Rgba::pure_white);
+        if let Some((top, bottom)) = g.sheen() {
+            c.gradient(bar, look.radius, white(top), white(bottom));
+        }
+        let lit = g.rim && !g.solid;
+        if look.ring > 0.0 {
+            let (w, a) = if g.solid { (1.0, if light { 0.5 } else { 0.08 }) } else { (0.5, if light { 0.5 } else { 0.14 }) };
+            c.ring(bar, look.radius, w, white(a * look.ring));
+            if lit {
+                let s = (if light { [0.9, 0.3, 0.1, 0.5] } else { [0.42, 0.06, 0.0, 0.14] }).map(|a| white(a * look.ring));
+                c.ring_gradient(bar, look.radius, 1.0, &[(0.0, s[0]), (0.4, s[1]), (0.6, s[2]), (1.0, s[3])]);
+            }
+        }
+        if look.edge > 0.0 {
+            c.fill(edge(0.5), 0.0, white(if light { 0.6 } else { 0.22 } * look.edge));
+            if lit {
+                c.fill(edge(1.0), 0.0, white(0.22 * look.edge));
+            }
+        }
+    } else {
+        // a hairline for the flat bar, a ring for the floating ones
+        if look.edge > 0.0 {
+            c.fill(edge(1.0), 0.0, pal.line.fade(look.edge));
+        }
+        if look.ring > 0.0 {
+            c.ring(bar, look.radius, 1.0, pal.line.fade(look.ring));
+        }
     }
     for l in &lay.lines {
-        let col = Rgba::white(l.alpha);
+        // on glass the separators are fainter (`opacity: .7`), on light glass all of them 14 % of black; the rule before the
+        // right group is plain white there
+        let col = match v.glass {
+            None => Rgba::white(l.alpha),
+            Some(_) if l.group => Rgba::pure_white(0.12),
+            Some(g) if g.light() => Rgba::white(0.14 * 0.7),
+            Some(_) => Rgba::white(l.alpha * 0.7),
+        };
         if l.edge > 0.0 {
             c.fade_line(l.rect, l.vertical, l.edge, col);
         } else {
@@ -91,7 +138,8 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
                     }
                 }
                 Kind::ShowDesk => shd(c, it, bar, v, m, now, look, pal, vert),
-                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon),
+                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass.is_some())),
+                Kind::More => more(c, it, lay, v, m, now, pal, dock),
                 _ => button(c, it, lay, v, live, m, pal, dock, vert),
             }
         }
@@ -114,7 +162,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
             c.fill(r, 12.0, pal.bg.alpha(0.96 * lift));
             c.fill(r, 12.0, Rgba::white(0.1 * lift));
             c.ring(r, 12.0, 1.0, pal.line.fade(lift));
-            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon);
+            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass.is_some()));
         });
     }
 }
@@ -264,8 +312,13 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
     let power = it.kind == Kind::Power;
     let hover = if it.kind == Kind::Qs { matches!(live.hot, WIFI_I | VOL_I | BAT_I) } else { live.hot == it.key };
     if a > 0.0 && !matches!(it.kind, Kind::Rec | Kind::Alarm) {
-        let base = if power { RED_HOVER } else { Rgba::white(1.0) };
-        c.fill(r, 10.0, base.alpha(a));
+        // on light glass the pointer's fill is white, 40 % (`.bar.gl.glight .hv:hover`)
+        if hover && !power && v.glass.is_some_and(|g| g.light()) {
+            c.fill(r, 10.0, Rgba::pure_white((a * 4.0).min(0.4)));
+        } else {
+            let base = if power { RED_HOVER } else { Rgba::white(1.0) };
+            c.fill(r, 10.0, base.alpha(a));
+        }
     }
     let ink = if power && hover { RED_TEXT } else { pal.text };
     let (cx, cy) = (r.cx(), r.cy());
@@ -311,7 +364,7 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
         Kind::Clock => clock(c, r, v, pal, dock, vert, (m, now)),
         Kind::Rec => rec_button(c, r, v, a, vert, now),
         Kind::Alarm => alarm_pill(c, r, v, (a, live.alarm), pal, vert, now),
-        Kind::App | Kind::ShowDesk | Kind::Mon => {}
+        Kind::App | Kind::More | Kind::ShowDesk | Kind::Mon => {}
     }
 }
 
@@ -467,16 +520,64 @@ fn badge(c: &mut Canvas<'_>, at: Rect, v: &View, pal: &Palette, t: f32) {
 }
 
 /// The side of an app icon, in dips: the size chosen in the "App icons" row, or with Auto (0) the design's 30 (the dock's 40).
-pub(super) fn icon_size(choice: u8, dock: bool) -> f32 {
-    match choice {
+/// Among the smaller buttons of a bar that is too full (`small`, the design's `.dks`) it is 26 at most, the dock's 32.
+pub(super) fn icon_size(choice: u8, dock: bool, small: bool) -> f32 {
+    let own = match choice {
         0 if dock => 40.0,
         0 => 30.0,
         px => f32::from(px),
+    };
+    if small { own.min(if dock { 32.0 } else { 26.0 }) } else { own }
+}
+
+/// "+N" (`.ovb`, `.ovt`): a chip with the number of app buttons that did not fit, where the next icon would stand: 30 high
+/// with corners of 9 and 12 px type, the dock's 36 / 11 / 13 (32 / 10 / 12 among its smaller buttons); at least as wide, 4 px
+/// beside the number. 8 % of the ink with a ring of 8 %, 14 % under the pointer and while its popup is open, the number then
+/// in the text's colour. Under it the dot of a running app (`.xdot`: 4 px, half the ink) when any of the hidden ones runs.
+/// One that asks for attention shows here as it would on its own button: the red dot at the chip's corner, or the accent over
+/// the chip (the design has no look for it).
+#[allow(clippy::too_many_arguments)]
+fn more(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, m: &Motion, now: u64, pal: &Palette, dock: bool) {
+    let (r, on) = (it.rect, m.val(it.key, BG, now));
+    let (side, rad, font) = match (dock, lay.small) {
+        (false, _) => (30.0, 9.0, Font::new(12.0, 600).tabular()),
+        (true, false) => (36.0, 11.0, Font::new(13.0, 600).tabular()),
+        (true, true) => (32.0, 10.0, Font::new(12.0, 600).tabular()),
+    };
+    let label = format!("+{}", lay.hidden);
+    let w = (c.measure(&label, font).ceil() + 8.0).max(side);
+    let chip = Rect::new(r.cx() - w / 2.0, r.y + (r.h - if dock { 6.0 } else { 4.0 } - side) / 2.0, w, side);
+    let (running, flash) = behind_more(v, lay.hidden);
+    // on glass the chip is white (10 %, on light glass 46 %) with a hairline ring, its number in the bar's ink, and it does not
+    // change under the pointer (`.bar.gl .ovt`)
+    let (fill, ring, ink) = match v.glass {
+        None => (Rgba::white(0.08 + 0.06 * on), (1.0, Rgba::white(0.08)), pal.dim.mix(pal.text, on)),
+        Some(g) if g.light() => (Rgba::pure_white(0.46), (0.5, Rgba::new(0.0, 0.0, 0.0, 0.08)), pal.text),
+        Some(_) => (Rgba::pure_white(0.1), (0.5, Rgba::pure_white(0.16)), pal.text),
+    };
+    c.fill(chip, rad, fill);
+    if flash && !style::ATTENTION_DOT.get() {
+        c.fill(chip, rad, pal.accent.alpha(0.4));
+    }
+    c.ring(chip, rad, ring.0, ring.1);
+    c.text(&label, chip, font, ink, Align::Center);
+    if running {
+        c.fill(Rect::new(r.cx() - 2.0, r.y + r.h - 5.0, 4.0, 4.0), 2.0, if v.glass.is_some() { pal.text.fade(0.6) } else { Rgba::white(0.5) });
+    }
+    if flash && style::ATTENTION_DOT.get() {
+        let p = Rect::new(chip.x + chip.w - 7.0, chip.y - 3.0, 10.0, 10.0);
+        c.fill(p.inset(-2.0), 7.0, pal.bg.alpha(1.0));
+        c.fill(p, 5.0, BADGE_RED);
     }
 }
 
+/// What sits on the icon of an app that has no button on the bar (a cell of the "+N" popup): the same badges as on a button.
+pub fn cell_badges(c: &mut Canvas<'_>, cell: Rect, icon: Rect, a: &AppView) {
+    badges(c, cell, icon, a, a.flash && style::ATTENTION_DOT.get(), &Palette::now());
+}
+
 #[allow(clippy::too_many_arguments)]
-fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, icon: u8) {
+fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, (icon, small, glass): (u8, bool, bool)) {
     let r = it.rect;
     let bg = m.val(it.key, BG, now);
     if bg > 0.0 {
@@ -487,9 +588,9 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
     if a.flash && !dot {
         c.fill(r, 10.0, pal.accent.alpha(0.4));
     }
-    // the hover plate grows out of the middle
+    // the hover plate grows out of the middle (glass has none: `.bar.gl .app::before{opacity:0}`)
     let (plate, pk) = (m.val(it.key, PLATE, now), m.val(it.key, PLATE_K, now));
-    if plate > 0.0 {
+    if plate > 0.0 && !glass {
         let base = if vert {
             r
         } else if dock {
@@ -501,7 +602,7 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
         c.fill(p, 12.0 * pk, Rgba::white(if vert { 0.09 } else { 0.1 } * plate));
     }
     // the icon: 30 px (dock 40) or the size the settings ask for, centred above the indicator strip
-    let size = icon_size(icon, dock);
+    let size = icon_size(icon, dock, small);
     let pad_b = if vert { 0.0 } else if dock { 6.0 } else { 4.0 };
     let (cx, cy) = (r.cx(), r.y + (r.h - pad_b) / 2.0);
     let (ty, zoom, drop) = (m.val(it.key, LIFT, now), m.val(it.key, ZOOM, now), m.val(it.key, DROP, now));
@@ -511,7 +612,10 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
         if a.icon.is_invalid() {
             c.fill(box_.inset(size * 0.08), size * 0.22, a.color.alpha(0.9));
         } else {
-            if drop > 0.0 {
+            if glass {
+                // on glass every icon casts a small shadow, always (`drop-shadow(0 2px 4px rgba(0,0,0,.24))`)
+                c.icon_shadow(a.icon, box_, 2.0, 4.0, Rgba::new(0.0, 0.0, 0.0, 0.24));
+            } else if drop > 0.0 {
                 c.faded(drop, |c| c.icon_shadow(a.icon, box_, 4.0, 6.0, Rgba::new(0.0, 0.0, 0.0, 0.35)));
             }
             c.hicon(a.icon, box_, 1.0);

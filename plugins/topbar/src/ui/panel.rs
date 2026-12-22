@@ -69,6 +69,8 @@ const VK_TAB: u32 = 0x09;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Id {
     Tray,
+    /// The apps that have no button on the bar (its "+N").
+    More,
     Lang,
     Start,
     Search,

@@ -81,6 +81,8 @@ mod snap;
 mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
 mod launch;
+mod more; // the app buttons that did not fit: the popup of "+N"
+mod glass; // the glass material of the bar: glass or solid and why, and the window that blurs
 mod jumpdest; // the apps' own jump lists (tasks, categories) from CustomDestinations
 mod jumplist;
 mod wndproc;
@@ -289,6 +291,7 @@ unsafe fn tip_text(h: i32) -> String {
     match h {
         SEARCH => "Search".into(),
         TASKVIEW => t!("Представление задач", "Task View", ja: "タスク ビュー", pt: "Visão de Tarefas").into(),
+        MORE => more::tip(),
         TRASH => t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站").into(),
         POW_R => t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启").into(),
         POW_S => t!("Завершение работы", "Shut down", ja: "シャットダウン", pt: "Desligar", zh: "关机").into(),
@@ -851,6 +854,8 @@ fn run() {
         // The main bar's window (the primary monitor) with its shadow window; the bars of the other monitors come with `bars::sync`
         let Some(main_bar) = bars::create_main() else { return };
         let hwnd = main_bar.hwnd;
+        // a remote session comes or goes: the glass is asked again (WM_WTSSESSION_CHANGE; NOTIFY_FOR_THIS_SESSION)
+        windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(hwnd, 0);
         create_host(); // our own Shell_TrayWnd: apps register their tray icons here
         // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (appbar callbacks).
         // "SHELLHOOK" is NOT let past UIPI on the bar's window: its HSHELL_GETMINRECT carries a pointer the bar writes to. The media

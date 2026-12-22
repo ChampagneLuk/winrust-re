@@ -38,6 +38,25 @@ impl Canvas<'_> {
         }
     }
 
+    /// A border of `w` drawn inside `r` whose colour runs down it through `stops` (position 0..1 from the top, colour): the
+    /// design's lit edge, a `linear-gradient(180deg, ..)` masked to the element's 1 px padding.
+    pub fn ring_gradient(&mut self, r: Rect, radius: f32, w: f32, stops: &[(f32, Rgba)]) {
+        if r.w <= 0.0 || r.h <= 0.0 || stops.len() < 2 {
+            return;
+        }
+        let half = w / 2.0;
+        let stops: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|&(position, c)| D2D1_GRADIENT_STOP { position, color: c.d2d() }).collect();
+        let (rt, rr) = (self.rt(), D2D1_ROUNDED_RECT { rect: r.inset(half).d2d(), radiusX: (radius - half).max(0.0), radiusY: (radius - half).max(0.0) });
+        // SAFETY: drawing inside BeginDraw/EndDraw.
+        unsafe {
+            let Some(coll) = self.stops(&stops) else { return };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: r.cx(), Y: r.y }, endPoint: Vector2 { X: r.cx(), Y: r.y + r.h } };
+            if let Ok(b) = rt.CreateLinearGradientBrush(&props, None, &coll) {
+                rt.DrawRoundedRectangle(&rr, &b, w, None);
+            }
+        }
+    }
+
     /// A dashed border (CSS `border: <w>px dashed`) centred on the rectangle `r`'s edge; `dash` and `gap` are in units of `w`.
     pub fn dashed_rect(&mut self, r: Rect, w: f32, dash: f32, gap: f32, c: Rgba) {
         if c.a <= 0.0 || r.w <= 0.0 || r.h <= 0.0 {

@@ -215,8 +215,21 @@ pub static GPU_WIDGET: Flag = Flag::new("widget-gpu.txt", false);
 pub static ISLAND_KEEP: Flag = Flag::new("island-keep.txt", true);
 /// The classic and floating bars are as long as their contents (at least 240), centred, instead of the screen's width.
 pub static FIT_CONTENT: Flag = Flag::new("fit-content.txt", false);
+/// App icons get smaller when the app buttons do not fit the bar; whatever still does not fit goes under "+N" either way.
+pub static SHRINK_ICONS: Flag = Flag::new("shrink-icons.txt", true);
+/// The glass material of the bar (the design's "Glass dock (Oxid)", all three styles): the system blurs what is behind the
+/// bar, the bar paints a tint, a sheen and a lit edge over it. Off: the bar is the solid plate it always was.
+pub static GLASS: Flag = Flag::new("glass.txt", false);
+/// The lit edge of the glass: a thin highlight along the top and the bottom.
+pub static GLASS_RIM: Flag = Flag::new("glass-rim.txt", true);
+/// "No blur on battery": on battery the glass turns solid, in the same shape.
+pub static GLASS_BATTERY: Flag = Flag::new("glass-battery.txt", true);
+/// On the glass, an app icon lifts under the pointer (its neighbours a little), and the app's name stands above the icon
+/// instead of the tooltip.
+pub static DOCK_LIFT: Flag = Flag::new("dock-lift.txt", true);
+pub static DOCK_LABEL: Flag = Flag::new("dock-label.txt", true);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 26] = [&SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 32] = [&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -280,6 +293,87 @@ pub fn island_max() -> IslandMax {
 
 pub fn set_island_max(m: IslandMax) {
     ISLAND_MAX.set(m as usize, m.name());
+}
+
+/// A choice among a few names in a file of its own under %ProgramData%\WinRust, written like `IslandMax` above: the enum (its
+/// `#[default]` is what a missing file or junk means), `ALL`, `name`, `parse`, and the getter and the setter.
+macro_rules! choice {
+    ($(#[$doc:meta])* $ty:ident, $cell:ident = $file:literal, $get:ident, $set:ident { $($(#[$v:meta])* $var:ident = $name:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+        pub enum $ty { $($(#[$v])* $var),+ }
+
+        impl $ty {
+            pub const ALL: &'static [$ty] = &[$($ty::$var),+];
+            pub fn name(self) -> &'static str {
+                match self { $($ty::$var => $name),+ }
+            }
+            pub fn parse(s: &str) -> $ty {
+                $ty::ALL.iter().copied().find(|v| v.name().eq_ignore_ascii_case(s.trim())).unwrap_or_default()
+            }
+        }
+
+        static $cell: Choice = Choice::new($file);
+
+        pub fn $get() -> $ty {
+            $ty::ALL[$cell.get(|s| $ty::parse(s) as usize)]
+        }
+
+        pub fn $set(v: $ty) {
+            $cell.set(v as usize, v.name());
+        }
+    };
+}
+
+choice! {
+    /// How dense the glass is (glass-density.txt): how much of the tint lies over the blurred desktop.
+    GlassDensity, GLASS_DENSITY = "glass-density.txt", glass_density, set_glass_density {
+        Clear = "clear",
+        #[default]
+        Regular = "reg",
+        Frosted = "thick",
+    }
+}
+
+choice! {
+    /// The colour of the glass (glass-tint.txt): the bar's own, or light or dark whatever the mode is.
+    GlassTint, GLASS_TINT = "glass-tint.txt", glass_tint, set_glass_tint {
+        #[default]
+        Bar = "bar",
+        Light = "light",
+        Dark = "dark",
+    }
+}
+
+choice! {
+    /// The size of the app icons on the glass dock (dock-icon.txt): 32, 40, 46 or 52 px.
+    DockIcon, DOCK_ICON = "dock-icon.txt", dock_icon, set_dock_icon {
+        S = "s",
+        #[default]
+        M = "m",
+        L = "l",
+        Xl = "xl",
+    }
+}
+
+choice! {
+    /// Search on the glass bar (dock-search.txt): no button, the icon, or a field.
+    DockSearch, DOCK_SEARCH = "dock-search.txt", dock_search, set_dock_search {
+        Off = "off",
+        #[default]
+        Icon = "icon",
+        Field = "field",
+    }
+}
+
+choice! {
+    /// The glass bar over a full-screen window (dock-full.txt): a small tab at the edge, hidden, or on top of the window.
+    DockFull, DOCK_FULL = "dock-full.txt", dock_full, set_dock_full {
+        #[default]
+        Peek = "peek",
+        Hide = "hide",
+        Top = "top",
+    }
 }
 
 pub fn mark() -> Mark {
@@ -737,7 +831,21 @@ pub fn msg() -> u32 {
 static LIGHT: AtomicU8 = AtomicU8::new(0);
 
 pub fn light() -> bool {
-    LIGHT.load(Relaxed) == 1
+    HERE.get().unwrap_or_else(|| LIGHT.load(Relaxed) == 1)
+}
+
+thread_local! {
+    /// The mode this thread paints in for the length of a [`with_light`] call, whatever the process's is.
+    static HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with `light()` answering `on` on this thread only (`None`: as the process is), nested calls included: the glass
+/// bar with a light tint is painted in the light mode's ink while everything else stays dark, and the other way round.
+pub fn with_light<R>(on: Option<bool>, f: impl FnOnce() -> R) -> R {
+    let was = HERE.replace(on.or(HERE.get()));
+    let r = f();
+    HERE.set(was);
+    r
 }
 
 /// Sets the mode of this process; true when it changed.
@@ -1271,6 +1379,11 @@ pub fn reset_all() {
     set_other_bars(OtherBars::Win11);
     set_mark(Mark::Pill);
     set_island_max(IslandMax::Line);
+    set_glass_density(GlassDensity::default());
+    set_glass_tint(GlassTint::default());
+    set_dock_icon(DockIcon::default());
+    set_dock_search(DockSearch::default());
+    set_dock_full(DockFull::default());
     Theme { name: String::new(), style: Style::Classic, colors: [u32::MAX; 7], opacity: 85, accent: Accent::Blue }.apply();
 }
 
@@ -1466,6 +1579,29 @@ mod tests {
         for f in [&SHOW_RECYCLE, &CLOCK_SECONDS] {
             assert!(FLAGS.iter().any(|x| std::ptr::eq(*x, f)));
         }
+    }
+
+    #[test]
+    fn the_glass_is_off_without_a_file_and_its_choices_are_the_designs_defaults() {
+        assert!(!GLASS.default && GLASS_RIM.default && GLASS_BATTERY.default && DOCK_LIFT.default && DOCK_LABEL.default);
+        for f in [&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL] {
+            assert!(FLAGS.iter().any(|x| std::ptr::eq(*x, f)));
+        }
+        // junk and a missing file are the default; the names are the design's keys
+        assert_eq!(["", " CLEAR\r\n", "reg", "thick", "junk"].map(GlassDensity::parse), [GlassDensity::Regular, GlassDensity::Clear, GlassDensity::Regular, GlassDensity::Frosted, GlassDensity::Regular]);
+        assert_eq!(["", "light", "Dark", "x"].map(GlassTint::parse), [GlassTint::Bar, GlassTint::Light, GlassTint::Dark, GlassTint::Bar]);
+        assert_eq!(["", "s", "l", "XL"].map(DockIcon::parse), [DockIcon::M, DockIcon::S, DockIcon::L, DockIcon::Xl]);
+        assert_eq!(["", "off", "field"].map(DockSearch::parse), [DockSearch::Icon, DockSearch::Off, DockSearch::Field]);
+        assert_eq!(["", "hide", "top"].map(DockFull::parse), [DockFull::Peek, DockFull::Hide, DockFull::Top]);
+        // a getter indexes `ALL` with the variant's own number
+        assert!(GlassDensity::ALL.iter().enumerate().all(|(i, v)| *v as usize == i) && DockIcon::ALL.iter().enumerate().all(|(i, v)| *v as usize == i));
+    }
+
+    #[test]
+    fn a_thread_can_paint_in_the_other_mode_without_switching_the_process() {
+        // (the process's own flag is other tests' to flip: only what the thread was told is looked at)
+        assert_eq!(with_light(Some(true), || (light(), with_light(None, light), with_light(Some(false), light), light())), (true, true, false, true));
+        assert_eq!(HERE.get(), None);
     }
 
     #[test]

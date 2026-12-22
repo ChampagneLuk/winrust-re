@@ -36,8 +36,9 @@ pub(crate) unsafe fn tile_windows() {
     TileWindows(null_mut(), MDITILE_VERTICAL, &wa, wins.len() as u32, wins.as_ptr());
 }
 
-unsafe fn click(h: i32, left: bool, mid: bool) {
+pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
     match h {
+        MORE if left => more::toggle(), // the app buttons that did not fit
         SEARCH if left => search_toggle(),
         // Task view: our own (`ui::taskview`): the windows of the desktop live, the virtual desktops in a row (#83, #120)
         TASKVIEW if left => taskview_toggle(),
@@ -629,6 +630,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         // a monitor came, went or moved: the bars follow (the main bar's window hears of it first; the others' copies are ignored)
         WM_DISPLAYCHANGE if hwnd == BAR.load(Relaxed) as HWND => {
+            glass::probe(); // a remote session brings its own display
             display_changed();
             bars::sync();
         }
@@ -660,10 +662,14 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         // once if it is a few minutes late at most, and the next wake-up is set from the new time
         WM_POWERBROADCAST if hwnd == BAR.load(Relaxed) as HWND && matches!(wp, 7 | 0x12) => alarms_live::tick(),
         WM_TIMECHANGE if hwnd == BAR.load(Relaxed) as HWND => alarms_live::tick(),
+        0x02B1 /* WM_WTSSESSION_CHANGE */ if hwnd == BAR.load(Relaxed) as HWND => glass::probe(),
         // Windows' own Settings (or our Dark style tile) switched the theme: read it again and paint everything in it
         // every bar hears it: the one whose monitor lost its strip takes it back (#528, #609)
         WM_SETTINGCHANGE if wp == SPI_SETWORKAREA as usize => place_if_drifted(hwnd),
         WM_SETTINGCHANGE if i18n::style::is_color_change(lp) => {
+            if hwnd == BAR.load(Relaxed) as HWND {
+                glass::probe(); // "Transparency effects" is said with the colours
+            }
             if i18n::style::follow_system() {
                 follow_windows(); // the saved look chosen for this mode, if "Follow Windows" has a pair
                 theme_changed();
@@ -683,6 +689,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if let Some(b) = bars::of(hwnd) {
                 let r = b.rect();
                 set_work_area(RECT { left: r.0, top: r.1, right: r.2, bottom: r.3 }, b.mon.get().id); // ours: give the strip back
+                glass::destroy(&b);
                 DestroyWindow(b.shadow);
             }
             show_taskbar(OLD_STATE.get());

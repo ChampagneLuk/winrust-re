@@ -145,6 +145,7 @@ const NET: i32 = 865; // the network's segment of the load capsule
 const ISLAND_KEEP: i32 = 866; // the island stays open while music plays
 const FIT: i32 = 867; // the bar as long as its contents
 const GPU: i32 = 868; // the graphics adapter's segment of the load capsule
+const SHRINK: i32 = 869; // app icons get smaller before app buttons go under "+N"
 const RECYCLE: i32 = 960; // the Recycle Bin button
 const CLOCK_SEC: i32 = 961; // seconds in the clock
 const DRAG_SNAP: i32 = 962; // a window dropped on a screen edge snaps
@@ -1198,6 +1199,13 @@ impl SettingsPanel {
                 t!("Для классической и плавающей панели. Не уже 240 px", "For classic and floating bars. At least 240 px", ja: "クラシックとフローティング。最小 240 px", pt: "Barras clássica e flutuante. Mínimo 240 px", zh: "经典和浮动任务栏。至少 240 px"),
                 style::FIT_CONTENT.get() && !dock && side == Side::Bottom,
             ),
+            // after "Fit width to content", as the design has it (a vertical bar has no "+N": its buttons shrink as they did)
+            sw(
+                if side != Side::Bottom { 0 } else { SHRINK },
+                t!("Уменьшать значки, когда не помещаются", "Shrink icons when they do not fit", ja: "収まらないときはアイコンを縮小", pt: "Reduzir ícones quando não couberem", zh: "放不下时缩小图标"),
+                t!("Что не влезло и после этого, уходит под «+N»", "Whatever still does not fit goes under +N", ja: "それでも収まらない分は「+N」へ", pt: "O que ainda não couber vai para +N", zh: "仍放不下的收进“+N”"),
+                style::SHRINK_ICONS.get() && side == Side::Bottom,
+            ),
             ] }],
         };
         vec![layout, widgets, windows, keys, system, help, buttons, displays, apps]
@@ -1790,7 +1798,7 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
                     ISLAND_FOLD => &style::ISLAND_THIN,
@@ -1799,6 +1807,7 @@ impl Content for SettingsPanel {
                     ATT_DOT => &style::ATTENTION_DOT,
                     NET => &style::NET_WIDGET,
                     GPU => &style::GPU_WIDGET,
+                    SHRINK => &style::SHRINK_ICONS,
                     _ => &style::FIT_CONTENT,
                 };
                 f.set(!f.get());

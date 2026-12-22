@@ -97,15 +97,20 @@ unsafe fn facts() -> Facts {
         motion: if desks_slide::may_animate() { style::anim() } else { Anim::Off },
         opacity: style::bar_opacity(),
         keep: style::ISLAND_KEEP.get(),
-        max_line: style::island_max() == style::IslandMax::Line && maximized_on_primary(),
+        max_line: max_line().unwrap_or(false),
     }
 }
 
-/// A window with an app button is maximized (and shown) on the primary monitor.
-unsafe fn maximized_on_primary() -> bool {
-    let Some(p) = bars::monitors().into_iter().find(|m| m.primary) else { return false };
-    BTNS.with_borrow(|b| {
-        b.iter().flat_map(|b| &b.wins).any(|&w| IsZoomed(w) != 0 && IsIconic(w) == 0 && IsWindowVisible(w) != 0 && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) as isize == p.id)
+/// The settings say "Line" and a window with an app button is maximized (and shown) on the primary monitor. None while the
+/// buttons are being made again: asked again at the next tick.
+unsafe fn max_line() -> Option<bool> {
+    if style::island_max() != style::IslandMax::Line {
+        return Some(false);
+    }
+    let Some(p) = bars::monitors().into_iter().find(|m| m.primary) else { return Some(false) };
+    BTNS.with(|b| {
+        let b = b.try_borrow().ok()?;
+        Some(b.iter().flat_map(|b| &b.wins).any(|&w| IsZoomed(w) != 0 && IsIconic(w) == 0 && IsWindowVisible(w) != 0 && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) as isize == p.id))
     })
 }
 
@@ -118,8 +123,9 @@ unsafe fn spot() -> Option<Spot> {
     let m = bars::monitors().into_iter().find(|m| m.primary)?;
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
-    let inset = if GetMonitorInfoW(m.id as HMONITOR, &mut mi) != 0 { mi.rcWork.top - mi.rcMonitor.top } else { 0 };
-    Some(Spot { mon: (m.rect.0, m.rect.1, m.w(), m.h()), inset: inset.max(0), scale: m.scale() })
+    // its own room beside maximized windows is not a bar above it: it stays at the top and the windows begin under it
+    let inset = if GetMonitorInfoW(m.id as HMONITOR, &mut mi) != 0 { bars::island_inset(mi.rcMonitor.top, mi.rcWork.top, bars::ROOM.get()) } else { 0 };
+    Some(Spot { mon: (m.rect.0, m.rect.1, m.w(), m.h()), inset, scale: m.scale() })
 }
 
 /// Once a second, and when a setting changed: the island comes and goes with its switch and shows what is new.
@@ -152,9 +158,11 @@ pub(crate) unsafe fn tick() {
     });
 }
 
-/// The bar looked at what is full screen: the island follows at once.
+/// The bar looked at what is full screen (another window came to the front, among others): the island follows at once, also
+/// to and from the line beside a maximized window. Nothing is asked while there is no island.
 pub(crate) unsafe fn fs_changed() {
-    if with(|h| h.ui.hidden() != full_screen()) == Some(true) {
+    let Some((hidden, line)) = with(|h| (h.ui.hidden(), h.ui.facts().max_line)) else { return };
+    if hidden != full_screen() || max_line().is_some_and(|l| l != line) {
         tick();
     }
 }

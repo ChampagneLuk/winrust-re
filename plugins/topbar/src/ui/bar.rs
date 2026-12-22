@@ -16,6 +16,7 @@ use super::gfx::{self, Align, Canvas, Font, Gfx, Rect, Rgba, Rgn, Surface};
 use super::icons;
 
 mod painter;
+pub use painter::cell_badges;
 use painter::*;
 
 /// Hit-test results and motion keys. App buttons are `>= 1` (their index in the button list, Start is 0); the tray's chevron
@@ -26,6 +27,8 @@ pub mod keys {
     pub const TASKVIEW: i32 = -14;
     /// The Recycle Bin button, after Task view.
     pub const TRASH: i32 = -40;
+    /// The "+N" button after the app buttons that fit: the ones that do not are in its popup.
+    pub const MORE: i32 = -41;
     pub const CLOCK: i32 = -4;
     pub const LANG: i32 = -6;
     pub const WIFI_I: i32 = -7;
@@ -230,15 +233,68 @@ pub struct AlarmPill {
     pub text: String,
 }
 
+/// The glass material of the bar as a frame draws it (the design's `GL`): the system blurs what is behind the bar, the frame
+/// paints the tint, the sheen and the lit edge over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Glass {
+    pub density: style::GlassDensity,
+    pub tint: style::GlassTint,
+    /// The lit edge (`grim`).
+    pub rim: bool,
+    /// Nothing blurs behind the bar now (on battery, a remote session, no transparency effects, the system refused): the same
+    /// shape, filled (`gflat`).
+    pub solid: bool,
+}
+
+impl Glass {
+    /// The glass is light: what stands on it is drawn in the light mode's ink (`glight`).
+    #[must_use]
+    pub fn light(&self) -> bool {
+        self.tint == style::GlassTint::Light || (self.tint == style::GlassTint::Bar && style::light())
+    }
+
+    /// The plate under the sheen: white, the design's dark `rgb(10,12,18)` or the bar's own colour (`bar`), as dense as the
+    /// setting says (20 / 42 / 62 %, on light glass 30 / 50 / 70 %); 96 % (94 %) when it is solid.
+    #[must_use]
+    pub fn plate(&self, bar: Rgba) -> Rgba {
+        let light = self.light();
+        let a = match (self.solid, self.density, light) {
+            (true, _, true) => 0.94,
+            (true, _, false) => 0.96,
+            (_, style::GlassDensity::Clear, true) => 0.3,
+            (_, style::GlassDensity::Clear, false) => 0.2,
+            (_, style::GlassDensity::Regular, true) => 0.5,
+            (_, style::GlassDensity::Regular, false) => 0.42,
+            (_, style::GlassDensity::Frosted, true) => 0.7,
+            (_, style::GlassDensity::Frosted, false) => 0.62,
+        };
+        match (light, self.tint) {
+            (true, _) => Rgba::new(1.0, 1.0, 1.0, a),
+            (_, style::GlassTint::Dark) => Rgba::new(10.0 / 255.0, 12.0 / 255.0, 18.0 / 255.0, a),
+            _ => Rgba::new(bar.r, bar.g, bar.b, a),
+        }
+    }
+
+    /// The sheen over the plate, white from the top down to the bottom (7 % to 2 %, on light glass 22 % to 8 %); none when solid.
+    #[must_use]
+    pub fn sheen(&self) -> Option<(f32, f32)> {
+        (!self.solid).then(|| if self.light() { (0.22, 0.08) } else { (0.07, 0.02) })
+    }
+}
+
 /// Everything the bar shows.
 #[derive(Clone, Debug)]
 pub struct View {
+    /// The glass material (`None`: the bar is the plate of its colour and opacity, as it always was).
+    pub glass: Option<Glass>,
     pub style: Style,
     pub side: Side,
     pub size: u8,
     pub align_left: bool,
     /// A classic or floating bottom bar as long as its contents (never under 240), in the middle (`fit-content.txt`).
     pub fit: bool,
+    /// The app icons get smaller before any app button goes under "+N" (the "Shrink icons when they do not fit" switch).
+    pub shrink: bool,
     /// Start stands at the far end of the bar, before the gear, instead of among the app buttons (#181).
     pub start_left: bool,
     /// Visibility of gear, search, Task view, input language, restart and shutdown.
@@ -311,6 +367,8 @@ pub struct Live {
     pub tray: bool,
     /// Task view is open.
     pub task: bool,
+    /// The popup of the "+N" button is open.
+    pub more: bool,
     /// The app button whose jump list is open (`.app.ctxa`).
     pub jump: Option<i32>,
     /// The bar is slid away (auto-hide, a fullscreen window).
@@ -333,6 +391,8 @@ pub enum Kind {
     Trash,
     Start,
     App,
+    /// "+N": the app buttons that did not fit, in a popup.
+    More,
     Chevron,
     Tray,
     /// A segment of the load capsule.
@@ -366,6 +426,8 @@ pub struct Line {
     pub vertical: bool,
     pub alpha: f32,
     pub edge: f32,
+    /// The rule on the near side of the right group (the dock's; on glass every horizontal bar's): plain white on glass.
+    pub group: bool,
 }
 
 /// The table of one frame.
@@ -379,6 +441,10 @@ pub struct Layout {
     pub natural: f32,
     /// Centres of the three icons inside the quick settings button (Wi-Fi, volume, battery), with their keys.
     pub qs: Vec<(i32, f32, f32)>,
+    /// The app buttons did not fit at their own size: they are the smaller ones (`.dks`), and so are their icons.
+    pub small: bool,
+    /// How many apps, the last of `View::apps`, have no button: they are behind "+N".
+    pub hidden: usize,
 }
 
 const FONT_LANG: Font = Font::new(12.0, 600).tracking(0.03);
@@ -565,17 +631,44 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     let gap_left = if vert { 2.0 } else { 0.0 };
     let mut gs = groups(g, v, &sh, None, clock_extra);
     let (mut l1, mut l2, mut l3) = (group_len(&gs[0], gap_left), group_len(&gs[1], gap_mid), group_len(&gs[2], gap_right));
-    // too long for the bar: the app buttons give way, first by shrinking, then (nothing to scroll to yet: ponytail, an overflow
-    // menu would be the way) the last ones are left off, so that nothing overlaps the right group or leaves the screen. The dock
-    // is as long as its content, so its limit is the screen.
+    // too long for the bar: the app buttons give way, so that nothing overlaps the right group or leaves the screen. First the
+    // icons get smaller (`.dks`, when the settings let them), then the last buttons go under "+N". The dock is as long as its
+    // content, so its limit is the screen. A vertical bar has no "+N" in the design: its buttons shrink evenly and the last
+    // ones are left off, as before.
+    // The room is the smaller of two. What the other groups really leave (the centre group slides aside when a neighbour is
+    // wide), and the centre group's share of the design's bar: on its 1440 px screen the dock holds 14 apps (16 smaller
+    // ones) and the other bars 9 (11), whatever stands beside them, so the share is a part of the bar's length (`SHARE`) and
+    // not what is left of it: a load capsule, a long clock or tray icons do not send buttons under "+N" while they fit.
+    // Buttons on the left and a bar as long as its contents have no such share: their room is what the other groups leave.
     let pad = if dock { 8.0 } else { 10.0 };
     let n = v.apps.len();
-    let room = match bar_len {
+    let along = bar_len.unwrap_or(if vert { v.screen.1 } else { v.screen.0 });
+    let left = match bar_len {
         Some(len) => len - 2.0 * pad - l1 - l3 - if !vert && v.align_left && l1 > 0.0 { 12.0 } else { 0.0 },
-        None if (if vert { v.screen.1 } else { v.screen.0 }) > 0.0 => (if vert { v.screen.1 } else { v.screen.0 }) - 2.0 * pad - l1 - l3 - 40.0, // 40: the dock's own spacers, and some air
+        None if along > 0.0 => along - 2.0 * pad - l1 - l3 - 40.0, // 40: the dock's own spacers, and some air
         None => f32::INFINITY,
     };
-    if n > 0 && l2 > room {
+    let room = if vert || v.align_left || v.fit || along <= 0.0 { left } else { left.min(along * SHARE[usize::from(dock)]) };
+    let (mut small, mut hidden) = (false, 0);
+    if n > 0 && l2 > room && !vert {
+        let head = mid_head(v, dock);
+        let len = |main: f32, shown: usize, more: Option<f32>| group_len(&gs[1][..head], gap_mid) + shown as f32 * (gap_mid + main) + more.map_or(0.0, |w| gap_mid + w);
+        let (own, less) = (gs[1][head].main, (if dock { 44.0 } else { 36.0 } + v.app_gap).min(gs[1][head].main));
+        small = v.shrink;
+        let main = if small { less } else { own };
+        // "+N" is as wide as an app button of the dock (48, 44 among the smaller ones) and 42 on the other bars
+        let more = if !dock { 42.0 } else if small { 44.0 } else { 48.0 };
+        let shown = if small && len(main, n, None) <= room { n } else { (0..n).rev().find(|&k| len(main, k, Some(more)) <= room).unwrap_or(0) };
+        hidden = n - shown;
+        gs[1].truncate(head + shown);
+        for c in &mut gs[1][head..] {
+            (c.main, c.cross) = (main, if dock && small { 48.0 } else { c.cross });
+        }
+        if hidden > 0 {
+            gs[1].push(Cell::btn(Kind::More, MORE, 0, more, if !dock { 42.0 } else if small { 48.0 } else { 56.0 }));
+        }
+        l2 = group_len(&gs[1], gap_mid);
+    } else if n > 0 && l2 > room {
         let head = mid_head(v, dock);
         let cur = gs[1][head].main;
         let shrink = ((l2 - room) / n as f32).ceil();
@@ -622,7 +715,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
             let off = (thick - c.cross) / 2.0;
             let r = if vert { Rect::new(off, pos, c.cross, c.main) } else { Rect::new(pos, off, c.main, c.cross) };
             if let Some((alpha, edge)) = c.line {
-                lay.lines.push(Line { rect: r, vertical: !vert, alpha, edge });
+                lay.lines.push(Line { rect: r, vertical: !vert, alpha, edge, group: false });
             } else if let Some(kind) = c.kind {
                 lay.items.push(Item { key: c.key, kind, rect: r, idx: c.idx });
             }
@@ -649,18 +742,34 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     // dock: the right group has a line on its near side
     if dock {
         if vert {
-            lay.lines.push(Line { rect: Rect::new(4.0, p3 - 8.0, thick - 8.0, 1.0), vertical: false, alpha: 0.12, edge: 0.0 });
+            lay.lines.push(Line { rect: Rect::new(4.0, p3 - 8.0, thick - 8.0, 1.0), vertical: false, alpha: 0.12, edge: 0.0, group: true });
         } else {
-            lay.lines.push(Line { rect: Rect::new(p3 - 8.0, (thick - 44.0) / 2.0, 1.0, 44.0), vertical: true, alpha: 0.12, edge: 0.0 });
+            lay.lines.push(Line { rect: Rect::new(p3 - 8.0, (thick - 44.0) / 2.0, 1.0, 44.0), vertical: true, alpha: 0.12, edge: 0.0, group: true });
         }
+    } else if v.glass.is_some() && !vert {
+        // on glass the right group of the other bars is lit on its near side too (`.bar.gl > div:last-child`): its box is the
+        // grid's last column, which starts where the centre group ends, and is as high as the bar
+        lay.lines.push(Line { rect: Rect::new(p2 + l2, 0.0, 1.0, thick), vertical: true, alpha: 0.12, edge: 0.0, group: true });
     }
     lay.bar = if vert { Rect::new(0.0, 0.0, thick, len) } else { Rect::new(0.0, 0.0, len, thick) };
     lay.natural = 2.0 * pad + l1 + l2 + l3 + 2.0 * FIT_GAP;
+    (lay.small, lay.hidden) = (small, hidden);
     lay
+}
+
+/// What "+N" shows for the `hidden` last apps it stands for: the dot when one of them runs, the attention look when one asks.
+#[must_use]
+pub fn behind_more(v: &View, hidden: usize) -> (bool, bool) {
+    let hid = &v.apps[v.apps.len().saturating_sub(hidden)..];
+    (hid.iter().any(|a| a.wins > 0), hid.iter().any(|a| a.flash))
 }
 
 /// The room between the groups of a bar that fits its contents, and how short it may get.
 const FIT_GAP: f32 = 12.0;
+/// The part of a horizontal bar's length (of the screen's width, for the dock) that the centre group may take before its
+/// icons shrink and "+N" comes: [other bars, dock]. From the design's 1440 px screen: 600 px hold Search, Task View, Start
+/// and 9 app buttons (11 small ones) and not one more; 950 px hold the dock's 14 (16).
+const SHARE: [f32; 2] = [600.0 / 1440.0, 950.0 / 1440.0];
 pub const FIT_MIN: f32 = 240.0;
 
 impl Layout {
@@ -685,7 +794,9 @@ impl Layout {
     #[must_use]
     pub fn rect_of(&self, key: i32) -> Option<Rect> {
         let key = if matches!(key, WIFI_I | VOL_I | BAT_I) { SYS_GRP } else { key };
-        self.items.iter().find(|i| i.key == key).map(|i| i.rect)
+        // an app behind "+N" is where that button is: its jump list, its previews and its window's minimize animation go there
+        let of = |key: i32| self.items.iter().find(|i| i.key == key).map(|i| i.rect);
+        of(key).or_else(|| of(MORE).filter(|_| key >= 1))
     }
 
     /// The centre of an element along the bar, for its tooltip and menus; quick settings icons have their own.
@@ -843,6 +954,8 @@ pub struct Placement {
     /// The same where it rests, without the entry and hide slides.
     pub rest: (i32, i32, i32, i32),
     pub alpha: u8,
+    /// The system's blur is wanted behind `bar`, cut to corners of this radius, px (`None`: no glass, or it is solid).
+    pub glass: Option<i32>,
     pub shadow: Option<(i32, i32, i32, i32)>,
     pub shadow_alpha: u8,
     /// Fully slid away: the windows can be hidden.
@@ -876,9 +989,9 @@ pub struct Bar {
     gfx: Gfx,
     surf: Surface,
     shade: Surface,
-    /// What the shadow was painted for (width, height, corner radius): it is painted again only when that changes, its
+    /// What the shadow was painted for (width, height, corner radius, which shadow: see `Bar::frame`): it is painted again only when that changes, its
     /// opacity and place follow the bar without a repaint.
-    shade_key: Option<(i32, i32, u32)>,
+    shade_key: Option<(i32, i32, u32, u8)>,
     /// The parts of the bar window that catch the mouse (a composed window has no per-pixel hit test); `None` = all of it.
     shape: Option<Vec<Rgn>>,
     motion: Motion,
@@ -964,9 +1077,11 @@ impl Bar {
         let first = self.seen.is_none();
         let m = &mut self.motion;
         let (edge, ring, shadow) = match v.style {
-            Style::Classic => (1.0, 0.0, 0.0),
+            Style::Classic => (1.0, 0.0, if v.glass.is_some() { 1.0 } else { 0.0 }), // the flat glass casts a shadow up the screen
             _ => (0.0, 1.0, 1.0),
         };
+        // the glass dock is rounder: 42 % of its height (`Math.round(GL.hP * .42)`)
+        let sh = Shape { radius: if v.glass.is_some() && sh.dock { (sh.thick * 0.42).round() } else { sh.radius }, ..sh };
         if first {
             m.t.clear();
             for (p, to) in [(THICK, sh.thick), (INSET, sh.inset), (RADIUS, sh.radius), (OP, v.op), (EDGE, edge), (RING, ring), (SHADOW, shadow), (HIDE, 0.0)] {
@@ -1051,12 +1166,16 @@ impl Bar {
         self.carry(live, &lay, sh.vert);
         self.drive(v, live, &lay);
         let motion = &self.motion;
-        let colors = Palette::now();
-        let look = Look { bg: colors.bg.alpha(op), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
         let (dock, vert) = (sh.dock, sh.vert);
         let lay_ref = &lay;
-        let _ = self.gfx.paint(&mut self.surf, win_w, win_h, |c| {
-            paint(c, lay_ref, v, live, motion, &look, &colors, dock, vert);
+        // glass is painted in the ink of its tint, whatever the mode is: dark ink on light glass, light ink on dark
+        let look = style::with_light(v.glass.map(|g| g.light()), || {
+            let colors = Palette::on(v.glass);
+            let look = Look { bg: v.glass.map_or(colors.bg.alpha(op), |g| g.plate(Palette::now().bg)), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
+            let _ = self.gfx.paint(&mut self.surf, win_w, win_h, |c| {
+                paint(c, lay_ref, v, live, motion, &look, &colors, dock, vert);
+            });
+            look
         });
         // what catches the mouse: the bar, and the columns over the icons that jump out of it (a morph of the theme: all)
         self.shape = if self.motion.morphing(now) {
@@ -1083,10 +1202,27 @@ impl Bar {
             let (w, h) = (bw + 2 * pad, bh + 2 * pad + sdy);
             let r = Rect::new(pad as f32 / s, pad as f32 / s, bw_d, bh_d);
             let rad = look.radius;
-            let key = (w, h, rad.to_bits());
+            // the glass has shadows of its own (`GL.sh`): a close one and a wide soft one; the solid plate one; the flat bar one
+            // that goes up the screen (sideways from a bar at the side)
+            let kind = match v.glass {
+                None => 0u8,
+                Some(_) if v.style == Style::Classic => 1,
+                Some(g) if g.solid => 2,
+                Some(_) => 3,
+            };
+            let key = (w, h, rad.to_bits(), kind);
             if self.shade_key != Some(key) || !self.shade.is_current() {
+                let black = |a: f32| Rgba::new(0.0, 0.0, 0.0, a);
                 let _ = self.gfx.paint(&mut self.shade, w, h, |c| {
-                    c.shadow(r, rad, 20.0, 50.0, Rgba::new(0.0, 0.0, 0.0, 0.45));
+                    match kind {
+                        0 => c.shadow(r, rad, 20.0, 50.0, black(0.45)),
+                        1 => c.shadow(r, rad, if vert { 0.0 } else { -10.0 }, 30.0, black(0.18)),
+                        2 => c.shadow(r, rad, 12.0, 32.0, black(0.32)),
+                        _ => {
+                            c.shadow(r, rad, 16.0, 40.0, black(0.28));
+                            c.shadow(r, rad, 1.0, 2.0, black(0.2));
+                        }
+                    }
                     c.erase(r, rad);
                 });
                 self.shade_key = Some(key);
@@ -1099,6 +1235,7 @@ impl Bar {
             bar: (mx + bx, my + by, bw, bh),
             rest: (mx + bx - dx, my + by - dy, bw, bh),
             alpha: (255.0 * appear).round() as u8,
+            glass: v.glass.filter(|g| !g.solid).map(|_| px(look.radius)),
             shadow: shadow_rect.map(|(x, y, w, h)| (mx + x, my + y, w, h)),
             shadow_alpha,
             gone: hide >= 0.999 && live.hidden,
@@ -1190,6 +1327,7 @@ impl Bar {
                 Kind::Qs => (live.qs, 0.13),
                 Kind::Clock => (live.cal, 0.13),
                 Kind::TaskView => (live.task, 0.11),
+                Kind::More => (live.more, 0.0),
                 _ => (false, 0.0),
             };
             match it.kind {
@@ -1203,6 +1341,8 @@ impl Bar {
                     let len = if pressed { 20.0 } else if hover || on { 26.0 } else { 16.0 };
                     m.go(key, SHD_PILL, len, now, 300, SPRING);
                 }
+                // `.ovt`: the chip goes from 8 % of the ink to 14 % under the pointer and while its popup is open (`.14s ease`)
+                Kind::More => m.go(key, BG, f32::from(hover || open), now, 140, EASE),
                 Kind::App => {
                     let a = &v.apps[it.idx];
                     m.go(key, BG, if a.active || live.jump == Some(key) { 0.11 } else { 0.0 }, now, 250, EASE);

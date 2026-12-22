@@ -36,7 +36,9 @@ unsafe fn view_sig() -> u64 {
     {
         use i18n::style::{ATTENTION_DOT, DISCORD_COUNT, FIT_CONTENT, GPU_WIDGET, NET_WIDGET};
         (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), GPU_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
-        (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon()).hash(&mut h);
+        (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon(), i18n::style::SHRINK_ICONS.get()).hash(&mut h);
+        // the glass: what the bar is made of now (the battery, the session and the system's answer are in it) and its options
+        (glass::now(), i18n::style::glass_density(), i18n::style::glass_tint(), i18n::style::GLASS_RIM.get()).hash(&mut h);
     }
     TAPPS.with_borrow(|t| t.iter().for_each(|x| (x.hwnd as usize, x.uid, x.icon as usize, x.hidden, &x.tip).hash(&mut h)));
     // the widgets and the other monitors' tray: their switches, and the programs chosen for that tray
@@ -110,6 +112,18 @@ pub(crate) unsafe fn clock_texts() -> (String, String) {
     (String::from_utf16_lossy(&a[..n]), String::from_utf16_lossy(&b[..m]))
 }
 
+/// What the button of app `b` shows with these windows of it (a bar's own), `fg` being the window in front.
+pub(crate) unsafe fn app_view(b: &Btn, wins: &[HWND], fg: HWND) -> barui::AppView {
+    let ic = match b.pin {
+        Some(p) => PINS.with_borrow(|pins| pins.get(p).map_or(null_mut(), |p| p.icon)),
+        None => b.icon,
+    };
+    let ic = if ic.is_null() { wins.first().map_or(ic, |&w| icon_of(w)) } else { ic }; // a pin whose icon failed to load (#91)
+    let active = wins.contains(&fg);
+    let flash = !active && FLASH.with_borrow(|f| wins.iter().any(|w| f.contains(w))); // lit until it is activated
+    barui::AppView { icon: wicon(ic), wins: wins.len(), active, flash, color: icon_color(ic), mark: badges::color(wins).map(ui::gfx::Rgba::hex), overlay: wicon(badges::overlay(wins)), count: badges::discord(wins) }
+}
+
 /// What `bar` shows now, gathered from the program's state.
 unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
     let s = bar.scale.get();
@@ -120,16 +134,7 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
             shown
                 .iter()
                 .filter_map(|bb| btns.get(bb.idx).map(|b| (b, &bb.wins)))
-                .map(|(b, wins)| {
-                    let ic = match b.pin {
-                        Some(p) => PINS.with_borrow(|pins| pins.get(p).map_or(null_mut(), |p| p.icon)),
-                        None => b.icon,
-                    };
-                    let ic = if ic.is_null() { wins.first().map_or(ic, |&w| icon_of(w)) } else { ic }; // a pin whose icon failed to load (#91)
-                    let active = wins.contains(&fg);
-                    let flash = !active && FLASH.with_borrow(|f| wins.iter().any(|w| f.contains(w))); // lit until it is activated
-                    barui::AppView { icon: wicon(ic), wins: wins.len(), active, flash, color: icon_color(ic), mark: badges::color(wins).map(ui::gfx::Rgba::hex), overlay: wicon(badges::overlay(wins)), count: badges::discord(wins) }
-                })
+                .map(|(b, wins)| app_view(b, wins, fg))
                 .collect()
         })
     };
@@ -148,11 +153,13 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
     let (vol, muted) = VOL.get();
     let mon = bar.mon.get();
     barui::View {
+        glass: glass::view(bar),
         style: style(),
         side: i18n::style::side(),
         size: i18n::style::bar_size(),
         align_left: i18n::style::align_left(),
         fit: i18n::style::FIT_CONTENT.get(),
+        shrink: i18n::style::SHRINK_ICONS.get(),
         start_left: i18n::style::start_left(),
         buttons: i18n::style::BAR_BUTTONS.map(|f| f.get()),
         icon: i18n::style::app_icon(),
@@ -215,6 +222,7 @@ unsafe fn build_live(bar: &bars::BarCx) -> barui::Live {
         lang: open(ui::panel::Id::Lang),
         tray: open(ui::panel::Id::Tray),
         task: open(ui::panel::Id::Task),
+        more: open(ui::panel::Id::More),
         jump: if open(ui::panel::Id::Jump) { JL_KEY.get() } else { None },
         hidden: (bar.fs.get() && !bar.fs_peek.get().out()) || (i18n::style::autohide() && bar.desk_hide.get()),
         drag: carried_button(bar),
@@ -227,7 +235,8 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
     let Some(bar) = bars::of(hwnd) else { return };
     let live = build_live(&bar); // first: it tells the notifications whether their centre is open, and the badge follows
     let view = build_view(&bar);
-    let Some(p) = bar.ui.borrow_mut().as_mut().map(|b| b.frame(&view, &live)) else { return };
+    let Some((p, hidden)) = bar.ui.borrow_mut().as_mut().map(|b| (b.frame(&view, &live), b.layout().hidden)) else { return };
+    more::drawn(hwnd, &view, hidden); // the popup of "+N" lists what this frame left off
     let shadow = bar.shadow;
     // what pulses by itself (a segment under high load, a blinking tray icon) is drawn ten times a second, not at every refresh,
     // and not at all while the bar is slid away. The bars of a charging battery are slower still: the timer is aimed at their
@@ -247,6 +256,7 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
     if p.gone {
         ShowWindow(hwnd, SW_HIDE); // not just moved away: a hidden bar cannot cover a game
         ShowWindow(shadow, SW_HIDE);
+        glass::place(&bar, &p);
         pacing::set(hwnd as isize, false);
         return;
     }
@@ -258,7 +268,7 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
     // the shadow of the floating styles stands right under the bar; the flat style has none
-    // (backdrop-filter: blur(30px) saturate(1.4) of the mockup would be a third, "glass" window here, behind the bar)
+    // (the mockup's backdrop-filter is a third window, behind the bar: `glass::place` below, when the glass is switched on)
     if p.shadow.is_some() {
         if IsWindowVisible(shadow) == 0 {
             ShowWindow(shadow, SW_SHOWNOACTIVATE);
@@ -267,6 +277,7 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
     } else {
         ShowWindow(shadow, SW_HIDE);
     }
+    glass::place(&bar, &p);
     pacing::set(hwnd as isize, p.busy || live.press != NONE);
 }
 

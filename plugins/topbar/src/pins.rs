@@ -759,6 +759,8 @@ pub(crate) unsafe fn on_drop(hwnd: HWND, hd: HDROP) {
             dropopen::Plan::Folders => files.iter().filter(|f| std::path::Path::new(f).is_dir()).for_each(|f| open(&wide(f))),
             dropopen::Plan::Nothing => {}
         }
+    } else if h == MORE {
+        // refused: "+N" stands for many apps, none of which was aimed at, and it is no empty place of the bar to pin to
     } else {
         // not on an app's button: pinned
         files.iter().for_each(|f| pin_exe(f, ""));

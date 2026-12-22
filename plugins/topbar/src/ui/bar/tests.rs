@@ -2,11 +2,13 @@ use super::*;
 
 fn view(apps: usize) -> View {
     View {
+        glass: None,
         style: Style::Classic,
         side: Side::Bottom,
         size: 1,
         align_left: false,
         fit: false,
+        shrink: true,
         start_left: false,
         buttons: [true; 6],
         recycle: false,
@@ -690,11 +692,285 @@ fn a_charging_battery_fills_bar_by_bar_and_wants_a_frame_only_at_its_steps() {
 #[test]
 fn a_chosen_app_icon_size_is_drawn_and_loaded_at_that_size() {
     // Auto is the design's own: 30 dip (the dock's 40), from a 64 px picture
-    assert_eq!([painter::icon_size(0, false), painter::icon_size(0, true)], [30.0, 40.0]);
+    assert_eq!([painter::icon_size(0, false, false), painter::icon_size(0, true, false)], [30.0, 40.0]);
     assert_eq!([crate::icon_load_px(0, 1.0), crate::icon_load_px(0, 1.5)], [64, 96]);
     // a size of the row is that size in every style, and its picture is the shell's own for it on this screen: none is stretched
     for px in winrust_common::style::APP_ICON_SIZES.into_iter().skip(1) {
-        assert_eq!([painter::icon_size(px, false), painter::icon_size(px, true)], [f32::from(px); 2], "{px}");
+        assert_eq!([painter::icon_size(px, false, false), painter::icon_size(px, true, false)], [f32::from(px); 2], "{px}");
     }
     assert_eq!([crate::icon_load_px(16, 1.0), crate::icon_load_px(20, 1.25), crate::icon_load_px(32, 1.5)], [16, 25, 48]);
+}
+
+/// The app buttons of a layout along a horizontal bar: (key, x, width, height), and the "+N" button's rect.
+fn apps_of(l: &Layout) -> (Vec<(i32, f32, f32, f32)>, Option<Rect>) {
+    (l.items.iter().filter(|i| i.kind == Kind::App).map(|i| (i.key, i.rect.x, i.rect.w, i.rect.h)).collect(), l.items.iter().find(|i| i.kind == Kind::More).map(|i| i.rect))
+}
+
+fn lay_1440(g: &mut Gfx, v: &View) -> Layout {
+    let sh = shape(v.style, v.side, v.size);
+    layout(g, v, &sh, sh.thick, (!sh.dock).then_some(1440.0), 0.0)
+}
+
+fn com() -> Gfx {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    Gfx::new(1.0).expect("direct2d")
+}
+
+/// The design's 1440 px screen: its dock holds 14 apps as they are and 16 smaller ones, its other bars 9 and 11; one more
+/// and the last go under "+N".
+#[test]
+fn icons_get_smaller_before_any_button_goes_under_plus_n_and_the_designs_screen_holds_what_the_design_says() {
+    let mut g = com();
+    for (style, fit, small, (w, h), (sw, sh_), more) in [(Style::Dock, 14, 16, (52.0, 56.0), (44.0, 48.0), (44.0, 48.0)), (Style::Classic, 9, 11, (42.0, 42.0), (36.0, 42.0), (42.0, 42.0)), (Style::Floating, 9, 11, (42.0, 42.0), (36.0, 42.0), (42.0, 42.0))] {
+        for n in 1..=30usize {
+            let l = lay_1440(&mut g, &View { style, ..view(n) });
+            let (apps, plus) = apps_of(&l);
+            let at = format!("{style:?} {n}");
+            assert_eq!(l.small, n > fit, "{at}");
+            assert_eq!(l.hidden, if n > small { n - apps.len() } else { 0 }, "{at}");
+            assert_eq!(plus.is_some(), n > small, "{at}");
+            assert!(apps.iter().all(|a| (a.2, a.3) == if n > fit { (sw, sh_) } else { (w, h) }), "{at} {apps:?}");
+            // the buttons that stay are the first ones, with the keys they always had
+            assert_eq!(apps.iter().map(|a| a.0).collect::<Vec<_>>(), (1..=(n - l.hidden) as i32).collect::<Vec<_>>(), "{at}");
+            if let Some(p) = plus {
+                assert!(l.hidden >= 2, "\"+1\" would take the place of the one button it hides: {at}");
+                assert_eq!((p.w, p.h), more, "{at}");
+                let last = apps.last().expect("some buttons stay");
+                assert!(p.x >= last.1 + last.2 && p.x + p.w <= l.rect_of(CLOCK).unwrap().x && l.bar.w <= 1440.0, "after the last button, clear of the right group, on the screen: {at}");
+                // a hidden button's key leads to "+N": that is where its jump list opens and its window flies when minimized
+                assert_eq!((l.rect_of(n as i32), l.hit(p.cx(), p.cy())), (Some(p), MORE), "{at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn with_the_switch_off_icons_never_shrink_and_plus_n_comes_sooner() {
+    let mut g = com();
+    for (style, fit, size) in [(Style::Dock, 14, (52.0, 56.0)), (Style::Classic, 9, (42.0, 42.0))] {
+        for n in 1..=30usize {
+            let l = lay_1440(&mut g, &View { style, shrink: false, ..view(n) });
+            let (apps, plus) = apps_of(&l);
+            assert!(!l.small && apps.iter().all(|a| (a.2, a.3) == size), "{style:?} {n} {apps:?}");
+            assert_eq!((l.hidden > 0, plus.is_some()), (n > fit, n > fit), "{style:?} {n}");
+            assert!(plus.is_none_or(|p| (p.w, p.h) == if style == Style::Dock { (48.0, 56.0) } else { (42.0, 42.0) }));
+        }
+    }
+}
+
+/// The switch and the whole of this change are about a bar that is short of room: one whose buttons fit is laid out to the
+/// pixel as it always was, whichever way the switch stands.
+#[test]
+fn a_bar_whose_buttons_fit_is_laid_out_as_it_always_was_whichever_way_the_switch_stands() {
+    let mut g = com();
+    for style in style::ALL {
+        for side in [Side::Bottom, Side::Left, Side::Right] {
+            for (align_left, fit) in [(false, false), (true, false), (false, true)] {
+                let v = View { style, side, align_left, fit, ..view(8) };
+                let sh = shape(style, side, 1);
+                let lay = |g: &mut Gfx, v: &View| layout(g, v, &sh, sh.thick, (!sh.dock).then_some(if sh.vert { 900.0 } else { 1440.0 }), 0.0);
+                let (on, off) = (lay(&mut g, &v), lay(&mut g, &View { shrink: false, ..v.clone() }));
+                let rects = |l: &Layout| l.items.iter().map(|i| (i.key, i.rect)).collect::<Vec<_>>();
+                assert_eq!((rects(&on), on.bar, on.small, on.hidden), (rects(&off), off.bar, false, 0), "{style:?} {side:?}");
+                assert!(on.items.iter().all(|i| i.kind != Kind::More));
+                let b = on.rect_of(1).unwrap();
+                assert!(sh.vert || (b.w, b.h) == if sh.dock { (52.0, 56.0) } else { (42.0, 42.0) }, "{style:?} {side:?} {b:?}");
+            }
+        }
+    }
+    // the mockup's own bar, to the pixel: `classic_bar_matches_the_mockup_numbers` holds the numbers
+}
+
+/// The design has no "+N" for a bar on the left or the right: its buttons shrink evenly and the last are left off, as before.
+#[test]
+fn a_vertical_bar_has_no_plus_n() {
+    let mut g = com();
+    for style in style::ALL {
+        for side in [Side::Left, Side::Right] {
+            let sh = shape(style, side, 1);
+            let l = layout(&mut g, &View { style, side, ..view(60) }, &sh, sh.thick, (!sh.dock).then_some(900.0), 0.0);
+            assert!(l.items.iter().all(|i| i.kind != Kind::More) && l.hidden == 0 && !l.small, "{style:?} {side:?}");
+        }
+    }
+}
+
+#[test]
+fn plus_n_runs_when_a_hidden_app_runs_and_asks_when_a_hidden_app_asks() {
+    let mut v = view(20);
+    for a in &mut v.apps {
+        a.wins = 0;
+    }
+    assert_eq!(behind_more(&v, 9), (false, false));
+    v.apps[10].flash = true; // a button that is on the bar: its own business
+    v.apps[10].wins = 1;
+    assert_eq!(behind_more(&v, 9), (false, false));
+    v.apps[11].wins = 2;
+    assert_eq!(behind_more(&v, 9), (true, false));
+    v.apps[19].flash = true;
+    assert_eq!(behind_more(&v, 9), (true, true));
+    assert_eq!(behind_more(&v, 0), (false, false), "no \"+N\": nothing behind it");
+}
+
+#[test]
+fn icons_of_shrunken_buttons_are_the_designs_26_and_32_unless_a_smaller_size_was_chosen() {
+    assert_eq!((icon_size(0, false, false), icon_size(0, false, true), icon_size(0, true, false), icon_size(0, true, true)), (30.0, 26.0, 40.0, 32.0));
+    assert_eq!((icon_size(20, false, true), icon_size(20, true, true), icon_size(32, false, true)), (20.0, 20.0, 26.0));
+}
+
+#[test]
+fn plus_n_lights_under_the_pointer_and_while_its_popup_is_open() {
+    let mut b = bar();
+    let v = View { style: Style::Dock, ..view(26) };
+    b.frame(&v, &live(0));
+    let p = b.layout().rect_of(MORE).expect("26 apps: the dock has \"+N\"");
+    assert_eq!(b.layout().hit(p.cx(), p.cy()), MORE);
+    assert!(!b.frame(&v, &live(2_000)).busy && b.motion.val(MORE, BG, 2_000) == 0.0, "at rest it asks for no frames");
+    b.frame(&v, &Live { hot: MORE, ..live(3_000) });
+    assert!(!b.frame(&v, &Live { hot: MORE, ..live(4_000) }).busy && b.motion.val(MORE, BG, 4_000) == 1.0, "lit under the pointer, and still");
+    b.frame(&v, &live(5_000));
+    b.frame(&v, &Live { more: true, ..live(6_000) });
+    assert!(!b.frame(&v, &Live { more: true, ..live(7_000) }).busy && b.motion.val(MORE, BG, 7_000) == 1.0, "lit while its popup is open, and still");
+    b.frame(&v, &live(8_000));
+    assert!(!b.frame(&v, &live(9_000)).busy && b.motion.val(MORE, BG, 9_000) == 0.0, "and dark again once it closed");
+}
+
+fn glass(density: style::GlassDensity, tint: style::GlassTint, solid: bool) -> Glass {
+    Glass { density, tint, rim: true, solid }
+}
+
+#[test]
+fn the_glass_plate_is_the_designs_tint_at_the_designs_density() {
+    use style::{GlassDensity::{Clear, Frosted, Regular}, GlassTint::{Bar, Dark, Light}};
+    let own = Rgba::new(0.2, 0.3, 0.4, 1.0);
+    let of = |g: Glass| {
+        let p = g.plate(own);
+        ((p.r * 255.0).round() as u8, (p.g * 255.0).round() as u8, (p.b * 255.0).round() as u8, p.a)
+    };
+    // dark mode: the bar's own colour, or the design's dark; 20 / 42 / 62 %
+    style::with_light(Some(false), || {
+        assert_eq!([Clear, Regular, Frosted].map(|d| of(glass(d, Bar, false))), [(51, 77, 102, 0.2), (51, 77, 102, 0.42), (51, 77, 102, 0.62)]);
+        assert_eq!(of(glass(Regular, Dark, false)), (10, 12, 18, 0.42));
+        assert_eq!([Clear, Regular, Frosted].map(|d| of(glass(d, Light, false))), [(255, 255, 255, 0.3), (255, 255, 255, 0.5), (255, 255, 255, 0.7)]);
+        assert!(!glass(Regular, Bar, false).light() && !glass(Regular, Dark, false).light() && glass(Regular, Light, false).light());
+        // solid: the same colour, 96 % (94 % when light), and no sheen
+        assert_eq!((of(glass(Clear, Bar, true)), of(glass(Frosted, Light, true))), ((51, 77, 102, 0.96), (255, 255, 255, 0.94)));
+        assert_eq!((glass(Regular, Bar, false).sheen(), glass(Regular, Light, false).sheen(), glass(Regular, Bar, true).sheen()), (Some((0.07, 0.02)), Some((0.22, 0.08)), None));
+    });
+    // light mode: "the bar's colour" is light glass too; the dark tint stays dark
+    style::with_light(Some(true), || {
+        assert_eq!(of(glass(Regular, Bar, false)), (255, 255, 255, 0.5));
+        assert!(glass(Regular, Bar, false).light() && !glass(Regular, Dark, false).light());
+        assert_eq!(of(glass(Regular, Dark, false)), (10, 12, 18, 0.42));
+    });
+}
+
+#[test]
+fn a_glass_bar_wants_a_blur_of_its_own_shape_and_no_more_frames_than_a_plain_one() {
+    use style::{GlassDensity::Regular, GlassTint::Bar};
+    let mut b = bar();
+    let rest = |b: &mut super::Bar, v: &View, t: u64| {
+        b.frame(v, &live(t));
+        b.frame(v, &live(t + 5_000))
+    };
+    // off: nothing is asked of the system, and the dock's corner is its 22
+    let plain = View { style: Style::Dock, ..view(3) };
+    let p = rest(&mut b, &plain, 0);
+    assert_eq!((p.glass, p.busy, b.shape().map(|s| s[0].r)), (None, false, Some(22)));
+    // glass: a blur behind the bar with the rounder corner, 42 % of the dock's 64; at rest it wants no frame, no pulse, no step
+    let on = View { glass: Some(glass(Regular, Bar, false)), ..plain.clone() };
+    let p = rest(&mut b, &on, 10_000);
+    assert_eq!((p.glass, p.busy, p.pulse, p.steps), (Some(27), false, false, false));
+    assert!(p.shadow.is_some() && p.alpha == 255);
+    // solid: the same shape, and no blur is asked for
+    let p = rest(&mut b, &View { glass: Some(glass(Regular, Bar, true)), ..plain.clone() }, 20_000);
+    assert_eq!((p.glass, p.busy, b.shape().map(|s| s[0].r)), (None, false, Some(27)));
+    // the flat bar: square glass, and it casts the shadow that the plain flat bar does not have
+    let mut b = bar();
+    assert!(rest(&mut b, &view(3), 0).shadow.is_none());
+    let p = rest(&mut b, &View { glass: Some(glass(Regular, Bar, false)), ..view(3) }, 10_000);
+    assert!(p.glass == Some(0) && p.shadow.is_some() && !p.busy);
+}
+
+#[test]
+fn the_plate_under_the_buttons_is_the_bars_colour_without_glass_and_the_tint_with_it() {
+    use style::{GlassDensity::Regular, GlassTint::Dark};
+    let mut b = bar();
+    // a point of the flat bar where nothing stands: between the gear and the centre group, in the middle of its height
+    let at = |b: &super::Bar| {
+        let px = b.surfaces().0.pixels()[((HEAD + 27.0) as usize) * 1440 + 200];
+        ((px >> 24) as u8, (px >> 16) as u8, (px >> 8) as u8, px as u8)
+    };
+    let pre = |c: f32, a: f32| (c * a * 255.0).round() as u8;
+    b.frame(&view(3), &live(0));
+    b.frame(&view(3), &live(5_000));
+    let bg = Palette::now().bg;
+    assert_eq!(at(&b), (217, pre(bg.r, 0.85), pre(bg.g, 0.85), pre(bg.b, 0.85)), "no glass: the colour at the bar's opacity, as ever");
+    let solid = View { glass: Some(glass(Regular, Dark, true)), ..view(3) };
+    b.frame(&solid, &live(10_000));
+    b.frame(&solid, &live(15_000));
+    assert_eq!(at(&b), (245, 10, 12, 17), "solid glass: rgb(10,12,18) at 96 %, whatever the bar's opacity is");
+    // glass lets the desktop through: the tint at 42 % and the sheen over it (5 % of white at the middle of the bar)
+    let on = View { glass: Some(glass(Regular, Dark, false)), ..view(3) };
+    b.frame(&on, &live(20_000));
+    b.frame(&on, &live(25_000));
+    let (a, ..) = at(&b);
+    assert!((112..=118).contains(&a), "about 45 % opaque: {a}");
+}
+
+#[test]
+fn on_glass_the_right_group_of_every_horizontal_bar_is_lit_on_its_near_side() {
+    use style::{GlassDensity::Regular, GlassTint::Bar};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).expect("the renderer");
+    let mut rules = |style: Style, side: Side, on: bool| {
+        let v = View { style, side, glass: on.then(|| glass(Regular, Bar, false)), ..view(4) };
+        let sh = shape(style, side, 1);
+        let l = layout(&mut g, &v, &sh, sh.thick, (!sh.dock).then_some(if sh.vert { 900.0 } else { 1440.0 }), 0.0);
+        let last = l.rect_of(4).unwrap();
+        (l.lines.iter().filter(|x| x.group).map(|x| (x.rect.x - (last.x + last.w), x.rect.h)).collect::<Vec<_>>(), sh.thick)
+    };
+    // the plain bars: only the dock has the rule
+    assert!(rules(Style::Classic, Side::Bottom, false).0.is_empty() && rules(Style::Floating, Side::Bottom, false).0.is_empty());
+    assert_eq!(rules(Style::Dock, Side::Bottom, false).0.len(), 1);
+    // glass: the flat and the floating bar have it where the centre group ends, as high as the bar; the dock keeps its own
+    for style in [Style::Classic, Style::Floating] {
+        let (lines, thick) = rules(style, Side::Bottom, true);
+        assert_eq!(lines, [(0.0, thick)]);
+        assert!(rules(style, Side::Left, true).0.is_empty(), "a bar at the side has none in the design");
+    }
+    assert_eq!(rules(Style::Dock, Side::Bottom, true).0.len(), 1);
+}
+
+/// The design's caps do not depend on what stands in the right group: a load capsule, a battery, tray icons or a long clock
+/// make the centre group slide aside, as it always did, and only buttons that do not fit beside them go further.
+#[test]
+fn a_wide_right_group_does_not_send_buttons_under_plus_n_while_they_fit() {
+    let mut g = com();
+    // (the dock is as long as its contents and has 60 px to spare on that screen beside its 14 apps: a battery fits there,
+    // a load capsule does not, and then its buttons do give way)
+    let wide = |style, n: usize| if style == Style::Dock { View { style, battery: Some((80, false)), ..view(n) } } else { View { style, mon: segs(90, 60), battery: Some((80, false)), unread: 2, time: "03:57:42 PM".into(), ..view(n) } };
+    for (style, fit, small) in [(Style::Classic, 9, 11), (Style::Floating, 9, 11), (Style::Dock, 14, 16)] {
+        for n in 1..=small + 1 {
+            let (plain, l) = (lay_1440(&mut g, &View { style, ..view(n) }), lay_1440(&mut g, &wide(style, n)));
+            assert!(l.bar.x + l.bar.w - group_right_start(&l) > plain.bar.x + plain.bar.w - group_right_start(&plain) + 20.0, "the right group is wider: {style:?}");
+            assert_eq!((l.small, l.hidden), (n > fit, plain.hidden), "{style:?} {n}");
+            let (apps, plus) = apps_of(&l);
+            let end = plus.map_or_else(|| apps.last().map_or(0.0, |a| a.1 + a.2), |p| p.x + p.w);
+            assert!(end <= group_right_start(&l) && l.bar.w <= 1440.0, "clear of the right group, on the screen: {style:?} {n}");
+        }
+    }
+    // and when they do not fit beside it (a 1000 px bar), the bar goes as far as it must
+    let sh = shape(Style::Classic, Side::Bottom, 1);
+    let l = layout(&mut g, &wide(Style::Classic, 8), &sh, sh.thick, Some(1000.0), 0.0);
+    let (apps, plus) = apps_of(&l);
+    assert!(l.small && l.hidden > 0 && plus.is_some_and(|p| p.x + p.w <= group_right_start(&l)) && !apps.is_empty(), "{apps:?} {plus:?}");
+}
+
+/// Where the right group begins: the leftmost of its items (the capsule, the arrow, or the clock).
+fn group_right_start(l: &Layout) -> f32 {
+    l.items.iter().filter(|i| !matches!(i.kind, Kind::App | Kind::More) && i.rect.x > l.rect_of(0).map_or(0.0, |r| r.x)).map(|i| i.rect.x).fold(f32::INFINITY, f32::min)
 }

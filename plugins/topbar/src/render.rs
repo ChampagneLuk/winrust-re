@@ -14,6 +14,9 @@
 //! second the flicker is (`open=tray` lights the arrow). `nocombine` gives every window a button of its own (the setting "never
 //! combine"): the demo's two windows of the file manager and three of Edge stand side by side. `ime=native|alpha` is the language
 //! button of a Chinese layout whose input method types hanzi or plain letters.
+//! `glass[=clear|reg|thick]` is the glass material at that density, `tint=bar|light|dark` its colour, `norim` takes the lit edge away
+//! and `solid` is the fallback (nothing blurs behind the bar); `wall=prism|dusk|sea|hills|main` puts a picture behind the bar, and the
+//! picture's own blur stands in for the system's (`glass_backdrop`). `topbar --bench glass` times the glass bar's frames.
 use super::*;
 use ui::bar::Net;
 use ui::quick_popup as qp;
@@ -106,7 +109,10 @@ pub(crate) unsafe fn bench() {
     println!("{} windows; ms per frame, mean / p95 / max; memory in MB: working set, private", if composed { "composed" } else { "layered" });
     println!("surface       | encode  mean    p95     max |    end  mean    p95     max | present mean    p95     max |  total  mean    p95     max |    gpu  mean    p95     max |   ws priv");
     for name in ["bar", "settings", "start", "quick", "search", "taskview", "power-restart"] {
-        render_panel(&["unused.png".into(), name.into(), "width=2560".into(), "height=1440".into(), "bench".into()]);
+        // `topbar --bench glass[=clear|reg|thick] [tint=..] [solid]`: the bar's frames are the glass bar's
+        let mut a: Vec<String> = vec!["unused.png".into(), name.into(), "width=2560".into(), "height=1440".into(), "bench".into()];
+        a.extend(std::env::args().filter(|a| name == "bar" && (a.starts_with("glass") || a.starts_with("tint=") || a == "solid" || a == "norim")));
+        render_panel(&a);
     }
     // Quick settings' sound list opening (the height of the panel moves with it)
     render_panel(&["unused.png".into(), "quick".into(), "click=23".into(), "width=2560".into(), "height=1440".into(), "bench".into()]);
@@ -126,8 +132,47 @@ pub(crate) const APPS: [(&str, u32, usize, &str); 8] = [
     ("Telegram", 0x3fb4ea, 1, r"C:\Windows\System32\control.exe"),
 ];
 
+/// The apps the design adds to those eight to fill the bar past its room (`apps=<n>`): name, windows, an exe for the icon.
+const MORE_APPS: [(&str, usize, &str); 18] = [
+    ("Terminal", 1, r"C:\Windows\System32\cmd.exe"),
+    ("Settings", 0, r"C:\Windows\System32\control.exe"),
+    ("Photos", 0, r"C:\Windows\System32\mspaint.exe"),
+    ("Notepad", 1, r"C:\Windows\System32\notepad.exe"),
+    ("Calculator", 0, r"C:\Windows\System32\calc.exe"),
+    ("Calendar", 0, r"C:\Windows\System32\mmc.exe"),
+    ("Paint", 0, r"C:\Windows\System32\mspaint.exe"),
+    ("Maps", 0, r"C:\Windows\System32\magnify.exe"),
+    ("Weather", 0, r"C:\Windows\System32\perfmon.exe"),
+    ("Store", 0, r"C:\Windows\System32\msinfo32.exe"),
+    ("Clock", 0, r"C:\Windows\System32\resmon.exe"),
+    ("Snipping Tool", 0, r"C:\Windows\System32\SnippingTool.exe"),
+    ("Mail", 1, r"C:\Windows\System32\charmap.exe"),
+    ("Media Player", 0, r"C:\Windows\System32\dxdiag.exe"),
+    ("Sticky Notes", 0, r"C:\Windows\System32\osk.exe"),
+    ("Camera", 0, r"C:\Windows\System32\cleanmgr.exe"),
+    ("Disk map", 0, r"C:\Windows\System32\dfrgui.exe"),
+    ("Video player", 0, r"C:\Windows\System32\taskmgr.exe"),
+];
+
+/// The demo's app `i` (0..): the mockup's eight, then the design's eighteen more, then those again.
+pub(crate) fn demo_app(i: usize) -> (&'static str, u32, usize, &'static str) {
+    match i.checked_sub(APPS.len()) {
+        None => APPS[i],
+        Some(k) => {
+            let (name, wins, exe) = MORE_APPS[k % MORE_APPS.len()];
+            (name, 0x8a90a2, wins, exe)
+        }
+    }
+}
+
+thread_local! {
+    /// What the popup of "+N" lists in a picture (`--render-panel more`).
+    static MORE_ROWS: RefCell<Vec<ui::more_popup::Row>> = const { RefCell::new(Vec::new()) };
+}
+
 fn key_of(name: &str) -> i32 {
     match name {
+        "more" => MORE,
         "gear" => GEAR,
         "search" => SEARCH,
         "taskview" => TASKVIEW,
@@ -172,8 +217,42 @@ pub(crate) fn blend(dst: &mut [u32], (dw, dh): (i32, i32), src: &[u32], sw: i32,
     }
 }
 
-pub(crate) unsafe fn render(args: &[String]) {
-    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+/// The glass a picture is asked for: `glass[=clear|reg|thick]` (the density), `tint=bar|light|dark`, `norim` (no lit edge) and
+/// `solid` (the fallback: nothing blurs behind the bar). `None` without `glass` and `solid`: the bar as it always was.
+fn glass_arg(args: &[String]) -> Option<barui::Glass> {
+    use i18n::style::{GlassDensity, GlassTint};
+    let get = |k: &str| args.iter().find_map(|a| a.strip_prefix(k));
+    let solid = args.iter().any(|a| a == "solid");
+    let density = get("glass=").map(GlassDensity::parse).or_else(|| (solid || args.iter().any(|a| a == "glass")).then(GlassDensity::default))?;
+    Some(barui::Glass { density, tint: get("tint=").map_or(GlassTint::Bar, GlassTint::parse), rim: !args.iter().any(|a| a == "norim"), solid })
+}
+
+/// What the system does behind a glass bar, for a picture: the canvas under the bar's last frame blurred and saturated as the
+/// design's `backdrop-filter` says for the density (8 px and 1.4, 24 and 1.5, 48 and 1.3) and cut to the bar's corners. The
+/// live bar never does this: there the blur is DWM's (`glass.rs`), whose radius is its own.
+unsafe fn glass_backdrop(canvas: &mut [u32], (sw, sh): (i32, i32), p: &barui::Placement, glass: barui::Glass, scale: f32) {
+    use i18n::style::GlassDensity;
+    let Some(radius) = p.glass else { return };
+    let (sigma, saturate) = match glass.density {
+        GlassDensity::Clear => (8.0, 1.4),
+        GlassDensity::Regular => (24.0, 1.5),
+        GlassDensity::Frosted => (48.0, 1.3),
+    };
+    // the bar and three sigmas around it; what is beyond the screen repeats the edge, so the blur does not darken there
+    let ((x, y, w, h), m) = (p.bar, (3.0 * sigma * scale).ceil() as i32);
+    let (gw, gh) = (w + 2 * m, h + 2 * m);
+    let px: Vec<u32> = (0..gw * gh).map(|i| canvas[((y - m + i / gw).clamp(0, sh - 1) * sw + (x - m + i % gw).clamp(0, sw - 1)) as usize]).collect();
+    let Ok(mut gfx) = ui::gfx::Gfx::new(scale) else { return };
+    let mut surf = ui::gfx::Surface::composed();
+    let _ = gfx.paint(&mut surf, w, h, |c| {
+        if let Some(pic) = c.blurred(&px, gw, gh, sigma, saturate) {
+            c.picture_cover(&pic, ui::gfx::Rect::new(0.0, 0.0, w as f32 / scale, h as f32 / scale), radius as f32 / scale, 1.0);
+        }
+    });
+    blend(canvas, (sw, sh), surf.pixels(), w, (x, y), 255);
+}
+
+pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let (mut style, mut side, mut size) = (Style::Classic, Side::Bottom, 1u8);
     let (mut hover, mut press, mut open, mut scale, mut op) = (NONE, NONE, "", 1.0f32, 0.85f32);
     let (mut battery, mut tray, mut n_apps) = (false, 0usize, 8usize);
@@ -206,7 +285,7 @@ pub(crate) unsafe fn render(args: &[String]) {
     let Some(file) = args.first() else { return };
     for a in &args[1..] {
         match a.split_once('=') {
-            Some(("mark", _)) => {}
+            Some(("mark" | "glass" | "tint" | "wall", _)) => {}
             Some(("markc", v)) => markc = v.parse().ok(),
             Some(("discord", v)) => discord = v.parse().unwrap_or(0),
             Some(("attn", v)) => attn = v.parse().ok(),
@@ -259,6 +338,8 @@ pub(crate) unsafe fn render(args: &[String]) {
                 "bottom" | "left" | "right" => side = Side::parse(a),
                 "light" | "dark" => {} // the mode: set once in main
                 "nodot" | "net" | "netoff" => {} // read above
+                "noshrink" => {} // the "Shrink icons" switch is off: read where the view is made
+                "glass" | "norim" | "solid" => {} // the glass: read by `glass_arg`, like "glass=", "tint=" and "wall=" above
                 s => style = Style::parse(s),
             },
         }
@@ -273,14 +354,14 @@ pub(crate) unsafe fn render(args: &[String]) {
     // through the function that decides the live bar's: with `nocombine` every window has its own
     let win = |i: usize, k: usize| (i * 16 + k + 1) as HWND;
     let pinned = (0..n_apps).map(|i| {
-        let wins = desk.map_or(APPS[i % APPS.len()].2, |d| crate::desks_demo::windows_of(i, d));
+        let wins = desk.map_or(demo_app(i).2, |d| crate::desks_demo::windows_of(i, d));
         Btn { pin: Some(i), wins: (0..wins).map(|k| win(i, k)).collect(), icon: null_mut(), app: 0 }
     });
     let apps: Vec<barui::AppView> = btns_of(pinned.collect(), nocombine, &mut Vec::new(), |_| null_mut())
         .iter()
         .map(|b| {
             let i = b.pin.unwrap_or(0);
-            let (_, color, _, exe) = APPS[i % APPS.len()];
+            let (name, color, _, exe) = demo_app(i);
             let active = b.wins.contains(&win(1, 0));
             barui::AppView {
                 icon: icon(exe),
@@ -290,7 +371,7 @@ pub(crate) unsafe fn render(args: &[String]) {
                 color: ui::gfx::Rgba::hex(color),
                 mark: (markc == Some(i)).then(|| ui::gfx::Rgba::hex(0xf472b6)),
                 overlay: wicon(std::ptr::null_mut()),
-                count: if APPS[i % APPS.len()].0 == "Discord" { discord } else { 0 },
+                count: if name == "Discord" { discord } else { 0 },
             }
         })
         .collect();
@@ -303,11 +384,13 @@ pub(crate) unsafe fn render(args: &[String]) {
     let screen = if second { (1920.0, 1080.0) } else { (1440.0, 900.0) };
     let (sw, sh) = ((screen.0 * scale).round() as i32, (screen.1 * scale).round() as i32);
     let mut view = barui::View {
+        glass: glass_arg(args),
         style,
         side,
         size,
         align_left: args.iter().any(|a| a == "alignl"),
         fit: args.iter().any(|a| a == "fit"),
+        shrink: !args.iter().any(|a| a == "noshrink"),
         start_left: args.iter().any(|a| a == "startl"),
         buttons: [true; 6],
         recycle: false,
@@ -351,6 +434,7 @@ pub(crate) unsafe fn render(args: &[String]) {
         lang: open == "lang",
         tray: open == "tray",
         task: open == "taskview",
+        more: open == "more",
         jump: None,
         hidden: false,
         drag: None,
@@ -382,9 +466,15 @@ pub(crate) unsafe fn render(args: &[String]) {
         .collect();
     let _ = std::fs::write(format!("{file}.txt"), dump);
 
-    // the strip around the bar on a plain backdrop, the shadow window under the bar window like on screen
+    // the strip around the bar on a plain backdrop (or with `wall=dusk|sea|hills|main` one of the demo's pictures: something for
+    // glass to blur), the shadow window under the bar window like on screen
+    let wall = args.iter().find_map(|a| a.strip_prefix("wall="));
     let mut canvas: Vec<u32> = (0..sw * sh)
         .map(|i| {
+            if let Some(name) = wall {
+                let (r, g, b) = crate::desks_demo::picture_at(name, (i % sw) as f32 / sw as f32, (i / sw) as f32 / sh as f32);
+                return 0xff00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32;
+            }
             let t = (i / sw) as f32 / sh as f32;
             let c = |a: f32, b: f32| (a + (b - a) * t) as u32;
             0xff00_0000 | c(10.0, 24.0) << 16 | c(13.0, 32.0) << 8 | c(20.0, 52.0)
@@ -393,6 +483,9 @@ pub(crate) unsafe fn render(args: &[String]) {
     let (bar_surf, shadow_surf) = bar.surfaces();
     if let Some((x, y, w, _)) = p.shadow {
         blend(&mut canvas, (sw, sh), shadow_surf.pixels(), w, (x, y), p.shadow_alpha);
+    }
+    if let Some(g) = view.glass {
+        glass_backdrop(&mut canvas, (sw, sh), &p, g, scale);
     }
     blend(&mut canvas, (sw, sh), bar_surf.pixels(), p.win.2, (p.win.0, p.win.1), p.alpha);
     let (x0, y0, x1, y1) = match (side, style) {
@@ -448,6 +541,8 @@ pub(crate) unsafe fn render(args: &[String]) {
 /// bar's list of them (right click on the arrow) with `n` programs, the first three kept on the bar. With
 /// `own`, `taskview` and `start` show the bar's own demo desktops instead (`desks_demo`; `taskview own drag=<card>,<tile>`
 /// carries a window card onto a tile, `hover=2001` shows a tile's cross, `menu=<n>` desktop n's menu of pictures, in both).
+/// The bar under any of them is glass with `glass[=clear|reg|thick]`, `tint=bar|light|dark`, `norim`, `solid` (see `render`); `more dock
+/// apps=26 glass wall=prism` is "+N" and its popup on the glass dock.
 pub(crate) unsafe fn render_panel(args: &[String]) {
     use ui::panel::{Anchor, Popup};
     ui::qs_order::headless(); // a picture is not the user's panel: the order they saved is neither read nor changed
@@ -474,6 +569,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut notes_arg, mut expand, mut reply_text, mut pops_arg) = ("demo", "", None::<&str>, "msg,shot,cal");
     let (mut dnd_flag, mut undo_flag) = (false, false);
     let (mut n_wins, mut recent, mut kind, mut n_desks) = (3usize, false, "ctx", 2usize);
+    let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
@@ -523,6 +619,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             Some(("expand", v)) => expand = Box::leak(v.to_string().into_boxed_str()),
             Some(("reply", v)) => reply_text = Some(Box::leak(v.to_string().into_boxed_str())),
             Some(("pops", v)) => pops_arg = Box::leak(v.to_string().into_boxed_str()),
+            Some(("apps", v)) => n_apps = v.parse().unwrap_or(8),
+            Some(("attn", v)) => attn = v.parse().ok(),
+            Some(("glass" | "tint" | "wall", _)) => {} // read by `glass_arg`, and where the backdrop is made (it was taken for a style, the classic one)
             _ => match a.as_str() {
                 "dnd" => dnd_flag = true,
                 "undo" => undo_flag = true,
@@ -541,6 +640,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 "recent" => recent = true,
                 "island" => {} // `settings:widgets island`: read where the switches are set
                 "nokill" => {} // `jumplist nokill`: "End process" is switched off; read where the jump list is made
+                "noshrink" => {} // `more noshrink`: the "Shrink icons" switch is off; read where the view is made
+                "glass" | "norim" | "solid" => {} // the glass of the bar (`glass_arg`), with "glass=" and "tint="
                 "bottom" | "left" | "right" => side = Side::parse(a),
                 "light" | "dark" => {} // the mode: set once in main
                 s => style = Style::parse(s),
@@ -584,14 +685,15 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     }
     SCALE.set(scale);
     let Ok(mut bar) = barui::Bar::new(scale) else { return };
+    if !t_given && what == "clipboard" && fm_state == "admin" { t = 800; } // the toast lives 3 s: at the default 5 s it was gone, and the picture was an empty desktop
     let icon = |path: &str| {
         let ic = if std::path::Path::new(path).exists() { item_icon(path, icon_load_px(0, scale)) } else { null_mut() };
         wicon(ic)
     };
-    let apps: Vec<barui::AppView> = (0..8)
+    let apps: Vec<barui::AppView> = (0..n_apps)
         .map(|i| {
-            let (_, color, wins, exe) = APPS[i % APPS.len()];
-            barui::AppView { icon: icon(exe), wins, active: i == 1, flash: false, color: ui::gfx::Rgba::hex(color), mark: None, overlay: wicon(std::ptr::null_mut()), count: 0 }
+            let (_, color, wins, exe) = demo_app(i);
+            barui::AppView { icon: icon(exe), wins, active: i == 1, flash: attn == Some(i), color: ui::gfx::Rgba::hex(color), mark: None, overlay: wicon(std::ptr::null_mut()), count: 0 }
         })
         .collect();
     // the load capsule's card: the mockup's made-up minute, under high load with `state=hot`
@@ -607,11 +709,13 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let tray2_shown: Vec<_> = if what == "tray2" { demo_pick_rows().iter().filter(|r| r.on && !r.away).map(|r| r.icon).collect() } else { Vec::new() };
     let (sw, sh) = ((screen_w * scale).round() as i32, (screen_h * scale).round() as i32);
     let view = barui::View {
+        glass: glass_arg(args),
         style,
         side,
         size: if what == "load" { bar_size } else { 1 },
         align_left: false,
         fit: false,
+        shrink: !args.iter().any(|a| a == "noshrink"),
         start_left: false,
         buttons: [true; 6],
         recycle: false,
@@ -652,6 +756,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         qs: what == "quick" || what == "wifi",
         cal: what == "calendar",
         task: what == "taskview",
+        more: what == "more",
         jump: (what == "jumplist").then_some(at),
         ..Default::default()
     };
@@ -722,6 +827,12 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     if let Some((x, y, w, _)) = p.shadow {
         blend(&mut canvas, (sw, sh), shadow_surf.pixels(), w, (x, y), p.shadow_alpha);
     }
+    // a glass bar: what the system would blur behind it; the canvas under the bar is kept, because the bar is laid on once more
+    // at the end and glass laid on twice would be twice as dense
+    let under_glass = view.glass.map(|g| {
+        glass_backdrop(&mut canvas, (sw, sh), &p, g, scale);
+        canvas.clone()
+    });
     blend(&mut canvas, (sw, sh), bar_surf.pixels(), p.win.2, (p.win.0, p.win.1), p.alpha);
 
     let mut gfx = ui::gfx::Gfx::new(scale).expect("the renderer");
@@ -740,6 +851,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         ("settings" | "toast", _) => GEAR,
         ("load", _) => load_key,
         ("tray2", _) => TAPP2,
+        ("more", _) => MORE,
         _ => TAPP,
     };
     let r = bar.screen_rect(key).unwrap_or((0, 0, 0, 0));
@@ -800,6 +912,11 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 (_, _, Some(d)) => panel.dragging(d[0] as usize, d[1] as usize, d[2]),
                 _ => panel,
             })
+        } else if what == "more" {
+            // the popup of "+N": the apps the bar above left off (`apps=<n>`, `noshrink`, `attn=<app>`), as the live one lists them
+            let n = view.apps.len();
+            MORE_ROWS.set((n - bar.layout().hidden..n).map(|i| ui::more_popup::Row { app: view.apps[i].clone(), name: demo_app(i).0.into(), key: i as i32 + 1 }).collect());
+            Box::new(ui::more_popup::MorePanel::new(|| MORE_ROWS.with_borrow(Clone::clone), |_, _| {}, 16.0 - (r.1 - p.rest.1) as f32 / scale))
         } else if what == "popups" {
             Box::new(ui::tray_popup::TrayPanel::new(demo_cells, |_, _, _| {})) // not shown: `render_popups` takes over
         } else if what == "alarms" {
@@ -1161,6 +1278,13 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         }
         blend(&mut canvas, (sw, sh), shade.pixels(), shown.shadow.2, (shown.shadow.0, shown.shadow.1), shown.shadow_alpha);
         blend(&mut canvas, (sw, sh), panel.pixels(), shown.win.2, (shown.win.0, shown.win.1), shown.alpha);
+        if let Some(under) = &under_glass {
+            let (x, y, w, h) = p.bar;
+            for row in y.max(0)..(y + h).min(sh) {
+                let at = |x: i32| (row * sw + x.clamp(0, sw)) as usize;
+                canvas[at(x)..at(x + w)].copy_from_slice(&under[at(x)..at(x + w)]);
+            }
+        }
         blend(&mut canvas, (sw, sh), bar_surf.pixels(), p.win.2, (p.win.0, p.win.1), p.alpha); // the bar stands above every panel
         if let Some((text, along, top)) = popup.tip() {
             let mut tip = ui::tip::Tip::new(scale, (sw, sh));
