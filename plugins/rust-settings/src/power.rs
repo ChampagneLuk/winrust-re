@@ -97,7 +97,7 @@ pub fn set_plan(i: usize) {
     }
 }
 
-/// Screen-off and sleep timeouts of the active plan (seconds; 0 = never), written for mains and battery alike.
+/// Screen-off and sleep timeouts of the active plan (seconds; 0 = never), of the power source the PC runs on now.
 #[derive(Clone, Copy)]
 pub enum Timeout {
     Screen,
@@ -117,10 +117,23 @@ fn ids(t: Timeout) -> (&'static GUID, &'static GUID) {
     }
 }
 
+/// The PC runs on its battery (`ACLineStatus` 0; 1 is mains and 255 unknown): the times shown and set are then the
+/// battery's, and the other source keeps its own.
+fn on_battery(ac_line: u8) -> bool {
+    ac_line == 0
+}
+
+/// `ac` or `dc`, for the source the PC runs on now.
+fn for_source<T>(ac: T, dc: T) -> T {
+    let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut s) } != 0 && on_battery(s.ACLineStatus) { dc } else { ac }
+}
+
 pub fn timeout(t: Timeout) -> Option<u32> {
     let (g, (sub, set)) = (active()?, ids(t));
     let mut v = 0u32;
-    (unsafe { PowerReadACValueIndex(null_mut(), &g, sub, set, &mut v) } == ERROR_SUCCESS).then_some(v)
+    let rc = unsafe { for_source(PowerReadACValueIndex as unsafe extern "system" fn(_, _, _, _, _) -> _, PowerReadDCValueIndex)(null_mut(), &g, sub, set, &mut v) };
+    (rc == ERROR_SUCCESS).then_some(v)
 }
 
 pub fn timeout_text(t: Timeout) -> String {
@@ -141,13 +154,12 @@ pub fn timeouts(t: Timeout) -> (Vec<String>, Option<usize>) {
     (STEPS.iter().map(|&s| secs_text(s)).collect(), STEPS.iter().position(|&s| Some(s) == cur))
 }
 
-/// Sets the timeout to entry `i` of `timeouts()`, for mains and battery alike.
+/// Sets the timeout to entry `i` of `timeouts()`, for the current power source.
 pub fn set_timeout(t: Timeout, i: usize) {
     let (Some(g), Some(&v)) = (active(), STEPS.get(i)) else { return };
     let (sub, set) = ids(t);
     unsafe {
-        PowerWriteACValueIndex(null_mut(), &g, sub, set, v);
-        PowerWriteDCValueIndex(null_mut(), &g, sub, set, v);
+        for_source(PowerWriteACValueIndex as unsafe extern "system" fn(_, _, _, _, _) -> _, PowerWriteDCValueIndex)(null_mut(), &g, sub, set, v);
         PowerSetActiveScheme(null_mut(), &g); // applies the change
     }
 }
@@ -160,6 +172,12 @@ mod tests {
     fn sizes_read_in_gb_and_tb() {
         assert_eq!(size(500 << 30), "500.0 GB");
         assert_eq!(size(2 << 40), "2.00 TB");
+    }
+
+    #[test]
+    fn the_times_belong_to_the_source_the_pc_runs_on() {
+        assert!(on_battery(0));
+        assert!(!on_battery(1) && !on_battery(255), "mains, and unknown is taken as mains");
     }
 
     #[test]

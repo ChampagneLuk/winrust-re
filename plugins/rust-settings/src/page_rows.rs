@@ -283,9 +283,15 @@ pub(crate) fn power_rows() -> Vec<Group> {
         Some(b) => power::size(b),
     });
     recycle.busy = bin.is_none();
+    // the two times are of the power source the PC runs on: with a battery the page says which
+    let source = match bat {
+        None => "",
+        Some(b) if b.ac => t!("Время выключения и сна: от сети", "Screen and sleep times: plugged in", ja: "画面オフとスリープの時間: 電源接続時", pt: "Tempos de tela e suspensão: na tomada", zh: "关屏和睡眠时间：接通电源时"),
+        Some(_) => t!("Время выключения и сна: от батареи", "Screen and sleep times: on battery", ja: "画面オフとスリープの時間: バッテリー使用時", pt: "Tempos de tela e suspensão: na bateria", zh: "关屏和睡眠时间：使用电池时"),
+    };
     vec![
         Group::new(if bat.is_some() { t!("Батарея", "Battery", ja: "バッテリー", pt: "Bateria", zh: "电池") } else { t!("Источник питания", "Power source") }).extra(Extra::Battery(bat)),
-        Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).rows(vec![
+        Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).note(source).rows(vec![
             plan,
             Line::new(Row::Cycle(t!("Отключать экран через", "Turn screen off after", ja: "ディスプレイの電源を切るまでの時間", pt: "Desligar a tela após", zh: "在此时间后关闭屏幕").into(), screen_text, Op::Screen)),
             Line::new(Row::Cycle(t!("Переходить в сон через", "Sleep after", ja: "スリープするまでの時間", pt: "Suspender após", zh: "在此时间后进入睡眠").into(), sleep_text, Op::Sleep)),

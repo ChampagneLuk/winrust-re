@@ -91,3 +91,13 @@ fn about_lists_each_drive_with_how_much_of_it_is_used() {
     assert_eq!(g.rows.iter().map(|l| l.row.label().to_string()).collect::<Vec<_>>(), ["Диск C:", "Диск D:"]);
     assert_eq!(g.rows[0].val, "604.0 GB из 953.0 GB занято", "349 GB of 953 GB are free");
 }
+#[test]
+fn the_power_times_say_which_source_they_are_of() {
+    let note = |state: &str| {
+        win(state);
+        page(POWER_PAGE).groups[1].note.clone()
+    };
+    assert!(note("battery-charging").ends_with(t!("от сети", "plugged in")));
+    assert!(note("battery-on-battery").ends_with(t!("от батареи", "on battery")));
+    assert_eq!(note("battery-none"), "", "one source only: nothing to tell apart");
+}
