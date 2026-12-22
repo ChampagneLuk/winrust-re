@@ -487,7 +487,7 @@ impl qp::Host for Live {
                         cx.close();
                     }
                 }
-                8 => cx.close_then(|| _ = Command::new("DisplaySwitch.exe").spawn()), // Win+P's own panel; it needs no Explorer
+                8 => cx.close_then(|| _ = winrust_common::system::tool("DisplaySwitch.exe").spawn()), // Win+P's own panel; it needs no Explorer
                 _ => {
                     // the VPN: no client to switch, then Windows' own page for setting one up
                     if !crate::quick::toggle_vpn() {

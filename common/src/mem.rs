@@ -136,7 +136,7 @@ mod tests {
         if !crate::proc::elevated() {
             assert!(switched_on(&f));
         }
-        assert!(std::process::Command::new("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
+        assert!(crate::system::tool("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
         let planted = switched_on(&f);
         let _ = std::fs::remove_file(&f);
         assert!(!planted);

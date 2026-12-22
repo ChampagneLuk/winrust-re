@@ -404,7 +404,7 @@ pub fn start_shell_explorer() -> std::io::Result<()> {
     if spawn_as_user(explorer, &[]).is_ok() {
         return Ok(());
     }
-    Command::new("runas.exe").args(["/trustlevel:0x20000"]).arg(explorer).creation_flags(0x0800_0000).status().map(|_| ())
+    crate::system::tool("runas.exe").args(["/trustlevel:0x20000"]).arg(explorer).creation_flags(0x0800_0000).status().map(|_| ())
 }
 
 #[cfg(test)]
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn lists_the_children_of_a_process() {
-        let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap();
+        let mut child = crate::system::tool("cmd").args(["/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap();
         let kids = super::children(&[std::process::id()]);
         let _ = child.kill();
         let _ = child.wait();

@@ -184,7 +184,7 @@ fn act(a: Act) {
             Act::ShotOpenFolder => {
                 let dir = shot::folder(&shot::cfg());
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = Command::new("explorer.exe").arg(dir).spawn();
+                let _ = Command::new(winrust_common::proc::system_explorer()).arg(dir).spawn();
             }
             Act::ShotFolder => {
                 // the window takes the focus, so the panel closes: it comes back on the same page with the new folder
@@ -228,7 +228,7 @@ unsafe fn open_log() {
     let log = std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join(r"plugin-launcher\install.log")).filter(|p| p.is_file());
     match log {
         Some(p) => {
-            let _ = Command::new("notepad.exe").arg(p).spawn();
+            let _ = winrust_common::system::tool("notepad.exe").arg(p).spawn();
             say(t!("Журнал открыт в Блокноте", "The log opened in Notepad", ja: "ログをメモ帳で開きました", pt: "O log foi aberto no Bloco de Notas", zh: "日志已在记事本中打开"));
         }
         None => say(t!("Журнала установки ещё нет", "There is no install log yet", ja: "インストール ログはまだありません", pt: "Ainda não há log de instalação", zh: "还没有安装日志")),
@@ -239,8 +239,9 @@ unsafe fn open_log() {
 /// toast has been seen.
 unsafe fn restart_bar() {
     let Ok(exe) = std::env::current_exe() else { return };
-    let line = format!("/c ping -n 4 127.0.0.1 >nul & start \"\" \"{}\"", exe.display());
-    if Command::new("cmd.exe").raw_arg(line).creation_flags(NO_WINDOW).spawn().is_err() {
+    let ping = winrust_common::system::tool_path("ping");
+    let line = format!("/s /c \"\"{}\" -n 4 127.0.0.1 >nul & start \"\" \"{}\"\"", ping.display(), exe.display());
+    if winrust_common::system::tool("cmd").raw_arg(line).creation_flags(NO_WINDOW).spawn().is_err() {
         return;
     }
     say(t!("Панель перезапущена", "The bar restarted", ja: "バーを再起動しました", pt: "A barra foi reiniciada", zh: "任务栏已重启"));

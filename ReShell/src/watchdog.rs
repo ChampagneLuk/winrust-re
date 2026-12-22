@@ -133,7 +133,7 @@ fn recover(topbar: &Path, end: End, act: &Act) -> String {
     let restore = restore.map_or_else(|e| e.to_string(), |s| s.to_string());
     let next = if *act == Act::Recover {
         start_bar(
-            || Command::new("schtasks").args(["/run", "/tn", "topbar"]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success()),
+            || winrust_common::system::tool("schtasks").args(["/run", "/tn", "topbar"]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success()),
             || Command::new(topbar).creation_flags(NO_WINDOW).spawn().map(|_| ()), // detached: the bar outlives this call
         )
     } else {

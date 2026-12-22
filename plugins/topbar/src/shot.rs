@@ -411,13 +411,9 @@ fn send(c: Cfg, name: String, mime: &'static str, bytes: Vec<u8>, kept: bool) {
 /// Runs curl.exe with the arguments `shotcfg::upload` made: Windows' own (by its full path, not by PATH: the bar may run
 /// elevated), an argument list and no shell, the picture on its standard input. Returns the picture's address.
 fn curl(c: &Cfg, name: &str, mime: &str, bytes: &[u8]) -> Result<String, String> {
-    use std::{io::Write, os::windows::process::CommandExt, process::{Command, Stdio}};
+    use std::{io::Write, os::windows::process::CommandExt, process::Stdio};
     let (args, input) = shotcfg::upload(c, name, mime, bytes).map_err(|what| format!("shot.txt: {what}"))?;
-    let mut dir = [0u16; 260];
-    // SAFETY: a plain system query into a local buffer.
-    let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(dir.as_mut_ptr(), 260) } as usize;
-    let exe = PathBuf::from(String::from_utf16_lossy(&dir[..n.min(260)])).join("curl.exe");
-    let mut child = Command::new(exe).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    let mut child = winrust_common::system::tool("curl").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(NO_WINDOW).spawn().map_err(|e| e.to_string())?;
     let mut pipe = child.stdin.take();
     let writer = thread::spawn(move || pipe.take().map(|mut p| p.write_all(&input)));
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
@@ -539,7 +535,7 @@ pub(crate) unsafe fn screenshot_notice(bar: HWND, window: bool) {
 #[cfg(test)]
 mod tests {
     fn icacls(f: &std::path::Path, args: &[&str]) {
-        let o = std::process::Command::new("icacls").arg(f).args(args).output().unwrap();
+        let o = winrust_common::system::tool("icacls").arg(f).args(args).output().unwrap();
         assert!(o.status.success(), "icacls {args:?}: {}", String::from_utf8_lossy(&o.stdout));
     }
 

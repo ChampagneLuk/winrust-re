@@ -67,12 +67,12 @@ pub fn program(target: &str) -> bool {
         }
         let cmd = crate::system::system32().join("cmd.exe");
         let line = if exe_like { format!("\"{target}\"") } else { format!("\"{}\" /c start \"\" \"{target}\"", cmd.display()) };
-        return as_session_user(&line).is_some() || (exe_like && Command::new("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok());
+        return as_session_user(&line).is_some() || (exe_like && crate::system::tool("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok());
     }
     // Task Manager asks an administrator to elevate: runas's limited token cannot start it, and runas fails only after it
     // has itself started, so nothing came up
     let task_manager = std::path::Path::new(target).file_name().is_some_and(|n| n.eq_ignore_ascii_case("taskmgr.exe"));
-    if exe_like && !task_manager && Command::new("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok() {
+    if exe_like && !task_manager && crate::system::tool("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok() {
         return true;
     }
     shell_execute(target)
@@ -289,14 +289,14 @@ pub fn new_instance(exe: &str, args: &str, shortcut: &str) -> bool {
     if !exe.is_empty() && start_line(&shortcut_line(exe, args), exe, args) {
         return true;
     }
-    !shortcut.is_empty() && Command::new("explorer.exe").arg(shortcut).spawn().is_ok()
+    !shortcut.is_empty() && Command::new(crate::proc::system_explorer()).arg(shortcut).spawn().is_ok()
 }
 
 fn start_line(line: &str, exe: &str, params: &str) -> bool {
     use std::os::windows::process::CommandExt;
     if elevated() {
         // never the caller's own rights, and no ShellExecute fallback (it would start an app that wants admin silently elevated)
-        return as_session_user(line).is_some() || Command::new("runas").args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok();
+        return as_session_user(line).is_some() || crate::system::tool("runas").args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok();
     }
     // an app that asks for admin rights cannot be made by CreateProcessW; the shell starts it (and asks UAC)
     create_process(line) || shell_execute_args(exe, params)

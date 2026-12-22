@@ -586,7 +586,7 @@ mod tests {
 
     /// A junction (no rights needed to make one).
     fn junction(link: &Path, to: &Path) -> bool {
-        std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+        winrust_common::system::tool("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
     }
 
     #[test]
@@ -612,9 +612,9 @@ mod tests {
         // ... and a link that is the file itself (a directory junction named like a shortcut) is no plain file
         assert!(junction(&programs.join("Fake.lnk"), &elsewhere));
         assert_eq!(start_menu_shortcut(&programs.join("Fake.lnk").to_string_lossy(), &roots), None);
-        let _ = std::process::Command::new("cmd").args(["/C", "rmdir"]).arg(&link).status();
-        let _ = std::process::Command::new("cmd").args(["/C", "rmdir"]).arg(&alias).status();
-        let _ = std::process::Command::new("cmd").args(["/C", "rmdir"]).arg(programs.join("Fake.lnk")).status();
+        let _ = winrust_common::system::tool("cmd").args(["/C", "rmdir"]).arg(&link).status();
+        let _ = winrust_common::system::tool("cmd").args(["/C", "rmdir"]).arg(&alias).status();
+        let _ = winrust_common::system::tool("cmd").args(["/C", "rmdir"]).arg(programs.join("Fake.lnk")).status();
         let _ = std::fs::remove_dir_all(d);
     }
 

@@ -992,7 +992,7 @@ fn shell(verb: &str, file: &str, args: Option<&str>) {
 pub fn perform(d: &Do) {
     match d {
         Do::Open(path) => shell("open", path, None),
-        Do::Show(path) => shell("open", "explorer.exe", Some(&format!("/select,\"{path}\""))),
+        Do::Show(path) => shell("open", &winrust_common::proc::system_explorer().display().to_string(), Some(&format!("/select,\"{path}\""))),
         // SAFETY: the bar's own UI thread (a click on a note's button); the bar's window owns the clipboard for the call.
         Do::Copy(text) => _ = unsafe { crate::hist::set_text(crate::BAR.load(std::sync::atomic::Ordering::Relaxed) as _, text) },
         // SAFETY: the same thread; opens the bar's own panel.

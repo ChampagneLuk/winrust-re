@@ -463,7 +463,7 @@ mod real_tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("Отчёт.txt"), "theirs").unwrap();
         std::fs::write(d.join("new.txt"), "mine").unwrap();
-        let hidden = std::process::Command::new("attrib").arg("+h").arg(d.join("Отчёт.txt")).status().unwrap();
+        let hidden = winrust_common::system::tool("attrib").arg("+h").arg(d.join("Отчёт.txt")).status().unwrap();
         assert!(hidden.success());
         // the same file to NTFS as the hidden one, though the letters differ
         assert!(Real.rename(&d, "new.txt", "отчёт.txt").is_err());

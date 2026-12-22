@@ -170,7 +170,7 @@ fn mpath(drive: char) -> PathBuf {
 // shortcut: a folder a user created before rs-du ever ran stays owned by them; the trusted list above keeps that harmless.
 fn lock(root: &Path) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| { let _ = std::process::Command::new("icacls").arg(root).args(["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "/Q"]).output(); });
+    ONCE.call_once(|| { let _ = winrust_common::system::tool("icacls").arg(root).args(["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "/Q"]).output(); });
 }
 
 fn quarantine(p: &Path, stamp: u64, n: usize) -> bool {

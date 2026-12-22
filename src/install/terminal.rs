@@ -35,7 +35,7 @@ fn installed_tag() -> String {
 }
 
 fn curl() -> String {
-    PathBuf::from(env::var("SystemRoot").unwrap_or(r"C:\Windows".into())).join(r"System32\curl.exe").display().to_string()
+    winrust_common::system::tool_path("curl").display().to_string()
 }
 
 /// The latest release's tag: GitHub redirects `releases/latest` to `releases/tag/<tag>`, and to the release list when there is none.
@@ -78,7 +78,7 @@ fn install_release(tag: &str) -> Result<(), String> {
             return Err(tf!("{ZIP}: хеш не совпадает с {ZIP}.sha256", "{ZIP}: hash does not match {ZIP}.sha256", ja: "{ZIP}: ハッシュが {ZIP}.sha256 と一致しません", pt: "{ZIP}: o hash não corresponde a {ZIP}.sha256", zh: "{ZIP}：哈希与 {ZIP}.sha256 不匹配"));
         }
         fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
-        let tar = PathBuf::from(env::var("SystemRoot").unwrap_or(r"C:\Windows".into())).join(r"System32\tar.exe");
+        let tar = winrust_common::system::tool_path("tar");
         run(&tar.display().to_string(), &["-xf", &zip.display().to_string(), "-C", &stage.display().to_string()])?;
         if !stage.join(wt::EXE).is_file() {
             return Err(tf!("в {ZIP} нет {}", "{ZIP} has no {}", ja: "{ZIP} に {} がありません", pt: "{ZIP} não contém {}", zh: "{ZIP} 中没有 {}", wt::EXE));

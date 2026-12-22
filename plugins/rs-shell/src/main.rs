@@ -27,7 +27,7 @@ fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
 }
 
 fn reg(args: &[&str]) -> Option<String> {
-    let o = Command::new("reg").args(args).creation_flags(NO_WINDOW).output().ok()?;
+    let o = winrust_common::system::tool("reg").args(args).creation_flags(NO_WINDOW).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
@@ -131,7 +131,7 @@ fn bar_up() -> bool { winrust_common::proc::bar_responsive() }
 /// Starts the bar the way sign-in does: its logon task, which runs it elevated. The exe itself, with our normal rights, only
 /// where there is no task (a Run-key install, user mode). false = it could not be started.
 fn start_bar() -> bool {
-    let task = quiet("schtasks").args(["/run", "/tn", "topbar"]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
+    let task = quiet(winrust_common::system::tool_path("schtasks")).args(["/run", "/tn", "topbar"]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
     let ok = task || quiet(find_exe("topbar.exe")).spawn().is_ok();
     log(&format!("topbar start (by its task: {task}) -> {ok}"));
     ok
@@ -317,7 +317,7 @@ fn run_shell() {
 fn launch(c: &str) {
     let r = match split_command(c) {
         Some((exe, rest)) => { let mut p = quiet(exe); if !rest.is_empty() { p.raw_arg(rest); } p.spawn() }
-        None => quiet("cmd").raw_arg(format!("/c start \"\" {c}")).creation_flags(NO_WINDOW).spawn(),
+        None => quiet(winrust_common::system::tool_path("cmd")).raw_arg(format!("/c start \"\" {c}")).creation_flags(NO_WINDOW).spawn(),
     };
     log(&format!("start {c} -> {:?}", r.map(|_| ())));
 }
@@ -331,7 +331,7 @@ fn hotkey_loop() {
         while GetMessageW(&mut m, ptr::null_mut(), 0, 0) > 0 {
             match (m.message == WM_HOTKEY).then_some(m.wParam) {
                 Some(1) => winrust_common::desktop::toggle(),
-                Some(2) => { let fm = dir().join("rust-explorer.exe"); let _ = quiet(if fm.exists() { fm } else { "explorer.exe".into() }).spawn(); }
+                Some(2) => { let fm = dir().join("rust-explorer.exe"); let _ = quiet(if fm.exists() { fm } else { winrust_common::proc::system_explorer() }).spawn(); }
                 _ => {}
             }
         }

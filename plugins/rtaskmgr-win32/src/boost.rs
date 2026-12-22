@@ -473,7 +473,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(&f, profile_text(Id::Work, &["BITS"], &["\"a.exe\"".into()])).unwrap();
         // everyone may change it, as a file a standard user made (only this temp file)
-        assert!(Command::new("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
+        assert!(winrust_common::system::tool("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
         assert_eq!(read_profile(&f), None);
         assert_eq!(write_profile(&f, "game\n"), Ok(true), "the planted file goes, a new one takes its place");
         assert!(fs::read_to_string(&f).unwrap() == "game\n");

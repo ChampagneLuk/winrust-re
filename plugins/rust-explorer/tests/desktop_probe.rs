@@ -101,7 +101,7 @@ fn the_desktop_makes_its_window_list_menu_and_drop_target() {
         // a copy of the user's settings the desktop reads (icon places, view, wallpapers): read here, never written
         for (var, sub, to) in [("APPDATA", "rust-explorer", "Roaming"), ("APPDATA", "WinRust", "Roaming"), ("LOCALAPPDATA", "rs-shell", "Local"), ("LOCALAPPDATA", "WinRust", "Local")] {
             let from = PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(sub);
-            let _ = std::process::Command::new("robocopy").arg(&from).arg(scratch.join(to).join(sub)).args(["/E", "/NFL", "/NDL", "/NJH", "/NJS", "/XF", "crash.log"]).status();
+            let _ = winrust_common::system::tool("robocopy").arg(&from).arg(scratch.join(to).join(sub)).args(["/E", "/NFL", "/NDL", "/NJH", "/NJS", "/XF", "crash.log"]).status();
         }
     }
     println!("probe: {}", exe.display());

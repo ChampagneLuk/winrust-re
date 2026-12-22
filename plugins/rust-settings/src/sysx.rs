@@ -277,7 +277,7 @@ pub fn opt_set(o: Opt, i: usize) -> bool {
         Opt::Zone => {
             // the key comes from the registry's own list, never from a typed string
             let Some((key, _)) = zones().into_iter().nth(i) else { return false };
-            let exe = crate::folders::system32().join("tzutil.exe");
+            let exe = winrust_common::system::tool_path("tzutil");
             Command::new(exe).args(["/s", &key]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success())
         }
     }
@@ -396,7 +396,7 @@ pub fn flag_set(f: &Flag, on: bool) -> bool {
         }
         Flag::AutoZone => {
             let args = if on { "config tzautoupdate start= demand" } else { "config tzautoupdate start= disabled" };
-            std::thread::spawn(move || run_elevated_hidden(&crate::folders::system32().join("sc.exe"), args));
+            std::thread::spawn(move || run_elevated_hidden(&winrust_common::system::tool_path("sc"), args));
             true
         }
         Flag::Access(cap, who) => {
@@ -636,7 +636,7 @@ pub fn set_clock_cli(at: &str) -> bool {
 
 pub fn time_sync(done: Note) {
     std::thread::spawn(move || {
-        let exe = crate::folders::system32().join("w32tm.exe");
+        let exe = winrust_common::system::tool_path("w32tm");
         let ok = Command::new(exe).arg("/resync").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
         done(if ok { t!("Часы синхронизированы", "Clock synced").into() } else { t!("Не удалось синхронизировать: нужны права администратора", "Could not sync: it needs administrator rights").into() });
     });

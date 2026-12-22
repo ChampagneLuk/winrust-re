@@ -111,14 +111,14 @@ pub fn relaunch_as_admin() -> bool {
 pub fn open_event_viewer() {
     // SAFETY: strings that live through the call.
     unsafe {
-        ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide("eventvwr.exe").as_ptr(), wide("/c:Microsoft-Windows-Kernel-PnP/Configuration").as_ptr(), std::ptr::null(), SW_SHOWNORMAL);
+        ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), winrust_common::wide_os(winrust_common::system::tool_path("eventvwr")).as_ptr(), wide("/c:Microsoft-Windows-Kernel-PnP/Configuration").as_ptr(), std::ptr::null(), SW_SHOWNORMAL);
     }
 }
 
 /// Restarts the PC, as the toast's button says (programs may still ask to save).
 pub fn restart_pc() {
     use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new(format!(r"{}\shutdown.exe", system32())).args(["/r", "/t", "0"]).creation_flags(0x0800_0000).spawn();
+    let _ = winrust_common::system::tool("shutdown").args(["/r", "/t", "0"]).creation_flags(0x0800_0000).spawn();
 }
 
 unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {

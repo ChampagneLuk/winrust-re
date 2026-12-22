@@ -66,7 +66,7 @@ pub(crate) unsafe fn close_window(w: HWND) {
     if PostMessageW(w, WM_CLOSE, 0, 0) == 0 {
         let mut pid = 0u32;
         GetWindowThreadProcessId(w, &mut pid);
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide("taskkill.exe").as_ptr(), wide(&format!("/PID {pid}")).as_ptr(), null(), SW_HIDE);
+        ShellExecuteW(null_mut(), wide("runas").as_ptr(), winrust_common::wide_os(winrust_common::system::tool_path("taskkill")).as_ptr(), wide(&format!("/PID {pid}")).as_ptr(), null(), SW_HIDE);
     }
 }
 
@@ -161,7 +161,7 @@ pub(crate) unsafe fn open(path: &[u16]) {
             unsafe {
                 let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok();
                 if !activate_app(&id) {
-                    let _ = Command::new("explorer.exe").arg(&p).spawn();
+                    let _ = Command::new(winrust_common::proc::system_explorer()).arg(&p).spawn();
                 }
                 if com {
                     windows::Win32::System::Com::CoUninitialize();
@@ -192,7 +192,7 @@ pub(crate) unsafe fn open(path: &[u16]) {
         return;
     }
     use std::os::windows::process::CommandExt;
-    if Command::new("explorer.exe").raw_arg(explorer_arg(&p)).spawn().is_err() {
+    if Command::new(winrust_common::proc::system_explorer()).raw_arg(explorer_arg(&p)).spawn().is_err() {
         ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&p).as_ptr(), null(), null(), SW_SHOWNORMAL);
     }
 }

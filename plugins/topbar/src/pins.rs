@@ -904,7 +904,7 @@ mod tests {
         std::fs::create_dir_all(base.join(r"own\deep")).unwrap();
         std::fs::create_dir_all(base.join(r"elsewhere\deep")).unwrap();
         let linked = base.join("linked");
-        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/j"]).arg(&linked).arg(base.join("elsewhere")).output().unwrap();
+        let made = winrust_common::system::tool("cmd").args(["/c", "mklink", "/j"]).arg(&linked).arg(base.join("elsewhere")).output().unwrap();
         assert!(made.status.success(), "mklink: {}", String::from_utf8_lossy(&made.stderr));
         assert!(super::real_dir(&base, &base.join(r"own\deep")));
         assert!(!super::real_dir(&base, &linked), "the junction itself");

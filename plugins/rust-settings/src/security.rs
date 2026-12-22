@@ -633,7 +633,7 @@ pub mod live {
     }
 
     fn store_log() {
-        let exe = crate::folders::system32().join("wevtutil.exe");
+        let exe = winrust_common::system::tool_path("wevtutil");
         let args = ["qe", "Microsoft-Windows-Windows Defender/Operational", "/q:*[System[(EventID=1116 or EventID=1117)]]", "/c:100", "/rd:true", "/f:xml", "/uni:true"];
         let log = match Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).output() {
             Ok(o) if o.status.success() => {

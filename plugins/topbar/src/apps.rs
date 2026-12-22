@@ -1210,7 +1210,7 @@ fn round_picture(data: &[u8]) -> Option<HICON> {
 
 /// Lock and sleep (restart and shut down ask first, in `power_click`).
 pub fn lock() {
-    let _ = Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn();
+    let _ = winrust_common::system::tool("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn();
 }
 
 /// Sleep, never hibernate (the work is `winrust_common::power::sleep_now`: Modern Standby aware). It returns only after

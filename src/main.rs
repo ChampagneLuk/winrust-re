@@ -237,7 +237,7 @@ impl ui::Backend for RealBackend {
         update::look_for_update()
     }
     fn open_releases(&self) {
-        let _ = Command::new("explorer.exe").arg(format!("{}/latest", update::BASE)).spawn();
+        let _ = Command::new(winrust_common::proc::system_explorer()).arg(format!("{}/latest", update::BASE)).spawn();
     }
     fn sign_out(&self) {
         // the interactive session's, which is not this process's own account when UAC was answered with another administrator's
@@ -245,9 +245,9 @@ impl ui::Backend for RealBackend {
         // SAFETY: a plain query of this process's session into a local.
         let known = unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(windows_sys::Win32::System::Threading::GetCurrentProcessId(), &mut session) } != 0;
         // a failed query leaves 0, and session 0 is never the user's: `shutdown /l` signs out the caller's own session instead
-        let r = if known && session != 0 { Command::new("logoff").arg(session.to_string()).creation_flags(0x0800_0000).spawn() } else { Err(std::io::Error::other("session unknown")) };
+        let r = if known && session != 0 { winrust_common::system::tool("logoff").arg(session.to_string()).creation_flags(0x0800_0000).spawn() } else { Err(std::io::Error::other("session unknown")) };
         if r.is_err() {
-            let _ = Command::new("shutdown").arg("/l").creation_flags(0x0800_0000).spawn();
+            let _ = winrust_common::system::tool("shutdown").arg("/l").creation_flags(0x0800_0000).spawn();
         }
     }
     fn elevated(&self) -> bool {
