@@ -283,6 +283,10 @@ pub trait Os {
     /// The line under "Sync now".
     fn time_server(&self) -> String;
     fn time_sync(&self, done: Note);
+    /// (year, month, day, hour, minute) of the local clock now.
+    fn local_now(&self) -> (u16, u16, u16, u16, u16);
+    /// Sets the clock to "2026-12-01T10:30" (Windows asks for administrator rights), off the window's thread.
+    fn set_clock(&self, at: String, done: Note);
 
     // ---- the window
     /// Called once at the start of a normal run (COM for the volume).
@@ -821,6 +825,12 @@ impl Os for Live {
     }
     fn time_sync(&self, done: Note) {
         sysx::time_sync(done);
+    }
+    fn local_now(&self) -> (u16, u16, u16, u16, u16) {
+        sysx::local_now()
+    }
+    fn set_clock(&self, at: String, done: Note) {
+        sysx::set_clock(at, done);
     }
     fn init(&self) {
         audio::init();

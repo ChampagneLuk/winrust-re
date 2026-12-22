@@ -713,6 +713,15 @@ impl Settings {
                         self.reveal = Some("pvtab".into());
                     }
                     Cmd::OpenSecurity => o.open_security(),
+                    Cmd::SetClock => {
+                        // unfolds the two fields with the clock as it is in them (or folds them)
+                        let open = self.open.as_deref() == Some(key);
+                        self.open = if open { None } else { Some(key.to_string()) };
+                        self.field_err.clear();
+                        if !open {
+                            self.fill_clock();
+                        }
+                    }
                     Cmd::SyncTime => {
                         self.syncing = true;
                         o.time_sync(note());
@@ -840,6 +849,26 @@ impl Settings {
         os().wifi_forget(profile, Some(iface));
         self.follow = Some(anim::now_ms() + FOLLOW_MS);
         self.open = None;
+        cx.invalidate();
+    }
+
+    /// The date and time fields hold the clock as it is now.
+    pub fn fill_clock(&mut self) {
+        let (y, m, d, h, min) = os().local_now();
+        self.fields.date.set_text(&format!("{y:04}-{m:02}-{d:02}"));
+        self.fields.time.set_text(&format!("{h:02}:{min:02}"));
+    }
+
+    /// Set in the "Date and time" line: a moment that exists goes to Windows.
+    fn save_clock(&mut self, cx: &mut Cx) {
+        let (date, time) = (self.fields.date.text.clone(), self.fields.time.text.clone());
+        let Some((y, m, d, h, min)) = more::parse_clock(&date, &time) else {
+            self.fail("clock", t!("Дата как 2026-12-01, время как 14:30", "A date like 2026-12-01 and a time like 14:30", ja: "日付は 2026-12-01、時刻は 14:30 の形式で入力してください", pt: "Data como 2026-12-01 e hora como 14:30", zh: "日期格式如 2026-12-01，时间格式如 14:30"));
+            cx.invalidate();
+            return;
+        };
+        os().set_clock(format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}"), note());
+        (self.open, self.field_err) = (None, String::new());
         cx.invalidate();
     }
 
@@ -1057,6 +1086,7 @@ impl Settings {
             Cmd(Cmd),
             Flag(more::Flag),
             RenameSave,
+            ClockSave,
             RenameCancel,
             WifiConnect(wifi::Net),
             Adapter(String),
@@ -1094,7 +1124,8 @@ impl Settings {
             (Row::Cycle(_, _, Op::ExName), P_ACT) => Do::ExAdd,
             (Row::Item(_, _, Cmd::SyncTime), P_CTL) if self.syncing => Do::Nothing,
             (Row::Item(_, _, Cmd::Rename), P_ACT) => Do::RenameSave,
-            (Row::Item(_, _, Cmd::Rename), p) if p == P_ACT + 1 => Do::RenameCancel,
+            (Row::Item(_, _, Cmd::SetClock), P_ACT) => Do::ClockSave,
+            (Row::Item(_, _, Cmd::Rename | Cmd::SetClock), p) if p == P_ACT + 1 => Do::RenameCancel,
             (Row::Item(_, _, cmd), P_CTL) if !line.busy && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
             (Row::Adapter(a, _), P_BODY) => Do::Adapter(a.name.clone()),
@@ -1124,6 +1155,7 @@ impl Settings {
             Do::Op(op) => self.do_op(op, cx),
             Do::Flip(k, n, v) => self.flip(k, n, v, cx),
             Do::RenameSave => self.save_rename(cx),
+            Do::ClockSave => self.save_clock(cx),
             Do::RenameCancel => {
                 self.open = None;
                 self.field_err.clear();

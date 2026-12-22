@@ -78,6 +78,8 @@ pub enum Flag {
     MouseAccel,
     /// Windows sets the clock from the internet (the time service; changing it needs administrator rights).
     AutoTime,
+    /// Windows picks the time zone from the location (the `tzautoupdate` service; changing it needs administrator rights).
+    AutoZone,
     /// WinRust updates itself (the installer keeps the choice for the whole PC; changing it runs the installer with administrator rights).
     /// Unknown where WinRust is not installed.
     AutoUpdate,
@@ -216,6 +218,35 @@ pub struct AboutInfo {
     pub winrust: String,
     /// The name a rename set, while the running one is still the old (it applies after a restart).
     pub pc_pending: Option<String>,
+}
+
+/// A date and a time typed by hand: "2026-12-01" and "10:30" (year, month, day, hour, minute). None when there is no
+/// such moment, or before 2000.
+#[must_use]
+pub fn parse_clock(date: &str, time: &str) -> Option<(u16, u16, u16, u16, u16)> {
+    let number = |s: &str| (!s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<u16>().ok()).flatten();
+    let mut d = date.trim().split('-').map(number);
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (h, min) = time.trim().split_once(':')?;
+    let (h, min) = (number(h)?, number(min)?);
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        2 => 28 + u16::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (d.next().is_none() && (2000..=2099).contains(&y) && (1..=days).contains(&day) && h < 24 && min < 60).then_some((y, m, day, h, min))
+}
+
+/// What the toast says after the clock was to be set.
+#[must_use]
+pub fn clock_set_text(ok: bool) -> String {
+    if ok {
+        t!("Время установлено", "The clock is set", ja: "時刻を設定しました", pt: "O relógio foi ajustado", zh: "时间已设置").into()
+    } else {
+        t!("Время не изменено: нужны права администратора", "The clock was not changed: it needs administrator rights", ja: "時刻は変更されませんでした: 管理者権限が必要です", pt: "O relógio não foi alterado: são necessários direitos de administrador", zh: "时间未更改：需要管理员权限").into()
+    }
 }
 
 /// A computer name Windows takes: 1 to 15 letters, digits or hyphens (NetBIOS), not starting or ending with a hyphen, not only digits.
@@ -465,6 +496,18 @@ pub fn time_rows() -> Vec<Group> {
     let auto = o.flag(&Flag::AutoTime);
     let mut sync = Line::new(Row::Item(t!("Синхронизировать сейчас", "Sync now", ja: "今すぐ同期", pt: "Sincronizar agora", zh: "立即同步").into(), t!("Синхронизировать", "Sync").into(), Cmd::SyncTime)).key("sync");
     sync.sub = o.time_server();
+    // the clock is set by hand only while Windows does not set it
+    let by_hand = Line::new(Row::Item(t!("Дата и время", "Date and time", ja: "日付と時刻", pt: "Data e hora", zh: "日期和时间").into(), t!("Изменить", "Change", ja: "変更", pt: "Alterar", zh: "更改").into(), Cmd::SetClock)).key("clock").subtitle(o.clock_text());
+    let auto_zone = o.flag(&Flag::AutoZone);
+    let zone_auto = Line::new(Row::Flag(t!("Определять часовой пояс автоматически", "Set time zone automatically", ja: "タイム ゾーンを自動的に設定する", pt: "Definir o fuso horário automaticamente", zh: "自动设置时区").into(), Flag::AutoZone))
+        .subtitle(t!("По вашему местоположению · спросит права администратора", "Uses your location \u{b7} asks for administrator rights", ja: "位置情報を使用します \u{b7} 管理者権限が必要です", pt: "Usa sua localização \u{b7} pede direitos de administrador", zh: "使用你的位置 \u{b7} 需要管理员权限"));
+    let zone = if auto_zone == Some(true) {
+        let (names, cur) = o.opt_list(Opt::Zone);
+        Line::new(Row::Info(opt_label(Opt::Zone).into(), cur.and_then(|c| names.get(c).cloned()).unwrap_or_default())).subtitle(t!("Выбирается автоматически", "Chosen automatically", ja: "自動的に選択されます", pt: "Escolhido automaticamente", zh: "自动选择")).key("zone")
+    } else {
+        Line::new(Row::Cycle(opt_label(Opt::Zone).into(), String::new, Op::Opt(Opt::Zone)))
+    };
+    let time = vec![auto_row(auto), if auto == Some(true) { sync } else { by_hand }, zone_auto, zone];
     vec![
         Group::new(t!("На панели", "On the bar", ja: "バーに表示", pt: "Na barra", zh: "在任务栏上")).rows(vec![
             {
@@ -474,11 +517,7 @@ pub fn time_rows() -> Vec<Group> {
             },
             Line::new(Row::Cycle(opt_label(Opt::Clock).into(), String::new, Op::Opt(Opt::Clock))),
         ]),
-        Group::new(t!("Время", "Time", ja: "時刻", pt: "Hora", zh: "时间")).rows(if auto == Some(true) {
-            vec![auto_row(auto), sync, Line::new(Row::Cycle(opt_label(Opt::Zone).into(), String::new, Op::Opt(Opt::Zone)))]
-        } else {
-            vec![auto_row(auto), Line::new(Row::Cycle(opt_label(Opt::Zone).into(), String::new, Op::Opt(Opt::Zone)))]
-        }),
+        Group::new(t!("Время", "Time", ja: "時刻", pt: "Hora", zh: "时间")).rows(time),
         Group::new(t!("Регион и форматы", "Region and format", ja: "地域と形式", pt: "Região e formato", zh: "区域和格式")).rows(vec![
             Line::new(Row::Info(t!("Регион", "Region", ja: "地域", pt: "Região", zh: "区域").into(), o.region_text())).subtitle(t!("Форматы ниже берутся из региона Windows", "The formats below follow the Windows region")),
             Line::new(Row::Cycle(opt_label(Opt::Date).into(), String::new, Op::Opt(Opt::Date))),

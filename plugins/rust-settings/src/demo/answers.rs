@@ -647,7 +647,7 @@ impl Os for Demo {
     fn flag_set(&self, f: &Flag, on: bool) -> bool {
         self.note(format!("flag_set {f:?} {on}"));
         self.with(|s| {
-            if s.deny_admin && matches!(f, Flag::AutoTime | Flag::Access(_, Who::Pc)) {
+            if s.deny_admin && matches!(f, Flag::AutoTime | Flag::AutoZone | Flag::Access(_, Who::Pc)) {
                 return false;
             }
             // the installer asks for administrator rights itself: a declined prompt changes nothing and is no error
@@ -710,6 +710,13 @@ impl Os for Demo {
     }
     fn time_server(&self) -> String {
         "Server: time.windows.com".into()
+    }
+    fn local_now(&self) -> (u16, u16, u16, u16, u16) {
+        (2026, 11, 27, 9, 14)
+    }
+    fn set_clock(&self, at: String, done: Note) {
+        self.note(format!("set_clock {at}"));
+        done(crate::more::clock_set_text(!self.with(|s| s.deny_admin)));
     }
     fn time_sync(&self, done: Note) {
         self.note("time_sync");

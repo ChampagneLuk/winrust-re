@@ -190,3 +190,35 @@ fn a_connected_device_shows_its_charge_and_only_an_audio_one_can_be_let_go() {
     press(&mut s, line("bt:mx"), P_ACT);
     assert!(d.log().is_empty() && s.armed.as_deref() == Some("bt:mx"));
 }
+
+#[test]
+fn the_clock_is_set_by_hand_only_when_windows_does_not_and_only_to_a_moment_that_exists() {
+    assert_eq!(more::parse_clock("2028-02-29", "23:59"), Some((2028, 2, 29, 23, 59)));
+    for (d, t) in [("2026-02-29", "10:00"), ("2026-13-01", "10:00"), ("2026-04-31", "10:00"), ("1999-01-01", "10:00"), ("2026-01-01", "24:00"), ("2026-01-01", "10:60"), ("2026-01", "10:00"), ("2026-01-01-1", "10:00"), ("2026-01-01", "10"), ("+026-01-01", "10:00"), ("", "")] {
+        assert_eq!(more::parse_clock(d, t), None, "{d} {t}");
+    }
+    let clock = |l: &Line| l.key == "clock";
+    let (s, _d) = win("time");
+    assert!(s.flat_of(clock).is_none(), "Windows sets the time: nothing to change by hand");
+    let (mut s, d) = win("time-manual");
+    assert_eq!((s.fields.date.text.as_str(), s.fields.time.text.as_str()), ("2026-11-27", "09:14"), "the fields start from the clock");
+    s.fields.date.set_text("2026-02-30");
+    press(&mut s, clock, P_ACT);
+    assert!(d.log().is_empty() && !s.field_err.is_empty());
+    s.fields.date.set_text("2026-12-01");
+    s.fields.time.set_text("10:30");
+    press(&mut s, clock, P_ACT);
+    assert_eq!(d.log(), vec!["set_clock 2026-12-01T10:30"]);
+    assert!(s.open.is_none());
+}
+
+#[test]
+fn an_automatic_time_zone_is_shown_and_not_picked() {
+    let zone_is_a_list = |s: &Settings| s.flat_of(|l| matches!(l.row, Row::Cycle(_, _, Op::Opt(Opt::Zone)))).is_some();
+    let (mut s, d) = win("time");
+    assert!(zone_is_a_list(&s));
+    press(&mut s, |l| matches!(&l.row, Row::Flag(_, Flag::AutoZone)), P_CTL);
+    assert_eq!(d.log(), vec!["flag_set AutoZone true"]);
+    assert!(!zone_is_a_list(&s), "Windows picks it now");
+    assert!(s.pg.groups.iter().flat_map(|g| &g.rows).any(|l| l.key == "zone" && !l.val.is_empty()));
+}

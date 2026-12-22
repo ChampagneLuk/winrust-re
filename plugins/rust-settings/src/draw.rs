@@ -230,6 +230,13 @@ impl Settings {
                 v.push(ExpItem::Note(t!("До 15 букв, цифр или дефисов. Применится после перезагрузки.", "Up to 15 letters, digits or hyphens. Takes effect after a restart.").into()));
                 v.push(ExpItem::Acts(vec![Act { label: t!("Сохранить", "Save").into(), kind: BKind::Primary, busy: false }, Act { label: t!("Отмена", "Cancel").into(), kind: BKind::Quiet, busy: false }]));
             }
+            Row::Item(_, _, Cmd::SetClock) if open => {
+                v.push(ExpItem::Field(Fid::Date, "2026-12-01"));
+                v.push(ExpItem::Field(Fid::Time, "14:30"));
+                err(&mut v);
+                v.push(ExpItem::Note(t!("Год-месяц-день и часы:минуты. Windows спросит права администратора.", "Year-month-day and hours:minutes. Windows asks for administrator rights.", ja: "年-月-日と時:分で入力します。管理者権限の確認が表示されます。", pt: "Ano-mês-dia e horas:minutos. O Windows pede direitos de administrador.", zh: "按 年-月-日 和 时:分 填写。Windows 会请求管理员权限。").into()));
+                v.push(ExpItem::Acts(vec![Act { label: t!("Установить", "Set", ja: "設定", pt: "Definir", zh: "设置").into(), kind: BKind::Primary, busy: false }, Act { label: t!("Отмена", "Cancel").into(), kind: BKind::Quiet, busy: false }]));
+            }
             Row::Cycle(_, _, Op::ExName) => {
                 v.push(ExpItem::Field(Fid::Excl, "node_modules, .git, target\u{2026}"));
                 err(&mut v);
@@ -774,7 +781,7 @@ impl Settings {
                     let label = if armed { t!("Нажмите ещё раз, чтобы вернуть", "Click again to restore", ja: "もう一度クリックで復元", pt: "Clique de novo para restaurar", zh: "再次点击以还原").into() } else { l.val.clone() };
                     v.push(RItem::Btns(vec![RBtn { label, kind: if armed { BKind::Danger } else { BKind::Quiet }, busy: false, dis: l.dis }]));
                 }
-                Cmd::Rename => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
+                Cmd::Rename | Cmd::SetClock => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
                 Cmd::SyncTime => v.push(RItem::Btns(vec![RBtn { label: if self.syncing { t!("Синхронизация", "Syncing").into() } else { l.val.clone() }, kind: BKind::Quiet, busy: self.syncing, dis: self.syncing }])),
                 Cmd::NotifyMode(..) => {}
                 Cmd::CleanTemp => {
@@ -1042,7 +1049,7 @@ impl Settings {
                         let fr = Rect::new(x, y, w, 32.0);
                         let st = winrust_ui::widgets::field::FieldStyle { radius: 8.0, ..winrust_ui::widgets::field::FieldStyle::INPUT };
                         field_with(c, f, id, fr, self.fields.get(*fid), ph, &st);
-                        if !self.field_err.is_empty() && self.field_err_key == key && matches!(fid, Fid::Pass | Fid::Pass2 | Fid::Pc | Fid::Excl) {
+                        if !self.field_err.is_empty() && self.field_err_key == key && matches!(fid, Fid::Pass | Fid::Pass2 | Fid::Pc | Fid::Excl | Fid::Date | Fid::Time) {
                             c.ring(fr, 8.0, 1.0, RED);
                         }
                     }

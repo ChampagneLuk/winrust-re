@@ -131,7 +131,7 @@ impl App for Settings {
             _ => {}
         }
         self.hold = None;
-        for f in [Fid::User, Fid::Pass, Fid::Ssid, Fid::Pass2, Fid::Proxy, Fid::Pac, Fid::Try, Fid::Pin, Fid::Excl] {
+        for f in [Fid::User, Fid::Pass, Fid::Ssid, Fid::Pass2, Fid::Proxy, Fid::Pac, Fid::Try, Fid::Pin, Fid::Excl, Fid::Date, Fid::Time] {
             self.fields.get(f).mouse_up();
         }
         if let Some(d) = self.arr.take() {
@@ -321,7 +321,7 @@ impl App for Settings {
             match ev {
                 Ev::Enter => self.submit_field(fid, cx),
                 Ev::Esc => {
-                    if matches!(fid, Fid::Pass | Fid::User | Fid::Ssid | Fid::Pass2 | Fid::Pc) {
+                    if matches!(fid, Fid::Pass | Fid::User | Fid::Ssid | Fid::Pass2 | Fid::Pc | Fid::Date | Fid::Time) {
                         self.open = None;
                         self.field_err.clear();
                     }

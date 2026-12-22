@@ -26,7 +26,7 @@ use windows_sys::core::GUID;
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 110] = [
+pub const STATES: [&str; 112] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -37,7 +37,7 @@ pub const STATES: [&str; 110] = [
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
-    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open",
+    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto",
 ];
 
 /// The mockup's Security page: everything on, five detections of eight shown, two of them in quarantine.
@@ -395,7 +395,7 @@ impl Demo {
             lang: winrust_common::Lang::En,
             opts: [("Wheel", 1), ("Zone", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             gauges: [0.33, 0.70, 0.50, 0.80],
-            flags: [(Flag::MouseAccel, true), (Flag::AutoTime, true)].into_iter().chain([("vrec", Cap::Mic, true), ("plink", Cap::Mic, false), ("wcam", Cap::Cam, true), ("plink", Cap::Cam, false), ("weather", Cap::Loc, true), ("maps", Cap::Loc, true)].map(|(id, c, on)| (Flag::Access(c, Who::App(id.into())), on))).map(|(f, on)| (format!("{f:?}"), on)).collect(),
+            flags: [(Flag::MouseAccel, true), (Flag::AutoTime, true), (Flag::AutoZone, false)].into_iter().chain([("vrec", Cap::Mic, true), ("plink", Cap::Mic, false), ("wcam", Cap::Cam, true), ("plink", Cap::Cam, false), ("weather", Cap::Loc, true), ("maps", Cap::Loc, true)].map(|(id, c, on)| (Flag::Access(c, Who::App(id.into())), on))).map(|(f, on)| (format!("{f:?}"), on)).collect(),
             notify: [("telegram", "Telegram", 0), ("discord", "Discord", 0), ("outlook", "Microsoft Outlook", 0), ("taskmgr", "Task Manager", 0), ("update", "Windows Update", 1), ("edge", "Microsoft Edge", 1), ("spotify", "Spotify", 2)].map(|(id, name, mode)| NotifyApp { id: id.into(), name: name.into(), mode }).to_vec(),
             consent: demo_consent(),
             sec: demo_sec(),
@@ -555,6 +555,12 @@ impl Demo {
                 (s.sec.av, s.sec.fw, s.sec.defender, s.sec.realtime) = (Health::Unknown, Health::Unknown, false, None);
                 (s.sec.sig, s.sec.sig_when, s.sec.log) = (String::new(), None, Log::Error);
             }
+            "time-manual" => {
+                s.flags.insert(format!("{:?}", Flag::AutoTime), false);
+            }
+            "time-zone-auto" => {
+                s.flags.insert(format!("{:?}", Flag::AutoZone), true);
+            }
             "about-update" => {
                 s.flags.insert(format!("{:?}", Flag::AutoUpdate), true); // WinRust is installed, and updates itself
             }
@@ -610,7 +616,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "privacy" | "privacy-camera-off" | "privacy-location" => crate::PRIVACY_PAGE,
         n if n.starts_with("security") => crate::SECURITY_PAGE,
         "keyboard" => crate::KEYBOARD_PAGE,
-        "time" => crate::TIME_PAGE,
+        "time" | "time-manual" | "time-zone-auto" => crate::TIME_PAGE,
         "about" | "about-update" => crate::ABOUT_PAGE,
         _ => 0,
     };
@@ -619,6 +625,10 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "dialog-keep-display" => s.demo_confirm(),
         "wifi-password" => s.demo_open("wifi:TurkTelekom_ZT4F2", Some("Password: 8 to 63 characters")),
         "wifi-connected-open" => s.demo_open("wifi:Home-5G", None),
+        "time-manual" => {
+            s.demo_open("clock", None);
+            s.fill_clock();
+        }
         "bt-device-open" => s.demo_open("bt:xm5", None),
         "adapter-open" => crate::toggle_adapter("Ethernet"),
         "network-hidden" => s.demo_open("wifi:other", None),

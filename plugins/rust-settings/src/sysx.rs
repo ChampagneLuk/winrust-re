@@ -32,6 +32,7 @@ const INTL: &str = r"Control Panel\International";
 const TOGGLE: &str = r"Keyboard Layout\Toggle";
 const TZ: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones";
 const W32TIME: &str = r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters";
+const TZ_AUTO: &str = r"SYSTEM\CurrentControlSet\Services\tzautoupdate";
 const DEFENDER: &str = r"SOFTWARE\Microsoft\Windows Defender";
 
 
@@ -366,6 +367,7 @@ pub fn flag(f: &Flag) -> Option<bool> {
             (unsafe { SystemParametersInfoW(SPI_GETMOUSE, 0, m.as_mut_ptr().cast(), 0) } != 0).then_some(m[2] != 0)
         }
         Flag::AutoTime => sys::string(HKEY_LOCAL_MACHINE, W32TIME, "Type").map(|t| !t.eq_ignore_ascii_case("NoSync")),
+        Flag::AutoZone => sys::dword(HKEY_LOCAL_MACHINE, TZ_AUTO, "Start").map(|s| s != 4), // 4: disabled
         Flag::AutoUpdate => winrust_exe().map(|_| auto_update_on(sys::dword(HKEY_LOCAL_MACHINE, WINRUST_UNINSTALL, "AutoUpdate"))),
         Flag::Access(cap, who) => {
             let root = if *who == Who::Pc { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
@@ -387,8 +389,14 @@ pub fn flag_set(f: &Flag, on: bool) -> bool {
             // the installer writes the choice (and keeps it over the next install). Whatever came of it, a declined prompt too, is no
             // error to tell: the page reads the value again and the switch shows what is set
             if let Some(exe) = winrust_exe() {
-                run_elevated_hidden(&exe, if on { "autoupdate on" } else { "autoupdate off" });
+                let args = if on { "autoupdate on" } else { "autoupdate off" };
+                std::thread::spawn(move || run_elevated_hidden(&exe, args)); // the prompt waits, the window does not
             }
+            true
+        }
+        Flag::AutoZone => {
+            let args = if on { "config tzautoupdate start= demand" } else { "config tzautoupdate start= disabled" };
+            std::thread::spawn(move || run_elevated_hidden(&crate::folders::system32().join("sc.exe"), args));
             true
         }
         Flag::Access(cap, who) => {
@@ -565,6 +573,32 @@ pub fn numbers_text() -> String {
 
 pub fn time_server() -> String {
     sys::string(HKEY_LOCAL_MACHINE, W32TIME, "NtpServer").and_then(|s| s.split([',', ' ']).next().map(str::to_string)).filter(|s| !s.is_empty()).map_or_else(String::new, |s| tf!("Сервер: {}", "Server: {}", s))
+}
+
+
+pub fn local_now() -> (u16, u16, u16, u16, u16) {
+    // SAFETY: a plain clock read into a local.
+    let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
+}
+
+/// Runs this program again with administrator rights as `--set-clock`, and says how it went.
+pub fn set_clock(at: String, done: Note) {
+    std::thread::spawn(move || {
+        let ok = std::env::current_exe().is_ok_and(|exe| run_elevated_hidden(&exe, &format!("--set-clock {at}")));
+        done(crate::more::clock_set_text(ok));
+    });
+}
+
+/// The process started as `--set-clock 2026-12-01T10:30` with administrator rights: nothing but a date and a time is taken.
+pub fn set_clock_cli(at: &str) -> bool {
+    use windows_sys::Win32::System::SystemInformation::SetLocalTime;
+    let Some((y, m, d, h, min)) = at.split_once('T').and_then(|(d, t)| crate::more::parse_clock(d, t)) else { return false };
+    let t = SYSTEMTIME { wYear: y, wMonth: m, wDayOfWeek: 0, wDay: d, wHour: h, wMinute: min, wSecond: 0, wMilliseconds: 0 };
+    // SAFETY: a full structure; Windows turns the privilege on by itself. Twice: the first may cross a change to or from
+    // summer time, whose offset the second then has.
+    unsafe { SetLocalTime(&t) != 0 && SetLocalTime(&t) != 0 }
 }
 
 pub fn time_sync(done: Note) {
