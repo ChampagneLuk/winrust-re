@@ -563,7 +563,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
 /// apps, tabs, files and account): `state=<default|tab|picker|newtab|rename|drag-tab|drag-app|welcome|empty|folder|folder-new|
 /// menu-app|menu-app-pinned|menu-hit|menu-hit-pinned|menu-folder|menu-tab|recent|recent-img|norecent|kb|many|notabs|toast>`, `q` what is typed, `desks` how many desktops;
 /// with `real` it shows this machine's apps and account instead. For `search`: `q` is what is typed; the apps and the recent
-/// files are the machine's. `jumplist` and `preview` belong to app button `at`
+/// files are the machine's; `state=all|long|load|icons|end|silent|cut|wait|none|text` is the long list of files (see `SearchPanel::demo`). `jumplist` and `preview` belong to app button `at`
 /// (`wins` windows, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`), the clock's or Win+X, and
 /// `taskview` shows `wins` windows on `desks` desktops; the live thumbnails are faked here (there is no window to show).
 /// `bluetooth` is the Bluetooth page of quick settings: `bt=few|many|off|none|load|fail|note|up|down` (the board's states), `scroll=<px>`; `noadapter` (with
@@ -1118,6 +1118,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 let tiles = crate::wins::desk_tiles(&desks, cur, mini);
                 let panel = ui::start_panel::StartPanel::new(side, room, tiles, vdesk::can_add(desks.len()), |_| {}).typed(&query);
                 Box::new(if args.iter().any(|a| a == "recent") { panel.in_state("recent") } else { panel })
+            } else if let Some(state) = args.iter().find_map(|a| a.strip_prefix("state=")) {
+                Box::new(ui::search_panel::SearchPanel::demo(screen_h, state)) // the long list of files (v0.8.8): see there
             } else if let Some(pin) = args.iter().find_map(|a| a.strip_prefix("pins=")) {
                 // the pinned results (v0.8.4) on made-up files: `pins=<n>` pins made-up file n (`-` none), `gone` has it gone from
                 // the disk, `menu=<row>` opens that row's menu
