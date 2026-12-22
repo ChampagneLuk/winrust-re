@@ -120,6 +120,7 @@ pub fn make(dir: &Path, t: &NewType) -> Result<String, String> {
         let _ = std::fs::remove_file(&path); // our own half-made file
         return Err(e.to_string());
     }
+    drop(file); // the time of its last write is set when it closes: what the undo compares with
     crate::undo::record_made(&path, false);
     Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
