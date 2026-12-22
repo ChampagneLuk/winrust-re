@@ -294,3 +294,240 @@ fn the_glass_page_greys_out_what_can_not_act_and_says_why_glass_is_solid() {
     assert_eq!(Page::parse("glass"), Some(Page::Glass));
     assert_eq!(Page::parse("calendar"), Some(Page::Calendar));
 }
+
+// ------------------------------------------------------------------------------------------------------------------
+// ids
+
+/// Every id and id range of the panel and its pages: (name, first, how many). A test reads the sources for constants this
+/// list does not know.
+fn id_ranges() -> Vec<(&'static str, i32, usize)> {
+    let mut v: Vec<(&str, i32, usize)> = Vec::new();
+    macro_rules! r {
+        ($($name:literal $id:expr, $n:expr;)+) => { $(v.push(($name, $id, $n));)+ };
+    }
+    r! {
+        "BACK" BACK, 1; "THEME" THEME, style::ALL.len(); "ACCENT" ACCENT, Accent::ALL.len();
+        "GO_COLORS" GO_COLORS, 1; "GO_TEMPLATES" GO_TEMPLATES, 1; "GO_LANG" GO_LANG, 1; "GO_LAYOUT" GO_LAYOUT, 1; "TILE" TILE, 1;
+        "GO_WIDGETS" GO_WIDGETS, 1; "GO_UPD" GO_UPD, 1; "GO_RESET" GO_RESET, 1; "GO_WINDOWS" GO_WINDOWS, 1; "GO_KEYS" GO_KEYS, 1;
+        "GO_SYSTEM" GO_SYSTEM, 1; "GO_HELP" GO_HELP, 1; "CLEAR" CLEAR, 1; "GO_BUTTONS" GO_BUTTONS, 1; "GO_DISPLAYS" GO_DISPLAYS, 1;
+        "GO_APPBTN" GO_APPBTN, 1; "GO_SHOT" GO_SHOT, 1; "GO_GLASS" GO_GLASS, 1; "GO_CAL" GO_CAL, 1;
+        "GLASS_ON" GLASS_ON, 2; "GLASS_FLAG" GLASS_FLAG, 4; "GLASS_DENSITY" GLASS_DENSITY, style::GlassDensity::ALL.len();
+        "GLASS_TINT" GLASS_TINT, style::GlassTint::ALL.len(); "DOCK_ICON" DOCK_ICON, style::DockIcon::ALL.len();
+        "DOCK_SEARCH" DOCK_SEARCH, style::DockSearch::ALL.len(); "DOCK_FULL" DOCK_FULL, style::DockFull::ALL.len();
+        "COLOR_ROW" COLOR_ROW, 7; "CHIP" CHIP, 140; "OPACITY" OPACITY, OPACITIES.len(); "RESET_COLORS" RESET_COLORS, 1;
+        "TEMPLATE" TEMPLATE, MAX_TEMPLATES; "SAVE" SAVE, 1; "DELETE" DELETE, 1; "FOLLOW" FOLLOW, 1; "FOLLOW_DARK" FOLLOW_DARK, 1;
+        "FIXED" FIXED, 1; "RENAME" RENAME, 1; "EXPORT" EXPORT, 1; "IMPORT" IMPORT, 1; "NAME_FIELD" NAME_FIELD, 1; "LANG" LANG, 5;
+        "SIDE" SIDE, 3; "SIZE" SIZE, style::BAR_SIZES.len(); "APPEARANCE" APPEARANCE, ModePref::ALL.len();
+        "BEHAVIOR" BEHAVIOR, SWITCHES as usize; "SHOW_ALL" SHOW_ALL, 1; "APPS_ON" APPS_ON, 2; "OTHER_BARS" OTHER_BARS, 2;
+        "APP_ICON" APP_ICON, style::APP_ICON_SIZES.len(); "AUTOHIDE" AUTOHIDE, style::AutoHide::ALL.len(); "ISLAND" ISLAND, 1;
+        "ISLAND_FOLD" ISLAND_FOLD, 1; "ISLAND_SHAPE" ISLAND_SHAPE, 2; "CAPTURE_KEYS" CAPTURE_KEYS, 1; "CANCEL" CANCEL, 1; "YES" YES, 1;
+        "ANIM" ANIM, Anim::ALL.len(); "MARK" MARK, style::Mark::ALL.len(); "DISCORD" DISCORD, 1; "ATT_DOT" ATT_DOT, 1; "NET" NET, 1;
+        "ISLAND_KEEP" ISLAND_KEEP, 1; "FIT" FIT, 1; "GPU" GPU, 1; "SHRINK" SHRINK, 1; "RECYCLE" RECYCLE, 1; "CLOCK_SEC" CLOCK_SEC, 1;
+        "DRAG_SNAP" DRAG_SNAP, 1; "ICON_GAP" ICON_GAP, style::ICON_GAPS.len(); "TRAY_PX" TRAY_PX, style::TRAY_ICON_SIZES.len();
+        "GROUP_CLICK" GROUP_CLICK, style::GroupClick::ALL.len(); "BAR_MON" BAR_MON, 8; "ISLAND_MAX" ISLAND_MAX, style::IslandMax::ALL.len();
+        "ALT_SPACE" ALT_SPACE, 1; "MIDDLE_NEW" MIDDLE_NEW, 1; "HIBERNATE" HIBERNATE, 1; "WIN_I" WIN_I, 2; "WIN_D" WIN_D, 2;
+        "SECOND_START" SECOND_START, 1; "SECOND_PINS" SECOND_PINS, 1; "SECOND_CLOCK" SECOND_CLOCK, 1; "TRAY_DOT" TRAY_DOT, 1;
+        "ISLAND_DELAY" ISLAND_DELAY, style::IslandDelay::ALL.len(); "ISLAND_FULL" ISLAND_FULL, 1; "BAR_OVER" BAR_OVER, 1; "BAR_HOST" BAR_HOST, 6;
+        "OPEN_LOG" OPEN_LOG, 1; "RESTART" RESTART, 1; "CHECK_NOW" CHECK_NOW, 1; "AUTO_UPDATE" AUTO_UPDATE, 1; "REMOVE" REMOVE, 1;
+        "UNDO" UNDO, 1; "REMOVE_YES" REMOVE_YES, 1; "PREVIEW" PREVIEW, 1;
+        "shot::KEY" shot_page::KEY, 1; "shot::ALWAYS" shot_page::ALWAYS, 1; "shot::CLIP" shot_page::CLIP, 1; "shot::FILE_ON" shot_page::FILE_ON, 1;
+        "shot::OPEN" shot_page::OPEN, 1; "shot::CHANGE" shot_page::CHANGE, 1; "shot::NAME" shot_page::NAME, 1; "shot::UPLOAD" shot_page::UPLOAD, 1;
+        "shot::EDIT" shot_page::EDIT, 1; "shot::EDIT_LINK" shot_page::EDIT_LINK, 1; "shot::TOKEN" shot_page::TOKEN, shot_page::TOKENS.len();
+        "shot::FMT" shot_page::FMT, 3; "shot::QUALITY" shot_page::QUALITY, crate::shotcfg::QUALITIES.len();
+        "cal::ADD" cal_page::ADD, 1; "cal::SYNC" cal_page::SYNC, 1; "cal::EVERY" cal_page::EVERY, 3; "cal::PROV" cal_page::PROV, 4;
+        "cal::NAME" cal_page::NAME, 1; "cal::URL" cal_page::URL, 1; "cal::PEEK" cal_page::PEEK, 1; "cal::PASTE" cal_page::PASTE, 1;
+        "cal::CANCEL" cal_page::CANCEL, 1; "cal::OK" cal_page::OK, 1; "cal::SWATCH" cal_page::SWATCH, crate::calendars::COLORS.len();
+        "cal::ROW" cal_page::ROW, 4 * crate::calendars::MAX_CALS;
+    }
+    v
+}
+
+#[test]
+fn no_two_ids_of_the_panel_and_its_pages_overlap() {
+    let mut v = id_ranges();
+    // every `const NAME: i32` of the sources is in the list (but a count of switches and the end of the calendars' range)
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("ui");
+    for (prefix, file) in [("", "settings_panel.rs"), ("shot::", "settings_panel/shot_page.rs"), ("cal::", "settings_panel/cal_page.rs"), ("", "settings_panel/paint.rs")] {
+        for line in std::fs::read_to_string(dir.join(file)).unwrap().lines() {
+            let line = line.strip_prefix("pub(super) ").or_else(|| line.strip_prefix("pub(crate) ")).unwrap_or(line);
+            let Some((name, rest)) = line.strip_prefix("const ").and_then(|l| l.split_once(':')) else { continue };
+            if rest.trim_start().starts_with("i32 ") {
+                let name = format!("{prefix}{name}");
+                assert!(v.iter().any(|r| r.0 == name) || ["SWITCHES", "cal::END"].contains(&name.as_str()), "{name} is not in id_ranges()");
+            }
+        }
+    }
+    v.sort_by_key(|r| r.1);
+    let clashes: Vec<String> = v.iter().enumerate().flat_map(|(i, a)| v[i + 1..].iter().take_while(move |b| b.1 < a.1 + a.2 as i32).map(move |b| format!("{} / {}", a.0, b.0))).collect();
+    assert!(clashes.is_empty(), "{clashes:?}");
+}
+
+/// The settings files a click on `id` may write: the row's own and nothing else's (the rows of the Screenshots and Calendars
+/// pages keep theirs elsewhere, so none of these).
+fn own(id: i32) -> &'static [&'static str] {
+    const LOOK: &[&str] = &["style.txt", "colors.txt", "bar-opacity.txt", "accent.txt", "follow-looks.txt"];
+    let table: &[(i32, usize, &[&str])] = &[
+        (THEME, 3, &["style.txt", "follow-looks.txt"]), (ACCENT, 5, &["accent.txt", "colors.txt"]), (APPEARANCE, 3, &["mode.txt"]),
+        (GLASS_ON, 2, &["glass.txt"]), (GLASS_FLAG, 1, &["glass-rim.txt"]), (GLASS_FLAG + 1, 1, &["glass-battery.txt"]),
+        (GLASS_FLAG + 2, 1, &["dock-lift.txt"]), (GLASS_FLAG + 3, 1, &["dock-label.txt"]), (GLASS_DENSITY, 3, &["glass-density.txt"]),
+        (GLASS_TINT, 3, &["glass-tint.txt"]), (DOCK_ICON, 4, &["dock-icon.txt"]), (DOCK_SEARCH, 3, &["dock-search.txt"]),
+        (DOCK_FULL, 3, &["dock-full.txt"]), (CHIP, 140, &["colors.txt"]), (OPACITY, 6, &["bar-opacity.txt"]),
+        (RESET_COLORS, 1, &["colors.txt", "bar-opacity.txt"]), (TEMPLATE, MAX_TEMPLATES, LOOK), (SAVE, 1, &["themes.txt"]),
+        (FOLLOW, 2, LOOK), (FIXED, 1, LOOK), (LANG, 5, &["lang.txt"]), (SIDE, 3, &["side.txt"]), (SIZE, 4, &["bar-size.txt"]),
+        (BEHAVIOR + 1, 1, &["align-left.txt"]), (BEHAVIOR + 2, 1, &["start-left.txt"]), (BEHAVIOR + 3, 1, &["alttab-monitor.txt"]),
+        (BEHAVIOR + 4, 1, &["topbar-stick.txt"]), (BEHAVIOR + 5, 1, &["alttab-hover.txt"]), (BEHAVIOR + 6, 1, &["preview-click.txt"]),
+        (BEHAVIOR + 7, 1, &["prtsc-region.txt"]), (BEHAVIOR + 8, 1, &["widget-cpu.txt"]), (BEHAVIOR + 9, 1, &["widget-ram.txt"]),
+        (BEHAVIOR + 10, 1, &["widget-graph.txt"]), (BEHAVIOR + 11, 1, &["second-tray.txt", "tray-other-monitors.txt"]),
+        (BEHAVIOR + 12, 1, &["show-gear.txt"]), (BEHAVIOR + 13, 1, &["show-search.txt"]), (BEHAVIOR + 14, 1, &["show-taskview.txt"]),
+        (BEHAVIOR + 15, 1, &["show-input-language.txt"]), (BEHAVIOR + 16, 1, &["show-restart.txt"]), (BEHAVIOR + 17, 1, &["show-shutdown.txt"]),
+        (BEHAVIOR + 18, 1, &["never-combine.txt"]), (BEHAVIOR + 19, 1, &["show-kill.txt"]), (SHOW_ALL, 1, &["all-bars.txt"]),
+        (APPS_ON, 2, &["apps-on.txt"]), (OTHER_BARS, 2, &["other-bars.txt"]), (APP_ICON, 6, &["app-icon.txt"]),
+        (AUTOHIDE, 3, &["autohide.txt"]), (ISLAND, 1, &["island.txt"]), (ISLAND_FOLD, 1, &["island-thin.txt"]),
+        (ISLAND_SHAPE, 2, &["island-notch.txt"]), (CAPTURE_KEYS, 1, &["capture-keys.txt"]), (ANIM, 3, &["anim.txt"]), (MARK, 3, &["mark.txt"]),
+        (DISCORD, 1, &["discord-count.txt"]), (ATT_DOT, 1, &["attention-dot.txt"]), (NET, 1, &["widget-net.txt"]),
+        (ISLAND_KEEP, 1, &["island-keep.txt"]), (FIT, 1, &["fit-content.txt"]), (GPU, 1, &["widget-gpu.txt"]),
+        (SHRINK, 1, &["shrink-icons.txt"]), (RECYCLE, 1, &["show-recycle.txt"]), (CLOCK_SEC, 1, &["clock-seconds.txt"]),
+        (DRAG_SNAP, 1, &["topbar-no-drag-snap.txt"]), (ICON_GAP, 5, &["icon-gap.txt"]), (TRAY_PX, 5, &["tray-icon.txt"]),
+        (GROUP_CLICK, 3, &["group-click.txt"]), (BAR_MON, 8, &["topbar-hidden-monitors.txt"]), (ISLAND_MAX, 3, &["island-max.txt"]),
+        (MIDDLE_NEW, 1, &["middle-new.txt"]), (HIBERNATE, 1, &["show-hibernate.txt"]), (WIN_I, 2, &["win-i-windows.txt"]),
+        (WIN_D, 2, &["win-d-primary.txt"]), (SECOND_START, 1, &["second-start.txt"]), (SECOND_PINS, 1, &["second-pins.txt"]),
+        (SECOND_CLOCK, 1, &["second-clock.txt"]), (TRAY_DOT, 1, &["tray-dot.txt"]), (ISLAND_DELAY, 3, &["island-delay.txt"]),
+        (ISLAND_FULL, 1, &["island-full.txt"]), (BAR_OVER, 1, &["bar-over.txt"]), (BAR_HOST, 6, &["topbar-bar-monitor.txt"]),
+    ];
+    table.iter().find(|(first, n, _)| (*first..*first + *n as i32).contains(&id)).map_or(&[], |r| r.2)
+}
+
+/// Every file under `dir`, by name; with `remove` they go.
+fn files(dir: &std::path::Path, remove: bool) -> Vec<String> {
+    let mut v = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().is_dir() {
+            v.extend(files(&e.path(), remove));
+        } else {
+            v.push(e.file_name().to_string_lossy().into_owned());
+            if remove {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    v
+}
+
+fn opened(mut p: SettingsPanel, row: usize) -> SettingsPanel {
+    p.open = Some(row);
+    p
+}
+
+#[test]
+fn every_row_of_every_page_changes_only_its_own_setting() {
+    const CHILD: &str = "WINRUST_CLICK_TEST";
+    let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+        // settings are files: the clicks run in a process of their own, whose folders are a temporary one
+        let dir = std::env::temp_dir().join(format!("winrust-clicks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("{}::every_row_of_every_page_changes_only_its_own_setting", module_path!().split_once("::").unwrap().1);
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--nocapture"])
+            .env(CHILD, &dir).env("ProgramData", &dir).env("APPDATA", &dir).env("LOCALAPPDATA", &dir).env_remove("WINRUST_STYLE")
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+        return;
+    };
+    assert!(winrust_common::data_file("x").is_some_and(|f| f.starts_with(&dir)), "not the machine's settings");
+    style::quiet(); // (and the desktop is not told of thousands of changes)
+    let info = || Info {
+        version: "0.5.9".into(),
+        auto: || Some(true),
+        act: |_| {},
+        system: || System { shell: true, tray: Some(true), search_key: true, taskmgr_key: true, clipboard: true, hibernate: true, wsearch_off: Some(false), taskbar_hidden: false },
+        wallpaper: String::new,
+        displays: || vec![Display { key: "a".into(), name: "1".into(), main: true, primary: true, number: 1, on: true }, Display { key: "b".into(), name: "2".into(), main: false, primary: false, number: 2, on: true }],
+        glass: || None,
+    };
+    // what greys rows out or not: everything off, and then the glass, the island, the dock and the same bar everywhere
+    let base = |on: bool| {
+        style::set_side(Side::Bottom);
+        style::set_bar_on_all_displays(true);
+        style::GLASS.set(on);
+        style::ISLAND.set(on);
+        style::set_style(if on { Style::Dock } else { Style::Classic });
+        style::set_other_bars(if on { style::OtherBars::Same } else { style::OtherBars::Win11 });
+    };
+    type Setup = fn(SettingsPanel) -> SettingsPanel;
+    let plain: Setup = |p| p;
+    let mut pages: Vec<(Page, Setup)> = [Page::Main, Page::Colors, Page::Templates, Page::Lang, Page::Layout, Page::Buttons, Page::Displays, Page::Glass, Page::Calendar, Page::AppButtons, Page::Widgets, Page::Windows, Page::Keys, Page::Shot, Page::System, Page::Help, Page::Reset, Page::Upd, Page::Rollback].map(|p| (p, plain)).into();
+    pages.push((Page::Main, |p| p.typed("a")));
+    pages.push((Page::Templates, |mut p| {
+        p.del = true;
+        p
+    }));
+    pages.push((Page::Templates, |p| p.renaming(0, "x")));
+    pages.push((Page::Calendar, |p| p.with_cal("form")));
+    pages.push((Page::Shot, |p| p.with_shot("format = jpg\r\nupload = 1\r\n", (true, true, false), "", None)));
+    let colors: [Setup; 7] = [|p| opened(p, 0), |p| opened(p, 1), |p| opened(p, 2), |p| opened(p, 3), |p| opened(p, 4), |p| opened(p, 5), |p| opened(p, 6)];
+    pages.extend(colors.map(|s| (Page::Colors, s)));
+    let mut g = gfx();
+    let ranges = id_ranges();
+    let mut wrong: Vec<String> = Vec::new();
+    for on in [false, true] {
+        for (n, (page, setup)) in pages.iter().enumerate() {
+            let make = |g: &mut Gfx| {
+                base(on);
+                let mut p = setup(SettingsPanel::new(info(), panel(*page, 2).themes.clone(), *page).following("", ""));
+                p.size(g);
+                p
+            };
+            let mut ids: Vec<i32> = make(&mut g).items.iter().map(|it| it.id).filter(|&i| i != 0).collect();
+            ids.dedup();
+            for id in ids {
+                assert!(ranges.iter().any(|r| (r.1..r.1 + r.2 as i32).contains(&id)), "{page:?}: {id} is in no range");
+                // (Reset everything writes everything; Paste would read this machine's clipboard)
+                if id == YES || *page == Page::Calendar && id == cal_page::PASTE {
+                    continue;
+                }
+                let mut p = make(&mut g);
+                let before = p.shot.mem.clone().unwrap_or_default();
+                files(&dir, true);
+                // (the templates the rows show are the saved ones: what follows Windows looks them up)
+                style::save_themes(&p.themes);
+                let themes = winrust_common::data_file("themes.txt").unwrap();
+                let saved = std::fs::read(&themes).unwrap();
+                let template = (TEMPLATE..TEMPLATE + MAX_TEMPLATES as i32).contains(&id);
+                // (a row of a template is picked for renaming or deleted, not worn, while one of those is on)
+                let own: &[&str] = if template && p.ren.is_some() { &[] } else if template && p.del { &["themes.txt", "follow-looks.txt"] } else { own(id) };
+                p.click(id, Button::Left, &mut Cx::default());
+                let mut wrote = files(&dir, false);
+                wrote.retain(|f| f != "themes.txt" || std::fs::read(&themes).is_ok_and(|now| now != saved));
+                if wrote.iter().any(|f| !own.contains(&f.as_str())) {
+                    wrong.push(format!("{page:?}#{n} on={on} id {id} wrote {wrote:?}, its own: {own:?}"));
+                }
+                // a switch or a choice does write (but a choice of the default, which is a file that goes)
+                if wrote.is_empty() && !own.is_empty() && ![BAR_HOST, RESET_COLORS, FIXED].contains(&id) && !((CHIP..CHIP + 140).contains(&id) && (id - CHIP) % 20 == 12) {
+                    wrong.push(format!("{page:?}#{n} on={on} id {id} wrote nothing, its own: {own:?}"));
+                }
+                if *page == Page::Shot {
+                    let after = p.shot.mem.clone().unwrap_or_default();
+                    let keys: Vec<&str> = after.lines().filter(|l| !before.lines().any(|b| b == *l)).map(|l| l.split(" = ").next().unwrap_or(l)).collect();
+                    let key = match id {
+                        shot_page::ALWAYS => "always",
+                        shot_page::CLIP => "clipboard",
+                        shot_page::FILE_ON => "file",
+                        shot_page::UPLOAD => "upload",
+                        i if (shot_page::TOKEN..shot_page::TOKEN + 7).contains(&i) => "name",
+                        i if (shot_page::FMT..shot_page::FMT + 3).contains(&i) => "format",
+                        i if (shot_page::QUALITY..shot_page::QUALITY + 6).contains(&i) => "quality",
+                        _ => "",
+                    };
+                    // (a choice that is chosen already may change nothing)
+                    if keys.iter().any(|k| *k != key) || keys.is_empty() && !key.is_empty() && !before.contains(&format!("{key} = ")) {
+                        wrong.push(format!("Shot#{n} on={on} id {id} changed {keys:?}, its own: {key:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

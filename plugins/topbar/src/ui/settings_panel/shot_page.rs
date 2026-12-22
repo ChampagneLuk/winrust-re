@@ -4,19 +4,20 @@
 use super::*;
 use crate::shotcfg::{self, Cfg, Format};
 
-pub(super) const KEY: i32 = 1100;
-pub(super) const ALWAYS: i32 = 1101;
-pub(super) const CLIP: i32 = 1102;
-pub(super) const FILE_ON: i32 = 1103;
-pub(super) const OPEN: i32 = 1104;
-pub(super) const CHANGE: i32 = 1105;
-pub(super) const NAME: i32 = 1106;
-pub(super) const UPLOAD: i32 = 1107;
-pub(super) const EDIT: i32 = 1108;
-pub(super) const EDIT_LINK: i32 = 1109;
-pub(super) const TOKEN: i32 = 1110; // + the place in `TOKENS`
-pub(super) const FMT: i32 = 1120; // + the place in `Format::ALL`
-pub(super) const QUALITY: i32 = 1130; // + the place in `shotcfg::QUALITIES`
+// ids from 1600 up: a range of the page's own (the panel's ids are listed, and checked for overlaps, in `tests.rs`)
+pub(super) const KEY: i32 = 1600;
+pub(super) const ALWAYS: i32 = 1601;
+pub(super) const CLIP: i32 = 1602;
+pub(super) const FILE_ON: i32 = 1603;
+pub(super) const OPEN: i32 = 1604;
+pub(super) const CHANGE: i32 = 1605;
+pub(super) const NAME: i32 = 1606;
+pub(super) const UPLOAD: i32 = 1607;
+pub(super) const EDIT: i32 = 1608;
+pub(super) const EDIT_LINK: i32 = 1609;
+pub(super) const TOKEN: i32 = 1610; // + the place in `TOKENS`
+pub(super) const FMT: i32 = 1620; // + the place in `Format::ALL`
+pub(super) const QUALITY: i32 = 1630; // + the place in `shotcfg::QUALITIES`
 
 /// Where the scrolled part starts (under Back and the head) and how much of it shows at most (`.advscroll`).
 pub(super) const TOP: f32 = 96.0;
@@ -62,7 +63,7 @@ pub(super) enum Rec {
 pub struct Shot {
     pub(super) cfg: Cfg,
     /// The settings as a text, when the page works on one instead of the file (the renderer, the tests).
-    mem: Option<String>,
+    pub(super) mem: Option<String>,
     pub(super) rec: Rec,
     /// "Keep at least one" under the clipboard's switch (false) or the file's (true), since.
     pub(super) warn: Option<(bool, Option<u64>)>,
