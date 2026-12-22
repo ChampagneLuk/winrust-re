@@ -45,17 +45,56 @@ fn rows() -> Vec<ui::more_popup::Row> {
     }
 }
 
+/// What a press on a cell is, as the same press on the app's button is (`wndproc`).
+#[derive(Debug, PartialEq)]
+enum Press {
+    List,
+    /// One more copy of the app: Shift+click, and the middle button when the settings say so.
+    Instance,
+    Click,
+}
+
+fn press_of(b: ui::panel::Button, shift_click: bool, middle_new: bool) -> Press {
+    use ui::panel::Button;
+    match b {
+        Button::Right => Press::List,
+        Button::Left if shift_click => Press::Instance,
+        Button::Middle if middle_new => Press::Instance,
+        _ => Press::Click,
+    }
+}
+
 /// A click on a cell: what the same click on the app's button does, on the bar the popup came from. Left and middle are the
-/// button's own (activate, launch, the group-click rules; close the window), right is its jump list, which opens from "+N".
+/// button's own (activate, launch, the group-click rules; close the window, or one more copy), right is its jump list, which
+/// opens from "+N".
 fn act(key: i32, b: ui::panel::Button) {
     use ui::panel::Button;
-    // SAFETY: the bar's own click handlers, on the bar's thread.
+    // SAFETY: the bar's own click handlers and the keyboard as it was at the press, on the bar's thread.
     bars::serving(BAR_OF.get(), || unsafe {
-        match b {
-            Button::Right => jump_list(key),
-            _ => click(key, b == Button::Left, b == Button::Middle),
+        // the popup's click brings no wParam: the same bits from the keyboard (MK_LBUTTON 1, MK_SHIFT 4, MK_CONTROL 8)
+        let held = |vk: u16| GetKeyState(i32::from(vk)) < 0;
+        let keys = 1 | usize::from(held(VK_SHIFT)) * 4 | usize::from(held(VK_CONTROL)) * 8;
+        match press_of(b, shift_click(WM_LBUTTONDOWN, keys), i18n::style::MIDDLE_NEW.get()) {
+            Press::List => jump_list(key),
+            Press::Instance => launch_instance(key),
+            Press::Click => click(key, b == Button::Left, b == Button::Middle),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ui::panel::Button;
+
+    #[test]
+    fn a_press_in_plus_n_is_the_press_on_the_button() {
+        assert_eq!(press_of(Button::Middle, false, true), Press::Instance, "the setting: a new window, not a closed one");
+        assert_eq!(press_of(Button::Middle, false, false), Press::Click);
+        assert_eq!(press_of(Button::Left, true, false), Press::Instance);
+        assert_eq!(press_of(Button::Left, false, true), Press::Click);
+        assert_eq!(press_of(Button::Right, false, true), Press::List);
+    }
 }
 
 /// "+N" was clicked: its popup opens, or closes.
