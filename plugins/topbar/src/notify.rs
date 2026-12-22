@@ -56,6 +56,10 @@ pub enum Do {
     Open(String),
     /// Shows a file in Explorer.
     Show(String),
+    /// Puts a text on the clipboard (the address of an uploaded screenshot).
+    Copy(String),
+    /// Opens the bar's settings on the Screenshots page.
+    ShotSettings,
     /// The note is read, nothing else happens ("Mark as read").
     Read,
     /// An answer is typed under the note. Only a source that can take it offers this button.
@@ -728,21 +732,32 @@ fn shot_app() -> App {
     }
 }
 
-/// The picker or PrtSc took a screenshot: the file `name` in Pictures\Screenshots (when it was saved) and/or the clipboard. `size`
-/// is the picture's size in pixels; `preview` a picture file to show when nothing was saved.
-pub fn screenshot_done(name: Option<&str>, size: Option<(u32, u32)>, copied: bool, preview: Option<String>) {
+/// A path as a note shows it: `D: › Lime › Screenshots › a.png`, and what is in `default_dir` (Pictures\Screenshots) under the
+/// names that folder has in the user's language.
+pub(crate) fn crumbs(path: &str, default_dir: &str) -> String {
+    let sep = " \u{203a} ";
+    match path.strip_prefix(default_dir).map(|rest| rest.trim_start_matches('\\')) {
+        Some(name) if !default_dir.is_empty() && !name.contains('\\') => {
+            format!("{}{sep}{name}", t!("Изображения \u{203a} Снимки экрана", "Pictures \u{203a} Screenshots", ja: "ピクチャ \u{203a} スクリーンショット", pt: "Imagens \u{203a} Capturas de tela", zh: "图片 \u{203a} 屏幕截图"))
+        }
+        _ => path.split(['\\', '/']).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(sep),
+    }
+}
+
+/// The note of a screenshot: the file at `name` (its whole path, when it was saved; `there`: the file can be opened) and/or
+/// the clipboard. `size` is the picture's size in pixels; `preview` a picture file to show when nothing was saved.
+pub(crate) fn shot_note(name: Option<&str>, there: bool, size: Option<(u32, u32)>, preview: Option<String>) -> Note {
     let at = size.map(|(w, h)| format!(" \u{b7} {w} \u{d7} {h}")).unwrap_or_default();
     let title = match name {
         Some(_) => t!("Скриншот сохранён", "Screenshot saved", ja: "スクリーンショットを保存しました", pt: "Captura de tela salva", zh: "截图已保存"),
         None => t!("Скриншот скопирован", "Screenshot copied", ja: "スクリーンショットをコピーしました", pt: "Captura de tela copiada", zh: "截图已复制"),
     };
     let body = match name {
-        Some(n) => format!("{} \u{203a} {n}{at}", t!("Изображения \u{203a} Снимки экрана", "Pictures \u{203a} Screenshots", ja: "ピクチャ \u{203a} スクリーンショット", pt: "Imagens \u{203a} Capturas de tela", zh: "图片 \u{203a} 屏幕截图")),
+        Some(n) => format!("{}{at}", crumbs(n, &crate::shot::screenshots_dir().to_string_lossy())),
         None => format!("{}{at}", t!("Скопирован в буфер обмена", "Copied to clipboard", ja: "クリップボードにコピーしました", pt: "Copiado para a área de transferência", zh: "已复制到剪贴板")),
     };
-    let _ = copied;
     let mut n = Note::new(shot_app(), title, body);
-    let file = name.map(|n| crate::shot::screenshots_dir().join(n)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+    let file = name.filter(|_| there).map(str::to_string);
     if let Some(p) = file.clone().or(preview) {
         n = n.image(p);
     }
@@ -754,9 +769,59 @@ pub fn screenshot_done(name: Option<&str>, size: Option<(u32, u32)>, copied: boo
             ])
             .target(Target::File(p));
     }
-    post(n);
+    n
 }
 
+/// The picker or PrtSc took a screenshot: the file at `name` (when it was saved) and/or the clipboard.
+pub fn screenshot_done(name: Option<&str>, size: Option<(u32, u32)>, copied: bool, preview: Option<String>) {
+    let _ = copied;
+    post(shot_note(name, name.is_some_and(|n| std::path::Path::new(n).is_file()), size, preview));
+}
+
+/// The screenshot is on the user's server: its address is on the clipboard already.
+pub(crate) fn uploaded_note(link: &str) -> Note {
+    let shown = link.strip_prefix("https://").or_else(|| link.strip_prefix("http://")).unwrap_or(link);
+    Note::new(shot_app(), t!("Загружено, ссылка в буфере обмена", "Uploaded, the link is on the clipboard", ja: "アップロードしました。リンクはクリップボードにあります", pt: "Enviado, o link está na área de transferência", zh: "已上传，链接已在剪贴板中"), shown)
+        .acts(vec![
+            Act { label: t!("Копировать ссылку", "Copy link", ja: "リンクをコピー", pt: "Copiar link", zh: "复制链接").to_string(), does: Do::Copy(link.to_string()) },
+            Act { label: t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开").to_string(), does: Do::Open(link.to_string()) },
+        ])
+        .target(Target::File(link.to_string()))
+}
+
+pub fn screenshot_uploaded(link: &str) {
+    post(uploaded_note(link));
+}
+
+fn settings_act() -> Vec<Act> {
+    vec![Act { label: t!("Настройки", "Settings", ja: "設定", pt: "Configurações", zh: "设置").to_string(), does: Do::ShotSettings }]
+}
+
+/// The upload did not work (`why`: what curl or the server said). `kept`: the picture is in its file all the same.
+pub(crate) fn upload_failed_note(why: &str, kept: bool) -> Note {
+    let local = t!("файл сохранён на этом компьютере", "the file is saved locally", ja: "ファイルはこの PC に保存されています", pt: "o arquivo está salvo neste PC", zh: "文件已保存在本机");
+    let body = match (why.is_empty(), kept) {
+        (false, true) => format!("{why} \u{b7} {local}"),
+        (true, true) => local.to_string(),
+        (_, false) => why.to_string(),
+    };
+    Note::new(shot_app(), t!("Не удалось загрузить снимок", "Could not upload the screenshot", ja: "スクリーンショットをアップロードできませんでした", pt: "Não foi possível enviar a captura", zh: "无法上传截图"), body).acts(settings_act())
+}
+
+pub fn upload_failed(why: &str, kept: bool) {
+    post(upload_failed_note(why, kept));
+}
+
+/// The folder could not be written to: the picture went to the clipboard instead.
+pub(crate) fn unsaved_note(dir: &str) -> Note {
+    let title = format!("{} {dir}", t!("Не удалось сохранить снимок в", "Could not save the screenshot to", ja: "スクリーンショットを保存できませんでした:", pt: "Não foi possível salvar a captura em", zh: "无法将截图保存到"));
+    Note::new(shot_app(), title, t!("Он остался в буфере обмена", "It is still on the clipboard", ja: "クリップボードには残っています", pt: "Ela continua na área de transferência", zh: "截图仍在剪贴板中"))
+        .acts(vec![Act { label: t!("Изменить папку", "Change folder", ja: "フォルダーを変更", pt: "Alterar pasta", zh: "更改文件夹").to_string(), does: Do::ShotSettings }])
+}
+
+pub fn screenshot_unsaved(dir: &str) {
+    post(unsaved_note(dir));
+}
 /// The face of the screen recorder.
 fn rec_app() -> App {
     App {
@@ -928,6 +993,10 @@ pub fn perform(d: &Do) {
     match d {
         Do::Open(path) => shell("open", path, None),
         Do::Show(path) => shell("open", "explorer.exe", Some(&format!("/select,\"{path}\""))),
+        // SAFETY: the bar's own UI thread (a click on a note's button); the bar's window owns the clipboard for the call.
+        Do::Copy(text) => _ = unsafe { crate::hist::set_text(crate::BAR.load(std::sync::atomic::Ordering::Relaxed) as _, text) },
+        // SAFETY: the same thread; opens the bar's own panel.
+        Do::ShotSettings => unsafe { crate::settings::shot_settings() },
         Do::Read | Do::Reply => {}
     }
 }

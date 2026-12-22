@@ -219,6 +219,11 @@ pub(super) fn demo_notes(popups: bool, which: &str, expand: &str, reply: Option<
                 let n = match name {
                     "shot" => mk("snip", "Screenshot saved", "Copied to clipboard \u{b7} Pictures \u{203a} Screenshots", acts(&[("Open", go("x")), ("Show in folder", Do::Show("x".into()))])).image(wall),
                     "rec" => mk("rec", "Screen recording saved", "Videos \u{203a} Captures \u{203a} Recording 2026-11-26 207.mp4 \u{b7} 2.4 MB", acts(&[("Open", go("x")), ("Show in folder", Do::Show("x".into()))])).image(wall).video("0:24"),
+                    // the notes of the Screenshots page, as the bar words them in the language given
+                    "shotjpg" => notify::shot_note(Some(r"D:\Lime\Screenshots\Screenshot 2026-12-20 14-05-33.jpg"), true, None, None).image(wall),
+                    "uploaded" => notify::uploaded_note("https://files.catbox.moe/k3v9x2.png"),
+                    "upfail" => notify::upload_failed_note("curl: (28) Operation timed out after 60000 ms", true),
+                    "unsaved" => notify::unsaved_note(r"D:\Lime\Screenshots"),
                     "cal" => mk("cal", "Design sync in 10 minutes", "19:30 \u{2013} 20:00 \u{b7} Google Meet", acts(&[("Join", go("x")), ("Snooze", Do::Read)])),
                     "long" => mk("telegram", "A very long title that does not fit on one line of a pop-up at all, truly", "The body of this one runs on and on and on, past the three lines a pop-up allows, so that its last line has to end in an ellipsis instead of spilling out of the card over the buttons.", chat()).avatar('A', 0xf472b6, 0xbe185d),
                     "sus" => mk("tm", "winhelper.exe looks suspicious", "Unsigned, runs from %TEMP% and opens outbound connections.", acts(&[("End task", go("x")), ("Show", Do::Show("x".into()))])).danger(),

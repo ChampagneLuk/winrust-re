@@ -92,6 +92,8 @@ pub enum Id {
     Ring,
     /// The emoji and symbol picker (Win+. and Win+;).
     Emoji,
+    /// The clipboard history (Win+V).
+    Clip,
     /// The month alone under the island (a click on its date): not the clock's calendar, so the clock does not light for it.
     Month,
 }

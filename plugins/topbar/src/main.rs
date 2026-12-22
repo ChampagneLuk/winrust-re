@@ -34,6 +34,7 @@ mod tray;
 mod status;
 mod run;
 mod shot;
+mod shotcfg; // the screenshot settings file, the name template, the capture key and the upload's arguments: pure
 mod snapshots;
 mod lang;
 mod qs;
@@ -159,10 +160,6 @@ unsafe fn side_x(w: i32) -> i32 {
 unsafe fn pop_y(h: i32) -> i32 {
     if vert() { GetSystemMetrics(SM_CYSCREEN) - dp(12.0) - h } else { bar_top() - dp(12.0) - h }
 }
-/// The main bar window's rectangle on screen as (left, top, width, height), including the strip above a bottom bar.
-fn bar_win() -> (i32, i32, i32, i32) {
-    bars::main_bar().map_or((0, 0, 0, 0), |b| b.win())
-}
 const BAD: u32 = winrust_common::style::BAD;
 const CALLBACK: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
@@ -188,6 +185,7 @@ const WIN_MIN: u32 = WM_APP + 31; // posted by the keyboard hook with no explore
 const WIN_V: u32 = WM_APP + 18; // posted by the keyboard hook: Win+V with no explorer (our clipboard history, #171)
 const WIN_EMOJI: u32 = WM_APP + 29; // posted by the keyboard hook: Win+. or Win+; with no explorer (our emoji picker, #581)
 const ALT_SPACE: u32 = WM_APP + 19; // posted by the keyboard hook: Alt+Space = our search panel (not rs-launcher's card)
+const SHOT_UPLOADED: u32 = WM_APP + 33; // posted by the upload's thread: curl has answered (shot::upload_notice)
 const SNIP: u32 = WM_APP + 13; // posted by the keyboard hook: PrtSc / Win+Shift+S with no explorer to handle them
 static EXPLORER_UP: AtomicBool = AtomicBool::new(true); // explorer's taskbar exists (it handles PrtSc itself then); refreshed by the bar
 static SHELL_EXPLORER: AtomicBool = AtomicBool::new(true); // Explorer is the shell, even without a taskbar of its own (#400)
@@ -855,10 +853,13 @@ fn run() {
         let hwnd = main_bar.hwnd;
         create_host(); // our own Shell_TrayWnd: apps register their tray icons here
         // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (appbar callbacks).
-        ChangeWindowMessageFilterEx(hwnd, SH_MSG.get(), MSGFLT_ALLOW, null_mut()); // the shell's messages (HSHELL_APPCOMMAND from unelevated apps, #574)
+        // "SHELLHOOK" is NOT let past UIPI on the bar's window: its HSHELL_GETMINRECT carries a pointer the bar writes to. The media
+        // and launch keys of unelevated apps (HSHELL_APPCOMMAND, #574) come to a window of their own, which takes nothing else.
+        wndproc::create_keys_window();
         ui::panel::init(hi, SCALE.get(), hwnd, panel_notice);
         ui::tip::init(hi, SCALE.get(), (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
         ui::toast::init(hi, SCALE.get(), (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
+        ui::snap_hint::init(hi, SCALE.get()); // where a window dragged to a screen edge will land
         {
             // the notification pop-ups, and the icons their cards draw (the shell's, at the size they are drawn)
             let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
@@ -889,6 +890,7 @@ fn run() {
         }
         bars::sync(); // the bars of the other monitors, if the setting asks for them
         hist::init(hwnd);
+        shot::reload(); // the keyboard hook learns the capture key
         alarms_live::init(); // the alarms ring from the bar: their store, and one timer for the next one due
         SetTimer(hwnd, 3, 250, None); // fullscreen watch
         windows_sys::Win32::UI::Accessibility::SetWinEventHook(0x000A, 0x000B, null_mut(), Some(snap_proc), 0, 0, 0); // EVENT_SYSTEM_MOVESIZESTART..END

@@ -90,6 +90,8 @@ static STAGED: AtomicBool = AtomicBool::new(false);
 pub enum Outcome {
     Shot { name: Option<String>, copied: bool, size: (u32, u32), preview: Option<String>, notify: bool },
     ShotFailed,
+    /// The folder could not be written to; the picture is on the clipboard.
+    ShotUnsaved(String),
     Rec { path: String, secs: u64, bytes: u64, thumb: Option<String>, notify: bool },
     RecFailed(String),
 }
@@ -111,6 +113,8 @@ fn send(c: Cmd) {
 
 /// Opens the picker (Win+Shift+S: a screenshot, Win+Shift+R: a recording); open already, it switches to that kind.
 pub fn open(kind: Kind) {
+    // SAFETY: a plain query of the window in front, before the picker comes up over it.
+    unsafe { crate::shot::note_app() };
     send(Cmd::Open(kind));
 }
 
@@ -510,6 +514,7 @@ pub(crate) fn tell() {
                 }
             }
             Outcome::ShotFailed => notify::screenshot_failed(),
+            Outcome::ShotUnsaved(dir) => notify::screenshot_unsaved(&dir),
             Outcome::Rec { path, secs, bytes, thumb, notify } => {
                 if notify {
                     notify::recording_saved(&path, secs, bytes, thumb);
