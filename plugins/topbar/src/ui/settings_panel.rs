@@ -23,6 +23,7 @@ use super::icons;
 use super::panel::{Along, Button, Content, Cx, Dir, Entry, Exit, Frame, Id, Inset, Look, Place, Rise, Shadow};
 
 mod paint;
+mod shot_page;
 use paint::*;
 pub(crate) use paint::switch;
 
@@ -107,6 +108,7 @@ const CLEAR: i32 = 42;
 const GO_BUTTONS: i32 = 43;
 const GO_DISPLAYS: i32 = 44;
 const GO_APPBTN: i32 = 45;
+const GO_SHOT: i32 = 46;
 const COLOR_ROW: i32 = 100; // + row
 const CHIP: i32 = 2000; // + row * 20 + chip (12 is "as in the theme")
 const OPACITY: i32 = 300;
@@ -179,6 +181,8 @@ pub enum Page {
     Widgets,
     Windows,
     Keys,
+    /// The screenshots: the key, the folder, the name, the format and the upload (under Keys).
+    Shot,
     System,
     Help,
     Reset,
@@ -201,6 +205,7 @@ impl Page {
             "widgets" => Self::Widgets,
             "windows" => Self::Windows,
             "keys" => Self::Keys,
+            "shot" => Self::Shot,
             "system" => Self::System,
             "help" => Self::Help,
             "reset" => Self::Reset,
@@ -233,6 +238,10 @@ pub enum Act {
     AltSpace(bool),
     /// A toast (the text of the mockup for that switch).
     Say(&'static str),
+    /// The Screenshots page: choose the folder, show it in Explorer, open `shot.txt` in Notepad.
+    ShotFolder,
+    ShotOpenFolder,
+    ShotEdit,
 }
 
 /// What the panel needs from the program around it.
@@ -397,6 +406,8 @@ enum K {
     NewsHead,
     News { icon: &'static str, title: String, sub: Vec<String>, first: bool },
     Remove(String),
+    /// A part of the Screenshots page.
+    Shot(shot_page::S),
 }
 
 /// A row of a page of switches, and of what the search finds.
@@ -529,6 +540,15 @@ pub struct SettingsPanel {
     displays: Vec<Display>,
     /// What the layout was made for: the language (texts), so a new language relays out.
     built: Option<(Page, Lang, bool)>,
+    /// The Screenshots page.
+    shot: shot_page::Shot,
+}
+
+impl Drop for SettingsPanel {
+    /// A panel closed while its key button waited: the keyboard is everyone's again.
+    fn drop(&mut self) {
+        self.shot.leave();
+    }
 }
 
 impl SettingsPanel {
@@ -555,7 +575,17 @@ impl SettingsPanel {
             sys,
             displays,
             built: None,
+            shot: shot_page::Shot::new(),
         }
+    }
+
+    /// For the renderer and the tests: the Screenshots page over `text` (what `shot.txt` would hold) instead of the file, on a
+    /// machine with these (`capture`: the keys are the bar's; `webp`: it has a codec), in the state `rec` (`rec`, `bad`), with
+    /// "keep at least one" under the clipboard's switch (`Some(false)`) or the file's.
+    #[must_use]
+    pub fn with_shot(mut self, text: &str, (capture, webp, sending): (bool, bool, bool), rec: &str, warn: Option<bool>) -> Self {
+        self.shot = shot_page::Shot::of(text, capture, webp, sending).showing(rec, warn);
+        self
     }
 
     /// For the renderer: the state a page shows in the mockup's screenshots.
@@ -581,7 +611,19 @@ impl SettingsPanel {
         self
     }
 
+    /// For the renderer: the Screenshots page scrolled this far down (as far as it goes, at most).
+    #[must_use]
+    pub fn scrolled(mut self, px: f32) -> Self {
+        self.shot.scroll = px;
+        self
+    }
+
     fn go(&mut self, page: Page, forward: bool) {
+        self.shot.leave();
+        if page == Page::Shot {
+            self.shot.reload();
+            self.shot.scroll = 0.0;
+        }
         self.page = page;
         self.query.clear();
         self.dir = Some(forward);
@@ -624,6 +666,7 @@ impl SettingsPanel {
             Page::Templates => self.templates_page(&mut b, m),
             Page::Lang => self.lang_page(&mut b, m),
             Page::Layout | Page::Buttons | Page::Displays | Page::AppButtons | Page::Widgets | Page::Windows | Page::Keys | Page::System | Page::Help => self.cat_page(&mut b, m),
+            Page::Shot => shot_page::page(self, &mut b, m),
             Page::Reset => self.confirm_page(&mut b, m, RESET, true),
             Page::Rollback => self.confirm_page(&mut b, m, TRASH, false),
             Page::Upd => self.upd_page(&mut b, m),
@@ -1044,8 +1087,7 @@ impl SettingsPanel {
         };
         // what the installer set up is shown as the machine has it (`id` 0); Alt+Space and PrtSc are the bar's own
         let prt = PRTSC_REGION.get();
-        let capture = style::CAPTURE_KEYS.get();
-        let on = [s.search_key, s.taskmgr_key, s.clipboard, true, capture, prt].into_iter().filter(|&on| on).count();
+        let on = [s.search_key, s.taskmgr_key, s.clipboard, true, prt].into_iter().filter(|&on| on).count();
         let keys = Cat {
             page: Page::Keys,
             go: GO_KEYS,
@@ -1053,7 +1095,7 @@ impl SettingsPanel {
             short: t!("Клавиши", "Shortcuts", ja: "ショートカット", pt: "Atalhos", zh: "快捷键"),
             title: t!("Горячие клавиши", "Keyboard shortcuts", ja: "ショートカット キー", pt: "Atalhos de teclado", zh: "键盘快捷键"),
             sub: t!("Какие сочетания WinRust:RE берёт на себя", "Which shortcuts WinRust:RE takes over", ja: "WinRust:RE が受け持つショートカット", pt: "Quais atalhos o WinRust:RE assume", zh: "WinRust:RE 接管哪些快捷键"),
-            sum: tf!("{} из 6 вкл.", "{} of 6 on", ja: "{} / 6 オン", pt: "{} de 6 ativos", zh: "{} / 6 已开启", on),
+            sum: tf!("{} из 5 вкл.", "{} of 5 on", ja: "{} / 5 オン", pt: "{} de 5 ativos", zh: "{} / 5 已开启", on),
             groups: vec![Grp {
                 title: "",
                 rows: vec![
@@ -1067,10 +1109,14 @@ impl SettingsPanel {
                         on: s.clipboard,
                     },
                     // the bar's own emoji picker (#581): always there while Explorer is not the shell, as upstream's cannot be turned off
-                    R::Sw { id: 0, label: t!("Эмодзи и символы", "Emoji and symbols", ja: "絵文字と記号", pt: "Emoji e símbolos", zh: "表情符号和符号"), sub: t!("И история буфера во вкладке. Когда Проводник не оболочка", "With the clipboard history in a tab. When Explorer is not the shell", ja: "クリップボードの履歴もタブで。エクスプローラーがシェルでないとき", pt: "Com o histórico da área de transferência em uma aba. Quando o Explorer não é o shell", zh: "剪贴板历史记录也在标签中。资源管理器不是外壳时"), kbd: &["Win", "."], on: true },
-                    R::Sw { id: CAPTURE_KEYS, label: t!("Снимки экрана WinRust:RE", "WinRust:RE screenshots", ja: "WinRust:RE のスクリーンショット", pt: "Capturas de tela do WinRust:RE", zh: "WinRust:RE 截图"), sub: t!("Выключено: клавиши достаются Windows и другим программам", "Off: the keys go to Windows and other capture tools", ja: "オフ: キーは Windows やほかのツールへ", pt: "Desligado: as teclas vão para o Windows e outras ferramentas", zh: "关闭时：按键交给 Windows 和其他截图工具"), kbd: &["Win", "Shift", "S"], on: capture },
+                    R::Sw { id: 0, label: t!("Эмодзи и символы", "Emoji and symbols", ja: "絵文字と記号", pt: "Emoji e símbolos", zh: "表情符号和符号"), sub: t!("Окно у курсора, рядом история буфера", "Opens at the cursor, next to clipboard history", ja: "カーソル位置に表示、クリップボード履歴と一緒に", pt: "Abre no cursor, junto ao histórico", zh: "在光标处打开，旁边是剪贴板历史"), kbd: &["Win", "."], on: true },
                     R::Sw { id: BEHAVIOR + 7, label: t!("Снимок выделенной области", "Capture a region", ja: "範囲を選択してキャプチャ", pt: "Capturar uma região", zh: "截取所选区域"), sub: t!("Вместо снимка всего экрана", "Instead of the whole screen", ja: "全画面の代わりに", pt: "Em vez da tela inteira", zh: "代替全屏截图"), kbd: &["PrtSc"], on: prt },
                 ],
+            },
+            // the capture key, the folder, the format and the upload have a page of their own
+            Grp {
+                title: shot_page::title(),
+                rows: vec![R::Link(GO_SHOT, Row::new(shot_page_icon(), t!("Папка, формат и загрузка", "Folder, format and upload", ja: "フォルダー、形式、アップロード", pt: "Pasta, formato e upload", zh: "文件夹、格式和上传")).val(Val::Text(self.shot.summary())))],
             }],
         };
         let system = Cat {
@@ -1380,6 +1426,11 @@ fn colorref(hex: u32) -> u32 {
     ((hex >> 16) & 255) | (hex & 0xff00) | ((hex & 255) << 16)
 }
 
+/// The camera of the Screenshots page.
+const fn shot_page_icon() -> &'static str {
+    "M8.5 6l1.5-2h4l1.5 2H19a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 5 6zM12 9.5a3.25 3.25 0 1 0 0 6.5 3.25 3.25 0 0 0 0-6.5z"
+}
+
 /// A swatch as it is in the current mode: the design's dark literals are colour tokens, so in light mode the first swatches
 /// are the light surfaces and the text shades (and what a click stores is what is shown).
 fn chip(hex: u32) -> u32 {
@@ -1417,7 +1468,7 @@ impl Content for SettingsPanel {
 
     fn size(&mut self, g: &mut Gfx) -> (f32, f32) {
         let (items, h) = self.build(&mut |s, f| g.measure(s, f));
-        self.items = items;
+        let h = self.laid(items, h);
         self.size = (W, h);
         self.built = Some((self.page, lang(), self.tiled));
         self.size
@@ -1427,12 +1478,16 @@ impl Content for SettingsPanel {
         Some((W, 840.0)) // the layout page, with room for its notes under the switches a dock greys out
     }
 
-    /// The main page has the search field: what is typed goes to it.
+    /// The main page has the search field: what is typed goes to it. So does the name field of the Screenshots page, once
+    /// it is clicked.
     fn typing(&self) -> bool {
-        self.page == Page::Main
+        self.page == Page::Main || self.page == Page::Shot && self.shot.focus
     }
 
     fn text(&mut self, ch: char, _cx: &mut Cx) {
+        if self.page == Page::Shot && self.shot.focus {
+            return self.shot.typed(ch);
+        }
         if self.page != Page::Main {
             return;
         }
@@ -1449,6 +1504,10 @@ impl Content for SettingsPanel {
 
     /// Esc empties the search field first.
     fn escape(&mut self) -> bool {
+        if self.page == Page::Shot && self.shot.focus {
+            self.shot.focus = false; // Esc leaves the name field first
+            return true;
+        }
         let used = self.page == Page::Main && !self.query.is_empty();
         self.query.clear();
         used
@@ -1456,18 +1515,37 @@ impl Content for SettingsPanel {
 
     /// The caret of the search field blinks while something is typed in it.
     fn pulse(&self) -> u32 {
+        if self.page == Page::Shot {
+            return self.shot.pulse();
+        }
         if self.page == Page::Main && !self.query.is_empty() { 106 } else { 0 }
+    }
+
+    /// The Screenshots page is longer than the panel: the wheel moves what is under its head.
+    fn wheel(&mut self, _x: f32, _y: f32, up: bool) {
+        if self.page == Page::Shot {
+            self.shot.scroll = (self.shot.scroll + if up { -64.0 } else { 64.0 }).clamp(0.0, self.shot.over);
+        }
+    }
+
+    fn tip(&self, id: i32) -> Option<(String, Rect)> {
+        let text = if self.page == Page::Shot { shot_page::Shot::tip(id) } else { None }?;
+        self.items.iter().find(|it| it.id == id).map(|it| (text, it.r))
     }
 
     fn resized(&mut self, g: &mut Gfx, _now: u64) -> Option<(f32, f32)> {
         let (items, h) = self.build(&mut |s, f| g.measure(s, f));
-        self.items = items;
+        let h = self.laid(items, h);
         let new = (W, h);
         (new != std::mem::replace(&mut self.size, new)).then_some(new)
     }
 
     fn draw(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
         let now = f.now;
+        if self.page == Page::Shot {
+            self.shot.refresh(now);
+            self.shot.tick(now);
+        }
         if self.walls.is_none() || self.page_at.is_none() {
             self.load_walls(c); // when the panel opens and when a page arrives: the wallpaper may have changed
         }
@@ -1492,6 +1570,18 @@ impl Content for SettingsPanel {
         let items = &self.items;
         c.faded(po, |c| {
             c.transformed(0.0, 0.0, 1.0, pdx, 0.0, |c| {
+                if self.page == Page::Shot {
+                    // Back and the head stay; the rest scrolls inside the view under them
+                    let (head, body) = items.split_at(shot_page::FIXED.min(items.len()));
+                    head.iter().for_each(|it| draw_item(c, f, it, &d));
+                    let view = Rect::new(0.0, shot_page::TOP, W, self.size.1 - PAD - shot_page::TOP);
+                    c.clipped(view, |c| body.iter().for_each(|it| draw_item(c, f, it, &d)));
+                    if self.shot.over > 0.0 {
+                        let th = view.h * view.h / (view.h + self.shot.over);
+                        c.fill(Rect::new(W - 5.0, view.y + (view.h - th) * self.shot.scroll / self.shot.over, 3.0, th), 1.5, Rgba::white(0.18));
+                    }
+                    return;
+                }
                 let mut i = 0;
                 while i < items.len() {
                     // one run of items of the same stage rises together
@@ -1522,7 +1612,9 @@ impl Content for SettingsPanel {
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<i32> {
-        self.items.iter().rev().find(|it| it.id != 0 && it.r.contains(x, y)).map(|it| it.id)
+        // (what the Screenshots page has scrolled out of its view is not there to click)
+        let seen = self.page != Page::Shot || (shot_page::TOP..self.size.1 - PAD).contains(&y);
+        self.items.iter().enumerate().rev().find(|(i, it)| it.id != 0 && it.r.contains(x, y) && (seen || *i < shot_page::FIXED)).map(|(_, it)| it.id)
     }
 
     fn click(&mut self, id: i32, b: Button, cx: &mut Cx) {
@@ -1531,7 +1623,7 @@ impl Content for SettingsPanel {
         }
         let act = self.info.act;
         match id {
-            BACK => self.go(if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
+            BACK => self.go(if self.page == Page::Shot { Page::Keys } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
             CLEAR => self.query.clear(),
             i if (THEME..THEME + 3).contains(&i) => {
                 style::set_style(style::ALL[(i - THEME) as usize]);
@@ -1560,6 +1652,12 @@ impl Content for SettingsPanel {
             GO_WIDGETS => self.go(Page::Widgets, true),
             GO_WINDOWS => self.go(Page::Windows, true),
             GO_KEYS => self.go(Page::Keys, true),
+            GO_SHOT => self.go(Page::Shot, true),
+            i if self.page == Page::Shot && (shot_page::KEY..shot_page::QUALITY + 6).contains(&i) => {
+                if let Some(a) = self.shot.press(i) {
+                    cx.run(move || act(a));
+                }
+            }
             GO_SYSTEM => self.go(Page::System, true),
             GO_HELP => self.go(Page::Help, true),
             GO_UPD => self.go(Page::Upd, true),
@@ -1742,6 +1840,10 @@ impl Content for SettingsPanel {
             CANCEL => self.go(Page::Help, false),
             YES => {
                 style::reset_all();
+                if !cfg!(test) {
+                    crate::shot::reset(); // the capture key, the folder, the name and the format; the server's address stays, switched off
+                    self.shot.reload();
+                }
                 super::qs_order::reset(); // the quick settings tiles go back to the design's order too
                 crate::reset_shown(); // the tray icons kept on the bar: none
                 crate::set_stick(false); // windows do not stick to edges
@@ -1805,6 +1907,31 @@ impl Content for SettingsPanel {
 }
 
 impl SettingsPanel {
+    /// Keeps a new layout and returns the panel's height for it. The Screenshots page is taller than its view: what is under
+    /// its head moves up by the scroll, and the panel is as tall as the head and the view.
+    fn laid(&mut self, items: Vec<Item>, h: f32) -> f32 {
+        self.items = items;
+        if self.page != Page::Shot {
+            return h;
+        }
+        let all = h - shot_page::TOP - PAD;
+        let view = all.min(shot_page::VIEW);
+        self.shot.over = all - view;
+        self.shot.scroll = self.shot.scroll.clamp(0.0, self.shot.over);
+        for it in self.items.iter_mut().skip(shot_page::FIXED) {
+            it.r.y -= self.shot.scroll;
+            // (the buttons a row draws inside itself)
+            if let K::Shot(shot_page::S::Key { btn, .. }) = &mut it.k {
+                btn.y -= self.shot.scroll;
+            }
+            if let K::Shot(shot_page::S::Folder { open, btn, .. }) = &mut it.k {
+                open.y -= self.shot.scroll;
+                btn.y -= self.shot.scroll;
+            }
+        }
+        shot_page::TOP + view + PAD
+    }
+
     /// One of the switches of the pages (`BEHAVIOR + n`); the ones the bar shows at once say so in a toast.
     fn toggle(&mut self, n: usize, cx: &mut Cx) {
         use style::{ALTTAB_HOVER, CPU_WIDGET, LOAD_GRAPH, PREVIEW_ON_CLICK, PRTSC_REGION, RAM_WIDGET, TRAY_OTHER_MONITORS};

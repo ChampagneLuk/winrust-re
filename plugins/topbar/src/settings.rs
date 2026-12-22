@@ -23,12 +23,34 @@ pub(crate) unsafe fn settings_toggle() {
 
 /// The island's menu asked for its settings: the panel opens on "Widgets and tray", where the island's group is.
 pub(crate) unsafe fn island_settings() {
+    open_page(Page::Widgets);
+}
+
+/// A note about a screenshot asked for its settings.
+pub(crate) unsafe fn shot_settings() {
+    open_page(Page::Shot);
+}
+
+unsafe fn open_page(page: Page) {
     if ui::panel::is_open(ui::panel::Id::Bar) {
         ui::panel::close();
     }
     let Some(a) = anchor(if i18n::style::SHOW_GEAR.get() { GEAR } else { 0 }) else { return };
     thread::spawn(auto_update_read);
-    ui::panel::open(Box::new(SettingsPanel::new(info(), i18n::style::themes(), Page::Widgets)), a);
+    ui::panel::open(Box::new(SettingsPanel::new(info(), i18n::style::themes(), page)), a);
+}
+
+/// Windows' own "choose a folder" window; `None` when it was closed without a choice.
+unsafe fn pick_folder() -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+    d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+    d.Show(None).ok()?;
+    let name = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+    let path = name.to_string().ok();
+    CoTaskMemFree(Some(name.0.cast()));
+    path
 }
 
 /// What the panel needs to know about the program around it.
@@ -150,6 +172,19 @@ fn act(a: Act) {
                 });
             }
             Act::Say(text) => say(text),
+            Act::ShotEdit => shot::edit_cfg(),
+            Act::ShotOpenFolder => {
+                let dir = shot::folder(&shot::cfg());
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = Command::new("explorer.exe").arg(dir).spawn();
+            }
+            Act::ShotFolder => {
+                // the window takes the focus, so the panel closes: it comes back on the same page with the new folder
+                if let Some(dir) = pick_folder() {
+                    shot::set("folder", &dir);
+                }
+                shot_settings();
+            }
         }
     }
 }

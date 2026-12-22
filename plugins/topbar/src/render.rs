@@ -989,6 +989,24 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 _ => Upd::Idle,
             };
             panel.show(open_row, state, tiled, del, match dir_arg { "fwd" => Some(true), "bwd" => Some(false), _ => None });
+            if page == Page::Shot {
+                // `settings:shot state=<the board's state> [scroll=<px>]`: the page over a made-up settings file, never the machine's
+                let catbox = "upload = 1\nurl = https://catbox.moe/user/api.php\nfile_field = fileToUpload\nfield.reqtype = fileupload";
+                let (text, rec, warn) = match fm_state {
+                    "rec" => ("", "rec", None),
+                    "bad" => ("", "bad", None),
+                    "custom" => ("key = 578\nname = Shot %window %Y-%m-%d %H-%M\nfolder = D:\\Lime\\Screenshots", "", None),
+                    "keep" => ("clipboard = 0", "", Some(true)),
+                    "nofile" => ("file = 0", "", None),
+                    "jpg" => ("format = jpg", "", None),
+                    "upload" | "sending" => (catbox, "", None),
+                    "noaddr" => ("upload = 1", "", None),
+                    _ => ("", "", None),
+                };
+                let low = matches!(fm_state, "jpg" | "nowebp" | "upload" | "sending" | "noaddr"); // these states are at the page's end
+                let scroll = args.iter().find_map(|a| a.strip_prefix("scroll=")).and_then(|v| v.parse().ok()).unwrap_or(if low { 9999.0 } else { 0.0 });
+                panel = panel.with_shot(text, (fm_state != "off", fm_state != "nowebp", fm_state == "sending"), rec, warn).scrolled(scroll);
+            }
             Box::new(panel)
         } else if what == "load" {
             let gap = barui::mon_tip_gap(&barui::shape(style, side, bar_size), bar_size);

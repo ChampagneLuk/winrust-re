@@ -376,6 +376,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         notify::APP_NAME => notify::names_done(),
         ALT_UP if wp == 2 => alt_close(),
         ALT_UP => alt_done(wp == 1),
+        SHOT_UPLOADED => shot::upload_notice(hwnd),
         SNIP if wp == 1 && i18n::style::PRTSC_REGION.get() => snip::open(ui::snip::Kind::Shot), // PrtSc picks a region
         SNIP if wp == 1 => screenshot_notice(hwnd, false),
         SNIP if wp == SNIP_WINDOW => screenshot_notice(hwnd, true), // Alt+PrtSc: the window in front, never a region picker

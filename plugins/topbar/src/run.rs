@@ -189,6 +189,11 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             WIN_ALONE.store(false, Relaxed);
         }
         if k.flags & LLKHF_INJECTED == 0 {
+            // the Screenshots page of the settings waits for a new capture key: the press is its, whatever it is (Esc cancels)
+            if down0 && shot::record_key(k.vkCode) {
+                WIN_ALONE.store(false, Relaxed);
+                return 1;
+            }
             // A remote desktop or VM client in front gets Win, Win+key and Alt+Tab itself (#778); our own switcher, when open, keeps its keys
             if REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed) {
                 WIN_ALONE.store(false, Relaxed); // the lone Win is the other machine's Start, not ours
@@ -209,8 +214,9 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     return 1;
                 }
             }
-            let snip_key = !EXPLORER_UP.load(Relaxed) && k.vkCode == VK_SNAPSHOT as u32;
-            let win_shift_s = k.vkCode == b'S' as u32 && down0 && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_SHIFT);
+            let mods = [(VK_CONTROL, shotcfg::CTRL), (VK_SHIFT, shotcfg::SHIFT), (VK_MENU, shotcfg::ALT), (VK_LWIN, shotcfg::WIN), (VK_RWIN, shotcfg::WIN)].into_iter().filter(|&(vk, _)| held(vk)).fold(0, |m, (_, bit)| m | bit);
+            // the capture key is PrtSc or the one set on the Screenshots page; with Alt it takes the window in front
+            let capture = shotcfg::owned(EXPLORER_UP.load(Relaxed), shot::ALWAYS.load(Relaxed), shot::KEY.load(Relaxed), k.vkCode, down0, mods);
             // Win+Shift+R is the screen recording: starts the picker for one, or stops the one in progress
             let win_shift_r = k.vkCode == b'R' as u32 && down0 && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU);
             if win_shift_r {
@@ -225,20 +231,23 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 snip::cancel();
             }
             // (the switch is read last: a file read, at most once a second, only for these two keys)
-            if (snip_key || win_shift_s) && winrust_common::style::CAPTURE_KEYS.get() {
+            if let Some(what) = capture
+                && winrust_common::style::CAPTURE_KEYS.get()
+            {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    if win_shift_s {
-                        // a key between Win down and up, so Windows does not open its Start menu on the release
+                    if mods & (shotcfg::WIN | shotcfg::ALT) != 0 {
+                        // a key between Win (or Alt) down and up: no Start menu on the release, and the window does not take the
+                        // lone Alt as "open the menu bar"
                         keybd_event(0xE8, 0, 0, 0);
                         keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
                     }
-                    let alt = snip_key && held(VK_MENU);
-                    if alt {
-                        keybd_event(0xE8, 0, 0, 0); // a key between Alt down and up: the window does not take the lone Alt as "open the menu bar"
-                        keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
-                    }
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_wp(snip_key, alt), 0); // wp 1: PrtSc, 0: Win+Shift+S, SNIP_WINDOW: Alt+PrtSc
+                    let wp = match what {
+                        shotcfg::Snip::Region => 0, // Win+Shift+S
+                        shotcfg::Snip::Screen => 1,
+                        shotcfg::Snip::Window => SNIP_WINDOW,
+                    };
+                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, wp, 0);
                 }
                 return 1;
             }

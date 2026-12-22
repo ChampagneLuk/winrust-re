@@ -184,6 +184,7 @@ pub(super) unsafe fn deliver_now(px: Vec<u32>, (w, h): (i32, i32), opts: Opts, c
     // a preview for the notification when no file is saved (the file itself is its own preview)
     let preview = (!save && opts.notify).then(|| temp_png("preview")).filter(|p| shot::write_png(bmp, p));
     match shot::save_bitmap(bmp, clip, save) {
+        Some(Saved { lost: Some(dir), .. }) => outcome(Outcome::ShotUnsaved(dir)),
         Some(s) => outcome(Outcome::Shot { name: s.saved.then_some(s.name), copied: s.copied, size: (w as u32, h as u32), preview: preview.map(|p| p.to_string_lossy().into_owned()), notify: opts.notify }),
         None => outcome(Outcome::ShotFailed),
     }
