@@ -37,6 +37,7 @@ unsafe fn view_sig() -> u64 {
         use i18n::style::{ATTENTION_DOT, DISCORD_COUNT, FIT_CONTENT, GPU_WIDGET, NET_WIDGET};
         (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), GPU_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
         (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon(), i18n::style::SHRINK_ICONS.get()).hash(&mut h);
+        i18n::style::SHOW_HIBERNATE.get().hash(&mut h);
         // the glass: what the bar is made of now (the battery, the session and the system's answer are in it) and its options
         (glass::now(), i18n::style::glass_density(), i18n::style::glass_tint(), i18n::style::GLASS_RIM.get()).hash(&mut h);
         (i18n::style::dock_icon(), i18n::style::dock_search(), i18n::style::dock_full(), i18n::style::DOCK_LIFT.get()).hash(&mut h);
@@ -169,6 +170,7 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         buttons,
         icon: i18n::style::app_icon(),
         recycle: i18n::style::SHOW_RECYCLE.get(),
+        hibernate: i18n::style::SHOW_HIBERNATE.get() && winrust_common::power::can_hibernate(),
         app_gap: f32::from(i18n::style::icon_gap()),
         tray_px: i18n::style::tray_icon_dips(),
         screen: (mon.w() as f32 / s, mon.h() as f32 / s),

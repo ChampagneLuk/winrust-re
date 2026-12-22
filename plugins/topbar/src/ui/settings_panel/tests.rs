@@ -103,7 +103,7 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     // and the page still fits a 900 px screen over its 54 px bar and the 12 px between them (16 more: the notes under the two
     // switches that a dock or a vertical bar greys out)
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
-    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT, SHRINK]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock, the bar's length, and the icons that shrink before "+N"
+    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([0, RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT, SHRINK]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock, the bar's length, and the icons that shrink before "+N"
     assert_eq!(on(Page::Widgets)[..10], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, GO_CAL, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph and the other monitors' tray
     assert_eq!(on(Page::Widgets).len(), 11);
     assert_eq!(on(Page::Windows), [BEHAVIOR + 4, DRAG_SNAP, TILE, BEHAVIOR + 3, BEHAVIOR + 5, GO_APPBTN, ANIM]);

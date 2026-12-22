@@ -73,7 +73,7 @@ pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
             }
         }
         SHOWDESK if left => show_desktop(),
-        POW_R | POW_S if left => power_click(h),
+        POW_R | POW_H | POW_S if left => power_click(h),
         GEAR => settings_toggle(),
         MON_CPU | MON_RAM | MON_GPU if left => load::open_perf(),
         MON_NET if left => load::open_net(),

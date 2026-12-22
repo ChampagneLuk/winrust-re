@@ -39,6 +39,7 @@ const VK_RETURN: u32 = 0x0D;
 pub enum Kind {
     Restart,
     Shutdown,
+    Hibernate,
 }
 
 pub struct PowerPanel {
@@ -90,6 +91,7 @@ impl PowerPanel {
         match self.kind {
             Kind::Restart => t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启"),
             Kind::Shutdown => t!("Завершение работы", "Shut down", ja: "シャットダウン", pt: "Desligar", zh: "关机"),
+            Kind::Hibernate => t!("Гибернация", "Hibernate", ja: "休止状態", pt: "Hibernar", zh: "休眠"),
         }
     }
 
@@ -97,6 +99,7 @@ impl PowerPanel {
         match self.kind {
             Kind::Restart => t!("Перезагрузить", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启"),
             Kind::Shutdown => t!("Выключить", "Shut down", ja: "シャットダウン", pt: "Desligar", zh: "关机"),
+            Kind::Hibernate => t!("В гибернацию", "Hibernate", ja: "休止状態", pt: "Hibernar", zh: "休眠"),
         }
     }
 
@@ -104,6 +107,7 @@ impl PowerPanel {
         match self.kind {
             Kind::Restart => t!("Перезагрузка автоматически через", "Restarting automatically in", ja: "自動再起動まで", pt: "Reiniciando automaticamente em", zh: "自动重启倒计时"),
             Kind::Shutdown => t!("Выключение автоматически через", "Shutting down automatically in", ja: "自動シャットダウンまで", pt: "Desligando automaticamente em", zh: "自动关机倒计时"),
+            Kind::Hibernate => t!("Гибернация автоматически через", "Hibernating automatically in", ja: "自動休止まで", pt: "Hibernando automaticamente em", zh: "自动休眠倒计时"),
         }
     }
 
@@ -111,6 +115,7 @@ impl PowerPanel {
         match self.kind {
             Kind::Restart => t!("Перезагрузка…", "Restarting…", ja: "再起動しています…", pt: "Reiniciando…", zh: "正在重启…"),
             Kind::Shutdown => t!("Завершение работы…", "Shutting down…", ja: "シャットダウンしています…", pt: "Desligando…", zh: "正在关机…"),
+            Kind::Hibernate => t!("Переход в гибернацию…", "Hibernating…", ja: "休止状態にしています…", pt: "Hibernando…", zh: "正在休眠…"),
         }
     }
 
@@ -134,6 +139,7 @@ impl PowerPanel {
         let glyph = match self.kind {
             Kind::Restart => icons::RESTART,
             Kind::Shutdown => icons::POWER,
+            Kind::Hibernate => icons::HIBERNATE,
         };
         // `micIn .7s`: scale .8 to 1 and opacity
         f.rise(0, 700, SPRING, 0.0, 0.8).draw(c, ic, |c| c.icon(glyph, ic, 34.0, 1.8, accent.accent_text(), 0.0));
@@ -155,21 +161,27 @@ impl PowerPanel {
         c.fill(chip, 7.0, Rgba::white(0.1));
         c.text(&count, chip, cf, Rgba::pure_white(1.0), Align::Center);
 
-        // the amber warning
-        let warn = t!(
-            "Несохранённые данные будут потеряны",
-            "Unsaved work in open apps will be lost",
-            ja: "開いているアプリの未保存の作業は失われます",
-            pt: "Trabalho não salvo será perdido",
-            zh: "打开的应用中未保存的内容将丢失"
-        );
         let wf = Font::new(12.0, 400);
-        let wt = c.measure(warn, wf);
-        let ww = 12.0 + 15.0 + 8.0 + wt + 12.0;
-        let w = Rect::new(k.cx() - ww / 2.0, k.y + 213.0, ww, 33.0);
-        c.fill(w, 12.0, WARN_BG);
-        c.icon(TRIANGLE, (w.x + 12.0 + 7.5, w.cy()), 15.0, 2.0, WARN, 0.0);
-        c.text(warn, Rect::new(w.x + 12.0 + 15.0 + 8.0, w.y, wt + 4.0, w.h), wf, WARN, Align::Start);
+        if self.kind == Kind::Hibernate {
+            // nothing is lost: the same place says so, quietly
+            let note = t!("Открытые программы сохранятся", "Open apps are kept as they are", ja: "開いているアプリはそのまま保持されます", pt: "Os aplicativos abertos são mantidos", zh: "打开的应用会保持原样");
+            c.text(note, Rect::new(k.x, k.y + 213.0, CARD_W, 33.0), wf, DIM, Align::Center);
+        } else {
+            // the amber warning
+            let warn = t!(
+                "Несохранённые данные будут потеряны",
+                "Unsaved work in open apps will be lost",
+                ja: "開いているアプリの未保存の作業は失われます",
+                pt: "Trabalho não salvo será perdido",
+                zh: "打开的应用中未保存的内容将丢失"
+            );
+            let wt = c.measure(warn, wf);
+            let ww = 12.0 + 15.0 + 8.0 + wt + 12.0;
+            let w = Rect::new(k.cx() - ww / 2.0, k.y + 213.0, ww, 33.0);
+            c.fill(w, 12.0, WARN_BG);
+            c.icon(TRIANGLE, (w.x + 12.0 + 7.5, w.cy()), 15.0, 2.0, WARN, 0.0);
+            c.text(warn, Rect::new(w.x + 12.0 + 15.0 + 8.0, w.y, wt + 4.0, w.h), wf, WARN, Align::Start);
+        }
 
         let (cancel, action) = self.buttons();
         button(c, f, CANCEL, cancel, t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消"), Rgba::white(0.09), INK);

@@ -39,6 +39,8 @@ pub mod keys {
     pub const GEAR: i32 = -12;
     pub const POW_R: i32 = -15;
     pub const POW_S: i32 = -16;
+    /// Hibernate, between Restart and Shut down (#1046).
+    pub const POW_H: i32 = -19;
     /// The red button of a recording in progress, before the clock.
     pub const REC_I: i32 = -17;
     /// The alarms pill, before the clock (and the recording button).
@@ -338,6 +340,8 @@ pub struct View {
     pub icon: u8,
     /// The Recycle Bin button after Task view (#956).
     pub recycle: bool,
+    /// The Hibernate button between Restart and Shut down (#1046).
+    pub hibernate: bool,
     /// How many dips wider than the design's own the app buttons are (negative: closer together, #866).
     pub app_gap: f32,
     /// The side of a tray icon, dips (#615): the design's 18, or the one the "Tray icons" row picked.
@@ -437,6 +441,7 @@ pub enum Kind {
     Lang,
     Qs,
     Restart,
+    Hibernate,
     Power,
     /// The recording button (`recbar`): a pulsing dot and the time; it stops the recording.
     Rec,
@@ -635,8 +640,9 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         right.push(rsep());
         let qs_len = 24.0 + 18.0 * n_qs as f32 + 12.0 * (n_qs - 1) as f32;
         right.push(b(Kind::Qs, SYS_GRP, 0, qs_len, 40.0, 16.0 + 18.0 * n_qs as f32 + 8.0 * (n_qs - 1) as f32));
-        if v.buttons[4] || v.buttons[5] { right.push(rsep()); }
+        if v.buttons[4] || v.buttons[5] || v.hibernate { right.push(rsep()); }
         if v.buttons[4] { right.push(b(Kind::Restart, POW_R, 0, 38.0, 40.0, 36.0)); }
+        if v.hibernate { right.push(b(Kind::Hibernate, POW_H, 0, 38.0, 40.0, 36.0)); }
         if v.buttons[5] { right.push(b(Kind::Power, POW_S, 0, 38.0, 40.0, 36.0)); }
         right.push(rsep());
     }

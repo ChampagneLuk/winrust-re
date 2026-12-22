@@ -302,6 +302,7 @@ unsafe fn tip_text(h: i32) -> String {
         TRASH => t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站").into(),
         POW_R => t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启").into(),
         POW_S => t!("Завершение работы", "Shut down", ja: "シャットダウン", pt: "Desligar", zh: "关机").into(),
+        POW_H => t!("Гибернация", "Hibernate", ja: "休止状態", pt: "Hibernar", zh: "休眠").into(),
         0 => "Start".into(),
         TAPP => "Hidden icons".into(),
         TAPP2 => t!("Выбрать значки трея для этой панели", "Choose tray icons for this bar", ja: "このバーのトレイ アイコンを選択", pt: "Escolher ícones da bandeja para esta barra", zh: "选择此任务栏的托盘图标").into(),
@@ -468,10 +469,14 @@ unsafe fn hide_tip(bar: HWND) {
 
 // ---------- Restart and Shut down on the bar (#173): one pill between the system group and the clock ----------
 
-/// Restart or shut down after the dialog of the mockup (a minute's countdown; Esc or Cancel refuse), so a stray click does not
-/// end the session.
+/// Restart, shut down or hibernate after the dialog of the mockup (a minute's countdown; Esc or Cancel refuse), so a stray click
+/// does not end the session.
 unsafe fn power_click(key: i32) {
-    let kind = if key == POW_R { ui::power_popup::Kind::Restart } else { ui::power_popup::Kind::Shutdown };
+    let kind = match key {
+        POW_R => ui::power_popup::Kind::Restart,
+        POW_H => ui::power_popup::Kind::Hibernate,
+        _ => ui::power_popup::Kind::Shutdown,
+    };
     ui::panel::toggle(ui::panel::Id::Power, || {
         let a = anchor(key)?;
         Some((Box::new(ui::power_popup::PowerPanel::new(kind, power_run)), a))
@@ -482,7 +487,15 @@ unsafe fn power_click(key: i32) {
 fn power_run(kind: ui::power_popup::Kind) {
     use winrust_common::power::Action;
     // the shared command: a shut down with Fast Startup on is a hybrid one
-    let _ = if kind == ui::power_popup::Kind::Restart { Action::Restart } else { Action::ShutDown }.run();
+    let action = match kind {
+        ui::power_popup::Kind::Restart => Action::Restart,
+        ui::power_popup::Kind::Shutdown => Action::ShutDown,
+        ui::power_popup::Kind::Hibernate => {
+            let _ = Command::new("shutdown.exe").arg("/h").creation_flags(NO_WINDOW).spawn();
+            return;
+        }
+    };
+    let _ = action.run();
 }
 
 /// The bar element under a client point of the bar window (device pixels), straight from the frame's layout table.

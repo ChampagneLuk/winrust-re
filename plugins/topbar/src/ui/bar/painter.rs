@@ -394,6 +394,7 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
         }
         Kind::Qs => qs(c, &lay.qs, v, ink, now),
         Kind::Restart => c.icon(icons::RESTART, (cx, cy), 18.0, 1.9, ink, 0.0),
+        Kind::Hibernate => c.icon(icons::HIBERNATE, (cx, cy), 18.0, 1.9, ink, 0.0),
         Kind::Power => c.icon(icons::POWER, (cx, cy), 18.0, 1.9, ink, 0.0),
         Kind::Clock => clock(c, r, v, pal, dock, vert, (m, now)),
         Kind::Rec => rec_button(c, r, v, a, vert, now),

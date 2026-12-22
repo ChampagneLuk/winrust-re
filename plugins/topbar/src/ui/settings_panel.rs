@@ -167,6 +167,7 @@ const ISLAND_MAX: i32 = 870; // + the place in `style::IslandMax::ALL`
 const ALT_SPACE: i32 = 840;
 // the switches of v0.8.8, from 1500 up: past the glass, the screenshots and the calendars
 const MIDDLE_NEW: i32 = 1500;
+const HIBERNATE: i32 = 1501;
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -315,6 +316,8 @@ pub struct System {
     pub search_key: bool,
     pub taskmgr_key: bool,
     pub clipboard: bool,
+    /// The PC can hibernate (the Hibernate button's switch is greyed where it can not).
+    pub hibernate: bool,
     pub wsearch_off: Option<bool>,
     pub taskbar_hidden: bool,
 }
@@ -1264,6 +1267,7 @@ impl SettingsPanel {
                 sw(BEHAVIOR + 15, t!("Язык ввода", "Input language", ja: "入力言語", pt: "Idioma de entrada", zh: "输入语言"), "", style::SHOW_INPUT_LANGUAGE.get()),
                 sw(BEHAVIOR + 16, t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启"), "", style::SHOW_RESTART.get()),
                 sw(BEHAVIOR + 17, t!("Выключение", "Shutdown", ja: "シャットダウン", pt: "Desligar", zh: "关机"), "", style::SHOW_SHUTDOWN.get()),
+                sw(if s.hibernate { HIBERNATE } else { 0 }, t!("Гибернация", "Hibernate", ja: "休止状態", pt: "Hibernar", zh: "休眠"), if s.hibernate { "" } else { t!("На этом компьютере гибернация выключена", "Hibernation is off on this PC", ja: "この PC では休止状態がオフです", pt: "A hibernação está desativada neste PC", zh: "此电脑已关闭休眠") }, s.hibernate && style::SHOW_HIBERNATE.get()),
                 sw(RECYCLE, t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站"), "", style::SHOW_RECYCLE.get()),
             ] }, Grp { title: "", rows: vec![R::Seg {
                 // here and not beside Size: the layout page is as tall as a 900 px screen lets it be
@@ -2040,9 +2044,10 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
+                    HIBERNATE => &style::SHOW_HIBERNATE,
                     MIDDLE_NEW => &style::MIDDLE_NEW,
                     ISLAND_FOLD => &style::ISLAND_THIN,
                     ISLAND_KEEP => &style::ISLAND_KEEP,

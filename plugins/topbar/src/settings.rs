@@ -149,6 +149,7 @@ fn system() -> System {
         search_key: alt_space(),
         taskmgr_key: pf.join(r"rtaskmgr\rtaskmgr-win32.exe").is_file(),
         clipboard: true, // the bar itself keeps the history (hist.rs)
+        hibernate: winrust_common::power::can_hibernate(),
         wsearch_off: reg_dword(r"SYSTEM\CurrentControlSet\Services\WSearch", "Start").map(|s| s == 4),
         taskbar_hidden: true, // while the bar runs, Windows' own taskbar is hidden (hide_taskbar)
     }

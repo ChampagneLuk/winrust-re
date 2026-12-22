@@ -12,6 +12,7 @@ fn view(apps: usize) -> View {
         start_left: false,
         buttons: [true; 6],
         recycle: false,
+        hibernate: false,
         app_gap: 0.0,
         tray_px: 18.0,
         icon: 0,
@@ -91,6 +92,11 @@ fn the_recycle_bin_the_icon_space_and_the_tray_size_change_the_layout() {
     let plain = lay(&base);
     assert!(plain.rect_of(TRASH).is_none(), "off by default");
     // the Recycle Bin stands after Task view, before Start, and is as wide as it
+    // the Hibernate button stands between Restart and Shut down, only when asked for
+    let hib = lay(&View { hibernate: true, ..view(4) });
+    let x = |key: i32| hib.rect_of(key).map(|r| r.x).unwrap();
+    assert!(x(POW_R) < x(POW_H) && x(POW_H) < x(POW_S));
+    assert!(lay(&view(4)).rect_of(POW_H).is_none());
     let with = lay(&View { recycle: true, ..view(4) });
     let (tv, bin) = (with.rect_of(TASKVIEW).unwrap(), with.rect_of(TRASH).unwrap());
     assert_eq!((bin.w, bin.h), (tv.w, tv.h));
