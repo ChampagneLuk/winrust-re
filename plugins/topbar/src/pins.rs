@@ -767,13 +767,20 @@ pub(crate) unsafe fn on_drop(hwnd: HWND, hd: HDROP) {
             start_toggle();
         }
     } else if let Some((exe, args, manager)) = bars::serving(hwnd, || button_app(h)) {
-        // an app's button has the app open them, like Windows' own taskbar; the app that starts from here must be allowed to
-        // come to the front, the bar never holds the foreground
-        AllowSetForegroundWindow(u32::MAX); // ASFW_ANY
-        match dropopen::plan(&exe, manager) {
-            dropopen::Plan::Open => _ = winrust_common::launch::open_files_with(&exe, &args, &files),
-            dropopen::Plan::Folders => files.iter().filter(|f| std::path::Path::new(f).is_dir()).for_each(|f| open(&wide(f))),
-            dropopen::Plan::Nothing => {}
+        // an app's button has the app open them, like Windows' own taskbar (programs and shortcuts are pinned, as anywhere on
+        // the bar); the app that starts from here must be allowed to come to the front, the bar never holds the foreground
+        let (to_pin, files) = dropopen::split(&files);
+        if !to_pin.is_empty() {
+            to_pin.iter().for_each(|f| pin_exe(f, ""));
+            refresh_buttons();
+        }
+        if !files.is_empty() {
+            AllowSetForegroundWindow(u32::MAX); // ASFW_ANY
+            match dropopen::plan(&exe, manager) {
+                dropopen::Plan::Open => _ = winrust_common::launch::open_files_with(&exe, &args, &files),
+                dropopen::Plan::Folders => files.iter().filter(|f| std::path::Path::new(f).is_dir()).for_each(|f| open(&wide(f))),
+                dropopen::Plan::Nothing => {}
+            }
         }
     } else if h == MORE {
         // refused: "+N" stands for many apps, none of which was aimed at, and it is no empty place of the bar to pin to
