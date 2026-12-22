@@ -546,7 +546,11 @@ fn own_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
         (unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut i) } != 0).then_some((i.dwVolumeSerialNumber, i.nFileIndexHigh, i.nFileIndexLow))
     };
     let (file, itself) = (std::fs::File::open(path)?, std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?);
-    if id(&file).is_none() || id(&file) != id(&itself) {
+    // that looked at the last name only. A junction in a folder above leads elsewhere: what is found there has to be the user's own
+    // (a folder of theirs moved to another drive by a junction still copies)
+    let root: PathBuf = path.components().take_while(|c| matches!(c, std::path::Component::Prefix(_) | std::path::Component::RootDir)).collect();
+    let straight = path.strip_prefix(&root).is_ok_and(|rest| winrust_common::trust::lands_at(&file, &root, rest));
+    if id(&file).is_none() || id(&file) != id(&itself) || !(straight || winrust_common::trust::own(&file)) {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     let mut bytes = Vec::new();
@@ -660,6 +664,29 @@ mod tests {
         if std::os::windows::fs::symlink_file(&f, &link).is_ok() {
             assert_eq!(super::own_bytes(&link).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // only reads, a file of Windows' own reached through a junction of a temp folder
+    #[test]
+    fn a_junction_above_the_picture_does_not_lead_to_a_file_that_is_not_the_users() {
+        let dir = std::env::temp_dir().join(format!("winrust-shot-junction-{}", std::process::id()));
+        let _ = std::fs::remove_dir(dir.join("j"));
+        std::fs::create_dir_all(dir.join("mine")).unwrap();
+        let link = dir.join("j");
+        let system = winrust_common::system::system32();
+        let o = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&system).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(super::own_bytes(&system.join("cmd.exe")).is_ok(), "no link on the way");
+        let through = super::own_bytes(&link.join("cmd.exe"));
+        std::fs::remove_dir(&link).unwrap(); // before anything can fail: a junction into Windows is not left in a temp folder
+        assert_eq!(through.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        // the user's own file through a junction of their own is still theirs
+        std::fs::write(dir.join("mine").join("a.png"), "x").unwrap();
+        let o = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(dir.join("mine")).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(super::own_bytes(&link.join("a.png")).unwrap(), b"x");
+        std::fs::remove_dir(&link).unwrap(); // the junction first: nothing below is reached through it
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

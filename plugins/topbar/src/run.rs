@@ -349,7 +349,7 @@ unsafe fn own_key(vk: u32, down: bool) -> Option<bool> {
     let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
     let mods = [(VK_CONTROL, keys::CTRL), (VK_SHIFT, keys::SHIFT), (VK_MENU, keys::ALT), (VK_LWIN, keys::WIN), (VK_RWIN, keys::WIN)].into_iter().filter(|&(vk, _)| held(vk)).fold(0, |m, (_, bit)| m | bit);
     let keys = keys::now();
-    match keys.hit(vk, mods, EXPLORER_UP.load(Relaxed)) {
+    let ours = match keys.hit(vk, mods, EXPLORER_UP.load(Relaxed)) {
         keys::Hit::Default => None,
         _ if mods & (keys::CTRL | keys::ALT) == keys::CTRL | keys::ALT && held(VK_RMENU) => None, // AltGr types (see `ctrl_alt_key`)
         keys::Hit::Run(keys::Act::Terminal) if !keys.moved(keys::Act::Terminal) && !TERMINAL.load(Relaxed) => None,
@@ -369,7 +369,13 @@ unsafe fn own_key(vk: u32, down: bool) -> Option<bool> {
             }
             Some(false)
         }
+    };
+    // a press that is not taken: the release of the one before never came (the secure desktop, an elevated window), and the next
+    // release is not the hook's to swallow
+    if down && ours != Some(true) {
+        let _ = OWN_KEY_DOWN.compare_exchange(vk, 0, Relaxed, Relaxed);
     }
+    ours
 }
 
 /// `SHORTCUT`: does action `n` of `keys::ACTIONS`, most by the message its default key posts.
@@ -687,6 +693,14 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_whose_release_never_came_does_not_swallow_the_next_one() {
+        // F24 is no action's key: nothing is posted and no key is sent
+        OWN_KEY_DOWN.store(0x87, Relaxed);
+        // SAFETY: reads the keyboard's state only.
+        unsafe { assert_eq!((own_key(0x87, true), own_key(0x87, false)), (None, None)) };
+    }
 
     #[test]
     fn a_screenshot_tool_is_known_by_its_exe_and_session() {

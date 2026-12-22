@@ -116,14 +116,22 @@ pub(crate) fn refresh(hid: bool) {
     if READING.swap(true, Relaxed) {
         return;
     }
+    /// Lets the next reading start, however this one ended.
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            READING.store(false, Relaxed);
+        }
+    }
     thread::spawn(move || {
+        let done = Done;
         read_paired();
         if hid {
             // SAFETY: reads through handles of its own; see `Hid`.
             let found = unsafe { hid_devices() };
             with(|s| s.hid = found);
         }
-        READING.store(false, Relaxed);
+        drop(done);
         ui::panel::refresh();
     });
 }
@@ -412,8 +420,12 @@ impl Hid {
             return None;
         }
         let ok = if write { WriteFile(self.0, p, n as u32, null_mut(), &mut ov) } else { ReadFile(self.0, p, n as u32, null_mut(), &mut ov) };
+        if ok == 0 && GetLastError() != ERROR_IO_PENDING {
+            CloseHandle(ov.hEvent);
+            return None; // refused at once: nothing is on its way, and a wait for it would never end
+        }
         let mut got = 0u32;
-        let done = (ok != 0 || GetLastError() == ERROR_IO_PENDING) && WaitForSingleObject(ov.hEvent, 1500) == WAIT_OBJECT_0 && GetOverlappedResult(self.0, &ov, &mut got, 0) != 0;
+        let done = WaitForSingleObject(ov.hEvent, 1500) == WAIT_OBJECT_0 && GetOverlappedResult(self.0, &ov, &mut got, 0) != 0;
         if !done {
             CancelIoEx(self.0, &ov);
             GetOverlappedResult(self.0, &ov, &mut got, 1); // the buffer must outlive the cancelled request
@@ -436,7 +448,7 @@ unsafe fn hid_devices() -> Vec<(Dev, bool)> {
     let mut add = |name: String, kind, pct: u8, bt| out.push((Dev { key: name.clone(), name, kind, connected: true, audio: false, charge: Some(pct) }, bt));
     for (s, path) in &paths {
         if let Some((edge, bt)) = dualsense_path(s)
-            && let Some(pct) = Hid::open(path).and_then(|h| read_dualsense(&h))
+            && let Some(pct) = Hid::open(path).and_then(|h| read_dualsense(&h, bt, |h, r| _ = HidD_GetFeature(h.0, r.as_mut_ptr().cast(), 41)))
         {
             add(if edge { "DualSense Edge" } else { "DualSense" }.into(), Kind::Pad, pct, bt);
         }
@@ -475,26 +487,33 @@ fn hidpp_pair(short: &str, long: &str) -> bool {
     long.replace("&col02", "&col01").split('#').nth(1) == short.split('#').nth(1) && inst(long) == inst(short) && long.contains("&col02")
 }
 
-unsafe fn read_dualsense(h: &Hid) -> Option<u8> {
+/// `feature` asks the pad for a feature report: its calibration (0x05) on the cable, as before. Over Bluetooth nothing is asked:
+/// that request switches the pad from its short report 0x01 (no battery) to the full 0x31, and DirectInput games cannot read the
+/// pad then until it is switched off and on. The level is there only when a game or Steam has switched it already.
+unsafe fn read_dualsense(h: &Hid, bt: bool, feature: impl FnOnce(&Hid, &mut [u8])) -> Option<u8> {
     let mut r = [0u8; 128];
-    // over Bluetooth the pad sends the short report 0x01 (no battery) until its calibration (feature 0x05) is read; reading it
-    // switches the pad to the full report 0x31, as Steam and games do
-    r[0] = 0x05;
-    HidD_GetFeature(h.0, r.as_mut_ptr().cast(), 41);
+    if !bt {
+        r[0] = 0x05;
+        feature(h, &mut r);
+    }
     for _ in 0..30 {
         let n = h.read(&mut r)?;
-        if let Some(p) = dualsense_level(&r[..n]) {
+        if let Some(p) = dualsense_level(&r[..n], bt) {
             return Some(p);
+        }
+        if bt && r[0] == 0x01 {
+            break; // the short mode: no report of this pad has a level
         }
     }
     None
 }
 
-/// The level in a DualSense input report: USB 0x01 (64 bytes) or Bluetooth 0x31; low nibble 0..10, high nibble 2 = full.
-fn dualsense_level(r: &[u8]) -> Option<u8> {
+/// The level in a DualSense input report: USB 0x01 (64 bytes) or Bluetooth 0x31; low nibble 0..10, high nibble 2 = full. Windows
+/// pads a short report to the longest one's length, so over Bluetooth a long 0x01 says nothing either.
+fn dualsense_level(r: &[u8], bt: bool) -> Option<u8> {
     let b = match (r.first(), r.len()) {
         (Some(0x31), n) if n > 54 => r[54],
-        (Some(0x01), n) if n >= 64 => r[53],
+        (Some(0x01), n) if !bt && n >= 64 => r[53],
         _ => return None,
     };
     Some(if b >> 4 == 2 { 100 } else { ((b & 0x0f) * 10 + 5).min(100) })
@@ -628,16 +647,60 @@ mod tests {
     fn a_dualsense_says_its_level_on_the_cable_and_on_bluetooth() {
         let mut bt = [0u8; 78];
         (bt[0], bt[54]) = (0x31, 0x07);
-        assert_eq!(dualsense_level(&bt), Some(75));
+        assert_eq!(dualsense_level(&bt, true), Some(75));
         bt[54] = 0x2a; // full
-        assert_eq!(dualsense_level(&bt), Some(100));
+        assert_eq!(dualsense_level(&bt, true), Some(100));
         let mut usb = [0u8; 64];
         (usb[0], usb[53]) = (0x01, 0x1a); // charging, level 10
-        assert_eq!(dualsense_level(&usb), Some(100));
-        assert_eq!(dualsense_level(&[0x01; 10]), None, "Bluetooth's short report has no battery");
+        assert_eq!(dualsense_level(&usb, false), Some(100));
+        assert_eq!(dualsense_level(&[0x01; 10], true), None, "Bluetooth's short report has no battery");
         assert_eq!(dualsense_path(r"\\?\hid#vid_054c&pid_0ce6&mi_03#8&1#{4d1e55b2}"), Some((false, false)));
         assert_eq!(dualsense_path(r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0df2#9&1#{4d1e55b2}"), Some((true, true)));
         assert_eq!(dualsense_path(r"\\?\hid#vid_046d&pid_c547&mi_02&col01#c&1&0&0000#{4d1e55b2}"), None);
+    }
+
+    /// A pipe of this test's own in place of a device: its server end and a `Hid` on its client end.
+    unsafe fn pipe(tag: &str) -> (HANDLE, Hid) {
+        use windows_sys::Win32::{Storage::FileSystem::PIPE_ACCESS_DUPLEX, System::Pipes::CreateNamedPipeW};
+        let name = wide(&format!(r"\\.\pipe\winrust-test-{tag}-{}", std::process::id()));
+        let server = CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX, 0, 1, 4096, 4096, 0, null());
+        assert!(server != INVALID_HANDLE_VALUE);
+        (server, Hid::open(&name).expect("the client end"))
+    }
+
+    #[test]
+    fn a_read_or_a_write_that_is_refused_at_once_is_not_waited_for() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || unsafe {
+            let (server, hid) = pipe("gone");
+            CloseHandle(server); // the device went away: every request now fails at once, none is pending
+            let mut b = [0u8; 8];
+            tx.send((hid.read(&mut b), hid.write(&b))).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok((None, false)), "it never came back");
+    }
+
+    #[test]
+    fn a_dualsense_on_bluetooth_is_only_listened_to() {
+        // SAFETY: a pipe of our own stands for the pad; no device is opened and no report goes to one.
+        unsafe {
+            let (server, hid) = pipe("pad");
+            let read = |report: &[u8], bt| {
+                let (mut n, mut asked) = (0, false);
+                assert!(WriteFile(server, report.as_ptr(), report.len() as u32, &mut n, null_mut()) != 0);
+                (read_dualsense(&hid, bt, |_, _| asked = true), asked)
+            };
+            let mut full = [0u8; 78];
+            (full[0], full[54]) = (0x31, 0x07);
+            assert_eq!(read(&full, true), (Some(75), false), "no feature request over Bluetooth");
+            let mut short = [0u8; 78]; // the short report as Windows pads it
+            short[0] = 0x01;
+            assert_eq!(read(&short, true), (None, false), "nothing rather than a made-up level");
+            let mut usb = [0u8; 64];
+            (usb[0], usb[53]) = (0x01, 0x04);
+            assert_eq!(read(&usb, false), (Some(45), true), "the cable is as it was");
+            CloseHandle(server);
+        }
     }
 
     #[test]
