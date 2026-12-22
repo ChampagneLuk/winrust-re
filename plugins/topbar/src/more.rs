@@ -73,7 +73,7 @@ fn act(key: i32, b: ui::panel::Button) {
     bars::serving(BAR_OF.get(), || unsafe {
         // the popup's click brings no wParam: the same bits from the keyboard (MK_LBUTTON 1, MK_SHIFT 4, MK_CONTROL 8)
         let held = |vk: u16| GetKeyState(i32::from(vk)) < 0;
-        let keys = 1 | usize::from(held(VK_SHIFT)) * 4 | usize::from(held(VK_CONTROL)) * 8;
+        let keys = 1 | (usize::from(held(VK_SHIFT)) * 4) | (usize::from(held(VK_CONTROL)) * 8);
         match press_of(b, shift_click(WM_LBUTTONDOWN, keys), i18n::style::MIDDLE_NEW.get()) {
             Press::List => jump_list(key),
             Press::Instance => launch_instance(key),
