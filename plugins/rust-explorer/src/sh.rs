@@ -42,6 +42,11 @@ fn purge_flags(op: Op) -> Option<FILEOPERATION_FLAGS> {
 /// into the folder it came from still becomes "name - Copy". Renaming every clash on the quiet doubled folders and left the old file
 /// under the name people open (#433).
 pub fn fileop(h: *mut c_void, op: Op, from: &[PathBuf], to: &PathBuf) -> Result<()> {
+    if matches!(op, Op::Copy | Op::Move)
+        && let Some(why) = crate::jobs::into_itself(from, to)
+    {
+        return Err(Error::new(E_INVALIDARG, why));
+    }
     unsafe {
         let fo: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         fo.SetOwnerWindow(HWND(h))?;

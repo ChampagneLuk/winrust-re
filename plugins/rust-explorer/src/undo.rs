@@ -175,6 +175,11 @@ fn by_name(paths: &[PathBuf], dir: &Path) -> Vec<(PathBuf, PathBuf)> {
 /// # Errors
 /// What the shell said (the cancel of its box included).
 pub fn shell_paste(h: *mut c_void, cut: bool, paths: &[PathBuf], dir: &PathBuf) -> windows::core::Result<()> {
+    // said here: the callers (a drop, a paste) drop the error, and the shell has no box of its own for this refusal
+    if let Some(why) = jobs::into_itself(paths, dir) {
+        crate::warn(h, &why);
+        return Err(windows::Win32::Foundation::E_ABORT.into());
+    }
     let plan = by_name(paths, dir);
     let clear = plan.len() != paths.len() || jobs::clashes(paths, dir) || plan.iter().any(|(a, b)| lower(a) == lower(b));
     let r = sh::fileop(h, if cut { sh::Op::Move } else { sh::Op::Copy }, paths, dir);

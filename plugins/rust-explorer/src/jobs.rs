@@ -201,7 +201,17 @@ fn reserve<T>(path: &Path, is_dir: bool, make: impl Fn(&Path) -> std::io::Result
 
 /// Plain paths on a drive (not shell items like a phone or a library), and the destination not inside a source.
 pub fn can_fast_copy(from: &[PathBuf], to: &Path) -> bool {
-    to.is_dir() && to.has_root() && !from.is_empty() && from.iter().all(|p| p.has_root() && fs::symlink_metadata(p).is_ok() && !to.starts_with(p))
+    to.is_dir() && to.has_root() && !from.is_empty() && from.iter().all(|p| p.has_root() && fs::symlink_metadata(p).is_ok()) && into_itself(from, to).is_none()
+}
+
+/// Why nothing may be copied or moved: `to` is one of `from` or lies in it, however either is spelled (another case, a junction,
+/// `\\?\`, a mapped or substituted drive).
+pub fn into_itself(from: &[PathBuf], to: &Path) -> Option<String> {
+    let parts = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (plain, target) = (parts(to), parts(&real(to)));
+    let src = from.iter().find(|s| !s.as_os_str().is_empty() && (plain.starts_with(&parts(s)) || target.starts_with(&parts(&real(s)))))?;
+    Some(tf!("Папку нельзя скопировать или переместить в неё саму: {}", "A folder cannot be copied or moved into itself: {}", ja: "フォルダーを自身の中にコピーまたは移動することはできません: {}", pt: "Uma pasta não pode ser copiada ou movida para dentro dela mesma: {}", zh: "无法将文件夹复制或移动到其自身内部：{}", src.display()))
 }
 
 /// `p` is the very item sitting at `dst` (the same folder, maybe spelled differently: the clipboard and the address bar can differ).
@@ -351,6 +361,9 @@ fn copy_now(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Res
 
 /// [`copy_now`] that says where each of `from` went (source, the path it got in `to`).
 fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    if let Some(why) = into_itself(from, to) {
+        return Err(why);
+    }
     let mut entries = vec![];
     let mut links = vec![];
     let mut placed = vec![];
@@ -674,6 +687,29 @@ mod tests {
         extract_one(&d.join("out.zip"), &d.join("back")).unwrap();
         assert_eq!(fs::read_to_string(d.join("back/a (2).txt")).unwrap(), "second");
         assert!(d.join("back/sub (2)/two.txt").is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_is_never_put_into_itself_however_it_is_spelled() {
+        let d = tmp("intoself");
+        let (src, sub, alias) = (d.join("src"), d.join("src").join("sub"), d.join("alias"));
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir(d.join("other")).unwrap();
+        fs::write(src.join("keep.txt"), "safe").unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&alias).arg(&src).output().unwrap().status.success());
+        let from = std::slice::from_ref(&src);
+        assert!(!can_fast_copy(from, &d.join("SRC").join("Sub")), "another case");
+        assert!(!can_fast_copy(from, &alias.join("sub")), "through a junction");
+        assert!(!can_fast_copy(from, &fs::canonicalize(&sub).unwrap()), r"a \\?\ spelling");
+        assert!(!can_fast_copy(std::slice::from_ref(&alias), &sub), "the source is the junction");
+        assert!(can_fast_copy(from, &d.join("other")) && can_fast_copy(&[src.join("keep.txt")], &sub), "no folder into itself here");
+        // the copier and the shell's operation refuse on their own, before anything is touched
+        assert!(copy_now(from, &alias.join("sub"), true, &Progress::new(String::new())).is_err());
+        assert!(crate::sh::fileop(std::ptr::null_mut(), crate::sh::Op::Move, from, &alias.join("sub")).is_err());
+        assert_eq!(fs::read_to_string(src.join("keep.txt")).unwrap(), "safe");
+        assert_eq!(fs::read_dir(&sub).unwrap().count(), 0);
+        let _ = fs::remove_dir(&alias);
         let _ = fs::remove_dir_all(&d);
     }
 
