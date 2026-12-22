@@ -489,7 +489,7 @@ fn selftest() -> i32 {
     rep.check(title(hwnd).starts_with("D:") || title(hwnd) == r"C:\", &format!("Enter in the address box opens what was typed or says it cannot (title {})", title(hwnd)));
     // the menus
     click_id(hwnd, row_id(ID_LIST, 1), true);
-    rep.check(probe::with_core(hwnd, |c| c.ov.modal()) == Some(true) && has(hwnd, menu_row_id(0, 0)), "the right button over a row opens the menu (there is no bar here)");
+    rep.check(probe::with_core(hwnd, |c| c.ov.modal()) == Some(true) && has(hwnd, menu_row_id(0, 1)), "the right button over a row opens the menu (there is no bar here)");
     key(hwnd, 0x1B);
     rep.check(probe::with_core(hwnd, |c| c.ov.modal()) == Some(false), "Esc closes it");
     click_id(hwnd, ID_MORE, false);

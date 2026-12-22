@@ -76,8 +76,6 @@ pub struct Found {
     pub rows: Vec<Row>,
     /// What the line over the results adds ("stopped early", the other layout's query).
     pub more: String,
-    /// The rust-search service answered (otherwise folders were walked).
-    pub indexed: bool,
     /// Where it looked.
     pub scope: Scope,
 }

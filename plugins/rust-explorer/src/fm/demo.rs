@@ -20,10 +20,10 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 42] = [
+pub const STATES: [&str; 47] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copy", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
     "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts", "new-menu", "view-menu", "tab-tear",
-    "close-ask", "copy-details", "copy-paused", "copy-paused-row", "copy-calc", "copy-queue", "copy-queue-row", "copy-failed", "copy-done", "copy-cancelled",
+    "search-pc", "icons-xl", "icons-m", "icons-s", "icons-s-pictures", "close-ask", "copy-details", "copy-paused", "copy-paused-row", "copy-calc", "copy-queue", "copy-queue-row", "copy-failed", "copy-done", "copy-cancelled",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -287,7 +287,7 @@ impl Backend for Fake {
             Some(Scope::Drive) => walk(&fs, &drive, &q, 0, &mut rows),
             _ => walk(&fs, dir, &q, 0, &mut rows),
         }
-        Some(Found { rows, more: String::new(), indexed: false, scope: scope.unwrap_or(Scope::Folder) })
+        Some(Found { rows, more: String::new(), scope: scope.unwrap_or(Scope::Folder) })
     }
 
     fn flag(&self, f: Flag) -> bool {
@@ -510,16 +510,28 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
             fm.tabs = vec![p(&format!(r"{HOME}\Music"))];
             go(&mut fm, &format!(r"{HOME}\Music"), &mut cx);
         }
-        "search" | "nothing-found" => {
-            go(&mut fm, r"C:\", &mut cx);
-            fm.srch.set_text(if state == "search" { "read" } else { "zzzz" });
-            fm.run_search(if state == "search" { "read" } else { "zzzz" }, &mut cx);
+        "search" | "search-pc" | "nothing-found" => {
+            if state != "nothing-found" {
+                fm.tabs[0] = p(r"C:\Projects\WinRust");
+            }
+            go(&mut fm, if state == "nothing-found" { r"C:\" } else { r"C:\Projects\WinRust" }, &mut cx);
+            fm.scope = Some(if state == "search-pc" { Scope::Pc } else { Scope::Folder });
+            fm.srch.set_text(if state == "nothing-found" { "zzzz" } else { "read" });
+            fm.run_search(if state == "nothing-found" { "zzzz" } else { "read" }, &mut cx);
         }
         "large-icons" => {
             fm.tabs = vec![p(&pics)];
             fm.view = View::Icons;
             go(&mut fm, &pics, &mut cx);
             fm.select_names(&["mountains.jpg".to_string()]);
+        }
+        "icons-xl" | "icons-m" | "icons-s" | "icons-s-pictures" => {
+            fm.view = View::Icons;
+            fm.tile = match state { "icons-xl" => 3, "icons-m" => 1, _ => 0 };
+            let at = if state == "icons-s-pictures" { pics.as_str() } else { r"C:\" };
+            fm.tabs[0] = p(at);
+            go(&mut fm, at, &mut cx);
+            fm.select_names(&[if state == "icons-s-pictures" { "mountains.jpg" } else { "Projects" }.to_string()]);
         }
         "grouped" | "grouped-icons" => {
             fm.view = if state == "grouped" { View::List } else { View::Icons };
@@ -558,6 +570,7 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
         "searching" => {
             fake.slow.store(true, Relaxed);
+            fm.scope = Some(Scope::Pc);
             fm.srch.set_text("report");
             fm.run_search("report", &mut cx);
         }
@@ -589,7 +602,7 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
         "view-menu" => fm.hook = Hook::ViewMenu,
         // the second tab in the hand, pulled off the strip
-        "tab-tear" => (fm.tab_drag, fm.tab_out) = (Some(1), true),
+        "tab-tear" => (fm.tab_drag, fm.tab_out, fm.tab_at) = (Some(1), true, (560.0, 190.0)),
         "new-menu" => {
             let t = |ext: &str, name: &str| super::newtypes::NewType { ext: ext.into(), name: name.into(), make: super::newtypes::Make::Empty };
             fm.new_types = vec![t(".zip", "Compressed (zipped) folder"), t(".xlsx", "Microsoft Excel Worksheet"), t(".docx", "Microsoft Word Document"), t(".rtf", "Rich Text Document")];

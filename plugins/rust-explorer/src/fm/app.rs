@@ -255,6 +255,7 @@ impl Fm {
 
     /// The pointer moved with a tab in its hand: along the strip the tab changes places, far from it the tab is on its way out.
     fn move_tab(&mut self, x: f32, y: f32) {
+        self.tab_at = (x, y);
         self.tab_out = self.tabs.len() > 1 && (y > super::draw::CAPTION_H + 48.0 || y < -48.0 || x < -48.0 || x > self.geo.size.0 + 48.0);
         if !self.tab_out {
             self.drag_tab(x);

@@ -217,15 +217,43 @@ impl Fm {
     // -----------------------------------------------------------------------------------------------------------------
     // the caption: tabs
 
-    /// Under the pointer while a tab is off the strip: what letting go does.
+    /// While a tab is off the strip: the little window it becomes, under the pointer, and what letting go does.
     fn tear_hint(&self, c: &mut Canvas<'_>, f: &Frame<'_>) {
-        let (Some(_), true) = (self.tab_drag, self.tab_out) else { return };
-        let label = t!("Отпустите: вкладка откроется в своём окне", "Release to open the tab in its own window", ja: "放すとタブが別のウィンドウで開きます", pt: "Solte para abrir a guia em outra janela", zh: "松开即可在新窗口中打开标签页");
+        let (Some(i), true) = (self.tab_drag, self.tab_out) else { return };
+        let dir = if i == self.active { &self.dir } else { let Some(d) = self.tabs.get(i) else { return }; d };
+        const W: f32 = 240.0;
+        const H: f32 = 142.0;
+        // (the pointer may be far outside the window: the picture stays at its edge)
+        let x = (self.tab_at.0 - 60.0).clamp(8.0, (f.size.0 - W - 8.0).max(8.0));
+        let y = (self.tab_at.1 - 16.0).clamp(8.0, (f.size.1 - H - 10.0 - 28.0 - 8.0).max(8.0));
+        let r = Rect::new(x, y, W, H);
+        c.outside(r, 12.0, |c| c.shadow(r, 12.0, 24.0, 60.0, Rgba::css(0, 0, 0, 0.5)));
+        c.masked(r, 12.0, Xf::NONE, |c| {
+            c.fill(r, 0.0, WIN);
+            c.fill(Rect::new(x, y, W, 38.0), 0.0, BAR);
+            c.fill(Rect::new(x, y + 38.0, 56.0, H - 38.0), 0.0, SIDE);
+            c.fill(Rect::new(x + 55.0, y + 38.0, 1.0, H - 38.0), 0.0, ink(0.05));
+            // the tab
+            let label = self.label_of(dir);
+            let font = Font::new(13.0, 600);
+            let lw = c.measure(&label, font).ceil().min(W - 10.0 - 45.0);
+            let tab = Rect::new(x + 5.0, y + 5.0, 9.0 + 16.0 + 8.0 + lw + 12.0, 28.0);
+            c.fill(tab, 8.0, ink(0.10));
+            plates_icon(c, self.icon_of_dir(dir), (tab.x + 17.0, tab.cy()), 16.0);
+            c.text_fit(&label, Rect::new(tab.x + 33.0, tab.y, lw + 1.0, tab.h), font, T1, Align::Start);
+            // its rows
+            for (k, part) in [0.70, 0.54, 0.62, 0.40].into_iter().enumerate() {
+                c.fill(Rect::new(x + 56.0 + 14.0, y + 38.0 + 14.0 + 18.0 * k as f32, (W - 56.0 - 28.0) * part, 8.0), 4.0, ink(0.09));
+            }
+        });
+        c.ring(r.inset(-1.0), 13.0, 1.0, Rgba::css(0, 0, 0, 0.5));
+        c.ring(r, 12.0, 1.0, ink(0.12));
+        let label = t!("Отпустите, чтобы открыть в своём окне", "Release to open in its own window", ja: "放すと別のウィンドウで開きます", pt: "Solte para abrir em outra janela", zh: "松开即可在新窗口中打开");
         let w = c.measure(label, SMALL).ceil() + 24.0;
-        let r = Rect::new((f.size.0 - w) / 2.0, CAPTION_H + 10.0, w, 30.0);
-        c.shadow(r, 8.0, 4.0, 14.0, Rgba::css(0, 0, 0, 0.4));
-        c.fill(r, 8.0, BAR);
-        c.ring(r, 8.0, 1.0, accent().alpha(0.6));
+        let r = Rect::new(x.min(f.size.0 - w - 8.0), y + H + 10.0, w, 28.0);
+        c.outside(r, 8.0, |c| c.shadow(r, 8.0, 8.0, 24.0, Rgba::css(0, 0, 0, 0.35)));
+        c.fill(r, 8.0, winrust_ui::widgets::look::MENU_SOLID);
+        c.ring(r, 8.0, 1.0, ink(0.10));
         c.text(label, r, SMALL, T1, Align::Center);
     }
 
@@ -267,9 +295,8 @@ impl Fm {
                 c.ring(r, 9.0, 1.5, accent());
             }
             let dragging = self.tab_drag == Some(i);
-            if dragging {
-                // off the strip it is on its way out: the ring says it is in the hand
-                c.ring(r, 9.0, if self.tab_out { 2.0 } else { 1.0 }, accent().alpha(if self.tab_out { 1.0 } else { 0.5 }));
+            if dragging && !self.tab_out {
+                c.ring(r, 9.0, 1.0, accent().alpha(0.5));
             }
             plates_icon(c, kinds[i], (r.x + 10.0 + 8.0, r.cy()), 16.0);
             let label_w = (tw - 10.0 - 16.0 - 8.0 - 8.0 - 22.0 - 4.0).max(0.0);
@@ -280,6 +307,11 @@ impl Fm {
             if show > 0.0 {
                 c.fill(xr, 6.0, ink(0.12 * xhot.hover * show));
                 c.icon(CLOSE_X, (xr.cx(), xr.cy()), 10.0, 2.8, T3.fade(show), 0.0);
+            }
+            if dragging && self.tab_out {
+                // off the strip it is on its way out: 40 % of it is left here
+                c.fill(r, 9.0, BAR.alpha(0.6));
+                c.ring(r, 9.0, 1.0, ink(0.2));
             }
             if hot.focus {
                 c.ring(r.inset(-1.0), 10.0, 2.0, look_ring());
@@ -606,18 +638,19 @@ impl Fm {
             // where to look: chips at the right end of the line, the one the results are of lit
             let mut x = r.x + r.w - 12.0;
             for (i, (s, label)) in self.scopes().into_iter().enumerate().rev() {
-                let cw = c.measure(&label, SMALL).ceil() + 18.0;
+                let font = Font::new(12.0, 500);
+                let cw = c.measure(&label, font).ceil() + 20.0;
                 x -= cw;
-                let b = Rect::new(x, y + (INFO_H - 24.0) / 2.0, cw, 24.0);
+                let b = Rect::new(x, y + (INFO_H - 1.0 - 26.0) / 2.0, cw, 26.0);
                 let hot = f.focusable(ID_SCOPE + i as Id, b);
                 f.hand();
                 let on = self.looked == Some(s);
-                c.fill(b, 7.0, ink(if on { 0.12 } else { 0.08 * hot.hover }));
-                c.text(&label, b, SMALL, if on { T1 } else { T2 }, Align::Center);
+                c.fill(b, 7.0, ink(if on { 0.10 } else { 0.06 * hot.hover }));
+                c.text(&label, b, font, if on { T1 } else { T2 }, Align::Center);
                 if hot.focus {
                     c.ring(b.inset(-1.0), 8.0, 2.0, look_ring());
                 }
-                x -= 4.0;
+                x -= 2.0;
             }
             let room = (x - (r.x + 41.0) - 8.0).max(0.0);
             c.text_fit(&self.search_info, Rect::new(r.x + 20.0 + 13.0 + 8.0, y, room, INFO_H), SMALL, T3, Align::Start);
@@ -637,6 +670,15 @@ impl Fm {
         if t < 1.0 {
             f.due(f.now + 8);
         }
+        // a narrow window keeps the name readable and the size in sight: the third column goes (the widths of the user come back after)
+        let fixed: f32 = self.cols.cols[1..].iter().map(|k| k.w).sum();
+        let kept = (self.view == View::List && !self.at_pc() && r.w - 28.0 - fixed < self.cols.cols[0].min).then(|| {
+            let k = &mut self.cols;
+            let kept = (k.cols[1].w, k.cols[2].w, k.cols[3].w, std::mem::take(&mut k.cols[2].title), k.sort);
+            (k.cols[1].w, k.cols[2].w, k.cols[3].w) = (kept.0.min(136.0), 0.0, kept.2.min(80.0));
+            k.sort = k.sort.filter(|s| s.0 != 2);
+            kept
+        });
         let list_area = if self.view == View::List {
             let head = Rect::new(area.x, area.y, area.w, HEAD_H);
             columns(c, f, ID_COLS, head, &self.cols, 14.0);
@@ -654,6 +696,10 @@ impl Fm {
                 }
             });
         });
+        if let Some((a, b, d, title, sort)) = kept {
+            let k = &mut self.cols;
+            (k.cols[1].w, k.cols[2].w, k.cols[3].w, k.cols[2].title, k.sort) = (a, b, d, title, sort);
+        }
         if self.rows.is_empty() {
             // the box the mockup centres it in: under the header (34) and the search line (36), 30 above the window's bottom
             let top = r.y + if self.view == View::List { 34.0 } else { 0.0 } + if self.searching() { 36.0 } else { 0.0 };
@@ -774,17 +820,15 @@ impl Fm {
                         c.fill(track, 2.0, ink(0.10));
                         c.fill(Rect::new(track.x, track.y, track.w * used as f32 / 100.0, 4.0), 2.0, look::bar_colour(used));
                         c.text(&free, Rect::new(track.x + track.w + 10.0, rect.y, fw + 2.0, rect.h), tab, look::free_colour(used, T2), Align::Start);
-                    } else if let Some(b) = bin.get(i) {
-                        // where it was deleted from
-                        c.text_fit(&b.from(), Rect::new(cx1 + 8.0, rect.y, cw1 - 16.0, rect.h), BODY, T3, Align::Start);
                     } else {
+                        // (of an item of the bin: when it was deleted)
                         c.text_fit(&text::date(row.time, clock), Rect::new(cx1 + 8.0, rect.y, cw1 - 16.0, rect.h), tab, T2, Align::Start);
                     }
                     let (cx2, cw2) = (x0 + lay[2].0, lay[2].1);
                     let third = if pc {
                         drives.get(i).map_or_else(String::new, |d| kind_text(d.kind))
-                    } else if bin.get(i).is_some() {
-                        text::date(row.time, clock) // when it was deleted
+                    } else if let Some(b) = bin.get(i) {
+                        b.from() // where it was deleted from
                     } else if hits {
                         let p = std::path::Path::new(&row.name).parent().map(Path::to_path_buf).unwrap_or_default();
                         let nm = p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
@@ -792,8 +836,9 @@ impl Fm {
                     } else {
                         text::kind(&row.name, row.dir)
                     };
-                    let (third_font, third_ink) = if bin.get(i).is_some() { (tab, T2) } else { (BODY, T3) };
-                    c.text_fit(&third, Rect::new(cx2 + 8.0, rect.y, cw2 - 16.0, rect.h), third_font, third_ink, Align::Start);
+                    if cw2 > 16.0 {
+                        c.text_fit(&third, Rect::new(cx2 + 8.0, rect.y, cw2 - 16.0, rect.h), BODY, T3, Align::Start);
+                    }
                     let (cx3, cw3) = (x0 + lay[3].0, lay[3].1);
                     let size = if pc {
                         drives.get(i).map_or_else(String::new, |d| text::gb(d.total))
@@ -828,29 +873,31 @@ impl Fm {
         let mut want: Vec<usize> = Vec::new();
         let mut vis: Vec<(Rect, usize)> = Vec::new();
         let single = list.sel.len() == 1;
-        // the size of the tiles (Ctrl+wheel): everything in a tile grows with it, the type of the name does not
-        let k = super::zoom::SCALE[self.tile];
+        // the size of the tiles (Ctrl+wheel): the icon and the picture grow with it, the type of the name does not
+        let size = &super::zoom::TILES[self.tile];
+        let (k, pad, radius) = (size.k, size.pad, size.radius);
+        let look = ListLook { gap: size.gap, radius, ..ListLook::TILES };
         let heads = self.headings();
         let head_info: Vec<(String, usize)> = self.heads.iter().map(|h| (h.label.clone(), h.count)).collect();
         let cols = {
             let Fm { rows, drives, bin, places, thumbs, ren, launch, clip, .. } = self;
             let starting = launch.starting(f.now);
-            grid_grouped(c, f, ID_LIST, r, &mut list, n, 112.0 * k, 124.0 * k, GROUP_H, &heads, &ListLook::TILES, |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1), |c, f, i, rect, st| {
+            grid_grouped(c, f, ID_LIST, r, &mut list, n, size.w, size.h, GROUP_H, &heads, &look, size.line_gap, |c, _f, k, rect| head_text(c, rect, &head_info[k].0, head_info[k].1), |c, f, i, rect, st| {
               let mark = if clip.is_empty() { Mark::None } else { clip.mark(&dir.join(&rows[i].name)) };
-              cued(c, mark, rect, 12.0, |c| {
+              cued(c, mark, rect, radius, |c| {
                 let row = &rows[i];
                 vis.push((rect, i));
                 if starting {
                     f.cursor(Cursor::Working);
                     if launch.is_starting(&dir.join(&row.name), f.now) {
-                        c.ring(rect, 12.0, 1.5, accent().alpha(0.8));
+                        c.ring(rect, radius, 1.5, accent().alpha(0.8));
                     }
                 }
                 if hl_row == Some(i) {
-                    c.fill(rect, 12.0, accent().alpha(0.14));
-                    c.ring(rect, 12.0, 1.5, accent());
+                    c.fill(rect, radius, accent().alpha(0.14));
+                    c.ring(rect, radius, 1.5, accent());
                 } else if st.selected && single {
-                    c.ring(rect, 12.0, 1.0, accent().alpha(0.45));
+                    c.ring(rect, radius, 1.0, accent().alpha(0.45));
                 }
                 // the icon lifts a little under the pointer
                 let lift = -2.0 * st.hover;
@@ -866,24 +913,27 @@ impl Fm {
                 };
                 let renaming = ren.as_ref().is_some_and(|rn| rn.name == row.name) && !pc && st.cursor;
                 let nfont = Font::new(12.0, 500);
-                let name_lines = if renaming { 1 } else { c.lines(&name, nfont, rect.w - 16.0).clamp(1, 2) };
+                let name_lines = if renaming || size.beside { 1 } else { c.lines(&name, nfont, rect.w - 2.0 * pad).clamp(1, 2) };
                 let has_pic = !pc && !row.dir && thumbs.contains_key(&path);
                 let pic_h = if has_pic { 54.0 * k } else { 56.0 * k };
                 let name_h = if renaming { 22.0 } else { name_lines as f32 * 15.6 };
-                let block = pic_h + 8.0 + name_h + if pc { 8.0 + 3.0 } else { 0.0 };
+                let block = pic_h + if size.beside { 0.0 } else { size.inner + name_h + if pc { size.inner + 3.0 } else { 0.0 } };
                 let top = rect.y + ((rect.h - block) / 2.0).max(4.0);
-                let centre = (rect.cx(), top + 28.0 * k + lift);
+                // the icon stands over the name, or before it
+                let pic_w = if has_pic && thumbs.get(&path).is_some_and(|t| !t.icon) { 72.0 * k } else { 56.0 * k };
+                let mid = if size.beside { rect.x + pad + pic_w / 2.0 } else { rect.cx() };
+                let centre = (mid, top + 28.0 * k + lift);
                 let mut shown = false;
                 if !pc && !row.dir {
                     if thumbs.contains_key(&path) {
                         let is_icon = thumbs.get(&path).is_some_and(|t| t.icon);
                         if let Some(pic) = picture_of(c, thumbs, &path) {
                             if is_icon {
-                                show(c, pic, true, Rect::new(rect.cx() - 28.0 * k, top + lift, 56.0 * k, 56.0 * k), 0.0);
+                                show(c, pic, true, Rect::new(mid - 28.0 * k, top + lift, 56.0 * k, 56.0 * k), 0.0);
                             } else {
-                                let b = Rect::new(rect.cx() - 36.0 * k, top + lift, 72.0 * k, 54.0 * k);
-                                c.shadow(b, 6.0, 4.0, 12.0, Rgba::css(0, 0, 0, 0.3));
-                                show(c, pic, false, b, 6.0);
+                                let b = Rect::new(mid - 36.0 * k, top + lift, 72.0 * k, 54.0 * k);
+                                c.shadow(b, 6.0 * k, 4.0 * k, 12.0 * k, Rgba::css(0, 0, 0, 0.3));
+                                show(c, pic, false, b, 6.0 * k);
                             }
                             shown = true;
                         }
@@ -892,27 +942,29 @@ impl Fm {
                     }
                 }
                 if !shown {
-                    look::icon(c, row_kind(rows, drives, bin, places, &dir, pc, i), centre, 56.0 * k, 1.25, true);
+                    look::icon(c, row_kind(rows, drives, bin, places, &dir, pc, i), centre, 56.0 * k, 1.25, !size.beside);
                 }
-                let ty = top + pic_h + 8.0;
+                // the box of the name
+                let nx = if size.beside { rect.x + pad + pic_w + size.inner } else { rect.x + pad };
+                let tw = rect.x + rect.w - pad - nx;
+                let ty = if size.beside { rect.cy() - name_h / 2.0 } else { top + pic_h + size.inner };
                 if renaming {
                     if let Some(rn) = ren.as_mut() {
-                        let b = Rect::new(rect.x + 8.0, ty, rect.w - 16.0, 22.0);
+                        let b = Rect::new(nx, ty, tw, 22.0);
                         c.fill(b, 5.0, WELL);
                         c.ring(b, 5.0, 1.5, accent());
                         let st = FieldStyle { font: Font::new(12.0, 500), bare: true, pad: 4.0, ..FieldStyle::INPUT };
                         field_with(c, f, ID_REN, b, &mut rn.field, "", &st);
                     }
                 } else {
-                    let tw = rect.w - 16.0;
                     if name_lines <= 1 {
-                        c.text_fit(&name, Rect::new(rect.x + 8.0, ty, tw, 15.6), nfont, T1, Align::Center);
+                        c.text_fit(&name, Rect::new(nx, ty, tw, 15.6), nfont, T1, if size.beside { Align::Start } else { Align::Center });
                     } else {
-                        c.text_wrapped(&name, Rect::new(rect.x + 8.0, ty, tw, 31.2), nfont, T1, 15.6, 2);
+                        c.text_wrapped_centred(&name, Rect::new(nx, ty, tw, 31.2), nfont, T1, 15.6, 2);
                     }
                 }
-                if let Some(d) = drives.get(i).filter(|_| pc) {
-                    let tr = Rect::new(rect.cx() - rect.w * 0.4, ty + name_h + 8.0, rect.w * 0.8, 3.0);
+                if let Some(d) = drives.get(i).filter(|_| pc && !size.beside) {
+                    let tr = Rect::new(rect.cx() - rect.w * 0.4, ty + name_h + size.inner, rect.w * 0.8, 3.0);
                     c.fill(tr, 2.0, ink(0.10));
                     c.fill(Rect::new(tr.x, tr.y, tr.w * d.used_pct() as f32 / 100.0, 3.0), 2.0, look::bar_colour(d.used_pct()));
                 }
@@ -921,7 +973,7 @@ impl Fm {
         };
         let _ = cols;
         self.list = list;
-        self.geo.lines_per_page = (((r.h - 12.0) / (124.0 * k + 6.0)).floor() as usize).max(1);
+        self.geo.lines_per_page = (((r.h - 12.0) / (size.h + size.line_gap)).floor() as usize).max(1);
         self.geo.rows = vis;
         for i in want {
             self.want_picture(i, super::zoom::thumb_px(self.tile));
@@ -930,11 +982,16 @@ impl Fm {
 
     fn empty_state(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect) {
         let (title, sub, btn, kind): (String, String, Option<&str>, IconKind) = if self.at_bin() && self.bin_wait && self.bin_all.is_empty() {
-            (t!("Чтение…", "Loading\u{2026}", ja: "読み込んでいます…", pt: "Carregando\u{2026}", zh: "正在加载…").into(), String::new(), None, IconKind::Bin)
+            (
+                t!("Чтение…", "Reading\u{2026}", ja: "読み込んでいます…", pt: "Lendo\u{2026}", zh: "正在读取…").into(),
+                t!("Открываем Корзину", "Opening the Recycle Bin", ja: "ごみ箱を開いています", pt: "Abrindo a Lixeira", zh: "正在打开回收站").into(),
+                None,
+                IconKind::Bin,
+            )
         } else if self.at_bin() && !self.bin_filtering() {
             (
                 t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空").into(),
-                t!("Удалённые файлы появятся здесь и останутся, пока вы не очистите корзину", "Deleted files show up here and stay until you empty it", ja: "削除したファイルはここに表示され、ごみ箱を空にするまで残ります", pt: "Os arquivos excluídos aparecem aqui até você esvaziar a Lixeira", zh: "删除的文件会显示在这里，直到你清空回收站").into(),
+                t!("Удалённые файлы ждут здесь, пока не исчезнут насовсем", "Deleted files wait here before they are gone for good", ja: "削除したファイルは、完全に消えるまでここに残ります", pt: "Os arquivos excluídos esperam aqui antes de sumir de vez", zh: "删除的文件会先留在这里，之后才会彻底消失").into(),
                 None,
                 IconKind::Bin,
             )
@@ -948,14 +1005,14 @@ impl Fm {
         } else if self.search_wait {
             (
                 t!("Поиск…", "Searching\u{2026}", ja: "検索しています…", pt: "Procurando\u{2026}", zh: "正在搜索…").into(),
-                tf!("Ищем «{}»", "Looking for \u{201C}{}\u{201D}", ja: "「{}」を探しています", pt: "Procurando por \u{201C}{}\u{201D}", zh: "正在查找「{}」", self.query.clone().unwrap_or_default()),
+                self.looking_text(),
                 None,
                 IconKind::Folder(None),
             )
         } else if self.searching() {
             (
                 t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到").into(),
-                tf!("В «{}» и вложенных папках нет имён с «{}»", "No names in {} and its folders contain \u{201C}{}\u{201D}", ja: "{} とその下に「{}」を含む名前はありません", pt: "Nenhum nome em {} e subpastas contém \u{201C}{}\u{201D}", zh: "{} 及其子文件夹中没有包含「{}」的名称", self.label_of(&self.dir), self.query.clone().unwrap_or_default()),
+                self.nowhere_text(),
                 Some(t!("Очистить поиск", "Clear search", ja: "検索をクリア", pt: "Limpar pesquisa", zh: "清除搜索")),
                 IconKind::Folder(None),
             )
@@ -972,7 +1029,18 @@ impl Fm {
         let total = 56.0 + 10.0 + 19.0 + 10.0 + 16.0 + btn_h;
         let y0 = r.y + (r.h - total) / 2.0;
         c.faded(0.55, |c| plates_icon(c, kind, (r.cx(), y0 + 28.0), 56.0));
-        c.text(&title, Rect::new(r.x, y0 + 56.0 + 10.0, r.w, 19.0), Font::new(15.0, 600), T1, Align::Center);
+        // something is being read: a ring turns before the title
+        let turn = if self.search_wait || (self.at_bin() && self.bin_wait) { 14.0 + 10.0 } else { 0.0 };
+        let tf = Font::new(15.0, 600);
+        c.text(&title, Rect::new(r.x + turn, y0 + 56.0 + 10.0, r.w - turn, 19.0), tf, T1, Align::Center);
+        if turn > 0.0 {
+            let at = (r.cx() + turn / 2.0 - c.measure(&title, tf) / 2.0 - 10.0 - 7.0, y0 + 56.0 + 10.0 + 9.5);
+            c.ring(Rect::new(at.0 - 7.0, at.1 - 7.0, 14.0, 14.0), 7.0, 2.0, ink(0.18));
+            c.arc(at, 6.0, 225.0 + if f.still() { 0.0 } else { (f.now % 800) as f32 * 0.45 }, 90.0, 2.0, accent());
+            if !f.still() {
+                f.due(f.now + 16);
+            }
+        }
         c.text_fit(&sub, Rect::new(r.x + 20.0, y0 + 56.0 + 10.0 + 19.0 + 10.0, r.w - 40.0, 16.0), BODY, T3, Align::Center);
         if let Some(label) = btn {
             let w = c.measure(label, BODY_M).ceil() + 28.0;

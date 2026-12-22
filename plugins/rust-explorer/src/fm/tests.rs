@@ -942,7 +942,7 @@ fn a_search_answer_that_comes_later_is_taken_only_for_the_search_still_on_screen
     let mut t = T::new("folder");
     t.fake.slow.store(true, Relaxed);
     let hit = |name: &str| Row { name: name.into(), dir: false, size: 1, time: 1, icon: -1, hdr: false };
-    let found = |names: &[&str]| Found { rows: names.iter().map(|n| hit(n)).collect(), more: String::new(), indexed: true, scope: Scope::Pc };
+    let found = |names: &[&str]| Found { rows: names.iter().map(|n| hit(n)).collect(), more: String::new(), scope: Scope::Pc };
     let mut cx = Cx::default();
     t.fm.run_search("one", &mut cx);
     let first = t.fm.search_seq;
@@ -1190,6 +1190,18 @@ fn a_chip_over_the_results_says_where_to_look_and_is_remembered() {
     let mut fm = Fm::new(t.fake.clone(), PathBuf::from(r"C:\"));
     fm.flags_from_backend();
     assert_eq!(fm.scope, Some(Scope::Pc));
+}
+
+#[test]
+fn the_texts_of_a_search_say_where_it_looks() {
+    let mut t = T::new("search");
+    assert!(!t.fm.search_info.contains("WinRust"), "the chips say where: {}", t.fm.search_info);
+    for (scope, looks, none) in [(Scope::Pc, "на всех дисках", "На этом компьютере"), (Scope::Drive, "на диске C:", "На диске C:"), (Scope::Folder, "в «WinRust»", "В «WinRust» и вложенных папках")] {
+        (t.fm.scope, t.fm.looked) = (Some(scope), Some(scope));
+        assert!(t.fm.looking_text().ends_with(looks) && t.fm.nowhere_text().starts_with(none), "{} / {}", t.fm.looking_text(), t.fm.nowhere_text());
+    }
+    t.fm.scope = None;
+    assert_eq!(t.fm.looking_text(), "Ищем «read»", "not known before the services have answered");
 }
 
 #[test]
@@ -2017,7 +2029,7 @@ fn the_recycle_bin_is_a_place_of_the_window_opened_from_the_sidebar_and_by_its_a
     assert_eq!(t.fm.rows.len(), 12);
     assert_eq!(t.fm.bin.len(), 12, "one item to a row");
     assert_eq!(t.fm.title, "Корзина");
-    assert_eq!(t.fm.cols.cols.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Имя", "Исходное расположение", "Дата удаления", "Размер"]);
+    assert_eq!(t.fm.cols.cols.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Имя", "Дата удаления", "Исходное расположение", "Размер"]);
     // it is no folder: not watched, nothing to go up to, no paths to act on
     assert!(!t.fm.can_up());
     t.fm.up(&mut Cx::default());
@@ -2064,7 +2076,7 @@ fn this_pc_opens_from_its_shell_addresses_in_the_address_box_and_up_from_a_drive
 fn the_bin_lists_what_was_deleted_with_where_from_and_when_and_sorts_by_every_column() {
     let mut t = T::new("recycle-bin");
     let total: u64 = t.fm.bin.iter().map(|i| i.size).sum();
-    assert_eq!(t.fm.status(), format!("{} \u{00B7} {}", text::items(12), crate::size_text(total)).replace("  \u{00B7}  ", " \u{00B7} ") + "  \u{00B7}  выбрано: 1 (48 KB)");
+    assert_eq!(t.fm.status(), format!("{}, {} \u{00B7} {}", text::folders(1), text::files(11), crate::size_text(total)) + "  \u{00B7}  выбрано: 1 (48 KB)");
     // the name is the item's own name, the row is called by its file in the bin
     let i = t.fm.bin.iter().position(|b| b.name() == "install.log").unwrap();
     assert_eq!(t.fm.shown_name(i), "install.log");
@@ -2073,15 +2085,15 @@ fn the_bin_lists_what_was_deleted_with_where_from_and_when_and_sorts_by_every_co
     assert_eq!(t.fm.rows[i].time, t.fm.bin[i].deleted);
     // the order of the window: by name, a symbol before the letters as in the folders
     assert_eq!(t.bin_names()[..3], ["~setup.tmp", "config-old.toml", "design-v1.fig"]);
-    t.click(ID_COLS + 2, Button::Left); // Date deleted: oldest first, a second click turns it over
+    t.click(ID_COLS + 1, Button::Left); // Date deleted: oldest first, a second click turns it over
     assert_eq!(t.bin_names()[0], "notes-2025.md");
-    t.click(ID_COLS + 2, Button::Left);
+    t.click(ID_COLS + 1, Button::Left);
     assert_eq!(t.bin_names()[0], "setup-logs.zip");
     t.click(ID_COLS + 3, Button::Left); // Size
     assert_eq!(t.bin_names()[0], "config-old.toml", "3100 bytes");
     t.click(ID_COLS + 3, Button::Left);
     assert_eq!(t.bin_names()[0], "system-2026-09-01.vhdx");
-    t.click(ID_COLS + 1, Button::Left); // Original location
+    t.click(ID_COLS + 2, Button::Left); // Original location
     assert_eq!(t.fm.bin[0].from(), r"C:\Projects");
     // the picked row stays picked when the rows move
     assert_eq!(t.fm.sel_names().len(), 1);
@@ -2097,9 +2109,9 @@ fn bin_items_sort_by_name_in_natural_order_where_from_when_and_size_with_ties_by
     assert_eq!(names(&v), ["file1.txt", "File2.txt", "file10.txt"]);
     sort_bin(&mut v, (0, false));
     assert_eq!(names(&v), ["file10.txt", "File2.txt", "file1.txt"]);
-    sort_bin(&mut v, (1, true));
-    assert_eq!(names(&v), ["file10.txt", "file1.txt", "File2.txt"], "C:\\a, C:\\c, D:\\b");
     sort_bin(&mut v, (2, true));
+    assert_eq!(names(&v), ["file10.txt", "file1.txt", "File2.txt"], "C:\\a, C:\\c, D:\\b");
+    sort_bin(&mut v, (1, true));
     assert_eq!(names(&v), ["File2.txt", "file1.txt", "file10.txt"]);
     sort_bin(&mut v, (3, true));
     assert_eq!(names(&v), ["file1.txt", "File2.txt", "file10.txt"], "1 byte, then the two of 5 by name");
@@ -2254,7 +2266,7 @@ fn empty_the_recycle_bin_asks_with_the_count_and_size_then_empties_and_says_how_
     t.click(ID_MORE, Button::Left);
     let (_, items) = t.menu.take().unwrap();
     let empty = items.iter().find(|m| m.value == Some(F_BIN_EMPTY)).unwrap();
-    assert!(empty.disabled && !empty.danger && empty.text == "Корзина пуста", "{empty:?}");
+    assert!(empty.disabled && !empty.danger && empty.text == "Очистить корзину", "{empty:?}");
     assert!(items.iter().any(|m| m.value == Some(F_BIN_RESTORE_ALL) && m.disabled));
 }
 

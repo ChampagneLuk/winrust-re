@@ -298,10 +298,24 @@ impl Canvas<'_> {
     /// Text wrapped inside `r` from its top, `line` DIPs per line (CSS `line-height`), at most `max` lines; what does not fit
     /// ends in an ellipsis (`-webkit-line-clamp`).
     pub fn text_wrapped(&mut self, s: &str, r: Rect, f: Font, c: Rgba, line: f32, max: usize) {
+        self.wrapped_at(s, r, f, c, line, max, false);
+    }
+
+    /// [`Canvas::text_wrapped`] with every line in the middle of `r`.
+    pub fn text_wrapped_centred(&mut self, s: &str, r: Rect, f: Font, c: Rgba, line: f32, max: usize) {
+        self.wrapped_at(s, r, f, c, line, max, true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wrapped_at(&mut self, s: &str, r: Rect, f: Font, c: Rgba, line: f32, max: usize, centred: bool) {
         if c.a <= 0.0 {
             return;
         }
         let Some(lay) = self.g.wrapped(s, f, r.w, line, max) else { return };
+        if centred {
+            // SAFETY: a setting on a layout of ours.
+            unsafe { _ = lay.SetTextAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER) };
+        }
         let (rt, b) = (self.rt(), self.brush(c));
         // SAFETY: drawing inside BeginDraw/EndDraw.
         unsafe { rt.DrawTextLayout(Vector2 { X: r.x, Y: r.y }, &lay, &b, windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP) };

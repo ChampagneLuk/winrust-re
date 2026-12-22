@@ -1,15 +1,38 @@
 //! How big the things in the folder are (Ctrl+wheel, Ctrl+Shift+1..4 and 6, upstream #780): the details list, then four sizes of
 //! icons. Pure numbers; the window keeps the step and draws with it.
 
-/// The scale of a tile of the icons view, small to extra large; 1.0 is the tile of old (112 x 124, a 56 icon).
-pub const SCALE: [f32; 4] = [0.75, 1.0, 1.5, 2.25];
-/// Medium: what the icons view was before it had sizes.
-pub const DEFAULT: usize = 1;
+/// A size of the icons view (the design's `gz-*`), DIPs.
+pub struct Tile {
+    /// At least this wide (a line of them is stretched to the window), and this high.
+    pub w: f32,
+    pub h: f32,
+    /// Between two tiles of a line, and between two lines.
+    pub gap: f32,
+    pub line_gap: f32,
+    /// The icon and the picture against those of the large tile (56, and 72 x 54).
+    pub k: f32,
+    /// Inside the tile's edge, and between the icon and the name.
+    pub pad: f32,
+    pub inner: f32,
+    pub radius: f32,
+    /// The name stands beside the icon, in one line.
+    pub beside: bool,
+}
+
+/// Small, medium, large, extra large.
+pub const TILES: [Tile; 4] = [
+    Tile { w: 200.0, h: 34.0, gap: 6.0, line_gap: 2.0, k: 0.36, pad: 8.0, inner: 8.0, radius: 8.0, beside: true },
+    Tile { w: 92.0, h: 100.0, gap: 4.0, line_gap: 4.0, k: 0.72, pad: 6.0, inner: 6.0, radius: 12.0, beside: false },
+    Tile { w: 112.0, h: 124.0, gap: 6.0, line_gap: 6.0, k: 1.0, pad: 8.0, inner: 8.0, radius: 12.0, beside: false },
+    Tile { w: 176.0, h: 188.0, gap: 8.0, line_gap: 8.0, k: 1.75, pad: 8.0, inner: 8.0, radius: 12.0, beside: false },
+];
+/// Large: what the icons view was before it had sizes.
+pub const DEFAULT: usize = 2;
 
 /// The size of the pictures to ask the thumbnail workers for in tiles of step `tile`.
 #[must_use]
 pub fn thumb_px(tile: usize) -> i32 {
-    (96.0 * SCALE[tile.min(SCALE.len() - 1)]).round() as i32
+    (96.0 * TILES[tile.min(TILES.len() - 1)].k).round().max(48.0) as i32
 }
 
 /// Wheel notches into whole steps: a notch is a step, what is less than one waits for the rest (a touchpad's small deltas), and
@@ -28,7 +51,7 @@ pub fn wheel_steps(rest: &mut f32, notches: f32) -> i32 {
 /// and there is nothing above the biggest.
 #[must_use]
 pub fn step(at: Option<usize>, by: i32) -> Option<usize> {
-    let to = (at.map_or(-1, |i| i as i32) + by).clamp(-1, SCALE.len() as i32 - 1);
+    let to = (at.map_or(-1, |i| i as i32) + by).clamp(-1, TILES.len() as i32 - 1);
     usize::try_from(to).ok()
 }
 
@@ -44,7 +67,7 @@ pub fn decode(s: &str) -> Option<Option<usize>> {
     if s == "details" {
         return Some(None);
     }
-    s.parse::<usize>().ok().filter(|&i| i < SCALE.len()).map(Some)
+    s.parse::<usize>().ok().filter(|&i| i < TILES.len()).map(Some)
 }
 
 #[cfg(test)]
