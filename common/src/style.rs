@@ -228,8 +228,10 @@ pub static GLASS_BATTERY: Flag = Flag::new("glass-battery.txt", true);
 /// instead of the tooltip.
 pub static DOCK_LIFT: Flag = Flag::new("dock-lift.txt", true);
 pub static DOCK_LABEL: Flag = Flag::new("dock-label.txt", true);
+/// The middle button on an app button starts one more copy of the app (#1052) instead of closing its window.
+pub static MIDDLE_NEW: Flag = Flag::new("middle-new.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 32] = [&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 33] = [&MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

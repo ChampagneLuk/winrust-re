@@ -616,7 +616,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             } else if h >= 1 && msg == WM_RBUTTONDOWN {
                 jump_list(h);
-            } else if h >= 1 && shift_click(msg, wp) {
+            } else if h >= 1 && (shift_click(msg, wp) || (msg == WM_MBUTTONDOWN && i18n::style::MIDDLE_NEW.get())) {
                 launch_instance(h); // a button with no pin: the press is the click
             } else {
                 click(h, msg == WM_LBUTTONDOWN, msg == WM_MBUTTONDOWN);

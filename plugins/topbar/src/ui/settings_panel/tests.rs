@@ -107,7 +107,7 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     assert_eq!(on(Page::Widgets)[..10], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, GO_CAL, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph and the other monitors' tray
     assert_eq!(on(Page::Widgets).len(), 11);
     assert_eq!(on(Page::Windows), [BEHAVIOR + 4, DRAG_SNAP, TILE, BEHAVIOR + 3, BEHAVIOR + 5, GO_APPBTN, ANIM]);
-    assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19]); // + 18: never combine, + 19: End process
+    assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19, MIDDLE_NEW]); // + 18: never combine, + 19: End process
     assert_eq!(on(Page::Keys), [ALT_SPACE, 0, 0, 0, BEHAVIOR + 7, GO_SHOT]); // Ctrl+Shift+Esc and Win+V are the installer's, Win+. the bar's own; the capture keys are let go on the Screenshots page (#611)
     assert_eq!(on(Page::System), [0; 4]);
     assert_eq!(on(Page::Help), [OPEN_LOG, RESTART, GO_RESET]);

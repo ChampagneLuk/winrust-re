@@ -165,6 +165,8 @@ const GROUP_CLICK: i32 = 990; // + the place in `style::GroupClick::ALL`
 const BAR_MON: i32 = 1000; // + the display's place in `SettingsPanel::displays`
 const ISLAND_MAX: i32 = 870; // + the place in `style::IslandMax::ALL`
 const ALT_SPACE: i32 = 840;
+// the switches of v0.8.8, from 1500 up: past the glass, the screenshots and the calendars
+const MIDDLE_NEW: i32 = 1500;
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1172,6 +1174,7 @@ impl SettingsPanel {
                         },
                         sw(BEHAVIOR + 18, t!("Никогда не объединять кнопки панели задач", "Never combine taskbar buttons", ja: "タスク バーのボタンを結合しない", pt: "Nunca combinar os botões da barra de tarefas", zh: "从不合并任务栏按钮"), t!("Своя кнопка у каждого окна", "Every window gets its own button", ja: "ウィンドウごとにボタンを表示", pt: "Um botão para cada janela", zh: "每个窗口都有自己的按钮"), style::NEVER_COMBINE.get()),
                         sw(BEHAVIOR + 19, t!("«Завершить процесс» в меню приложения", "End process in the app's menu", ja: "アプリのメニューに「プロセスを終了」", pt: "Finalizar processo no menu do app", zh: "应用菜单中的“结束进程”"), "", style::SHOW_KILL.get()),
+                        sw(MIDDLE_NEW, t!("Средний клик открывает новое окно", "Middle click opens a new window", ja: "中クリックで新しいウィンドウ", pt: "Clique do meio abre nova janela", zh: "中键单击打开新窗口"), t!("Вместо закрытия окна", "Instead of closing the window", ja: "ウィンドウを閉じる代わりに", pt: "Em vez de fechar a janela", zh: "代替关闭窗口"), style::MIDDLE_NEW.get()),
                     ],
                 },
             ],
@@ -2037,9 +2040,10 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
+                    MIDDLE_NEW => &style::MIDDLE_NEW,
                     ISLAND_FOLD => &style::ISLAND_THIN,
                     ISLAND_KEEP => &style::ISLAND_KEEP,
                     DISCORD => &style::DISCORD_COUNT,
