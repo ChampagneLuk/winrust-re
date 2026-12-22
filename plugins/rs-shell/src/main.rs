@@ -329,7 +329,11 @@ fn hotkey_loop() {
         RegisterHotKey(ptr::null_mut(), 2, MOD_WIN | MOD_NOREPEAT, 'E' as u32);
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, ptr::null_mut(), 0, 0) > 0 {
+            // the Shortcuts page of the settings may have given either key to something else (the bar's hook takes it then) or to nothing
+            let moved = |vk: char| winrust_common::keys::Keys::read().not_default(vk as u32, winrust_common::keys::WIN);
             match (m.message == WM_HOTKEY).then_some(m.wParam) {
+                Some(1) if moved('D') => {}
+                Some(2) if moved('E') => {}
                 Some(1) => winrust_common::desktop::toggle_shortcut(),
                 Some(2) => { let fm = dir().join("rust-explorer.exe"); let _ = quiet(if fm.exists() { fm } else { winrust_common::proc::system_explorer() }).spawn(); }
                 _ => {}

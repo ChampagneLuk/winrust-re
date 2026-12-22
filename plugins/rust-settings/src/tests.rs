@@ -68,6 +68,7 @@ const P_BODY_FOR_TEST: Id = 0;
 mod clicks;
 mod exclude;
 mod find;
+mod keys;
 mod links;
 mod menu;
 mod model;

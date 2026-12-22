@@ -198,6 +198,8 @@ pub(crate) const SHIFT: u32 = 0x200;
 pub(crate) const ALT: u32 = 0x400;
 pub(crate) const WIN: u32 = 0x800;
 pub(crate) const PRTSC: u32 = 0x2C;
+/// The capture key was taken away on the Shortcuts page of the settings: no key press has this bit.
+pub(crate) const NO_KEY: u32 = 0x1000;
 
 /// What a key press captures with the hotkey `set` (vk | modifiers, 0: PrtSc): None, not ours; Some(false), the screen;
 /// Some(true), the active window (Alt on top of the hotkey).
@@ -219,6 +221,7 @@ pub(crate) fn key_caps(set: u32) -> Vec<String> {
     let mut v: Vec<String> = [(CTRL, "Ctrl"), (WIN, "Win"), (ALT, "Alt"), (SHIFT, "Shift")].into_iter().filter(|&(bit, _)| set & bit != 0).map(|(_, n)| n.to_string()).collect();
     v.push(match set & 0xFF {
         PRTSC => "PrtSc".to_string(),
+        0 => "\u{2014}".to_string(), // NO_KEY
         0x91 => "ScrollLock".to_string(),
         0x13 => "Pause".to_string(),
         0x2D => "Insert".to_string(),

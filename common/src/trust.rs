@@ -87,14 +87,26 @@ pub fn admin_owned(h: &impl AsRawHandle) -> bool {
     vouched(h.as_raw_handle() as HANDLE, SE_KERNEL_OBJECT, None, false)
 }
 
+/// Whether the open `file` is a plain file with one name: not a link, nor one of several names of a file elsewhere.
+fn is_plain(file: &File) -> bool {
+    // SAFETY: a plain query into a local struct.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) != 0 && info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) == 0 && info.nNumberOfLinks == 1 }
+}
+
+/// Opens a file of the user's own without following a link: a program with more rights than the user must not be led to write to a
+/// file the user could not. What is in it is still anybody's word.
+pub fn plain(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    let file = options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+    if is_plain(&file) { Ok(file) } else { Err(io::Error::from(io::ErrorKind::PermissionDenied)) }
+}
+
 /// Opens a file without following a link, and only when it is a plain file with one name that nobody but SYSTEM and the
 /// administrators owns or may change. A caller that is not elevated also takes its own user's: nothing is gained there.
 pub fn open(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     let file = options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
     let h = file.as_raw_handle() as HANDLE;
-    // SAFETY: a plain query into a local struct.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    let plain = unsafe { GetFileInformationByHandle(h, &mut info) } != 0 && info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) == 0 && info.nNumberOfLinks == 1;
+    let plain = is_plain(&file);
     let token = if crate::proc::elevated() { None } else { user_token() };
     // SAFETY: the buffer holds a TOKEN_USER that GetTokenInformation filled.
     let me = token.as_ref().map(|b| unsafe { (*(b.as_ptr() as *const TOKEN_USER)).User.Sid });

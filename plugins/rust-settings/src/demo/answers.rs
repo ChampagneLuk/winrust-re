@@ -475,6 +475,24 @@ impl Os for Demo {
         self.with(|s| s.menu.iter_mut().flatten().find(|e| e.clsid == clsid && e.lock == menu::Lock::Free && e.on != on).map(|e| e.on = on).is_some())
     }
 
+    fn keys_text(&self) -> String {
+        self.with(|s| s.keys.clone())
+    }
+    fn keys_save(&self, text: &str) -> bool {
+        self.note(format!("keys_save {}", text.replace("\r\n", " | ")));
+        self.with(|s| {
+            if s.keys_ok {
+                s.keys = text.to_string();
+            }
+            s.keys_ok
+        })
+    }
+    fn keys_env(&self) -> crate::keyspage::Env {
+        self.with(|s| s.keys_env)
+    }
+    fn keys_record(&self, _hwnd: isize, on: bool) {
+        self.note(format!("keys_record {on}"));
+    }
     fn excl_text(&self) -> String {
         self.with(|s| s.excl.clone())
     }

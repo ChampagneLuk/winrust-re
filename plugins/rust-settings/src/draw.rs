@@ -25,6 +25,7 @@ use crate::{
     PAGES,
 };
 
+mod keys; // a line of the Shortcuts page: its caps, its buttons, waiting for a key
 mod menu; // the Right-click menu page's card
 mod pairing; // the Bluetooth pairing dialog, and the device's row while it runs
 mod parts; // rich text, tiles, the hero card, the battery, the drives, the wallpapers, the radar
@@ -510,7 +511,9 @@ impl Settings {
         // the title row
         if gl.head {
             let g = &self.pg.groups[gi];
-            let (title, note, act) = (g.title.clone(), g.note.clone(), g.act.as_ref().map(|a| (a.label.clone(), a.busy)));
+            let again = self.armed.as_deref() == Some(crate::keyspage::RESET_ALL);
+            let label = |a: &crate::GroupAct| if again && matches!(a.what, crate::GAct::KeysReset) { t!("Нажмите ещё раз", "Click again", ja: "もう一度クリック", pt: "Clique de novo", zh: "再次点击").to_string() } else { a.label.clone() };
+            let (title, note, act) = (g.title.clone(), g.note.clone(), g.act.as_ref().map(|a| (label(a), a.busy)));
             let tw = c.measure(&title, Font::new(13.0, 600)).ceil();
             c.text(&title, Rect::new(x + 4.0, top, tw, 22.0), Font::new(13.0, 600), T1, Align::Start);
             if !note.is_empty() {
@@ -604,6 +607,9 @@ impl Settings {
             hover = hot.hover;
         }
         c.fill(r, 0.0, ink(0.03 * hover));
+        if let Row::Key(_, act, _) = l.row {
+            self.paint_key_row(c, f, act, r);
+        }
         if let Some((k, t0)) = &self.flash
             && *k == l.key
         {
@@ -715,6 +721,7 @@ impl Settings {
         match &l.row {
             Row::Wifi(n, _) if self.connecting.as_ref().is_some_and(|c| c.0 == n.ssid) => Some(t!("Подключение…", "Connecting…", ja: "接続中…", pt: "Conectando…", zh: "正在连接…").into()),
             Row::Item(_, _, Cmd::BtPair(id)) => self.pair_row(id).map(|r| r.text),
+            Row::Key(_, act, _) => self.key_sub(*act).map(|s| s.0),
             // an armed Restore says where the file goes back to, and how long it still waits
             Row::Item(_, _, Cmd::SecRestore(_, path)) if self.is_armed(l) => {
                 let left = self.armed_until.map_or(0, |t| t.saturating_sub(winrust_ui::anim::now_ms()).div_ceil(1000)) as u32;
@@ -728,6 +735,7 @@ impl Settings {
         match &l.row {
             Row::Wifi(n, _) if self.connecting.as_ref().is_some_and(|c| c.0 == n.ssid) => Tone::Accent,
             Row::Item(_, _, Cmd::BtPair(id)) => self.pair_row(id).map_or(l.tone, |r| r.tone),
+            Row::Key(_, act, _) => self.key_sub(*act).map_or(l.tone, |s| s.1),
             Row::Item(_, _, Cmd::SecRestore(..)) if self.is_armed(l) => Tone::Bad,
             _ => l.tone,
         }
@@ -738,6 +746,7 @@ impl Settings {
         let mut v = Vec::new();
         match &l.row {
             Row::Upd(_) => {}
+            Row::Key(_, act, look) => v = self.key_items(*act, *look, l),
             Row::Toggle { .. } | Row::Switch(..) | Row::Flag(..) => v.push(RItem::Switch(l.on, l.dis)),
             Row::Ext(..) => {
                 if !l.val.is_empty() {
@@ -854,6 +863,7 @@ impl Settings {
                 }
             }
             RItem::Val(s) => c.text_fit(s, Rect::new(x, r.y, w, r.h), BODY.tabular(), T3, Align::End),
+            RItem::Caps(caps, look) => keys::paint_caps(c, caps, *look, x, r.cy()),
             RItem::Spin(d) => spinner(c, f, (x + d / 2.0, r.cy()), *d, acc()),
             RItem::Chev(open) => {
                 let k = f.tween(id(P_BODY) + 100_000, 6, f32::from(*open), 250, SPRING);
@@ -1123,7 +1133,7 @@ impl Settings {
         }
         let st = winrust_ui::widgets::field::FieldStyle { font: BODY, icon: Some(look::SEARCH), clear: false, bare: true, radius: 10.0, pad: 0.0 };
         let fr = Rect::new(b.x + 12.0, b.y, (right - b.x - 12.0).max(40.0), b.h);
-        field_with(c, f, ID_AQ, fr, &mut self.aq, if self.page == crate::DEFAULTS_PAGE { t!("Найти тип файла, например .webp или .mkv", "Look up a file type, like .webp or .mkv") } else if self.page == crate::MENU_PAGE { t!("Поиск по приложению или пункту меню", "Search by app or menu item", ja: "アプリまたはメニュー項目で検索", pt: "Pesquisar por app ou item do menu", zh: "按应用或菜单项搜索") } else { t!("Поиск приложений по названию или издателю", "Search apps by name or publisher", ja: "名前または発行元でアプリを検索", pt: "Pesquisar apps por nome ou editor", zh: "按名称或发布者搜索应用") }, &st);
+        field_with(c, f, ID_AQ, fr, &mut self.aq, if self.page == crate::DEFAULTS_PAGE { t!("Найти тип файла, например .webp или .mkv", "Look up a file type, like .webp or .mkv") } else if self.page == crate::KEYS_PAGE { t!("Поиск по действию или клавишам", "Search shortcuts by action or keys", ja: "操作またはキーでショートカットを検索", pt: "Pesquisar atalhos por ação ou teclas", zh: "按操作或按键搜索快捷键") } else if self.page == crate::MENU_PAGE { t!("Поиск по приложению или пункту меню", "Search by app or menu item", ja: "アプリまたはメニュー項目で検索", pt: "Pesquisar por app ou item do menu", zh: "按应用或菜单项搜索") } else { t!("Поиск приложений по названию или издателю", "Search apps by name or publisher", ja: "名前または発行元でアプリを検索", pt: "Pesquisar apps por nome ou editor", zh: "按名称或发布者搜索应用") }, &st);
     }
 
     fn paint_arrange(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, ex: Rect) {

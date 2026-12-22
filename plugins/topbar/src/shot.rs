@@ -53,7 +53,11 @@ fn cfg_text() -> String {
 
 /// The settings as the file has them now; the hook's copies follow.
 pub(crate) fn cfg() -> Cfg {
-    let c = shotcfg::parse(&cfg_read().unwrap_or_default());
+    let mut c = shotcfg::parse(&cfg_read().unwrap_or_default());
+    // the key of the settings' Shortcuts page, when it has said one, is before the one of this file
+    if let Some(k) = winrust_common::keys::now().said(winrust_common::keys::Act::Screen) {
+        c.key = if k == winrust_common::keys::NONE { shotcfg::NO_KEY } else { k };
+    }
     KEY.store(c.key, Relaxed);
     ALWAYS.store(c.always, Relaxed);
     c
@@ -90,11 +94,15 @@ fn foreign(f: &std::path::Path) -> bool {
 
 /// Writes one setting of the page.
 pub(crate) fn set(key: &str, value: &str) {
+    if key == "key" {
+        winrust_common::keys::forget("screen");
+    }
     write(shotcfg::with_line(&cfg_text(), key, value));
 }
 
 /// The page's settings back to what a new machine has; the server's address and fields stay in the file, switched off.
 pub(crate) fn reset() {
+    winrust_common::keys::forget("screen");
     if cfg_file().is_some_and(|f| f.is_file()) {
         write(shotcfg::without(&cfg_text(), &shotcfg::PANEL_KEYS));
     }

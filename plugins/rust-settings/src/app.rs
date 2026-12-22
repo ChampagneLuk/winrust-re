@@ -31,6 +31,7 @@ use crate::{
 
 mod exclude; // the Search page's lines: the folder chooser, a drive, a name, a rule removed
 mod fields; // the text fields of the lines that unfold, the pointer in a field or on a slider
+mod keys; // the Shortcuts page: a line that waits for a combination
 mod host; // the `App` impl: the frame, the pointer, the keys, the messages; the timer
 mod pairing; // the Bluetooth pairing dialog's state
 mod states; // what the demo does to reach a state of the design
@@ -94,6 +95,8 @@ pub const MSG_KICK: u32 = 0x8000 + 5;
 pub const MSG_PAIR: u32 = 0x8000 + 6;
 /// The level meter has other levels to show.
 pub const MSG_METER: u32 = 0x8000 + 7;
+/// A combination was pressed while a line of the Shortcuts page waits for one (`wParam`, see keyrec.rs).
+pub const MSG_KEY: u32 = 0x8000 + 8;
 
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 
@@ -247,6 +250,9 @@ pub struct Settings {
     pub menu_dirty: bool,
     /// The extension that was just shown again, and when: its line of the picture is lit for a moment.
     pub menu_new: Option<(String, u64)>,
+    /// The Shortcuts page: the action whose line waits for a combination, and until when; and the one that says why it was not taken.
+    pub rec: Option<(winrust_common::keys::Act, u64)>,
+    pub rec_err: Option<(winrust_common::keys::Act, String)>,
 }
 
 const REFRESH_MS: u64 = 4000;
@@ -316,6 +322,8 @@ impl Settings {
             win: (1000.0, 780.0),
             menu_dirty: false,
             menu_new: None,
+            rec: None,
+            rec_err: None,
         };
         s.read_page();
         s
@@ -323,7 +331,7 @@ impl Settings {
 
     /// Starts with `q` in the Apps (or Default apps) page's own search box, as when it was typed there.
     pub fn search_apps(&mut self, q: &str) {
-        if q.trim().is_empty() || ![crate::APPS_PAGE, crate::MENU_PAGE, crate::DEFAULTS_PAGE].contains(&self.page) {
+        if q.trim().is_empty() || ![crate::APPS_PAGE, crate::MENU_PAGE, crate::DEFAULTS_PAGE, crate::KEYS_PAGE].contains(&self.page) {
             return;
         }
         self.aq.set_text(q);
@@ -357,6 +365,7 @@ impl Settings {
             }
         }
         (self.open, self.armed, self.field_err) = (None, None, String::new());
+        self.rec_stop();
         if i != self.page {
             // the page's own search box starts empty (the Apps, Right-click menu and Default apps pages share it)
             (self.menu_dirty, self.menu_new) = (false, None);
@@ -477,7 +486,7 @@ impl Settings {
         let pair = self.pair.as_ref().and_then(Dialog::due);
         // an armed line counts its seconds down
         let armed = self.armed_until.map(|t| t.min(now + 1000));
-        let next = [Some(self.next_refresh), self.follow, self.give_up, self.tick_at, pair, armed].into_iter().flatten().min();
+        let next = [Some(self.next_refresh), self.follow, self.give_up, self.tick_at, pair, armed, self.rec.map(|r| r.1)].into_iter().flatten().min();
         if let Some(t) = next {
             cx.wake_in(t.saturating_sub(now).clamp(1, u64::from(u32::MAX)) as u32);
         }
@@ -1058,6 +1067,7 @@ impl Settings {
                 };
                 self.say(m, cx);
             }
+            GAct::KeysReset => self.keys_reset(cx),
             GAct::Cmd(c) => self.run_cmd("", "", c, cx),
             GAct::Copy => {
                 // every fact of the page: the name (its line holds the button), the values, the build
@@ -1120,6 +1130,7 @@ impl Settings {
             WuToggle(String, bool),
             WuKb(String),
             Ext(String, bool, crate::menu::Lock),
+            Key(winrust_common::keys::Act, usize),
             ExAdd,
         }
         let seg = (P_SEG..P_SEG + 8).contains(&part);
@@ -1152,6 +1163,7 @@ impl Settings {
             (Row::Item(_, _, Cmd::Rename | Cmd::SetClock), p) if p == P_ACT + 1 => Do::RenameCancel,
             (Row::Item(_, _, cmd), P_CTL) if (!line.busy || matches!(cmd, Cmd::SecStop)) && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
+            (Row::Key(_, act, _), p) if p >= P_CTL => Do::Key(*act, (p - P_CTL) as usize),
             (Row::Adapter(a, _), P_BODY) => Do::Adapter(a.name.clone()),
             (Row::Wifi(..), P_BODY) => Do::Toggle,
             (Row::Wifi(n, _), P_ACT) if n.connected => Do::Disconnect(n.iface),
@@ -1215,6 +1227,7 @@ impl Settings {
                 }
                 self.read_page();
             }
+            Do::Key(act, i) => self.key_press(act, i, cx),
             Do::ExAdd => self.excl_add_typed(cx),
             Do::WuKb(kb) => _ = self.follow_link(&format!("https://support.microsoft.com/help/{}", kb.trim_start_matches("KB")), cx),
         }
@@ -1376,7 +1389,7 @@ pub fn page_sig(pg: &Page) -> String {
     s
 }
 
-/// The host's options for this window (the design's 1000 wide; 780 high, so that the sidebar of seventeen pages ends in view;
+/// The host's options for this window (the design's 1000 wide; 780 high, so that the sidebar of eighteen pages ends in view;
 /// in a shorter window the sidebar's lines stand closer, see `paint_sidebar`).
 #[must_use]
 pub fn options() -> Options {

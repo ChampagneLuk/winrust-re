@@ -2,6 +2,7 @@
 //! timer.
 
 use super::*;
+use winrust_common::keys;
 
 impl App for Settings {
     fn title(&self) -> String {
@@ -9,7 +10,7 @@ impl App for Settings {
     }
 
     fn min_size(&self) -> (f32, f32) {
-        (720.0, 732.0) // the sidebar of sixteen pages ends at 726: every page stays in reach
+        (720.0, 732.0) // the lines of the sidebar stand closer in it (see `paint_sidebar`): every page stays in reach
     }
 
     fn caption_height(&self) -> f32 {
@@ -41,8 +42,17 @@ impl App for Settings {
     fn close(&mut self, cx: &mut Cx) -> bool {
         self.end_confirm(false, cx);
         self.pair_abort();
+        self.rec_stop();
         self.set_metering(false);
         true
+    }
+
+    /// Another window came to the front: the keys pressed there are not for a line that waits for a combination.
+    fn activate(&mut self, on: bool, cx: &mut Cx) {
+        if !on && self.rec.is_some() {
+            self.rec_stop();
+            cx.invalidate();
+        }
     }
 
     /// Signing out or shutting down during the countdown: the scale and the screen mode would stay after the restart.
@@ -158,6 +168,10 @@ impl App for Settings {
             self.pair_click(id, cx);
             self.schedule(cx);
             return;
+        }
+        // a click anywhere else is no answer to a line that waits for a combination: it stops waiting
+        if (self.rec.is_some() || self.rec_err.is_some()) && !self.key_line_has(id) {
+            self.rec_stop();
         }
         match id {
             ID_FIRST_SELECT => {
@@ -309,6 +323,16 @@ impl App for Settings {
                 ESC => self.end_confirm(false, cx),
                 _ => return true,
             }
+            self.schedule(cx);
+            return true;
+        }
+        // a line that waits for a combination takes what the hook let through (it is not there, or Windows dropped it: then without Win)
+        if self.rec.is_some() {
+            let combo = vk | [(m.ctrl, keys::CTRL), (m.shift, keys::SHIFT), (cx.alt, keys::ALT)].into_iter().filter(|b| b.0).fold(0, |v, b| v | b.1);
+            if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C) || crate::keyspage::page_key(combo) {
+                return false;
+            }
+            self.key_caught(combo, cx);
             self.schedule(cx);
             return true;
         }
@@ -469,6 +493,7 @@ impl App for Settings {
                 cx.invalidate();
             }
             MSG_PAIR => self.pair_read(cx),
+            MSG_KEY => self.key_caught(wp as u32, cx),
             MSG_METER => return self.read_levels(cx), // many a second: no timer is asked for again
             MSG_REFRESH => {
                 self.cleaning = false;
@@ -520,6 +545,10 @@ impl Settings {
             if t <= now || self.armed.is_none() {
                 (self.armed, self.armed_until) = (None, None);
             }
+            cx.invalidate();
+        }
+        if self.rec.is_some_and(|(_, t)| t <= now) {
+            self.rec_stop();
             cx.invalidate();
         }
         if self.follow.is_some_and(|t| t <= now) {

@@ -229,7 +229,7 @@ unsafe fn app_command_run(bar: HWND, lp: LPARAM) -> LRESULT {
 /// A bar's window procedure: every bar's messages are handled with that bar being served (see `bars::cur`); the keyboard's
 /// shortcuts, posted to the main bar, mean the bar on the monitor the pointer is on.
 pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let on = if matches!(msg, WIN_START | ALT_SPACE | WIN_X | WIN_NUM | WIN_V | ALT_TAB) { bars::at_pointer().map_or(hwnd, |b| b.hwnd) } else { hwnd };
+    let on = if matches!(msg, WIN_START | ALT_SPACE | WIN_X | WIN_NUM | WIN_V | ALT_TAB | SHORTCUT) { bars::at_pointer().map_or(hwnd, |b| b.hwnd) } else { hwnd };
     bars::serving(on, || bar_proc(hwnd, msg, wp, lp))
 }
 
@@ -714,6 +714,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             bars::sync();
         }
         TILE_WINDOWS => run::ctrl_alt(wp),
+        SHORTCUT => run::shortcut(hwnd, wp),
         DESK_KEY => desks_win::key(wp),
         desks_wall::WALL_READY => desks_wall::ready(),
         desks_wall::WALL_PICKED => desks_wall::picked(wp, lp),

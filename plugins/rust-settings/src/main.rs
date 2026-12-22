@@ -9,15 +9,17 @@
 // microphone and location, what each app may use), Security (what Windows Security Center says, Defender's scans and update of the
 // definitions, the threat history, a quarantined file put back; security.rs), Keyboard & mouse (layouts, the key that switches
 // them, key repeat, pointer speed and precision, the main button, the wheel), Date & time (12/24 hours, date format, first day of the week,
-// time zone, the time service), About. Not here, because Windows has no way to set them from a program: the design's Default apps page
-// (Windows protects the choice of each file type), its Shortcuts page (WinRust's hotkeys are fixed in the bar), the automatic Do-not-disturb
+// time zone, the time service), Shortcuts (the combination of each WinRust action; the bar's keyboard hook goes by the same file: keyspage.rs), About.
+// Not here, because Windows has no way to set them from a program: the design's Default apps page
+// (Windows protects the choice of each file type), the automatic Do-not-disturb
 // rules, adding and removing keyboard layouts, the touchpad, the clock's seconds and date on the bar, the screen-recording switches.
 // `page` is a name or an ms-settings: address; anything unknown opens the first page. Ctrl+Up/Down change the page, Ctrl+F searches.
 // A new resolution or refresh rate is temporary until confirmed: Enter keeps it, Esc or 15 s without a key goes back.
 // Safety: only documented Win32/WinRT calls (the one undocumented piece is the default-device switch of the sound panel, see audio.rs);
 // written are the HKCU values in `pages()`, the proxy values, the display mode and layout, the audio volume/mute/default device,
 // Wi-Fi profiles through the WLAN API (a password typed here goes only into the profile Windows stores), the night-light setting; for the
-// Search page: the lines of %APPDATA%\WinRust\search-exclude.txt (the other lines stay); for the
+// Search page: the lines of %APPDATA%\WinRust\search-exclude.txt (the other lines stay); for the Shortcuts page: the lines of
+// %APPDATA%\WinRust\shortcuts.txt (while a line there waits for a combination, and only then, this window reads the keyboard with a hook); for the
 // Right-click menu page: values of `HKCU\...\Shell Extensions\Blocked` with the data "WinRust" (menu.rs); for the
 // new pages (sysx.rs): the notification and consent-store values of `HKCU`, the keyboard, mouse and international values, the bar's own
 // dnd.txt, and with administrator rights the time service's type and the PC-wide permission; `tzutil /s`, `w32tm /resync`, `wevtutil qe` (Defender's
@@ -49,6 +51,8 @@ mod excl;
 mod ext;
 mod folders;
 mod identify;
+mod keyrec;
+mod keyspage;
 mod look;
 mod menu;
 mod menupage;
@@ -102,13 +106,15 @@ pub enum Row {
     Flag(String, more::Flag),
     /// An extension of the right-click menu (its name, its CLSID, who decides): a click on the line or its switch hides or shows it.
     Ext(String, String, menu::Lock),
+    /// An action of the Shortcuts page (`opts`: its caps, `cur`: its combination, `on`: not the default).
+    Key(String, winrust_common::keys::Act, keyspage::Look),
 }
 
 impl Row {
     #[must_use]
     pub fn label(&self) -> &str {
         match self {
-            Row::Toggle { label, .. } | Row::Info(label, _) | Row::Cycle(label, ..) | Row::Slider(label, _) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::Gauge(label, _) | Row::Flag(label, _) | Row::Ext(label, ..) => label,
+            Row::Toggle { label, .. } | Row::Info(label, _) | Row::Cycle(label, ..) | Row::Slider(label, _) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::Gauge(label, _) | Row::Flag(label, _) | Row::Ext(label, ..) | Row::Key(label, ..) => label,
             Row::Upd(u) => &u.upd.title,
             Row::Adapter(a, _) => &a.name,
             Row::Wifi(n, _) => &n.ssid,
@@ -163,6 +169,8 @@ pub enum Op {
     ExDrive,
     /// The Search page: the name typed in the line's field is left out of search.
     ExName,
+    /// The Shortcuts page: whose Settings Win+I opens.
+    WinI,
 }
 
 /// The languages the drop-down offers, in the order it shows them.
@@ -337,7 +345,7 @@ impl Line {
             Row::Toggle { key, name, on_when, default, .. } => l.on = Some(is_on(os().reg_dword(key, name), *on_when, *default)),
             Row::Slider(_, src) => l.vol = os().audio_volume(*src),
             Row::Item(_, value, _) | Row::Info(_, value) => l.val = value.clone(),
-            Row::Adapter(..) | Row::Wifi(..) | Row::Ext(..) => {}
+            Row::Adapter(..) | Row::Wifi(..) | Row::Ext(..) | Row::Key(..) => {}
         }
         l
     }
@@ -467,6 +475,8 @@ pub enum GAct {
     WuHist,
     /// The Right-click menu page: every extension hidden there shows again.
     MenuShowAll,
+    /// The Shortcuts page: every key back to its default (a second click confirms).
+    KeysReset,
 }
 
 pub struct Group {
@@ -543,7 +553,7 @@ pub fn gb(bytes: u64) -> String {
 }
 
 /// Words that select each page, in the order of `pages()`.
-const PAGE_KEYS: [&[&str]; 17] = [
+const PAGE_KEYS: [&[&str]; 18] = [
     &["display"],
     &["sound"],
     &["power", "battery", "storage"],
@@ -559,6 +569,7 @@ const PAGE_KEYS: [&[&str]; 17] = [
     &["security", "windowsdefender"],
     &["keyboard", "mouse", "typing"],
     &["dateandtime", "time", "region"],
+    &["shortcut", "hotkey"],
     &["update"],
     &["about"],
 ];
@@ -657,7 +668,7 @@ pub fn def_assoc(op: Op) -> Option<more::Assoc> {
 
 /// Rows drawn as a segmented control whenever they have a list (a click on a segment picks it).
 pub fn is_seg(op: Op) -> bool {
-    matches!(op, Op::Topology | Op::Plan | Op::PvTab | Op::Accent) || matches!(op, Op::Opt(o) if o.segmented())
+    matches!(op, Op::Topology | Op::Plan | Op::PvTab | Op::Accent | Op::WinI) || matches!(op, Op::Opt(o) if o.segmented())
 }
 
 /// The values a list offers and the index of the current one. None when there is nothing to choose.
@@ -699,6 +710,10 @@ pub fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
         Op::ExDrive => (excl::free().into_iter().map(|d| excl::drive_item(d, &o.excl_drive_label(d))).collect(), None),
         Op::AppSort => (APP_SORTS.iter().map(|s| s().to_string()).collect(), Some(APP_SORT.get())),
         Op::Accent => (winrust_common::style::Accent::ALL.iter().map(|a| a.name().to_string()).collect(), Some(o.accent())),
+        Op::WinI => (
+            vec![t!("Параметры WinRust", "WinRust Settings", ja: "WinRust の設定", pt: "Configurações do WinRust", zh: "WinRust 设置").into(), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Configurações do Windows", zh: "Windows 设置").into()],
+            Some(usize::from(keyspage::win_i_windows())),
+        ),
         Op::PvTab => (more::Cap::ALL.iter().map(|c| c.name().to_string()).collect(), more::Cap::ALL.iter().position(|&c| c == more::pv_tab())),
         Op::Plan => o.power_plans(),
         Op::Screen => o.power_timeouts(power::Timeout::Screen),
@@ -779,6 +794,12 @@ pub fn choose(op: Op, i: usize) -> Done {
         (Op::PvTab, _) => {
             if let Some(&c) = more::Cap::ALL.get(i) {
                 more::set_pv_tab(c);
+            }
+        }
+        (Op::WinI, _) => {
+            use winrust_common::keys;
+            if !o.keys_save(&keys::with(&o.keys_text(), keys::WIN_I, Some(if i == 1 { "windows" } else { "winrust" }))) {
+                done = Done::Denied;
             }
         }
         (Op::Plan, _) => o.power_set_plan(i),
@@ -882,8 +903,9 @@ pub const PRIVACY_PAGE: usize = 11;
 pub const SECURITY_PAGE: usize = 12;
 pub const KEYBOARD_PAGE: usize = 13;
 pub const TIME_PAGE: usize = 14;
-pub const WU_PAGE: usize = 15;
-pub const ABOUT_PAGE: usize = 16;
+pub const KEYS_PAGE: usize = 15;
+pub const WU_PAGE: usize = 16;
+pub const ABOUT_PAGE: usize = 17;
 pub const POWER_PAGE: usize = 2;
 pub const SOUND_PAGE: usize = 1;
 
@@ -906,6 +928,7 @@ pub fn page_title(i: usize) -> String {
         SECURITY_PAGE => t!("Безопасность", "Security", ja: "セキュリティ", pt: "Segurança", zh: "安全"),
         KEYBOARD_PAGE => t!("Клавиатура и мышь", "Keyboard & mouse", ja: "キーボードとマウス", pt: "Teclado e mouse", zh: "键盘和鼠标"),
         TIME_PAGE => t!("Дата и время", "Date & time", ja: "日付と時刻", pt: "Data e hora", zh: "日期和时间"),
+        KEYS_PAGE => t!("Сочетания клавиш", "Shortcuts", ja: "ショートカット", pt: "Atalhos", zh: "快捷键"),
         WU_PAGE => t!("Центр обновления", "Windows Update", ja: "Windows Update", pt: "Windows Update", zh: "Windows 更新"),
         _ => t!("О системе", "About", ja: "バージョン情報", pt: "Sobre", zh: "关于"),
     }
@@ -938,6 +961,7 @@ fn page_with(i: usize, apps: &str) -> Page {
         SECURITY_PAGE => security::rows(),
         KEYBOARD_PAGE => more::keyboard_rows(),
         TIME_PAGE => more::time_rows(),
+        KEYS_PAGE => keyspage::keys_rows(apps),
         WU_PAGE => wupage::wu_rows(),
         _ => about_rows(),
     };

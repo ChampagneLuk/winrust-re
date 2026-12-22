@@ -91,12 +91,23 @@ fn go(target: usize) {
     }
 }
 
+/// What the Shortcuts page of the settings says of a key with Win and whatever else is down (read on these few keys only).
+fn not_ours(vk: u32) -> bool {
+    use winrust_common::keys;
+    let mods = [(VK_CONTROL, keys::CTRL), (VK_SHIFT, keys::SHIFT), (VK_MENU, keys::ALT)].into_iter().filter(|&(vk, _)| unsafe { GetAsyncKeyState(vk as i32) } < 0).fold(keys::WIN, |m, (_, bit)| m | bit);
+    keys::Keys::read().not_default(vk, mods)
+}
+
 unsafe extern "system" fn hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
         let k = unsafe { &*(l as *const KBDLLHOOKSTRUCT) };
         let win = unsafe { (GetAsyncKeyState(VK_LWIN as i32) | GetAsyncKeyState(VK_RWIN as i32)) as u16 & 0x8000 != 0 };
         if (w == WM_KEYUP as usize || w == WM_SYSKEYUP as usize) && HELD.load(Relaxed) == k.vkCode {
             HELD.store(0, Relaxed); // also when Win was let go first
+        }
+        // a combination the Shortcuts page of the settings gave to another action, or took from these: the bar's hook, or nobody's
+        if win && k.flags & LLKHF_INJECTED == 0 && matches!(k.vkCode, 0x44 | 0x45 | 0x49 | 0x31..=0x33 | 0xC0) && not_ours(k.vkCode) {
+            return unsafe { CallNextHookEx(HOOK.load(Relaxed) as _, n, w, l) };
         }
         if win && k.flags & LLKHF_INJECTED == 0 && let Some(act) = win_action(k.vkCode, || winrust_common::replacement_file_manager().is_some()) {
             // swallow it so Explorer's own handler (if it still answers) does not act as well

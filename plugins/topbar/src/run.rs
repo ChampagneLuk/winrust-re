@@ -1,5 +1,6 @@
 //! topbar: run (split out of main.rs; shares its items through `super::*`).
 use super::*;
+use winrust_common::keys;
 
 /// What the hook has another thread send. Never sent from the hook itself: SendInput there waits on the other programs'
 /// keyboard hooks, which may be waiting on this one (upstream #1069).
@@ -103,6 +104,10 @@ static CAPTURE_ON: AtomicBool = AtomicBool::new(true);
 /// The switches the hook asks for, read from their files; on the bar's thread, at start and with every tick.
 pub(crate) fn read_hook_switches() {
     CAPTURE_ON.store(winrust_common::style::CAPTURE_KEYS.get(), Relaxed);
+    TERMINAL.store(terminal_exe().is_some(), Relaxed);
+    if keys::refresh() {
+        shot::reload(); // the capture key may be one of them
+    }
     alt_space();
 }
 
@@ -110,7 +115,7 @@ pub(crate) fn read_hook_switches() {
 static OTHER_CAPTURE: AtomicBool = AtomicBool::new(false);
 
 fn takes_prtsc(exe: &str) -> bool {
-    ["ShareX.exe", "Greenshot.exe", "Snipaste.exe", "PicPick.exe"].iter().any(|t| exe.eq_ignore_ascii_case(t))
+    keys::takes_prtscn(exe)
 }
 
 fn session_of(pid: u32) -> Option<u32> {
@@ -330,6 +335,76 @@ pub(crate) unsafe fn ctrl_alt(wp: WPARAM) {
     }
 }
 
+/// WinRust's terminal is installed: Win+T is its key then, and Windows' otherwise. For the hook, see `read_hook_switches`.
+static TERMINAL: AtomicBool = AtomicBool::new(false);
+/// The key of `own_key` that is down: its key repeat must not act again, and its release is swallowed too.
+static OWN_KEY_DOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// What the Shortcuts page of the settings makes of a key press (`winrust_common::keys`). Some(true): a key of one of its actions,
+/// taken; Some(false): the default of an action that has another key now, or none, so nothing below may take it; None: not its.
+unsafe fn own_key(vk: u32, down: bool) -> Option<bool> {
+    if !down && OWN_KEY_DOWN.compare_exchange(vk, 0, Relaxed, Relaxed).is_ok() {
+        return Some(true);
+    }
+    let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+    let mods = [(VK_CONTROL, keys::CTRL), (VK_SHIFT, keys::SHIFT), (VK_MENU, keys::ALT), (VK_LWIN, keys::WIN), (VK_RWIN, keys::WIN)].into_iter().filter(|&(vk, _)| held(vk)).fold(0, |m, (_, bit)| m | bit);
+    let keys = keys::now();
+    match keys.hit(vk, mods, EXPLORER_UP.load(Relaxed)) {
+        keys::Hit::Default => None,
+        _ if mods & (keys::CTRL | keys::ALT) == keys::CTRL | keys::ALT && held(VK_RMENU) => None, // AltGr types (see `ctrl_alt_key`)
+        keys::Hit::Run(keys::Act::Terminal) if !keys.moved(keys::Act::Terminal) && !TERMINAL.load(Relaxed) => None,
+        keys::Hit::Run(act) if down => {
+            if OWN_KEY_DOWN.swap(vk, Relaxed) != vk {
+                WIN_ALONE.store(false, Relaxed);
+                if mods & (keys::WIN | keys::ALT) != 0 {
+                    tap(); // a key between Win (or Alt) down and up: no Start menu, no menu bar on the release
+                }
+                PostMessageW(BAR.load(Relaxed) as HWND, SHORTCUT, act as usize, 0);
+            }
+            Some(true)
+        }
+        _ => {
+            if down {
+                WIN_ALONE.store(false, Relaxed);
+            }
+            Some(false)
+        }
+    }
+}
+
+/// `SHORTCUT`: does action `n` of `keys::ACTIONS`, most by the message its default key posts.
+pub(crate) unsafe fn shortcut(hwnd: HWND, n: usize) {
+    use winrust_common::keys::Act;
+    let Some(a) = keys::ACTIONS.get(n) else { return };
+    let (msg, wp, lp) = match a.act {
+        Act::Start | Act::AltTab => return, // these two keep their keys
+        Act::Search => (ALT_SPACE, 0, 0),
+        Act::Minimize => (WIN_MIN, 0, 0),
+        Act::Solo => (WIN_MIN, 2, 0),
+        Act::SnapLeft => (WIN_ARROW, 0, 0),
+        Act::SnapRight => (WIN_ARROW, 1, 0),
+        Act::NextDisplay => (WIN_ARROW, 1, 1),
+        Act::Tile => (TILE_WINDOWS, CTRL_ALT_W, 0),
+        Act::Terminal if terminal_exe().is_none() => return,
+        Act::Terminal => (TILE_WINDOWS, CTRL_ALT_T, 0),
+        Act::Clipboard => (WIN_V, 0, 0),
+        Act::Emoji => (WIN_EMOJI, 0, 0),
+        Act::Quick => (WIN_X, 0, 0),
+        Act::Run => (WIN_RUN, 0, 0),
+        Act::Shot => (SNIP, 0, 0),
+        Act::Screen => (SNIP, 1, 0),
+        Act::Record => (SNIP, 3, 0),
+        Act::TaskView => return taskview_toggle(),
+        Act::Centre => return cal_toggle(),
+        Act::Desktop => return drop(std::thread::spawn(winrust_common::desktop::toggle_shortcut)),
+        Act::Settings => return drop(std::thread::spawn(winrust_common::settings::open_win_i)),
+        Act::Files => return open(&wide("shell:MyComputerFolder")),
+        Act::TaskManager => return open(&wide(&winrust_common::system::tool_path("taskmgr").to_string_lossy())),
+        Act::Disk => return open_disk(),
+    };
+    PostMessageW(hwnd, msg, wp, lp);
+}
+
 /// Win key on its own opens our Start. Runs on its own thread so a busy bar can never stall the system keyboard.
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
@@ -370,6 +445,10 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed) {
                 WIN_ALONE.store(false, Relaxed); // the lone Win is the other machine's Start, not ours
                 return CallNextHookEx(null_mut(), n, w, l);
+            }
+            // the Shortcuts page of the settings comes before every default below (not while Alt+Tab's switcher has the keys)
+            if !SWITCHING.load(Relaxed) && let Some(ours) = own_key(k.vkCode, down0) {
+                return if ours { 1 } else { CallNextHookEx(null_mut(), n, w, l) };
             }
             // Win+Shift+S is our own screenshot picker (also under Explorer); without explorer nobody opens the screen
             // capture either: PrtSc (when Windows is set to snip with it; otherwise it copies the screen by itself) does it here
@@ -715,6 +794,17 @@ mod tests {
         assert!(!is_remote_desktop_window("#32768", "ToDesk.exe"), "its menu");
         assert!(!is_remote_desktop_window("Chrome_WidgetWin_1", "chrome.exe"));
         assert!(!is_remote_desktop_window("CabinetWClass", "explorer.exe"));
+    }
+
+    #[test]
+    fn a_key_of_the_shortcuts_page_is_a_capture_key_with_the_same_bits() {
+        assert_eq!((keys::CTRL, keys::SHIFT, keys::ALT, keys::WIN), (shotcfg::CTRL, shotcfg::SHIFT, shotcfg::ALT, shotcfg::WIN));
+        assert_eq!(keys::Act::Screen.action().key, shotcfg::PRTSC);
+        // a capture key that was taken away is no key at all, PrtSc included
+        for (vk, mods) in [(shotcfg::PRTSC, 0), (shotcfg::PRTSC, shotcfg::ALT), (0, 0), (0xFF, 0)] {
+            assert_eq!(shotcfg::owned(false, true, false, shotcfg::NO_KEY, vk, true, mods), None);
+        }
+        assert_eq!(shotcfg::key_caps(shotcfg::NO_KEY), ["\u{2014}"]);
     }
 
     #[test]

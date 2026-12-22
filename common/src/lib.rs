@@ -24,6 +24,7 @@ pub mod files;
 pub mod glass;
 pub mod ifeo;
 pub mod journal;
+pub mod keys;
 pub mod launch;
 pub mod mem;
 pub mod mft;

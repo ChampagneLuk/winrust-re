@@ -68,6 +68,8 @@ impl Weight for Font {
 
 pub(super) enum RItem {
     Sig(u32),
+    /// The keys of a combination.
+    Caps(Vec<String>, crate::keyspage::Look),
     Val(String),
     Spin(f32),
     Chev(bool),
@@ -95,6 +97,7 @@ pub(super) fn btn_width(c: &mut Canvas<'_>, b: &RBtn) -> f32 {
 pub(super) fn item_width(c: &mut Canvas<'_>, it: &RItem) -> f32 {
     match it {
         RItem::Sig(_) => 18.0,
+        RItem::Caps(caps, _) => super::keys::caps_width(c, caps),
         RItem::Val(s) => c.measure(s, BODY.tabular()).ceil(),
         RItem::Spin(d) => *d,
         RItem::Chev(_) => 12.0,

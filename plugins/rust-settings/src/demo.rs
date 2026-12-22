@@ -22,11 +22,12 @@ use crate::{
     pair::{Dialog, Fail, Left},
 };
 use windows_sys::core::GUID;
+use winrust_common::keys::{self, Act};
 
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 113] = [
+pub const STATES: [&str; 124] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -37,6 +38,7 @@ pub const STATES: [&str; 113] = [
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
+    "keys", "keys-rows", "keys-rows-end", "keys-record", "keys-refused", "keys-taken", "keys-reset-all", "keys-reset-taken", "keys-win-i", "keys-search", "keys-none",
     "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto", "display-night-limited",
 ];
 
@@ -130,6 +132,10 @@ struct State {
     /// The extensions of the right-click menu; None: still being read.
     menu: Option<Vec<menu::Entry>>,
     /// The text of search-exclude.txt, and whether the search service is an old one.
+    keys: String,
+    /// The Shortcuts page's file can be written.
+    keys_ok: bool,
+    keys_env: crate::keyspage::Env,
     excl: String,
     excl_old: bool,
 }
@@ -409,6 +415,9 @@ impl Demo {
             pc_pending: None,
             assoc: std::collections::HashMap::new(),
             menu: Some(demo_menu()),
+            keys: String::new(),
+            keys_ok: true,
+            keys_env: crate::keyspage::Env::OURS,
             excl: DEMO_EXCL.replace('\n', "\r\n"),
             excl_old: false,
         };
@@ -458,6 +467,16 @@ impl Demo {
     }
 
     /// Makes the pairing of `session` say `what` (the window reads it on its next `bt_pair_poll`).
+    #[cfg(test)]
+    pub fn set_keys_env(&self, e: crate::keyspage::Env) {
+        self.with(|s| s.keys_env = e);
+    }
+
+    #[cfg(test)]
+    pub fn set_keys_ok(&self, ok: bool) {
+        self.with(|s| s.keys_ok = ok);
+    }
+
     #[cfg(test)]
     pub fn say(&self, session: u32, what: bt::PairWhat) {
         self.said.borrow_mut().push(bt::PairEvent { session, what });
@@ -589,6 +608,14 @@ impl Demo {
             "about-update" => {
                 s.flags.insert(format!("{:?}", Flag::AutoUpdate), true); // WinRust is installed, and updates itself
             }
+            // the terminal off, two actions on Win+E, a key of one's own; under Explorer, with ShareX running
+            "keys-rows" | "keys-rows-end" => {
+                s.keys = "term = none\r\nnotifications = Win+E\r\ndisk = Ctrl+Alt+D\r\n".into();
+                s.keys_env = crate::keyspage::Env { explorer: true, always: true, other_capture: true, ..crate::keyspage::Env::OURS };
+            }
+            "keys-reset-all" => s.keys = "term = none\r\ndisk = Ctrl+Alt+D\r\n".into(),
+            "keys-reset-taken" => s.keys = "files = Win+F\r\ndisk = Win+E\r\n".into(),
+            "keys-win-i" => s.keys = "win-i = windows\r\n".into(),
             "excl-old" => s.excl_old = true,
             "excl-none" => s.excl = "# nothing yet\r\n".into(),
             // thirty-four rules: the page scrolls
@@ -640,6 +667,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "personal" | "appearance-dark" | "appearance-light" | "personal-light" => crate::PERSONAL_PAGE,
         "privacy" | "privacy-camera-off" | "privacy-location" => crate::PRIVACY_PAGE,
         n if n.starts_with("security") => crate::SECURITY_PAGE,
+        n if n.starts_with("keys") => crate::KEYS_PAGE,
         "keyboard" => crate::KEYBOARD_PAGE,
         "time" | "time-manual" | "time-zone-auto" => crate::TIME_PAGE,
         "about" | "about-update" => crate::ABOUT_PAGE,
@@ -738,6 +766,17 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "security-log-empty" => s.reveal = Some("lg:0".into()),
         "security-log-error" => s.reveal = Some("lg:e".into()),
         "privacy-location" => crate::more::set_pv_tab(Cap::Loc),
+        "keys-record" => s.demo_key(Act::Desktop, None),
+        "keys-refused" => s.demo_key(Act::Desktop, Some(crate::keyspage::no_text(keys::No::Lock, keys::WIN | 0x4C))),
+        "keys-taken" => s.demo_key(Act::Desktop, Some(crate::keyspage::taken_text(keys::WIN | 0x45, Act::Files))),
+        "keys-reset-all" => s.demo_arm(crate::keyspage::RESET_ALL),
+        "keys-reset-taken" => {
+            s.rec_err = Some((Act::Files, crate::keyspage::default_taken_text(keys::WIN | 0x45, Act::Disk)));
+            s.reveal = Some("sc:files".into());
+        }
+        "keys-win-i" | "keys-rows-end" => s.reveal = Some("sc:win-i".into()),
+        "keys-search" => s.demo_app_search("win + shift"),
+        "keys-none" => s.demo_app_search("zzzq"),
         "search" => s.demo_search("net"),
         "search-page" => s.demo_search("blue"),
         "search-none" => s.demo_search("zzzq"),

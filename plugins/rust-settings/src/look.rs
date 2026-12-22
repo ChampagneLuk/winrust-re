@@ -41,7 +41,7 @@ pub const fn rgb(c: u32) -> Rgba {
 }
 
 /// Icons of the pages, in the order of `pages()`: tile colour and the 24 x 24 glyph (the mockup's `NAV`).
-pub const NAV: [(u32, &str); 17] = [
+pub const NAV: [(u32, &str); 18] = [
     (0x3b82f6, "M3 4h18v12H3zM8 20h8M12 16v4"),
     (0xe2477a, "M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"),
     (0x2f9e5b, "M6 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM21 10v4M8 10v4M11 10v4"),
@@ -57,6 +57,7 @@ pub const NAV: [(u32, &str); 17] = [
     (0x0f9f8f, SHIELD_OK),
     (0x64748b, KEYBOARD),
     (0x4f46e5, CLOCK),
+    (0xb7791f, "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"),
     (0x0ea5a4, "M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5"),
     (0x6b7187, "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01"),
 ];
