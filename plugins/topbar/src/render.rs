@@ -750,7 +750,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         (x0.min(anchor.bar.0).max(0), y0.min(anchor.bar.1).max(0), x1.max(anchor.bar.2).min(sw), y1.max(anchor.bar.3).min(sh))
     };
     let whole = what == "search" || args.iter().any(|a| a == "whole"); // `whole`: the screen, not the panel with a margin (the installer's previews)
-    let crop = if what == "toast" {
+    let crop = if what == "toast" || (what == "clipboard" && fm_state == "admin") {
+        let text = if what == "clipboard" { hist::admin_text() } else { text }; // `clipboard state=admin`: what a pick for an elevated window says
         let mut toast = ui::toast::Toast::new(scale, (sw, sh));
         toast.show(&mut gfx, text, side, (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3), 0);
         let (win, _, alpha) = toast.frame(&mut gfx, t);
@@ -875,6 +876,56 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             let cat = get("cat=").and_then(|v| v.parse().ok()).unwrap_or(0);
             let sel = get("sel=").and_then(|v| v.parse().ok()).unwrap_or(0);
             Box::new(EmojiPanel::new(at, 0, crate::emoji::Kept { recent, tones }, clip).in_state(tab, cat, &query, sel, args.iter().any(|a| a == "tone")))
+        } else if what == "clipboard" {
+            // the Win+V card: `state=three|many|one|two|images|pinned|menu|empty|edge|admin` (the board's states), `sel=<n>` the
+            // selected card, `hover=<1000 + 4 * card (+1 its pin, +2 its cross)>`
+            use hist::{Body, History};
+            let dib = |w: i32, h: i32, seed: u32| {
+                let mut d = vec![0u8; 40];
+                d[0] = 40;
+                d[4..8].copy_from_slice(&w.to_le_bytes());
+                d[8..12].copy_from_slice(&h.to_le_bytes());
+                (d[12], d[14]) = (1, 32);
+                for y in 0..h {
+                    for x in 0..w {
+                        let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+                        let band = ((u * 3.0 + v * 2.0 + seed as f32).sin() * 0.5 + 0.5) * 90.0;
+                        d.extend([(150.0 - 60.0 * v + band * 0.4) as u8, (70.0 + 80.0 * u) as u8, (40.0 + band + 50.0 * v * (seed % 3) as f32) as u8, 255]);
+                    }
+                }
+                Body::Image(std::sync::Arc::new(hist::image(d).expect("a demo picture")))
+            };
+            let text = |s: &str| Body::Text(s.to_string());
+            let now = 1_800_000_000u64;
+            // the oldest first, with its age in minutes and whether it is pinned
+            let link = (text("https://github.com/limeflash/winrust-re/pull/2"), 1, false);
+            let wide = (dib(1920, 1080, 1), 4, false);
+            let note = (text("Встреча переносится на 15:30. Ссылка та же, повестка: календарь в часах, Win+V и подсказка прилипания окон."), 12, false);
+            let code = |pinned| (text("cargo build --release -p topbar"), 25, pinned);
+            let tall = (dib(1080, 1920, 2), 38, false);
+            let small = (dib(48, 48, 3), 60, false);
+            let items: Vec<(Body, u64, bool)> = match fm_state {
+                "empty" => Vec::new(),
+                "one" => vec![link],
+                "two" => vec![code(false), link],
+                "images" => vec![wide, tall, small],
+                "pinned" => vec![(code(true).0, 25, true), (link.0, 1, true)],
+                "many" => vec![link, wide, note, code(true), tall, small, (text("#1F6FEB"), 60, false), (text("Kepez mahallesi — забрать посылку до 19:00"), 120, false)],
+                _ => vec![link, wide, note],
+            };
+            let mut h = History::default();
+            for (body, mins, pinned) in items.into_iter().rev() {
+                h.push(body, now - mins * 60);
+                if pinned {
+                    let id = h.items[0].id;
+                    h.pin(id);
+                }
+            }
+            let px = |v: f32| (v * scale).round() as i32;
+            let pt = if fm_state == "edge" { (sw - px(20.0), sh - px(260.0)) } else { (sw / 2, px(150.0)) };
+            let sel = args.iter().find_map(|a| a.strip_prefix("sel=")).and_then(|v| v.parse().ok()).unwrap_or(if fm_state == "menu" { 2 } else { 0 });
+            let menu = (fm_state == "menu").then_some((2, 120.0, 300.0));
+            Box::new(ui::clip_panel::ClipPanel::new(h.items, now, pt, [0, 0, sw, anchor.bar.1], scale, 0).in_state(sel, menu))
         } else if what == "start" || what == "search" {
             apps::load(); // the machine's apps, synchronously, with the icons of what is pinned
             if args.iter().any(|a| a == "builtins") {

@@ -358,8 +358,8 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WIN_MIN => min_windows(wp),
         WIN_X => start_menu(),
         WIN_V => {
-            let (x, _, w, _) = bar_win();
-            hist::show(hwnd, x + w / 2);
+            ui::panel::forget_deact(); // pressed right after the card closed by losing the focus: it must open again
+            hist::toggle();
         }
         WIN_EMOJI => {
             ui::panel::forget_deact(); // pressed right after the picker closed by losing the focus: it must open again

@@ -159,10 +159,6 @@ unsafe fn side_x(w: i32) -> i32 {
 unsafe fn pop_y(h: i32) -> i32 {
     if vert() { GetSystemMetrics(SM_CYSCREEN) - dp(12.0) - h } else { bar_top() - dp(12.0) - h }
 }
-/// The main bar window's rectangle on screen as (left, top, width, height), including the strip above a bottom bar.
-fn bar_win() -> (i32, i32, i32, i32) {
-    bars::main_bar().map_or((0, 0, 0, 0), |b| b.win())
-}
 const BAD: u32 = winrust_common::style::BAD;
 const CALLBACK: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features

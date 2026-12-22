@@ -123,7 +123,7 @@ pub(crate) unsafe fn toggle() {
 }
 
 /// Whether typing into `w` is refused: it runs as administrator and the bar does not (UIPI drops our keys).
-fn blocked(w: HWND) -> bool {
+pub(crate) fn blocked(w: HWND) -> bool {
     let mut pid = 0;
     // SAFETY: a plain query of a window's process.
     unsafe { GetWindowThreadProcessId(w, &mut pid) };
@@ -164,7 +164,7 @@ pub(crate) unsafe fn put(target: isize, s: &str) {
     SendInput(v.len() as u32, v.as_ptr(), size_of::<INPUT>() as i32);
 }
 
-/// A clipboard history entry for `target`: on the clipboard and pasted with Ctrl+V, as Win+V does (see `hist::show`).
+/// A clipboard history entry for `target`: on the clipboard and pasted with Ctrl+V, as Win+V does (see `hist::paste`).
 pub(crate) unsafe fn paste(target: isize, s: &str) {
     let w = target as HWND;
     if crate::hist::set_text(BAR.load(std::sync::atomic::Ordering::Relaxed) as HWND, s) && !w.is_null() && IsWindow(w) != 0 {

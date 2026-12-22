@@ -1062,7 +1062,7 @@ impl SettingsPanel {
                     R::Sw {
                         id: 0,
                         label: t!("История буфера обмена", "Clipboard history", ja: "クリップボードの履歴", pt: "Histórico da área de transferência", zh: "剪贴板历史记录"),
-                        sub: t!("Текст, хранится в памяти. Когда Проводник не оболочка", "Text, kept in memory. When Explorer is not the shell", ja: "テキストをメモリに保持。エクスプローラーがシェルでないとき", pt: "Texto, mantido na memória. Quando o Explorer não é o shell", zh: "文本，保存在内存中。资源管理器不是外壳时"),
+                        sub: t!("Текст и изображения, хранятся в памяти. Когда Проводник не оболочка", "Text and images, kept in memory. When Explorer is not the shell", ja: "テキストと画像をメモリに保持。エクスプローラーがシェルでないとき", pt: "Texto e imagens, mantidos na memória. Quando o Explorer não é o shell", zh: "文本和图片，保存在内存中。资源管理器不是外壳时"),
                         kbd: &["Win", "V"],
                         on: s.clipboard,
                     },
