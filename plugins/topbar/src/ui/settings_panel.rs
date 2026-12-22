@@ -23,6 +23,7 @@ use super::icons;
 use super::panel::{Along, Button, Content, Cx, Dir, Entry, Exit, Frame, Id, Inset, Look, Place, Rise, Shadow};
 
 mod paint;
+mod cal_page;
 mod shot_page;
 use paint::*;
 pub(crate) use paint::switch;
@@ -110,6 +111,7 @@ const GO_DISPLAYS: i32 = 44;
 const GO_APPBTN: i32 = 45;
 const GO_SHOT: i32 = 46;
 const GO_GLASS: i32 = 47;
+const GO_CAL: i32 = 48;
 const GLASS_ON: i32 = 1100; // the glass material: the switch of the layout page, + 1 the one of its own page
 const GLASS_FLAG: i32 = 1102; // + 0 the lit edge, 1 no blur on battery, 2 lift on hover, 3 the name above the icon
 const GLASS_DENSITY: i32 = 1110; // + the place in `style::GlassDensity::ALL`
@@ -187,6 +189,8 @@ pub enum Page {
     Displays,
     /// The glass material, the dock's icons, search and the full-screen tab (under Layout).
     Glass,
+    /// The calendars the clock shows, reached from Widgets and from the calendar panel.
+    Calendar,
     /// What a button of a running app shows and does.
     AppButtons,
     Widgets,
@@ -213,6 +217,7 @@ impl Page {
             "buttons" => Self::Buttons,
             "displays" => Self::Displays,
             "glass" => Self::Glass,
+            "calendar" => Self::Calendar,
             "apps" => Self::AppButtons,
             "widgets" => Self::Widgets,
             "windows" => Self::Windows,
@@ -428,6 +433,8 @@ enum K {
     Remove(String),
     /// A part of the Screenshots page.
     Shot(shot_page::S),
+    /// A part of the Calendars page.
+    Cal(cal_page::C),
 }
 
 /// A row of a page of switches, and of what the search finds.
@@ -593,6 +600,8 @@ pub struct SettingsPanel {
     built: Option<(Page, Lang, bool)>,
     /// The Screenshots page.
     shot: shot_page::Shot,
+    /// The Calendars page.
+    cal: cal_page::CalPage,
 }
 
 impl Drop for SettingsPanel {
@@ -627,6 +636,7 @@ impl SettingsPanel {
             displays,
             built: None,
             shot: shot_page::Shot::new(),
+            cal: cal_page::CalPage::default(),
         }
     }
 
@@ -669,8 +679,16 @@ impl SettingsPanel {
         self
     }
 
+    /// For the renderer: the Calendars page with its form in one of the mockup's states (`form`, `wrong`, `busy`, `icloud`).
+    #[must_use]
+    pub fn with_cal(mut self, state: &str) -> Self {
+        self.cal.in_state(state);
+        self
+    }
+
     fn go(&mut self, page: Page, forward: bool) {
         self.shot.leave();
+        self.cal.form = None; // what was typed as an address does not outlive its page
         if page == Page::Shot {
             self.shot.reload();
         }
@@ -718,6 +736,7 @@ impl SettingsPanel {
             Page::Lang => self.lang_page(&mut b, m),
             Page::Layout | Page::Buttons | Page::Displays | Page::Glass | Page::AppButtons | Page::Widgets | Page::Windows | Page::Keys | Page::System | Page::Help => self.cat_page(&mut b, m),
             Page::Shot => shot_page::page(self, &mut b, m),
+            Page::Calendar => cal_page::page(self, &mut b, m),
             Page::Reset => self.confirm_page(&mut b, m, RESET, true),
             Page::Rollback => self.confirm_page(&mut b, m, TRASH, false),
             Page::Upd => self.upd_page(&mut b, m),
@@ -1060,6 +1079,14 @@ impl SettingsPanel {
                         },
                         sw(ISLAND_KEEP,t!("Не сворачивать при воспроизведении", "Stay open while music plays", ja: "再生中は折りたたまない", pt: "Não recolher durante a reprodução", zh: "播放时不收起"), "", style::ISLAND_KEEP.get()),
                     ],
+                },
+                Grp {
+                    title: t!("Часы и календарь", "Clock and calendar", ja: "時計とカレンダー", pt: "Relógio e calendário", zh: "时钟和日历"),
+                    rows: vec![R::Link(GO_CAL, {
+                        let n = crate::calendars::with(|b| b.cals.len());
+                        let row = Row { sub: cal_page::link_sub(), ..Row::new(cal_page::CAL_ICON, cal_page::title()) };
+                        if n == 0 { row.chevron() } else { row.val(Val::Text(n.to_string())) }
+                    })],
                 },
                 Grp {
                     title: t!("Нагрузка системы", "System load", ja: "システム負荷", pt: "Carga do sistema", zh: "系统负载"),
@@ -1651,12 +1678,15 @@ impl Content for SettingsPanel {
     /// The main page has the search field: what is typed goes to it. So does the name field of the Screenshots page, once
     /// it is clicked.
     fn typing(&self) -> bool {
-        self.page == Page::Main || self.page == Page::Shot && self.shot.focus
+        self.page == Page::Main || self.page == Page::Shot && self.shot.focus || self.page == Page::Calendar && self.cal.form.is_some()
     }
 
     fn text(&mut self, ch: char, _cx: &mut Cx) {
         if self.page == Page::Shot && self.shot.focus {
             return self.shot.typed(ch);
+        }
+        if self.page == Page::Calendar {
+            return self.cal.typed(ch);
         }
         if self.page != Page::Main {
             return;
@@ -1678,6 +1708,9 @@ impl Content for SettingsPanel {
             self.shot.focus = false; // Esc leaves the name field first
             return true;
         }
+        if self.page == Page::Calendar && self.cal.form.take().is_some() {
+            return true; // Esc closes the form first, and what was typed in it is gone
+        }
         let used = self.page == Page::Main && !self.query.is_empty();
         self.query.clear();
         used
@@ -1687,6 +1720,9 @@ impl Content for SettingsPanel {
     fn pulse(&self) -> u32 {
         if self.page == Page::Shot {
             return self.shot.pulse();
+        }
+        if self.page == Page::Calendar {
+            return self.cal.pulse();
         }
         if self.page == Page::Main && !self.query.is_empty() { 106 } else { 0 }
     }
@@ -1699,8 +1735,17 @@ impl Content for SettingsPanel {
     }
 
     fn tip(&self, id: i32) -> Option<(String, Rect)> {
-        let text = if self.page == Page::Shot { shot_page::Shot::tip(id) } else { None }?;
+        let text = match self.page {
+            Page::Shot => shot_page::Shot::tip(id),
+            Page::Calendar => self.cal.tip(id),
+            _ => None,
+        }?;
         self.items.iter().find(|it| it.id == id).map(|it| (text, it.r))
+    }
+
+    /// The form of the Calendars page: Enter connects, Tab changes the field, Ctrl+V pastes.
+    fn key(&mut self, vk: u32, cx: &mut Cx) -> bool {
+        self.page == Page::Calendar && self.cal.key(vk, cx.mods.ctrl)
     }
 
     fn resized(&mut self, g: &mut Gfx, _now: u64) -> Option<(f32, f32)> {
@@ -1715,6 +1760,9 @@ impl Content for SettingsPanel {
         if self.page == Page::Shot {
             self.shot.refresh(now);
             self.shot.tick(now);
+        }
+        if self.page == Page::Calendar {
+            self.cal.refresh();
         }
         if self.walls.is_none() || self.page_at.is_none() {
             self.load_walls(c); // when the panel opens and when a page arrives: the wallpaper may have changed
@@ -1793,7 +1841,7 @@ impl Content for SettingsPanel {
         }
         let act = self.info.act;
         match id {
-            BACK => self.go(if self.page == Page::Shot { Page::Keys } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays | Page::Glass) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
+            BACK => self.go(if self.page == Page::Shot { Page::Keys } else if self.page == Page::Calendar { Page::Widgets } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays | Page::Glass) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
             CLEAR => self.query.clear(),
             i if (THEME..THEME + 3).contains(&i) => {
                 style::set_style(style::ALL[(i - THEME) as usize]);
@@ -1850,6 +1898,8 @@ impl Content for SettingsPanel {
             GO_WINDOWS => self.go(Page::Windows, true),
             GO_KEYS => self.go(Page::Keys, true),
             GO_SHOT => self.go(Page::Shot, true),
+            GO_CAL => self.go(Page::Calendar, true),
+            i if self.page == Page::Calendar && (cal_page::ADD..cal_page::END).contains(&i) => self.cal.press(i, cx),
             i if self.page == Page::Shot && (shot_page::KEY..shot_page::QUALITY + 6).contains(&i) => {
                 if let Some(a) = self.shot.press(i) {
                     cx.run(move || act(a));
@@ -2106,9 +2156,9 @@ impl Content for SettingsPanel {
 
 impl SettingsPanel {
     /// The page is longer than the panel may be: what is under its head (Back and the title, `shot_page::FIXED` items down to
-    /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page, and the glass page like it.
+    /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page; the glass, calendars and widgets pages like it.
     fn scrolls(&self) -> bool {
-        matches!(self.page, Page::Shot | Page::Glass)
+        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets)
     }
 
     /// Keeps a new layout and returns the panel's height for it. The Screenshots page is taller than its view: what is under

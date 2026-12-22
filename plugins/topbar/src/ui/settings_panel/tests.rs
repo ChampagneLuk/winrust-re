@@ -1,12 +1,12 @@
 use super::*;
 
-fn panel(page: Page, themes: usize) -> SettingsPanel {
+pub(super) fn panel(page: Page, themes: usize) -> SettingsPanel {
     let info = Info { version: "0.5.9".into(), auto: || None, act: |_| {}, system: System::default, wallpaper: String::new, displays: Vec::new, glass: || None };
     let themes = (0..themes).map(|i| Theme { name: format!("T{i}"), style: Style::Classic, colors: [u32::MAX; 7], opacity: 85, accent: Accent::Blue }).collect();
     SettingsPanel::new(info, themes, page).following("", "") // not the machine's own pair
 }
 
-fn gfx() -> Gfx {
+pub(super) fn gfx() -> Gfx {
     // SAFETY: COM for WIC on this test thread.
     unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
     Gfx::new(1.0).unwrap()
@@ -104,8 +104,8 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     // switches that a dock or a vertical bar greys out)
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
     assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT, SHRINK]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock, the bar's length, and the icons that shrink before "+N"
-    assert_eq!(on(Page::Widgets)[..9], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph and the other monitors' tray
-    assert_eq!(on(Page::Widgets).len(), 10);
+    assert_eq!(on(Page::Widgets)[..10], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, GO_CAL, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph and the other monitors' tray
+    assert_eq!(on(Page::Widgets).len(), 11);
     assert_eq!(on(Page::Windows), [BEHAVIOR + 4, DRAG_SNAP, TILE, BEHAVIOR + 3, BEHAVIOR + 5, GO_APPBTN, ANIM]);
     assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19]); // + 18: never combine, + 19: End process
     assert_eq!(on(Page::Keys), [ALT_SPACE, 0, 0, 0, BEHAVIOR + 7, GO_SHOT]); // Ctrl+Shift+Esc and Win+V are the installer's, Win+. the bar's own; the capture keys are let go on the Screenshots page (#611)
@@ -265,4 +265,5 @@ fn the_glass_page_greys_out_what_can_not_act_and_says_why_glass_is_solid() {
     assert_eq!(p.hit(PAD + 10.0, PAD + 10.0), Some(BACK));
     assert_eq!(p.hit(100.0, 60.0), None);
     assert_eq!(Page::parse("glass"), Some(Page::Glass));
+    assert_eq!(Page::parse("calendar"), Some(Page::Calendar));
 }

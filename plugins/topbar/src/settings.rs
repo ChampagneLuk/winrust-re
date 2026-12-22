@@ -31,6 +31,11 @@ pub(crate) unsafe fn shot_settings() {
     open_page(Page::Shot);
 }
 
+/// The calendar panel asked for the calendars' settings.
+pub(crate) unsafe fn calendar_settings() {
+    open_page(Page::Calendar);
+}
+
 unsafe fn open_page(page: Page) {
     if ui::panel::is_open(ui::panel::Id::Bar) {
         ui::panel::close();

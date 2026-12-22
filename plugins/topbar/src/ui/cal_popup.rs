@@ -12,6 +12,7 @@ use super::gfx::{Align, Canvas, Font, Gfx, Rect, Rgba};
 use super::notice::Centre;
 use super::panel::{Along, Button, Content, Cx, Dir, Entry, Frame, Id, Look, Mods, Origin, Place, Pose, Shadow};
 use crate::alarms::days_from_civil;
+use crate::calendars;
 use crate::reminders::{self, MAX_TEXT, Reminder, State};
 use winrust_common::style::{Side, pal};
 use winrust_ui::widgets::field::{self, FieldStyle};
@@ -52,6 +53,16 @@ const NEXT: i32 = 52;
 const CHIP: i32 = 60;
 const FIELD: i32 = 61;
 const ADD: i32 = 63; // 62 is the field's own
+/// The button that opens the calendars' settings; the timed events of the day (+ their place) and its all-day ones. They are
+/// there only while a calendar is connected.
+const GEAR: i32 = 64;
+const EV: i32 = 100;
+const ALL_DAY: i32 = 500;
+/// An event's row (`.evrow`), an all-day chip (`.evday`), and how tall the list may be once it holds events.
+const EV_H: f32 = 38.0;
+const CHIP_H: f32 = 26.0;
+const LIST_MAX_EV: f32 = 176.0;
+const CALENDAR: &str = "M3.5 5h17v15.5h-17zM3.5 10h17M8 3v4M16 3v4M15.5 15.5h.01M12 15.5h.01M8.5 15.5h.01";
 /// From here on two for each reminder, by its id: the row and its cross (above every key of the notification centre).
 const ROW: i32 = 1 << 30;
 /// The shortest the notification centre gets: its header.
@@ -265,6 +276,14 @@ pub struct CalPanel {
     /// The picked day's reminders, and the days that have any; read before every frame.
     rows: Vec<Reminder>,
     marked: std::collections::HashSet<i64>,
+    /// A calendar is connected: the day's timed events and its all-day ones (each with its chip, laid out under the head).
+    linked: bool,
+    evs: Vec<calendars::Item>,
+    all_day: Vec<(calendars::Item, Rect)>,
+    chips_h: f32,
+    /// The list from top to bottom: an event (true) or a reminder, its place among its kind, where its row begins and how tall
+    /// it is. Without events it is the reminders, 36 px each, as ever.
+    order: Vec<(bool, usize, f32, f32)>,
     /// How far the list is scrolled (the arrow keys move it too, and `nav` only looks).
     scroll: std::cell::Cell<f32>,
     /// The line that is typed, and whether the keys go to it.
@@ -306,6 +325,11 @@ impl CalPanel {
             room,
             rows: Vec::new(),
             marked: std::collections::HashSet::new(),
+            linked: false,
+            evs: Vec::new(),
+            all_day: Vec::new(),
+            chips_h: 0.0,
+            order: Vec::new(),
             scroll: std::cell::Cell::new(0.0),
             tf: TextField::new(),
             focus: false,
@@ -523,7 +547,8 @@ impl Content for CalPanel {
             return None;
         }
         if !Self::of_centre(id) {
-            return self.tip_calendar(id).map(|(s, r)| (s.to_string(), r.shift(0.0, self.centre_h + COLUMN_GAP)));
+            let top = self.centre_h + COLUMN_GAP;
+            return self.tip_event(id).or_else(|| self.tip_calendar(id).map(|(s, r)| (s.to_string(), r))).map(|(s, r)| (s, r.shift(0.0, top)));
         }
         self.centre.tip(id - CENTRE)
     }
@@ -594,10 +619,22 @@ impl CalPanel {
     /// left. On a screen too short for both the list shows fewer rows.
     fn lay_out(&mut self, g: &mut Gfx, now: u64) -> (f32, f32) {
         self.read();
-        let fixed = H + if self.err.is_some() { ERR_H } else if self.edit.is_some() { KEYS_H } else { 0.0 };
+        // the all-day chips wrap under the head, 6 px apart
+        let (left, right) = (PAD + 12.0, W - PAD - 12.0);
+        let (mut x, mut y) = (left, 0.0);
+        for (it, r) in &mut self.all_day {
+            let w = (7.0 + 7.0 + g.measure(&it.text, Font::new(12.0, 500)).ceil() + 8.0 + 10.0).min(right - left);
+            if x > left && x + w > right {
+                (x, y) = (left, y + CHIP_H + 6.0);
+            }
+            *r = Rect::new(x, REM_Y + REM_HEAD + y, w, CHIP_H);
+            x += w + 6.0;
+        }
+        self.chips_h = if self.all_day.is_empty() { 0.0 } else { y + CHIP_H + 8.0 };
+        let fixed = H + self.chips_h + if self.err.is_some() { ERR_H } else if self.edit.is_some() { KEYS_H } else { 0.0 };
         let spare = (self.room - COLUMN_GAP - CENTRE_MIN - fixed - 8.0).max(ROW_H);
-        self.list_h = (self.rows.len() as f32 * ROW_H).min(LIST_MAX).min(spare);
-        self.h = fixed + if self.rows.is_empty() { 0.0 } else { self.list_h + 8.0 };
+        self.list_h = self.total().min(if self.evs.is_empty() { LIST_MAX } else { LIST_MAX_EV }).min(spare);
+        self.h = fixed + if self.order.is_empty() { 0.0 } else { self.list_h + 8.0 };
         self.scroll_to(self.scroll.get());
         self.centre.set_room(self.room - COLUMN_GAP - self.h);
         self.centre_h = self.centre.relayout(g, now);
@@ -608,6 +645,48 @@ impl CalPanel {
     fn read(&mut self) {
         let day = day_no(self.sel);
         (self.rows, self.marked) = reminders::with(|b| (b.on(day), b.items.iter().map(|r| r.day).collect()));
+        // the events of the connected calendars: the days of the month on show that have any, and the picked day's own
+        self.linked = self.month.is_none() && calendars::connected();
+        self.evs.clear();
+        self.all_day.clear();
+        if self.linked {
+            self.marked.extend(calendars::range(day_no(cell(self.view, 0)), day_no(cell(self.view, 41))).iter().map(|i| i.day));
+            for it in calendars::range(day, day).iter() {
+                if it.all_day { self.all_day.push((it.clone(), Rect::default())) } else { self.evs.push(it.clone()) }
+            }
+        }
+        // by time, an event before a reminder of the same minute
+        let mut order: Vec<(bool, usize, i32)> = (0..self.evs.len()).map(|i| (true, i, self.evs[i].start)).chain((0..self.rows.len()).map(|i| (false, i, self.rows[i].min))).collect();
+        order.sort_by_key(|&(ev, _, at)| (at, !ev));
+        let mut y = 0.0;
+        self.order = order
+            .into_iter()
+            .map(|(ev, i, _)| {
+                let h = if ev { EV_H } else { ROW_H };
+                y += h;
+                (ev, i, y - h, h)
+            })
+            .collect();
+    }
+
+    /// How tall the whole list is.
+    fn total(&self) -> f32 {
+        self.order.last().map_or(0.0, |o| o.2 + o.3)
+    }
+
+    /// Where row `i` of the events (`true`) or of the reminders begins in the list, and its height.
+    fn spot(&self, ev: bool, i: usize) -> (f32, f32) {
+        self.order.iter().find(|o| (o.0, o.1) == (ev, i)).map_or((0.0, ROW_H), |o| (o.2, o.3))
+    }
+
+    /// Row `j` of the day's timed events.
+    fn ev_row(&self, j: usize) -> Rect {
+        let (l, (y, h)) = (self.list(), self.spot(true, j));
+        Rect::new(l.x, l.y + y - self.scroll.get(), if self.total() > self.list_h + 0.5 { l.w - 8.0 } else { l.w }, h)
+    }
+
+    fn gear(&self) -> Rect {
+        Rect::new(W - PAD - 12.0 - 26.0, REM_Y + 12.0 - 5.0, 26.0, 26.0)
     }
 
     const fn of_centre(id: i32) -> bool {
@@ -617,23 +696,23 @@ impl CalPanel {
     // -- the picked day's reminders
 
     fn list(&self) -> Rect {
-        Rect::new(PAD + 8.0, REM_Y + REM_HEAD, W - 2.0 * PAD - 16.0, self.list_h)
+        Rect::new(PAD + 8.0, REM_Y + REM_HEAD + self.chips_h, W - 2.0 * PAD - 16.0, self.list_h)
     }
 
     fn scroll_to(&self, y: f32) {
-        self.scroll.set(y.min(self.rows.len() as f32 * ROW_H - self.list_h).max(0.0));
+        self.scroll.set(y.min(self.total() - self.list_h).max(0.0));
     }
 
     /// Row `i` of the list and its cross; a list that scrolls leaves its bar 8 px.
     fn row(&self, i: usize) -> (Rect, Rect) {
         let l = self.list();
-        let w = if self.rows.len() as f32 * ROW_H > self.list_h + 0.5 { l.w - 8.0 } else { l.w };
-        let r = Rect::new(l.x, l.y + i as f32 * ROW_H - self.scroll.get(), w, ROW_H);
+        let w = if self.total() > self.list_h + 0.5 { l.w - 8.0 } else { l.w };
+        let r = Rect::new(l.x, l.y + self.spot(false, i).0 - self.scroll.get(), w, ROW_H);
         (r, Rect::new(r.x + r.w - 4.0 - 28.0, r.y + 4.0, 28.0, 28.0))
     }
 
     fn line(&self) -> Rect {
-        let y = REM_Y + REM_HEAD + if self.rows.is_empty() { 0.0 } else { self.list_h + 8.0 };
+        let y = REM_Y + REM_HEAD + self.chips_h + if self.order.is_empty() { 0.0 } else { self.list_h + 8.0 };
         Rect::new(PAD + 12.0, y, W - 2.0 * PAD - 24.0, LINE_H)
     }
 
@@ -709,7 +788,7 @@ impl CalPanel {
     }
 
     fn show_row(&self, i: usize) {
-        let (y, s) = (i as f32 * ROW_H, self.scroll.get());
+        let (y, s) = (self.spot(false, i).0, self.scroll.get());
         self.scroll_to(s.clamp((y + ROW_H - self.list_h).min(y), y));
     }
 
@@ -717,12 +796,29 @@ impl CalPanel {
         let card = Rect::new(PAD, REM_Y, W - 2.0 * PAD, self.h - PAD - REM_Y);
         c.fill(card, 16.0, Rgba::white(0.07));
         let name = if today { t!("Сегодня", "Today", ja: "今日", pt: "Hoje", zh: "今天").to_string() } else { locale::day_title(self.sel) };
-        let count = count_text(self.rows.len());
+        let count = match (self.evs.len() + self.all_day.len(), self.rows.len()) {
+            (0, n) => count_text(n),
+            (e, 0) => calendars::count_text(e),
+            (e, n) => format!("{} \u{b7} {}", calendars::count_text(e), count_text(n)),
+        };
         let small = Font::new(12.0, 400);
         let cw = c.measure(&count, small).ceil();
-        let head = Rect::new(card.x + 16.0, card.y + 12.0, card.w - 32.0, 16.0);
+        // (while a calendar is connected the button to the calendars' settings has the right end of the head)
+        let head = Rect::new(card.x + 16.0, card.y + 12.0, card.w - 32.0 - if self.linked { 30.0 } else { 0.0 }, 16.0);
         c.text_fit(&name, Rect::new(head.x, head.y, head.w - cw - 12.0, head.h), Font::new(13.0, 500), INK, Align::Start);
         c.text(&count, head, small, DIM, Align::End);
+        if self.linked {
+            let (g, hot) = (self.gear(), f.hover(GEAR, 140, EASE));
+            c.fill(g, 8.0, Rgba::white(0.1 * hot));
+            c.icon(CALENDAR, (g.cx(), g.cy()), 15.0, 1.9, WEEKEND.mix(INK, hot), 0.0);
+        }
+        // the day's all-day events: a chip each, in its calendar's colour
+        for (it, r) in &self.all_day {
+            let col = Rgba::hex(it.color);
+            c.fill(*r, 8.0, col.alpha(0.16));
+            c.circle(r.x + 8.0 + 3.5, r.cy(), 3.5, col);
+            c.text_fit(&it.text, Rect::new(r.x + 22.0, r.y, r.w - 32.0, r.h), Font::new(12.0, 500), INK, Align::Start);
+        }
         self.draw_list(c, f);
 
         // the line: the chip with the time, the field, the button
@@ -779,11 +875,28 @@ impl CalPanel {
     }
 
     fn draw_list(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
-        if self.rows.is_empty() {
+        if self.order.is_empty() {
             return;
         }
         let list = self.list();
+        // (next to events the reminders' times stand where the events' do, after the colour bar)
+        let (time_x, text_x) = if self.linked { (21.0, 71.0) } else { (8.0, 60.0) };
         c.clipped(list, |c| {
+            let now = (self.now)();
+            for (j, e) in self.evs.iter().enumerate() {
+                let row = self.ev_row(j);
+                if row.y + row.h <= list.y || row.y >= list.y + list.h {
+                    continue;
+                }
+                // one that is over today steps back
+                let past = self.sel == now.date && e.end <= now.min;
+                c.fill(Rect::new(row.x + 8.0, row.y + 7.0, 3.0, row.h - 14.0), 1.5, Rgba::hex(e.color));
+                c.text(&reminders::hhmm(e.start), Rect::new(row.x + time_x, row.y + 4.0, 46.0, 16.0), Font::new(13.0, 500).tabular(), if past { WEEKEND } else { DIM }, Align::Start);
+                c.text(&format!("\u{2013}{}", reminders::hhmm(e.end)), Rect::new(row.x + time_x, row.y + 20.0, 46.0, 14.0), Font::new(11.0, 400).tabular(), WEEKEND, Align::Start);
+                let tw = row.w - 8.0 - text_x;
+                c.text_fit(&e.text, Rect::new(row.x + text_x, row.y + 3.0, tw, 17.0), Font::new(13.0, 400), if past { WEEKEND } else { INK }, Align::Start);
+                c.text_fit(&e.cal_name, Rect::new(row.x + text_x, row.y + 20.0, tw, 14.0), Font::new(11.0, 400), WEEKEND, Align::Start);
+            }
             for (i, r) in self.rows.iter().enumerate() {
                 let (row, cross) = self.row(i);
                 if row.y + row.h <= list.y || row.y >= list.y + list.h {
@@ -799,8 +912,8 @@ impl CalPanel {
                     c.ring(row, 8.0, 1.0, Rgba::colorref(pal().accent).alpha(0.5));
                 }
                 let done = r.state == State::Done;
-                c.text(&reminders::hhmm(r.min), Rect::new(row.x + 8.0, row.y, 40.0, row.h), Font::new(13.0, 500).tabular(), if done { WEEKEND } else { DIM }, Align::Start);
-                let (tr, tf, ink) = (Rect::new(row.x + 60.0, row.y, cross.x - row.x - 60.0, row.h), Font::new(13.0, 400), if done { WEEKEND } else { INK });
+                c.text(&reminders::hhmm(r.min), Rect::new(row.x + time_x, row.y, 40.0, row.h), Font::new(13.0, 500).tabular(), if done { WEEKEND } else { DIM }, Align::Start);
+                let (tr, tf, ink) = (Rect::new(row.x + text_x, row.y, cross.x - row.x - text_x, row.h), Font::new(13.0, 400), if done { WEEKEND } else { INK });
                 c.text_fit(&r.text, tr, tf, ink, Align::Start);
                 if done {
                     let w = c.measure(&r.text, tf).min(tr.w);
@@ -810,13 +923,30 @@ impl CalPanel {
                 c.icon(CROSS, (cross.cx(), cross.cy()), 14.0, 2.0, WEEKEND.mix(DANGER, red).fade(show), 0.0);
             }
         });
-        super::file_menu::scrollbar(c, list, self.scroll.get(), self.rows.len() as f32 * ROW_H);
+        super::file_menu::scrollbar(c, list, self.scroll.get(), self.total());
     }
 
     /// The row a control belongs to, and whether it is its cross.
     fn of_row(&self, id: i32) -> Option<(usize, bool)> {
         let n = id.checked_sub(ROW).filter(|&n| n >= 0)?;
         Some((self.rows.iter().position(|r| r.id as i32 == n / 2)?, n % 2 == 1))
+    }
+
+    /// The hints of what the connected calendars add: whose event it is (never where it comes from).
+    fn tip_event(&self, id: i32) -> Option<(String, Rect)> {
+        match id {
+            GEAR if self.linked => Some((t!("Календари", "Calendars", ja: "カレンダー", pt: "Calendários", zh: "日历").to_string(), self.gear())),
+            i if (EV..ALL_DAY).contains(&i) => {
+                let e = self.evs.get((i - EV) as usize)?;
+                let read_only = t!("только чтение", "read-only", ja: "読み取り専用", pt: "somente leitura", zh: "只读");
+                Some((format!("{} \u{b7} {} \u{b7} {read_only}", e.cal_name, e.src.name()), self.ev_row((i - EV) as usize)))
+            }
+            i if (ALL_DAY..CENTRE).contains(&i) => {
+                let (e, r) = self.all_day.get((i - ALL_DAY) as usize)?;
+                Some((format!("{} \u{b7} {}", e.cal_name, t!("весь день", "all day", ja: "終日", pt: "dia inteiro", zh: "全天")), *r))
+            }
+            _ => None,
+        }
     }
 
     fn tip_calendar(&self, id: i32) -> Option<(&'static str, Rect)> {
@@ -916,7 +1046,16 @@ impl CalPanel {
         if let Some(id) = [TODAY, PREV, NEXT].into_iter().find(|&id| self.button(id).contains(x, y)) {
             return Some(id);
         }
+        if self.linked && self.gear().contains(x, y) {
+            return Some(GEAR);
+        }
+        if let Some(k) = self.all_day.iter().position(|(_, r)| r.contains(x, y)) {
+            return Some(ALL_DAY + k as i32);
+        }
         if self.list().contains(x, y) {
+            if let Some(j) = (0..self.evs.len()).find(|&j| self.ev_row(j).contains(x, y)) {
+                return Some(EV + j as i32); // (an event is read-only: it has a hint and nothing to click)
+            }
             let i = (0..self.rows.len()).find(|&i| self.row(i).0.contains(x, y))?;
             return Some(ROW + 2 * self.rows[i].id as i32 + i32::from(self.row(i).1.contains(x, y)));
         }
@@ -942,6 +1081,9 @@ impl CalPanel {
             PREV | NEXT => self.view = shift(self.view.0, self.view.1, if id == NEXT { 1 } else { -1 }),
             CHIP => self.bump(15),
             ADD => self.save(),
+            // SAFETY: opens our own settings panel in place of this one, after the click is over.
+            GEAR => cx.run(|| unsafe { crate::settings::calendar_settings() }),
+            i if (EV..CENTRE).contains(&i) => {}
             FIELD => {
                 self.focus = true;
                 if let Some((x, _)) = cx.pointer {
@@ -1055,6 +1197,45 @@ mod tests {
         let mut p = CalPanel::new(now, Side::Bottom, 822.0).pick((2026, 11), sel);
         p.read();
         p
+    }
+
+    #[test]
+    fn the_days_events_stand_with_its_reminders_and_only_when_a_calendar_is_connected() {
+        // no calendar: nothing of them in the panel, not even the button that leads to their page
+        calendars::demo("none");
+        let mut p = panel((2026, 11, 26));
+        let gear = p.gear();
+        let reminders = p.rows.len();
+        assert!(!p.linked && p.evs.is_empty() && p.all_day.is_empty() && p.order.len() == reminders);
+        assert_ne!(p.hit(gear.cx(), gear.cy()), Some(GEAR));
+        let plain = p.total();
+        // the mockup's calendars: three events with a time and a holiday that lasts the day; the broken calendar adds nothing
+        calendars::demo("");
+        p.read();
+        assert!(p.linked);
+        assert_eq!(p.evs.iter().map(|e| (e.start, e.end, e.text.as_str(), e.cal_name.as_str())).collect::<Vec<_>>(), [(600, 630, "Daily stand-up", "Work"), (840, 900, "Design review · calendar in WinRust", "Work"), (1110, 1200, "Ужин у родителей", "Семья")]);
+        assert_eq!(p.all_day.iter().map(|(e, _)| e.text.as_str()).collect::<Vec<_>>(), ["Thanksgiving Day"]);
+        assert_eq!(p.hit(gear.cx(), gear.cy()), Some(GEAR));
+        // one list, by time; the reminders are all still there
+        assert_eq!(p.order.len(), reminders + 3);
+        assert_eq!(p.total(), plain + 3.0 * EV_H);
+        assert!(p.order.windows(2).all(|w| w[0].2 + w[0].3 == w[1].2));
+        // an event is read-only and says whose it is; no word of where it comes from
+        // SAFETY: COM for WIC on the test thread.
+        unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+        p.size(&mut Gfx::new(1.0).unwrap());
+        assert_eq!(p.tip_event(EV).map(|t| t.0).as_deref(), Some("Work · Google · только чтение"));
+        assert_eq!(p.tip_event(ALL_DAY).map(|t| t.0).as_deref(), Some("Holidays · весь день"));
+        // another day has its own
+        let mut next = panel((2026, 11, 27));
+        next.read();
+        assert_eq!(next.evs.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["Sprint planning"]);
+        assert!(next.all_day.is_empty());
+        // a calendar hidden in the clock is not shown; the others stay
+        calendars::toggle(1);
+        p.read();
+        assert_eq!(p.evs.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["Ужин у родителей"]);
+        calendars::demo("none");
     }
 
     #[test]

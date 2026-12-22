@@ -76,6 +76,11 @@ pub(crate) fn tz() -> &'static dyn Tz {
     if DEMO.get().is_some() { &Still } else { &SysTz }
 }
 
+/// Pictures: the clock stands at this moment (UTC ms, which a picture also takes as local time).
+pub(crate) fn demo_clock(ms: i64) {
+    DEMO.set(Some(ms));
+}
+
 /// Now, UTC ms.
 pub(crate) fn now() -> i64 {
     DEMO.get().unwrap_or_else(|| {
