@@ -8,7 +8,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed},
     },
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 use winrust_common::{t, tf};
 
@@ -97,8 +97,8 @@ fn spawn(h: isize, what: String, f: impl FnOnce(&Progress) -> Result<(), String>
 
 // ---------- walking ----------
 
-/// A file or folder to create: (source, path relative to the destination, size; None = folder).
-type Entry = (PathBuf, PathBuf, Option<u64>);
+/// A file or folder to create: (source, path relative to the destination, size; None = folder, the file's time when it was found).
+type Entry = (PathBuf, PathBuf, Option<u64>, Option<SystemTime>);
 
 /// Everything under `src`, folders before their contents. Links and junctions to folders are not followed (no loops).
 fn walk(src: &Path, rel: PathBuf, out: &mut Vec<Entry>) -> std::io::Result<()> {
@@ -109,7 +109,7 @@ fn walk(src: &Path, rel: PathBuf, out: &mut Vec<Entry>) -> std::io::Result<()> {
 fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let md = fs::symlink_metadata(src)?;
     if md.is_dir() {
-        out.push((src.to_path_buf(), rel.clone(), None));
+        out.push((src.to_path_buf(), rel.clone(), None, None));
         for e in fs::read_dir(src)? {
             let e = e?;
             walk_links(&e.path(), rel.join(e.file_name()), out, links)?;
@@ -118,7 +118,8 @@ fn walk_links(src: &Path, rel: PathBuf, out: &mut Vec<Entry>, links: &mut Vec<Pa
         // a directory link: skipped on purpose
         links.push(src.to_path_buf());
     } else {
-        out.push((src.to_path_buf(), rel, Some(fs::metadata(src).map_or(md.len(), |m| m.len()))));
+        let md = fs::metadata(src).unwrap_or(md);
+        out.push((src.to_path_buf(), rel, Some(md.len()), md.modified().ok()));
     }
     Ok(())
 }
@@ -334,7 +335,7 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
     }
     p.total_files.store(entries.iter().filter(|e| e.2.is_some()).count() as u64, Relaxed);
     p.total_bytes.store(entries.iter().filter_map(|e| e.2).sum(), Relaxed);
-    for (_, rel, size) in &entries {
+    for (_, rel, size, _) in &entries {
         if size.is_none() {
             fs::create_dir_all(to.join(rel)).map_err(|e| format!("{}: {e}", to.join(rel).display()))?;
         }
@@ -372,7 +373,7 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
         return Err(tf!("Не скопировано файлов: {}\n{}{}{}", "{} file(s) were not copied:\n{}{}{}", ja: "{} 個のファイルをコピーできませんでした:\n{}{}{}", pt: "{} arquivo(s) não copiado(s):\n{}{}{}", zh: "{} 个文件未复制：\n{}{}{}", errors.len(), errors[..errors.len().min(5)].join("\n"), more, kept));
     }
     if then_delete {
-        let stayed = remove_moved(&entries);
+        let stayed = remove_moved(&entries, to);
         if !stayed.is_empty() {
             let more = if stayed.len() > 5 { tf!("\n… и ещё {}", "\n… and {} more", ja: "\n… ほか {} 件", pt: "\n… e mais {}", zh: "\n… 还有 {} 个", stayed.len() - 5) } else { String::new() };
             return Err(tf!("Скопировано, но в источнике осталось объектов: {} (изменены или добавлены после начала переноса либо не удалились):\n{}{}", "Copied, but {} item(s) stayed in the source (changed or added after the move began, or could not be removed):\n{}{}", ja: "コピーしましたが、{} 個の項目がコピー元に残りました (移動開始後に変更・追加されたか、削除できませんでした):\n{}{}", pt: "Copiado, mas {} item(ns) ficaram na origem (alterados ou adicionados após o início da movimentação, ou não puderam ser removidos):\n{}{}", zh: "已复制，但有 {} 个项目留在源位置（移动开始后被更改或添加，或无法删除）：\n{}{}", stayed.len(), stayed[..stayed.len().min(5)].join("\n"), more));
@@ -381,13 +382,21 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
     Ok(placed)
 }
 
-/// After a move across drives: deletes from the source only what was scanned and copied (a file whose size changed since the scan was
-/// copied as it was then, so it stays), and a folder only when it is empty by then. Gives what stayed, with why.
-fn remove_moved(entries: &[Entry]) -> Vec<String> {
+/// The source is not what was scanned any more (another size, or written to since), or its copy is not there: it must not be deleted.
+/// The source is compared with itself, so no file system's rounding of times gets in the way.
+fn changed_since_copy(e: &Entry, copy: &Path) -> bool {
+    let Ok(now) = fs::metadata(&e.0) else { return false }; // gone already: nothing to keep
+    Some(now.len()) != e.2 || now.modified().ok() != e.3 || !fs::metadata(copy).is_ok_and(|c| Some(c.len()) == e.2)
+}
+
+/// After a move across drives: deletes from the source only what was scanned and copied into `to` (a file changed since the scan stays),
+/// and a folder only when it is empty by then. Gives what stayed, with why.
+fn remove_moved(entries: &[Entry], to: &Path) -> Vec<String> {
     let mut stayed = vec![];
-    for (src, _, size) in entries.iter().rev() { // contents before their folder
+    for e in entries.iter().rev() { // contents before their folder
+        let (src, size) = (&e.0, e.2);
         let r = match size {
-            Some(n) if fs::metadata(src).is_ok_and(|m| m.len() != *n) => Err(std::io::Error::other("it changed after it was scanned")),
+            Some(_) if changed_since_copy(e, &to.join(&e.1)) => Err(std::io::Error::other("it changed after it was scanned, or its copy is gone")),
             Some(_) => fs::remove_file(src),
             None => fs::remove_dir(src), // not empty = something new is in it
         };
@@ -432,7 +441,7 @@ fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Resu
     p.total_bytes.store(entries.iter().filter_map(|e| e.2).sum(), Relaxed);
     let mut w = Writer::new(std::io::BufWriter::with_capacity(1 << 20, file));
     let err = |e: &dyn std::fmt::Display, path: &Path| format!("{}: {e}", path.display());
-    for (src, rel, size) in &entries {
+    for (src, rel, size, _) in &entries {
         if size.is_none() {
             w.add_dir(&zip_name(rel), zipx::dos_time(src)).map_err(|e| err(&e, src))?;
         }
@@ -470,7 +479,7 @@ fn zip_into(from: &[PathBuf], dest: &Path, file: fs::File, p: &Progress) -> Resu
         Ok(())
     });
     written?;
-    for (src, rel, _) in entries.iter().filter(|e| e.2.is_some_and(|s| s > PAR_MAX)) {
+    for (src, rel, ..) in entries.iter().filter(|e| e.2.is_some_and(|s| s > PAR_MAX)) {
         w.add_stream(zip_name(rel), src, |n| { p.bytes.fetch_add(n, Relaxed); !p.cancelled() }).map_err(|e| err(&e, src))?;
         p.files.fetch_add(1, Relaxed);
     }
@@ -720,9 +729,11 @@ mod tests {
         tree(&d);
         let mut entries = vec![];
         walk(&d.join("src"), PathBuf::from("src"), &mut entries).unwrap();
+        fs::create_dir(d.join("dst")).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new())).unwrap();
         fs::write(d.join("src/a/late.txt"), "made after the scan").unwrap();
         fs::write(d.join("src/one.txt"), "hello, and more than it was").unwrap(); // grew after the scan
-        let stayed = remove_moved(&entries);
+        let stayed = remove_moved(&entries, &d.join("dst"));
         assert_eq!(fs::read_to_string(d.join("src/a/late.txt")).unwrap(), "made after the scan");
         assert_eq!(fs::read_to_string(d.join("src/one.txt")).unwrap(), "hello, and more than it was");
         assert!(!d.join("src/a/two.bin").exists() && !d.join("src/a/b").exists(), "what was copied is gone, an emptied folder too");
@@ -733,9 +744,31 @@ mod tests {
         tree(&d2);
         let mut e2 = vec![];
         walk(&d2.join("src"), PathBuf::from("src"), &mut e2).unwrap();
-        assert!(remove_moved(&e2).is_empty() && !d2.join("src").exists());
+        fs::create_dir(d2.join("dst")).unwrap();
+        copy_now(&[d2.join("src")], &d2.join("dst"), false, &Progress::new(String::new())).unwrap();
+        assert!(remove_moved(&e2, &d2.join("dst")).is_empty() && !d2.join("src").exists());
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&d2);
+    }
+
+    #[test]
+    fn a_source_rewritten_at_the_same_size_after_it_was_copied_is_kept() {
+        let d = tmp("rewritten");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let mut entries = vec![];
+        walk(&d.join("src"), PathBuf::from("src"), &mut entries).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+        fs::write(d.join("src/one.txt"), "HELLO").unwrap(); // the same five bytes, new content
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::options().write(true).open(d.join("src/one.txt")).unwrap().set_modified(later).unwrap();
+        fs::remove_file(d.join("dst/src/a/two.bin")).unwrap(); // and a copy that is gone again
+        let stayed = remove_moved(&entries, &d.join("dst"));
+        assert_eq!(fs::read_to_string(d.join("src/one.txt")).unwrap(), "HELLO");
+        assert!(d.join("src/a/two.bin").is_file(), "no copy, no delete");
+        assert!(!d.join("src/a/b/empty").exists(), "what did arrive is moved");
+        assert!(stayed.iter().any(|s| s.contains("one.txt")) && stayed.iter().any(|s| s.contains("two.bin")), "{stayed:?}");
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// Review finding: unpacking a few things from a browsed archive ran on a bare thread and its error was dropped.
@@ -858,7 +891,7 @@ mod tests {
         extract_one(&z, &c).unwrap();
         println!("LIVE ours unpacked in {:?}", t.elapsed());
         let mut bad = 0;
-        for (path, rel, size) in &files {
+        for (path, rel, size, _) in &files {
             if size.is_none() {
                 continue;
             }
