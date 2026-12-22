@@ -486,7 +486,8 @@ pub(crate) fn switch(c: &mut Canvas<'_>, f: &mut Frame<'_>, key: i32, (x, y): (f
 }
 
 fn draw_preview(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
-    let (side, st, size) = (style::side(), style::style(), style::bar_size().min(2));
+    // (the very small bar is drawn as the small one in this miniature)
+    let (side, st, size) = (style::side(), style::style(), Some(style::bar_size()).filter(|&s| s < style::TINY).unwrap_or(0));
     let classic = st == Style::Classic;
     let pill = st == Style::Dock;
     let thick = [9.0, 11.0, 13.0][usize::from(size)];

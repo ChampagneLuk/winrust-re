@@ -1018,7 +1018,7 @@ impl SettingsPanel {
                     title: "",
                     rows: vec![
                         R::Seg { base: SIDE, label: t!("Положение", "Position", ja: "位置", pt: "Posição", zh: "位置"), opts: sides.iter().map(|&s| side_name(s)).collect(), cur: sides.iter().position(|&s| s == side).unwrap_or(0) },
-                        R::Seg { base: SIZE, label: t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小"), opts: (0..3).map(size_name).collect(), cur: usize::from(size.min(2)) },
+                        R::Seg { base: SIZE, label: t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小"), opts: style::BAR_SIZES.map(size_name).to_vec(), cur: style::BAR_SIZES.iter().position(|&v| v == size).unwrap_or(2) },
                         // three choices take 31 px more than the switch this was; the switches under it stand on this card too,
                         // where they had one of their own, and that gives back 14: the page still fits a 900 px screen
                         R::Seg {
@@ -1688,6 +1688,7 @@ fn side_name(s: Side) -> &'static str {
 
 fn size_name(n: u8) -> &'static str {
     match n {
+        style::TINY => t!("Крошечная", "Tiny", ja: "極小", pt: "Mínimo", zh: "极小"),
         0 => t!("Маленькая", "Small", ja: "小", pt: "Pequeno", zh: "小"),
         1 => t!("Обычная", "Normal", ja: "通常", pt: "Normal", zh: "正常"),
         _ => t!("Большая", "Large", ja: "大", pt: "Grande", zh: "大"),
@@ -2107,8 +2108,8 @@ impl Content for SettingsPanel {
                 style::set_side([Side::Bottom, Side::Left, Side::Right][(i - SIDE) as usize]);
                 self.relook(cx);
             }
-            i if (SIZE..SIZE + 3).contains(&i) => {
-                style::set_bar_size((i - SIZE) as u8);
+            i if (SIZE..SIZE + 4).contains(&i) => {
+                style::set_bar_size(style::BAR_SIZES[(i - SIZE) as usize]);
                 self.relook(cx);
             }
             i if (BEHAVIOR..BEHAVIOR + SWITCHES).contains(&i) => self.toggle((i - BEHAVIOR) as usize, cx),

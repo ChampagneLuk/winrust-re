@@ -138,7 +138,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
                     }
                 }
                 Kind::ShowDesk => shd(c, it, bar, v, m, now, look, pal, vert),
-                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass)),
+                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass, v.size == style::TINY)),
                 Kind::More => more(c, it, lay, v, m, now, pal, dock),
                 _ => button(c, it, lay, v, live, m, pal, dock, vert),
             }
@@ -162,7 +162,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
             c.fill(r, 12.0, pal.bg.alpha(0.96 * lift));
             c.fill(r, 12.0, Rgba::white(0.1 * lift));
             c.ring(r, 12.0, 1.0, pal.line.fade(lift));
-            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass));
+            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass, v.size == style::TINY));
         });
     }
 }
@@ -622,7 +622,7 @@ pub fn cell_badges(c: &mut Canvas<'_>, cell: Rect, icon: Rect, a: &AppView) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, (icon, small, glass): (u8, bool, Option<Glass>)) {
+fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, (icon, small, glass, tiny): (u8, bool, Option<Glass>, bool)) {
     let r = it.rect;
     let bg = m.val(it.key, BG, now);
     if bg > 0.0 {
@@ -650,6 +650,8 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
     // (the glass dock's own: 32, 40, 46 or 52, and 32 at most among the smaller buttons)
     let size = match glass {
         Some(g) if dock => if small { g.dock_app().2.min(32.0) } else { g.dock_app().2 },
+        // a very small bar (its buttons are 32 high, the dock's 42): 18 px icons, the dock's 26; a chosen size up to that room
+        _ if tiny => if icon == 0 { if dock { 26.0 } else { 18.0 } } else { f32::from(icon).min(if dock { 30.0 } else { 22.0 }) },
         _ => icon_size(icon, dock, small),
     };
     let pad_b = if vert { 0.0 } else if dock { 6.0 } else { 4.0 };

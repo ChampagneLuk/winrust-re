@@ -78,14 +78,15 @@ pub struct Shape {
 }
 
 #[must_use]
-pub fn shape(style: Style, side: Side, size: u8) -> Shape {
-    let s = usize::from(size).min(2);
-    let (thick, inset, radius) = match style {
-        Style::Classic => ([46.0, 54.0, 62.0][s], 0.0, 0.0),
-        Style::Floating => ([46.0, 54.0, 62.0][s], 8.0, 16.0),
-        Style::Dock => ([56.0, 64.0, 72.0][s], 10.0, 22.0),
+pub fn shape(mode: Style, side: Side, size: u8) -> Shape {
+    let s = usize::from(size).min(3);
+    // (the last of each row is the very small bar, `style::TINY`)
+    let (thick, inset, radius) = match mode {
+        Style::Classic => ([46.0, 54.0, 62.0, 36.0][s], 0.0, 0.0),
+        Style::Floating => ([46.0, 54.0, 62.0, 36.0][s], 8.0, [16.0, 16.0, 16.0, 13.0][s]),
+        Style::Dock => ([56.0, 64.0, 72.0, 46.0][s], 10.0, [22.0, 22.0, 22.0, 18.0][s]),
     };
-    Shape { thick, inset, radius, dock: style == Style::Dock, vert: side != Side::Bottom, left: side == Side::Left }
+    Shape { thick, inset, radius, dock: mode == Style::Dock, vert: side != Side::Bottom, left: side == Side::Left }
 }
 
 impl Shape {
@@ -174,7 +175,8 @@ pub struct MonDim {
 #[must_use]
 pub const fn mon_dim(size: u8) -> MonDim {
     match size {
-        0 => MonDim { h: 32.0, ring: 18.0, graph: (32.0, 17.0), text: 28.0, num: 11.5, label: 9.0, gap: 7.0 },
+        // the very small bar has the small one's capsule
+        0 | style::TINY => MonDim { h: 32.0, ring: 18.0, graph: (32.0, 17.0), text: 28.0, num: 11.5, label: 9.0, gap: 7.0 },
         1 => MonDim { h: 36.0, ring: 22.0, graph: (38.0, 20.0), text: 31.0, num: 12.5, label: 9.5, gap: 8.0 },
         _ => MonDim { h: 42.0, ring: 26.0, graph: (46.0, 24.0), text: 36.0, num: 14.5, label: 10.5, gap: 10.0 },
     }
@@ -548,9 +550,12 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     let (vert, dock) = (sh.vert, sh.dock);
     let bw = sh.thick - 8.0; // a vertical bar's buttons are the bar less 4 px each side
     // an app button: 42 square, the dock's 52 by 56, the glass dock's as its icons ask
+    let tiny = v.size == style::TINY;
     let (app_w, app_h) = match v.glass {
         Some(g) if dock => (g.dock_app().0, g.dock_app().1),
+        _ if dock && tiny => (40.0, 42.0),
         _ if dock => (52.0, 56.0),
+        _ if tiny => (34.0, 32.0),
         _ => (42.0, 42.0),
     };
     // the "Space between icons" row (#866): the app buttons are wider or narrower along the bar, not across it
@@ -589,7 +594,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     for i in 0..v.apps.len() {
         let key = i as i32 + 1;
         mid.push(if vert {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { app_w - 8.0 } else { 38.0 } + gap), if dock { app_w } else { bw })
+            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { app_w - 8.0 } else if tiny { 32.0 } else { 38.0 } + gap), if dock { app_w } else { bw })
         } else {
             Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w + gap), app_h)
         });
@@ -769,12 +774,15 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     };
 
     let mut lay = Layout::default();
+    // the very small bar is lower than most buttons are made: they are cut to it, 2 px from each side
+    let most = if v.size == style::TINY && v.glass.is_none_or(|_| !dock) { thick - 4.0 } else { f32::INFINITY };
     let place = |lay: &mut Layout, cells: &[Cell], start: f32, gap: f32| {
         let mut pos = start;
         for c in cells {
             pos += c.mb;
-            let off = (thick - c.cross) / 2.0;
-            let r = if vert { Rect::new(off, pos, c.cross, c.main) } else { Rect::new(pos, off, c.main, c.cross) };
+            let cross = c.cross.min(most);
+            let off = (thick - cross) / 2.0;
+            let r = if vert { Rect::new(off, pos, cross, c.main) } else { Rect::new(pos, off, c.main, cross) };
             if let Some((alpha, edge)) = c.line {
                 lay.lines.push(Line { rect: r, vertical: !vert, alpha, edge, group: false });
             } else if let Some(kind) = c.kind {

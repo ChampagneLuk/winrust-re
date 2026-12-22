@@ -1595,10 +1595,11 @@ fn size_file() -> Option<PathBuf> {
 static SIZE: AtomicU8 = AtomicU8::new(1);
 static SIZE_AT: AtomicU64 = AtomicU64::new(0);
 
-/// Height class of the topbar: 0 small, 1 normal (default), 2 large. Re-read once a second.
+/// Height class of the topbar: 0 small, 1 normal (default), 2 large, 3 very small (#1132; added last, so a saved size keeps
+/// its meaning; [`BAR_SIZES`] has the order they are shown in). Re-read once a second.
 pub fn bar_size() -> u8 {
     if now_ms().saturating_sub(SIZE_AT.load(Relaxed)) > 1000 {
-        let v = size_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| s.trim().parse::<u8>().ok()).filter(|v| *v <= 2).unwrap_or(1);
+        let v = size_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| s.trim().parse::<u8>().ok()).filter(|v| *v <= TINY).unwrap_or(1);
         SIZE.store(v, Relaxed);
         SIZE_AT.store(now_ms(), Relaxed);
     }
@@ -1606,13 +1607,19 @@ pub fn bar_size() -> u8 {
 }
 
 pub fn set_bar_size(v: u8) {
-    SIZE.store(v.min(2), Relaxed);
+    let v = v.min(TINY);
+    SIZE.store(v, Relaxed);
     SIZE_AT.store(now_ms(), Relaxed);
     if let Some(f) = size_file() {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
-        let _ = std::fs::write(f, v.min(2).to_string());
+        let _ = std::fs::write(f, v.to_string());
     }
 }
+
+/// The very small bar, 36 px.
+pub const TINY: u8 = 3;
+/// The bar sizes from the smallest to the largest.
+pub const BAR_SIZES: [u8; 4] = [TINY, 0, 1, 2];
 
 fn mon_file() -> Option<PathBuf> {
     crate::data_file("alttab-monitor.txt")
