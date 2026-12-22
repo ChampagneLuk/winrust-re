@@ -138,7 +138,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
                     }
                 }
                 Kind::ShowDesk => shd(c, it, bar, v, m, now, look, pal, vert),
-                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass.is_some())),
+                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass)),
                 Kind::More => more(c, it, lay, v, m, now, pal, dock),
                 _ => button(c, it, lay, v, live, m, pal, dock, vert),
             }
@@ -162,7 +162,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
             c.fill(r, 12.0, pal.bg.alpha(0.96 * lift));
             c.fill(r, 12.0, Rgba::white(0.1 * lift));
             c.ring(r, 12.0, 1.0, pal.line.fade(lift));
-            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass.is_some()));
+            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small, v.glass));
         });
     }
 }
@@ -305,10 +305,44 @@ fn shd(c: &mut Canvas<'_>, it: &Item, bar: Rect, v: &View, m: &Motion, now: u64,
     c.fill(pill, 1.5, Rgba::white(0.26 + 0.36 * hov).mix(pal.accent, on));
 }
 
+/// Search as a field on a glass bar (`.dkfield`): a pill of 7 % white with a hairline ring (12 % and 22 % under the pointer;
+/// on light glass 46 % and 62 % with a ring of 8 % black), the glyph in a 32 px circle of the accent, the word at 72 % and the
+/// keys that open it as two chips at 56 %.
+fn search_field(c: &mut Canvas<'_>, r: Rect, light: bool, hot: f32, pal: &Palette) {
+    let (white, black) = (Rgba::pure_white, |a: f32| Rgba::new(0.0, 0.0, 0.0, a));
+    let rad = r.h / 2.0;
+    if light {
+        c.fill(r, rad, white(0.46 + 0.16 * hot));
+        c.ring(r, rad, 0.5, black(0.08));
+    } else {
+        c.fill(r, rad, white(0.07 + 0.05 * hot));
+        c.ring(r, rad, 0.5, white(0.14 + 0.08 * hot));
+    }
+    let (cx, cy) = (r.x + 4.0 + 16.0, r.cy());
+    c.circle(cx, cy, 16.0, pal.accent.alpha(if light { 0.2 } else { 0.24 }));
+    let glyph = if light { pal.accent.mix(black(1.0), 0.38) } else { pal.accent.mix(white(1.0), 0.45) };
+    c.icon(icons::SEARCH, (cx, cy), 16.0, 2.0, glyph, 0.0);
+    // the chips from the right: 8 px of padding, 4 px between them
+    let (font, mut x) = (Font::new(11.0, 500), r.x + r.w - 8.0);
+    for key in ["Space", "Alt"] {
+        let w = (c.measure(key, font).ceil() + 12.0).max(20.0);
+        let chip = Rect::new(x - w, cy - 10.0, w, 20.0);
+        c.ring(chip, 6.0, 0.5, if light { black(0.28 * 0.56) } else { white(0.3 * 0.56) });
+        c.text(key, chip, font, pal.text.fade(0.56), Align::Center);
+        x = chip.x - 4.0;
+    }
+    let word = t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索");
+    let tx = r.x + 4.0 + 32.0 + 8.0;
+    c.text_fit(word, Rect::new(tx, r.y, x - 4.0 - tx, r.h), Font::new(13.0, 400), pal.text.fade(0.72), Align::Start);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m: &Motion, pal: &Palette, dock: bool, vert: bool) {
     let (now, r) = (live.now, it.rect);
     let a = m.val(it.key, BG, now);
+    if let Some(g) = v.glass.filter(|g| g.field && it.kind == Kind::Search && !vert) {
+        return search_field(c, r, g.light(), (a / 0.1).min(1.0), pal);
+    }
     let power = it.kind == Kind::Power;
     let hover = if it.kind == Kind::Qs { matches!(live.hot, WIFI_I | VOL_I | BAT_I) } else { live.hot == it.key };
     if a > 0.0 && !matches!(it.kind, Kind::Rec | Kind::Alarm) {
@@ -577,7 +611,7 @@ pub fn cell_badges(c: &mut Canvas<'_>, cell: Rect, icon: Rect, a: &AppView) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, (icon, small, glass): (u8, bool, bool)) {
+fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, (icon, small, glass): (u8, bool, Option<Glass>)) {
     let r = it.rect;
     let bg = m.val(it.key, BG, now);
     if bg > 0.0 {
@@ -590,7 +624,7 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
     }
     // the hover plate grows out of the middle (glass has none: `.bar.gl .app::before{opacity:0}`)
     let (plate, pk) = (m.val(it.key, PLATE, now), m.val(it.key, PLATE_K, now));
-    if plate > 0.0 && !glass {
+    if plate > 0.0 && glass.is_none() {
         let base = if vert {
             r
         } else if dock {
@@ -602,17 +636,22 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
         c.fill(p, 12.0 * pk, Rgba::white(if vert { 0.09 } else { 0.1 } * plate));
     }
     // the icon: 30 px (dock 40) or the size the settings ask for, centred above the indicator strip
-    let size = icon_size(icon, dock, small);
+    // (the glass dock's own: 32, 40, 46 or 52, and 32 at most among the smaller buttons)
+    let size = match glass {
+        Some(g) if dock => if small { g.dock_app().2.min(32.0) } else { g.dock_app().2 },
+        _ => icon_size(icon, dock, small),
+    };
     let pad_b = if vert { 0.0 } else if dock { 6.0 } else { 4.0 };
     let (cx, cy) = (r.cx(), r.y + (r.h - pad_b) / 2.0);
     let (ty, zoom, drop) = (m.val(it.key, LIFT, now), m.val(it.key, ZOOM, now), m.val(it.key, DROP, now));
     let zoom = if zoom == 0.0 { 1.0 } else { zoom };
     let box_ = Rect::new(cx - size / 2.0, cy - size / 2.0, size, size);
-    c.transformed(cx, cy, zoom, 0.0, ty, |c| {
+    // on glass the icon grows from its foot (`transform-origin: 50% 100%`)
+    c.transformed(cx, if glass.is_some() { box_.y + size } else { cy }, zoom, 0.0, ty, |c| {
         if a.icon.is_invalid() {
             c.fill(box_.inset(size * 0.08), size * 0.22, a.color.alpha(0.9));
         } else {
-            if glass {
+            if glass.is_some() {
                 // on glass every icon casts a small shadow, always (`drop-shadow(0 2px 4px rgba(0,0,0,.24))`)
                 c.icon_shadow(a.icon, box_, 2.0, 4.0, Rgba::new(0.0, 0.0, 0.0, 0.24));
             } else if drop > 0.0 {

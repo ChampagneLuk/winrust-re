@@ -352,7 +352,9 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             } else if h != NONE && !popup_open() && !preview_for(h) {
                 // an app button with windows shows their live previews (#92), anything else its tip
-                if !preview_open(h, false, 0) {
+                if preview_open(h, false, 0) {
+                    ui::tip::hide(); // the name above the icon (glass) gives way to the previews
+                } else {
                     hide_preview();
                     key_tip(h, tip_text(h), 0, None);
                 }
@@ -534,7 +536,8 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         }
                     }
                     // the hint comes by itself after the mockup's .25 s; an app with windows shows previews instead
-                    if !popup_open() && !has_wins && !seg {
+                    // (on glass an app's name stands above its icon, with windows or without, until the previews come)
+                    if !popup_open() && (!has_wins || label_of(h).is_some()) && !seg {
                         key_tip(h, tip_text(h), 250, None);
                     }
                 }
@@ -572,6 +575,11 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             if h != NONE {
                 press(h);
+            } else if msg == WM_LBUTTONDOWN && bar.fs.get() && !bar.fs_peek.get().out() && bar.fs_peek.get().may() {
+                // the tab a glass bar leaves over a full-screen window: a click brings the bar at once
+                let mut peek = bar.fs_peek.get();
+                peek.hold(now_ms(), true);
+                bar.fs_peek.set(peek);
             }
             if msg == WM_LBUTTONDOWN
                 && h >= 1

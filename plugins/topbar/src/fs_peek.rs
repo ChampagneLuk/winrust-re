@@ -23,6 +23,8 @@ pub struct Peek {
     /// The last moment something kept the bar out: the pointer over it or an open panel.
     kept: u64,
     on: bool,
+    /// The window in front let the bar come at the last look (it is no game): a glass bar shows its tab then.
+    may: bool,
 }
 
 impl Peek {
@@ -33,11 +35,12 @@ impl Peek {
             *self = Self::default();
             return false;
         }
+        self.may = true;
         if self.on {
             if over || keep {
                 self.kept = now;
             } else if now.saturating_sub(self.kept) >= LINGER_MS {
-                *self = Self::default();
+                *self = Self { may: true, ..Self::default() };
             }
             return self.on;
         }
@@ -55,6 +58,16 @@ impl Peek {
     /// The fullscreen window is gone: nothing is pending.
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// The bar stays out over a fullscreen window that is no game ("On top"); over a game it leaves as always.
+    pub fn hold(&mut self, now: u64, allowed: bool) {
+        *self = Self { at_edge: None, kept: now, on: allowed, may: allowed };
+    }
+
+    /// The window in front is no game: the bar may come, and a glass bar leaves its tab at the edge.
+    pub fn may(&self) -> bool {
+        self.may
     }
 
     /// The bar is out over the fullscreen window.

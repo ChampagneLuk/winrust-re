@@ -710,7 +710,7 @@ impl Host {
     fn sync_tip(&mut self) {
         let Some(p) = self.popup.as_ref() else { return };
         let Some((text, along, top)) = p.tip() else { return super::tip::hide() };
-        let place = super::tip::Place { side: Side::Bottom, along, edge: top - (8.0 * self.scale).round() as i32, mon: (0, 0, 0, 0) }.on(p.monitor());
+        let place = super::tip::Place { side: Side::Bottom, along, edge: top - (8.0 * self.scale).round() as i32, mon: (0, 0, 0, 0), glass: None }.on(p.monitor());
         super::tip::show(&text, place, 500, None);
     }
 }

@@ -400,7 +400,7 @@ impl Host {
         let (s, b) = (self.spot, self.ui.hit_box());
         // the label keeps its lower edge to the line it is given: 25 px of it and a gap of 8 under the island
         let edge = s.corner().1 + s.px(b.y + b.h + 8.0 + 25.0);
-        ui::tip::show(text, ui::tip::Place { side: Side::Bottom, along: s.mon.0 + s.mon.2 / 2, edge, mon: s.mon }, 450, None);
+        ui::tip::show(text, ui::tip::Place { side: Side::Bottom, along: s.mon.0 + s.mon.2 / 2, edge, mon: s.mon, glass: None }, 450, None);
     }
 }
 

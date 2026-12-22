@@ -39,6 +39,7 @@ unsafe fn view_sig() -> u64 {
         (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon(), i18n::style::SHRINK_ICONS.get()).hash(&mut h);
         // the glass: what the bar is made of now (the battery, the session and the system's answer are in it) and its options
         (glass::now(), i18n::style::glass_density(), i18n::style::glass_tint(), i18n::style::GLASS_RIM.get()).hash(&mut h);
+        (i18n::style::dock_icon(), i18n::style::dock_search(), i18n::style::dock_full(), i18n::style::DOCK_LIFT.get()).hash(&mut h);
     }
     TAPPS.with_borrow(|t| t.iter().for_each(|x| (x.hwnd as usize, x.uid, x.icon as usize, x.hidden, &x.tip).hash(&mut h)));
     // the widgets and the other monitors' tray: their switches, and the programs chosen for that tray
@@ -152,8 +153,12 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
     let (bat, ac) = BAT.get();
     let (vol, muted) = VOL.get();
     let mon = bar.mon.get();
+    let glass = glass::view(bar);
+    let mut buttons = i18n::style::BAR_BUTTONS.map(|f| f.get());
+    // on glass the "Glass and icons" page says what search is: nothing, the button or a field
+    buttons[1] &= glass.is_none() || i18n::style::dock_search() != i18n::style::DockSearch::Off;
     barui::View {
-        glass: glass::view(bar),
+        glass,
         style: style(),
         side: i18n::style::side(),
         size: i18n::style::bar_size(),
@@ -161,7 +166,7 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         fit: i18n::style::FIT_CONTENT.get(),
         shrink: i18n::style::SHRINK_ICONS.get(),
         start_left: i18n::style::start_left(),
-        buttons: i18n::style::BAR_BUTTONS.map(|f| f.get()),
+        buttons,
         icon: i18n::style::app_icon(),
         recycle: i18n::style::SHOW_RECYCLE.get(),
         app_gap: f32::from(i18n::style::icon_gap()),
@@ -226,6 +231,7 @@ unsafe fn build_live(bar: &bars::BarCx) -> barui::Live {
         jump: if open(ui::panel::Id::Jump) { JL_KEY.get() } else { None },
         hidden: (bar.fs.get() && !bar.fs_peek.get().out()) || (i18n::style::autohide() && bar.desk_hide.get()),
         drag: carried_button(bar),
+        tab: bar.fs.get() && bar.fs_peek.get().may() && glass::now() != glass::Material::Off && i18n::style::dock_full() == i18n::style::DockFull::Peek,
     }
 }
 

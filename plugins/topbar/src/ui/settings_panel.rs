@@ -109,6 +109,14 @@ const GO_BUTTONS: i32 = 43;
 const GO_DISPLAYS: i32 = 44;
 const GO_APPBTN: i32 = 45;
 const GO_SHOT: i32 = 46;
+const GO_GLASS: i32 = 47;
+const GLASS_ON: i32 = 1100; // the glass material: the switch of the layout page, + 1 the one of its own page
+const GLASS_FLAG: i32 = 1102; // + 0 the lit edge, 1 no blur on battery, 2 lift on hover, 3 the name above the icon
+const GLASS_DENSITY: i32 = 1110; // + the place in `style::GlassDensity::ALL`
+const GLASS_TINT: i32 = 1115; // + the place in `style::GlassTint::ALL`
+const DOCK_ICON: i32 = 1120; // + the place in `style::DockIcon::ALL`
+const DOCK_SEARCH: i32 = 1125; // + the place in `style::DockSearch::ALL`
+const DOCK_FULL: i32 = 1130; // + the place in `style::DockFull::ALL`
 const COLOR_ROW: i32 = 100; // + row
 const CHIP: i32 = 2000; // + row * 20 + chip (12 is "as in the theme")
 const OPACITY: i32 = 300;
@@ -177,6 +185,8 @@ pub enum Page {
     Buttons,
     /// The bars of several monitors: which have one, and what the others hold.
     Displays,
+    /// The glass material, the dock's icons, search and the full-screen tab (under Layout).
+    Glass,
     /// What a button of a running app shows and does.
     AppButtons,
     Widgets,
@@ -202,6 +212,7 @@ impl Page {
             "layout" => Self::Layout,
             "buttons" => Self::Buttons,
             "displays" => Self::Displays,
+            "glass" => Self::Glass,
             "apps" => Self::AppButtons,
             "widgets" => Self::Widgets,
             "windows" => Self::Windows,
@@ -259,6 +270,9 @@ pub struct Info {
     pub wallpaper: fn() -> String,
     /// The displays there are, the main one first: the "Other monitors" group has a switch for each (#691).
     pub displays: fn() -> Vec<Display>,
+    /// Why a glass bar is solid now (a remote session, no transparency effects, the system refused, on battery); `None`:
+    /// nothing is in its way.
+    pub glass: fn() -> Option<crate::glass::Why>,
 }
 
 /// One display, as the "Other monitors" rows show it.
@@ -378,7 +392,12 @@ enum K {
     ColorRow { i: usize, open: bool },
     Chip { i: usize, hex: u32 },
     ChipReset(&'static str),
+    /// (`base` below zero: the row is greyed out and has no hit areas.)
     Seg { labels: Vec<String>, cur: usize, base: i32 },
+    /// The glass page's preview: a little dock on the wallpaper, as the settings make it.
+    GlassPreview { on: bool, flat: bool },
+    /// The amber note of the glass page: glass can not be shown, and why.
+    GlassNote { title: &'static str, sub: &'static str },
     /// An option of a segmented control (hit area only).
     Hit,
     /// A switch of a group: the label and the line under it as they wrap, the keys of a shortcut before the switch.
@@ -417,7 +436,38 @@ enum R {
     /// `id` 0: not something the bar can change, shown as the machine has it and greyed out.
     Sw { id: i32, label: &'static str, sub: &'static str, kbd: &'static [&'static str], on: bool },
     Seg { base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize },
+    /// The same, greyed out: it shows what is chosen and can not be changed now.
+    SegOff { base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize },
     Link(i32, Row),
+}
+
+const GLASS_ICON: &str = "M4 16.5c0-2.5 2-4.5 4.5-4.5h7c2.5 0 4.5 2 4.5 4.5v0c0 1.4-1.1 2.5-2.5 2.5h-11C5.1 19 4 17.9 4 16.5zM8 12V7.5M12 12V5M16 12V8.5";
+
+fn glass_title() -> &'static str {
+    t!("Стекло и значки", "Glass and icons", ja: "ガラスとアイコン", pt: "Vidro e ícones", zh: "玻璃和图标")
+}
+
+fn solid_fill() -> &'static str {
+    t!("Сплошной фон", "Solid fill", ja: "単色", pt: "Preenchimento sólido", zh: "纯色")
+}
+
+fn density_name(d: style::GlassDensity) -> &'static str {
+    match d {
+        style::GlassDensity::Clear => t!("Прозрачное", "Clear", ja: "クリア", pt: "Transparente", zh: "透明"),
+        style::GlassDensity::Regular => t!("Обычное", "Regular", ja: "標準", pt: "Normal", zh: "常规"),
+        style::GlassDensity::Frosted => t!("Плотное", "Frosted", ja: "フロスト", pt: "Fosco", zh: "磨砂"),
+    }
+}
+
+/// Why glass can not be shown, for the note of its page. On battery there is no note: that is the page's own switch at work.
+fn glass_note(why: crate::glass::Why) -> Option<&'static str> {
+    use crate::glass::Why;
+    Some(match why {
+        Why::Remote => t!("В удалённом сеансе нет фона, док сплошной", "No backdrop in remote sessions, the dock is solid", ja: "リモートでは背景なし、ドックは単色", pt: "Sem fundo em sessão remota, dock sólido", zh: "远程会话无背景，停靠栏为纯色"),
+        Why::NoTransparency => t!("Эффекты прозрачности выключены в Windows, док сплошной", "Transparency effects are off in Windows, the dock is solid", ja: "Windows の透明効果がオフのため、ドックは単色", pt: "Efeitos de transparência desligados no Windows, dock sólido", zh: "Windows 透明效果已关闭，停靠栏为纯色"),
+        Why::Refused => t!("Система не дала размытие, док сплошной", "The system refused the blur, the dock is solid", ja: "システムがぼかしを拒否、ドックは単色", pt: "O sistema recusou o desfoque, dock sólido", zh: "系统未提供模糊，停靠栏为纯色"),
+        Why::Battery => return None,
+    })
 }
 
 /// A switch without a shortcut.
@@ -623,8 +673,8 @@ impl SettingsPanel {
         self.shot.leave();
         if page == Page::Shot {
             self.shot.reload();
-            self.shot.scroll = 0.0;
         }
+        self.shot.scroll = 0.0;
         self.page = page;
         self.query.clear();
         self.dir = Some(forward);
@@ -666,7 +716,7 @@ impl SettingsPanel {
             Page::Colors => self.colors_page(&mut b, m),
             Page::Templates => self.templates_page(&mut b, m),
             Page::Lang => self.lang_page(&mut b, m),
-            Page::Layout | Page::Buttons | Page::Displays | Page::AppButtons | Page::Widgets | Page::Windows | Page::Keys | Page::System | Page::Help => self.cat_page(&mut b, m),
+            Page::Layout | Page::Buttons | Page::Displays | Page::Glass | Page::AppButtons | Page::Widgets | Page::Windows | Page::Keys | Page::System | Page::Help => self.cat_page(&mut b, m),
             Page::Shot => shot_page::page(self, &mut b, m),
             Page::Reset => self.confirm_page(&mut b, m, RESET, true),
             Page::Rollback => self.confirm_page(&mut b, m, TRASH, false),
@@ -751,7 +801,7 @@ impl SettingsPanel {
             (GO_COLORS, PALETTE, t!("Цвета", "Colors", ja: "色", pt: "Cores", zh: "颜色"), String::new()),
             (GO_TEMPLATES, GRID, t!("Шаблоны", "Templates", ja: "テンプレート", pt: "Modelos", zh: "模板"), saved),
         ];
-        tiles.extend(self.cats().into_iter().filter(|c| !matches!(c.page, Page::Help | Page::Buttons | Page::Displays | Page::AppButtons)).map(|c| (c.go, c.icon, c.short, c.sum)));
+        tiles.extend(self.cats().into_iter().filter(|c| !matches!(c.page, Page::Help | Page::Buttons | Page::Displays | Page::AppButtons | Page::Glass)).map(|c| (c.go, c.icon, c.short, c.sum)));
         tiles.push((GO_LANG, GLOBE, t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言"), lang().name().to_string()));
         for (i, (id, icon, label, sum)) in tiles.into_iter().enumerate() {
             let r = Rect::new(10.0 + (i % 2) as f32 * 189.0, 335.0 + (i / 2) as f32 * 64.0, 183.0, 58.0);
@@ -912,6 +962,19 @@ impl SettingsPanel {
                         R::Link(GO_BUTTONS, Row::new(BAR_ICON, t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮")).chevron()),
                         R::Link(GO_DISPLAYS, Row::new(DISPLAYS_ICON, t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Monitores", zh: "显示器")).chevron()),
                         sw(if dock { 0 } else { BEHAVIOR + 2 }, t!("Кнопка «Пуск» слева", "Start button on the left", ja: "スタートボタンを左に配置", pt: "Botão Iniciar à esquerda", zh: "开始按钮靠左"), start_sub, style::start_left() && !dock),
+                    ],
+                },
+                // the material, as the design has it under the rest: the switch, and the page with everything else about it
+                Grp {
+                    title: t!("Материал", "Material", ja: "素材", pt: "Material", zh: "材质"),
+                    rows: vec![
+                        sw(
+                            GLASS_ON,
+                            t!("Стекло", "Glass", ja: "ガラス", pt: "Vidro", zh: "玻璃"),
+                            t!("Фон за панелью размывается, край подсвечен. Для всех трёх стилей", "Blurs what is behind the bar, with a lit edge. Works with all three styles", ja: "バーの背後をぼかし、縁を明るく。3 つのスタイルすべて", pt: "Desfoca o fundo da barra, com borda iluminada. Nos três estilos", zh: "模糊任务栏背后，边缘发光。三种样式均可"),
+                            style::GLASS.get(),
+                        ),
+                        R::Link(GO_GLASS, Row::new(GLASS_ICON, glass_title()).val(Val::Text(self.glass_sum().to_string()))),
                     ],
                 },
             ],
@@ -1208,7 +1271,91 @@ impl SettingsPanel {
             ),
             ] }],
         };
-        vec![layout, widgets, windows, keys, system, help, buttons, displays, apps]
+        vec![layout, widgets, windows, keys, system, help, buttons, displays, apps, self.glass_cat()]
+    }
+
+    /// The "Glass and icons" page (under Layout): the material, the dock's icons, search and the full-screen tab, the battery.
+    /// Density and the lit edge are greyed out while glass is off or solid, the tint while it is off, the icons' size off the dock.
+    fn glass_cat(&self) -> Cat {
+        let on = style::GLASS.get();
+        Self::glass_page(on, on && (self.info.glass)().is_some(), style::style() == Style::Dock)
+    }
+
+    /// The page for a glass that is `on`, solid now (`flat`) and on the dock or not.
+    fn glass_page(on: bool, flat: bool, dock: bool) -> Cat {
+        use style::{DOCK_LABEL, DOCK_LIFT, DockFull, DockIcon, DockSearch, GLASS_BATTERY, GLASS_RIM, GlassDensity, GlassTint};
+        let place = |all: usize, cur: usize| cur.min(all - 1);
+        let seg = |live: bool, base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize| if live { R::Seg { base, label, opts, cur } } else { R::SegOff { base, label, opts, cur } };
+        Cat {
+            page: Page::Glass,
+            go: GO_GLASS,
+            icon: GLASS_ICON,
+            short: glass_title(),
+            title: glass_title(),
+            sub: t!("Материал панели, значки и поиск", "Bar material, icons and search", ja: "バーの素材、アイコン、検索", pt: "Material da barra, ícones e pesquisa", zh: "任务栏材质、图标和搜索"),
+            sum: String::new(),
+            groups: vec![
+                Grp {
+                    title: t!("Материал", "Material", ja: "素材", pt: "Material", zh: "材质"),
+                    rows: vec![
+                        sw(GLASS_ON + 1, t!("Стекло", "Glass", ja: "ガラス", pt: "Vidro", zh: "玻璃"), "", on),
+                        seg(on && !flat, GLASS_DENSITY, t!("Плотность", "Density", ja: "密度", pt: "Densidade", zh: "密度"), GlassDensity::ALL.iter().map(|&d| density_name(d)).collect(), place(3, style::glass_density() as usize)),
+                        seg(
+                            on,
+                            GLASS_TINT,
+                            t!("Оттенок", "Tint", ja: "色合い", pt: "Tom", zh: "色调"),
+                            vec![t!("Как у панели", "Bar colour", ja: "バーの色", pt: "Cor da barra", zh: "任务栏颜色"), t!("Светлый", "Light", ja: "ライト", pt: "Claro", zh: "浅色"), t!("Тёмный", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色")],
+                            GlassTint::ALL.iter().position(|&v| v == style::glass_tint()).unwrap_or(0),
+                        ),
+                        sw(if on && !flat { GLASS_FLAG } else { 0 }, t!("Светлая кромка", "Lit edge", ja: "明るい縁", pt: "Borda iluminada", zh: "亮边"), t!("Тонкий блик по верху и низу", "A thin highlight along the top and bottom", ja: "上下に細いハイライト", pt: "Um brilho fino em cima e embaixo", zh: "上下细高光"), GLASS_RIM.get()),
+                    ],
+                },
+                Grp {
+                    title: t!("Значки", "Icons", ja: "アイコン", pt: "Ícones", zh: "图标"),
+                    rows: vec![
+                        seg(on && dock, DOCK_ICON, t!("Размер на доке", "Size on the dock", ja: "ドックでのサイズ", pt: "Tamanho no dock", zh: "停靠栏中的大小"), vec!["S · 32", "M · 40", "L · 46", "XL · 52"], DockIcon::ALL.iter().position(|&v| v == style::dock_icon()).unwrap_or(1)),
+                        sw(GLASS_FLAG + 2, t!("Приподнимать при наведении", "Lift on hover", ja: "ホバーで持ち上げる", pt: "Elevar ao passar o mouse", zh: "悬停时抬起"), t!("Соседи тоже чуть растут", "Neighbours grow a little too", ja: "隣も少し大きく", pt: "Os vizinhos crescem um pouco", zh: "相邻图标也略微放大"), DOCK_LIFT.get()),
+                        sw(GLASS_FLAG + 3, t!("Название над значком", "Name above the icon", ja: "アイコンの上に名前", pt: "Nome acima do ícone", zh: "图标上方显示名称"), t!("Вместо всплывающей подсказки", "Instead of the tooltip", ja: "ツールチップの代わり", pt: "Em vez da dica", zh: "代替工具提示"), DOCK_LABEL.get()),
+                    ],
+                },
+                Grp {
+                    title: t!("На панели", "On the bar", ja: "バー上", pt: "Na barra", zh: "任务栏上"),
+                    rows: vec![
+                        R::Seg {
+                            base: DOCK_SEARCH,
+                            label: t!("Поиск", "Search", ja: "検索", pt: "Pesquisa", zh: "搜索"),
+                            opts: vec![t!("Нет", "None", ja: "なし", pt: "Nenhum", zh: "无"), t!("Значок", "Icon", ja: "アイコン", pt: "Ícone", zh: "图标"), t!("Поле", "Field", ja: "フィールド", pt: "Campo", zh: "搜索框")],
+                            cur: DockSearch::ALL.iter().position(|&v| v == style::dock_search()).unwrap_or(1),
+                        },
+                        R::Seg {
+                            base: DOCK_FULL,
+                            label: t!("Поверх полноэкранного окна", "Over a full-screen window", ja: "全画面ウィンドウの上", pt: "Sobre janela em tela cheia", zh: "全屏窗口上方"),
+                            opts: vec![t!("Язычок", "Tab", ja: "タブ", pt: "Aba", zh: "小标签"), t!("Скрыт", "Hidden", ja: "非表示", pt: "Oculto", zh: "隐藏"), t!("Поверх", "On top", ja: "最前面", pt: "Por cima", zh: "置顶")],
+                            cur: DockFull::ALL.iter().position(|&v| v == style::dock_full()).unwrap_or(0),
+                        },
+                    ],
+                },
+                Grp {
+                    title: t!("Экономия", "Power", ja: "省電力", pt: "Energia", zh: "节能"),
+                    rows: vec![sw(GLASS_FLAG + 1, t!("На батарее — без размытия", "No blur on battery", ja: "バッテリー時はぼかしなし", pt: "Sem desfoque na bateria", zh: "使用电池时不模糊"), t!("Док становится сплошным, форма та же", "The dock turns solid, same shape", ja: "ドックは同じ形の単色に", pt: "O dock fica sólido, mesma forma", zh: "停靠栏变为纯色，形状不变"), GLASS_BATTERY.get())],
+                },
+            ],
+        }
+    }
+
+    /// What the layout page's link to the glass page says: off, solid, or how dense the glass is.
+    fn glass_sum(&self) -> &'static str {
+        Self::glass_word(style::GLASS.get(), (self.info.glass)().is_some())
+    }
+
+    fn glass_word(on: bool, flat: bool) -> &'static str {
+        if !on {
+            t!("Выключено", "Off", ja: "オフ", pt: "Desligado", zh: "关")
+        } else if flat {
+            solid_fill()
+        } else {
+            density_name(style::glass_density())
+        }
     }
 
     /// A switch for each display: a bar on it, or none (#691). The main display always has its bar, so its switch is greyed;
@@ -1248,7 +1395,7 @@ impl SettingsPanel {
             for g in c.groups {
                 rows.extend(g.rows.into_iter().filter(|r| match r {
                     R::Sw { label, sub, kbd, .. } => has(&[label, sub, c.title, g.title, &kbd.join("+")]),
-                    R::Seg { label, opts, .. } => has(&[label, c.title, g.title, &opts.join(" ")]),
+                    R::Seg { label, opts, .. } | R::SegOff { label, opts, .. } => has(&[label, c.title, g.title, &opts.join(" ")]),
                     R::Link(_, row) => has(&[&row.label, row.sub, c.title, g.title]),
                 }));
             }
@@ -1303,6 +1450,11 @@ impl SettingsPanel {
                         Self::seg(b, *base, Rect::new(x + 7.0, ry + 32.0, w - 14.0, 34.0), opts.iter().map(ToString::to_string).collect(), *cur);
                         73.0
                     }
+                    R::SegOff { base, label, opts, cur } => {
+                        b.text(Rect::new(x + 10.0, ry + 9.0, w - 20.0, 16.0), *label, BODY, Tone::Dim);
+                        b.put(0, Rect::new(x + 7.0, ry + 32.0, w - 14.0, 34.0), K::Seg { labels: opts.iter().map(ToString::to_string).collect(), cur: *cur, base: -*base });
+                        73.0
+                    }
                     R::Link(id, row) => {
                         let h = if row.sub.is_empty() { 42.0 } else { 44.0 };
                         b.put(*id, Rect::new(x, ry, w, h), K::Row(row.clone()));
@@ -1327,6 +1479,16 @@ impl SettingsPanel {
         if cat.page == Page::Layout {
             b.put(0, Rect::new(PAD, y, CW, 112.0), K::Preview);
             y += 112.0 + 4.0;
+        }
+        if cat.page == Page::Glass {
+            // the note when the machine can not show glass, then the preview (`.gpvbox`, 120 high)
+            let (on, why) = (style::GLASS.get(), (self.info.glass)());
+            if let Some(sub) = why.filter(|_| on).and_then(glass_note) {
+                b.put(0, Rect::new(PAD, y, CW, 56.0), K::GlassNote { title: t!("Стекло недоступно", "Glass is unavailable", ja: "ガラスを使用できません", pt: "Vidro indisponível", zh: "玻璃不可用"), sub });
+                y += 56.0 + 8.0;
+            }
+            b.put(0, Rect::new(PAD, y, CW, 120.0), K::GlassPreview { on, flat: on && why.is_some() });
+            y += 120.0 + 4.0;
         }
         Self::groups(b, m, y, &cat.groups) + 2.0 + PAD
     }
@@ -1531,7 +1693,7 @@ impl Content for SettingsPanel {
 
     /// The Screenshots page is longer than the panel: the wheel moves what is under its head.
     fn wheel(&mut self, _x: f32, _y: f32, up: bool) {
-        if self.page == Page::Shot {
+        if self.scrolls() {
             self.shot.scroll = (self.shot.scroll + if up { -64.0 } else { 64.0 }).clamp(0.0, self.shot.over);
         }
     }
@@ -1578,7 +1740,7 @@ impl Content for SettingsPanel {
         let items = &self.items;
         c.faded(po, |c| {
             c.transformed(0.0, 0.0, 1.0, pdx, 0.0, |c| {
-                if self.page == Page::Shot {
+                if self.scrolls() {
                     // Back and the head stay; the rest scrolls inside the view under them
                     let (head, body) = items.split_at(shot_page::FIXED.min(items.len()));
                     head.iter().for_each(|it| draw_item(c, f, it, &d));
@@ -1621,7 +1783,7 @@ impl Content for SettingsPanel {
 
     fn hit(&self, x: f32, y: f32) -> Option<i32> {
         // (what the Screenshots page has scrolled out of its view is not there to click)
-        let seen = self.page != Page::Shot || (shot_page::TOP..self.size.1 - PAD).contains(&y);
+        let seen = !self.scrolls() || (shot_page::TOP..self.size.1 - PAD).contains(&y);
         self.items.iter().enumerate().rev().find(|(i, it)| it.id != 0 && it.r.contains(x, y) && (seen || *i < shot_page::FIXED)).map(|(_, it)| it.id)
     }
 
@@ -1631,7 +1793,7 @@ impl Content for SettingsPanel {
         }
         let act = self.info.act;
         match id {
-            BACK => self.go(if self.page == Page::Shot { Page::Keys } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
+            BACK => self.go(if self.page == Page::Shot { Page::Keys } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays | Page::Glass) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
             CLEAR => self.query.clear(),
             i if (THEME..THEME + 3).contains(&i) => {
                 style::set_style(style::ALL[(i - THEME) as usize]);
@@ -1656,6 +1818,33 @@ impl Content for SettingsPanel {
             GO_LAYOUT => self.go(Page::Layout, true),
             GO_BUTTONS => self.go(Page::Buttons, true),
             GO_DISPLAYS => self.go(Page::Displays, true),
+            GO_GLASS => self.go(Page::Glass, true),
+            i if (GLASS_ON..GLASS_FLAG + 4).contains(&i) => {
+                use style::{DOCK_LABEL, DOCK_LIFT, GLASS, GLASS_BATTERY, GLASS_RIM};
+                let f = [&GLASS, &GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL][(i - GLASS_ON) as usize];
+                f.set(!f.get());
+                self.relook(cx);
+            }
+            i if (GLASS_DENSITY..GLASS_DENSITY + 3).contains(&i) => {
+                style::set_glass_density(style::GlassDensity::ALL[(i - GLASS_DENSITY) as usize]);
+                self.relook(cx);
+            }
+            i if (GLASS_TINT..GLASS_TINT + 3).contains(&i) => {
+                style::set_glass_tint(style::GlassTint::ALL[(i - GLASS_TINT) as usize]);
+                self.relook(cx);
+            }
+            i if (DOCK_ICON..DOCK_ICON + 4).contains(&i) => {
+                style::set_dock_icon(style::DockIcon::ALL[(i - DOCK_ICON) as usize]);
+                self.relook(cx);
+            }
+            i if (DOCK_SEARCH..DOCK_SEARCH + 3).contains(&i) => {
+                style::set_dock_search(style::DockSearch::ALL[(i - DOCK_SEARCH) as usize]);
+                self.relook(cx);
+            }
+            i if (DOCK_FULL..DOCK_FULL + 3).contains(&i) => {
+                style::set_dock_full(style::DockFull::ALL[(i - DOCK_FULL) as usize]);
+                self.relook(cx);
+            }
             GO_APPBTN => self.go(Page::AppButtons, true),
             GO_WIDGETS => self.go(Page::Widgets, true),
             GO_WINDOWS => self.go(Page::Windows, true),
@@ -1916,11 +2105,17 @@ impl Content for SettingsPanel {
 }
 
 impl SettingsPanel {
+    /// The page is longer than the panel may be: what is under its head (Back and the title, `shot_page::FIXED` items down to
+    /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page, and the glass page like it.
+    fn scrolls(&self) -> bool {
+        matches!(self.page, Page::Shot | Page::Glass)
+    }
+
     /// Keeps a new layout and returns the panel's height for it. The Screenshots page is taller than its view: what is under
     /// its head moves up by the scroll, and the panel is as tall as the head and the view.
     fn laid(&mut self, items: Vec<Item>, h: f32) -> f32 {
         self.items = items;
-        if self.page != Page::Shot {
+        if !self.scrolls() {
             return h;
         }
         let all = h - shot_page::TOP - PAD;

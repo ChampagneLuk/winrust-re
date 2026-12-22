@@ -837,7 +837,7 @@ fn plus_n_lights_under_the_pointer_and_while_its_popup_is_open() {
 }
 
 fn glass(density: style::GlassDensity, tint: style::GlassTint, solid: bool) -> Glass {
-    Glass { density, tint, rim: true, solid }
+    Glass { density, tint, rim: true, solid, lift: true, ..Glass::default() }
 }
 
 #[test]
@@ -973,4 +973,111 @@ fn a_wide_right_group_does_not_send_buttons_under_plus_n_while_they_fit() {
 /// Where the right group begins: the leftmost of its items (the capsule, the arrow, or the clock).
 fn group_right_start(l: &Layout) -> f32 {
     l.items.iter().filter(|i| !matches!(i.kind, Kind::App | Kind::More) && i.rect.x > l.rect_of(0).map_or(0.0, |r| r.x)).map(|i| i.rect.x).fold(f32::INFINITY, f32::min)
+}
+
+/// The glass dock is as high as its icons ask (the design's `hP`: 56, 64, 72, 80), its buttons and icons with it; without
+/// glass, and on the other bars, nothing of this changes.
+#[test]
+fn the_glass_dock_is_as_big_as_its_icons() {
+    use style::DockIcon::{L, M, S, Xl};
+    let g = |icon| Glass { icon, ..Glass::default() };
+    let dock = shape(Style::Dock, Side::Bottom, 1);
+    assert_eq!([S, M, L, Xl].map(|i| dock.on(Some(g(i))).thick), [56.0, 64.0, 72.0, 80.0]);
+    assert_eq!([S, M, L, Xl].map(|i| g(i).dock_app()), [(44.0, 48.0, 32.0), (52.0, 56.0, 40.0), (58.0, 64.0, 46.0), (64.0, 72.0, 52.0)]);
+    assert_eq!((dock.on(Some(g(M))).radius, dock.on(Some(g(Xl))).radius), (27.0, 34.0)); // 42 % of the height
+    assert_eq!(dock.on(None), dock);
+    let flat = shape(Style::Classic, Side::Bottom, 1);
+    assert_eq!(flat.on(Some(g(Xl))), flat);
+    // the buttons: the design's 14 fit the 1440 px screen at M, 16 at S, 12 at L, 11 at XL, and not one more
+    let mut b = bar();
+    for (icon, fit) in [(S, 16), (M, 14), (L, 12), (Xl, 11)] {
+        let mut hidden = |n: usize| {
+            b.frame(&View { style: Style::Dock, glass: Some(g(icon)), shrink: false, ..view(n) }, &live(0));
+            let app = b.layout().rect_of(1).unwrap();
+            assert_eq!((app.w, app.h), (g(icon).dock_app().0, g(icon).dock_app().1), "{icon:?}");
+            b.layout().hidden
+        };
+        assert!(hidden(fit) == 0 && hidden(fit + 1) > 0, "{icon:?}");
+    }
+}
+
+/// Search on a glass bar: a field of 216 by 40 in place of the button (a horizontal bar only), and none without the button.
+#[test]
+fn search_is_a_field_on_a_glass_bar_that_asks_for_one() {
+    let field = Glass { field: true, ..Glass::default() };
+    let mut b = bar();
+    let size = |b: &mut super::Bar, v: &View| {
+        b.frame(v, &live(0));
+        b.layout().rect_of(SEARCH).map(|r| (r.w, r.h))
+    };
+    assert_eq!(size(&mut b, &view(3)), Some((42.0, 42.0)));
+    assert_eq!(size(&mut b, &View { glass: Some(Glass::default()), ..view(3) }), Some((42.0, 42.0)));
+    assert_eq!(size(&mut b, &View { glass: Some(field), ..view(3) }), Some((216.0, 40.0)));
+    assert_eq!(size(&mut b, &View { glass: Some(field), style: Style::Dock, ..view(3) }), Some((216.0, 40.0)));
+    let mut none = View { glass: Some(field), ..view(3) };
+    none.buttons[1] = false;
+    assert_eq!(size(&mut b, &none), None);
+    let mut b = bar();
+    assert_eq!(size(&mut b, &View { glass: Some(field), side: Side::Left, ..view(3) }).map(|s| s.0 < 100.0), Some(true), "a side bar keeps the button");
+}
+
+/// The icon under the pointer on glass: 4 px up and 1.14 (its neighbours 2 px and 1.05) within .2 s, nothing with "Lift on
+/// hover" off, and once the pointer has left nothing moves and no frame is wanted.
+#[test]
+fn on_glass_the_hovered_icon_lifts_a_little_and_rests_when_the_pointer_leaves() {
+    let v = |lift: bool| View { style: Style::Dock, glass: Some(Glass { lift, ..Glass::default() }), ..view(5) };
+    let mut b = bar();
+    b.frame(&v(true), &live(0));
+    b.frame(&v(true), &live(5_000));
+    let over = |t: u64, hot: i32| Live { hot, ..live(t) };
+    b.frame(&v(true), &over(10_000, 3));
+    let p = b.frame(&v(true), &over(10_500, 3));
+    let m = &b.motion;
+    assert_eq!([3, 2, 4, 1].map(|k| (m.val(k, LIFT, 10_500), m.val(k, ZOOM, 10_500))), [(-4.0, 1.14), (-2.0, 1.05), (-2.0, 1.05), (0.0, 1.0)]);
+    assert!(!p.busy, "at rest under the pointer");
+    // the pointer leaves: back within the design's .2 s (the shadow's key runs on a little), then no more frames
+    b.frame(&v(true), &over(11_000, NONE));
+    let p = b.frame(&v(true), &over(11_600, NONE));
+    assert_eq!((b.motion.val(3, LIFT, 11_600), b.motion.val(3, ZOOM, 11_600), p.busy), (0.0, 1.0, false));
+    // switched off: the icon stays where it is, and the strip above the bar catches nothing
+    let mut b = bar();
+    b.frame(&v(false), &live(0));
+    b.frame(&v(false), &over(5_000, 3));
+    b.frame(&v(false), &over(5_600, 3));
+    assert_eq!((b.motion.val(3, LIFT, 5_600), b.motion.val(3, ZOOM, 5_600)), (0.0, 1.0));
+    // without glass the hover is the one it always was
+    let mut b = bar();
+    let plain = View { style: Style::Dock, ..view(5) };
+    b.frame(&plain, &live(0));
+    b.frame(&plain, &over(5_000, 3));
+    b.frame(&plain, &over(6_000, 3));
+    assert_eq!((b.motion.val(3, LIFT, 6_000), b.motion.val(3, ZOOM, 6_000)), (-6.0, 1.24));
+}
+
+/// Slid away over a full-screen window, a glass bar leaves its tab: the strip above the bar stays at the screen's edge with a
+/// 168 px button in its middle, and the window is not hidden. Without the tab the bar is gone as before.
+#[test]
+fn a_bar_that_leaves_its_tab_keeps_the_strip_at_the_edge() {
+    let v = View { style: Style::Dock, glass: Some(Glass::default()), ..view(5) };
+    let mut b = bar();
+    b.frame(&v, &live(0));
+    let rest = b.frame(&v, &live(5_000));
+    let away = |tab: bool, t: u64| Live { hidden: true, tab, ..live(t) };
+    b.frame(&v, &away(true, 10_000));
+    let p = b.frame(&v, &away(true, 15_000));
+    assert!(!p.gone && !p.busy);
+    assert_eq!(p.win.1 + (HEAD as i32), 900, "the strip is the last 14 px of the screen");
+    let parts = b.shape().unwrap();
+    assert!(parts.iter().any(|r| (r.w, r.h, r.y) == (168, HEAD as i32, 0) && r.x == rest.win.2 / 2 - 84), "{parts:?}");
+    // no tab (a plain bar, "Hidden", a game in front): gone, as it always was
+    let mut b = bar();
+    b.frame(&v, &live(0));
+    b.frame(&v, &away(false, 10_000));
+    assert!(b.frame(&v, &away(false, 15_000)).gone);
+    // a side bar has no strip to draw it in
+    let mut b = bar();
+    let side = View { side: Side::Left, ..v.clone() };
+    b.frame(&side, &live(0));
+    b.frame(&side, &away(true, 10_000));
+    assert!(b.frame(&side, &away(true, 15_000)).gone);
 }
