@@ -442,8 +442,9 @@ impl Os for Demo {
     fn restart_apps(&self) -> Vec<String> {
         ["File manager", "Task Manager", "Telegram", "Discord", "Spotify", "Notepad"].map(String::from).to_vec()
     }
-    fn open_link(&self, target: &str) {
+    fn open_link(&self, target: &str) -> bool {
         self.note(format!("open_link {target}"));
+        crate::sysx::link_kind(target) != crate::sysx::Link::Refused
     }
     fn restart_now(&self) -> bool {
         self.note("restart_now");

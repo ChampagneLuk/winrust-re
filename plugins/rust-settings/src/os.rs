@@ -187,8 +187,8 @@ pub trait Os {
     fn wu_admin(&self) -> bool;
     /// The apps with a window open now: what a restart would close.
     fn restart_apps(&self) -> Vec<String>;
-    /// Opens an address (a web page, a shell location, an ms-settings: page) the way the shell does.
-    fn open_link(&self, target: &str);
+    /// Opens an address (a web page, a shell location, a window of Windows) the way the shell does; false: it did not open.
+    fn open_link(&self, target: &str) -> bool;
 
     // ---- the right-click menu
     /// The extensions programs have added to the right-click menu; None while they are still being read.
@@ -642,8 +642,8 @@ impl Os for Live {
     fn restart_apps(&self) -> Vec<String> {
         wu::open_apps()
     }
-    fn open_link(&self, target: &str) {
-        sysx::open_link(target);
+    fn open_link(&self, target: &str) -> bool {
+        sysx::open_link(target)
     }
     fn restart_now(&self) -> bool {
         wu::restart()

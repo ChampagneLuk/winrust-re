@@ -618,6 +618,15 @@ impl Settings {
         cx.invalidate();
     }
 
+    /// Opens an address of a page; one that does not open is said, so that no line is silently dead.
+    pub fn follow_link(&mut self, target: &str, cx: &mut Cx) -> bool {
+        let ok = os().open_link(target);
+        if !ok {
+            self.say(t!("Не удалось открыть страницу Windows", "Could not open the Windows page", ja: "Windows のページを開けませんでした", pt: "Não foi possível abrir a página do Windows", zh: "无法打开 Windows 页面"), cx);
+        }
+        ok
+    }
+
     /// A second click confirms what the first armed.
     fn once_more(&mut self, key: &str) -> bool {
         let again = self.armed.as_deref() == Some(key);
@@ -660,7 +669,7 @@ impl Settings {
                             o.sec_run(run, note());
                         }
                     }
-                    Cmd::SecSettings => o.open_link("windowsdefender://threatsettings"),
+                    Cmd::SecSettings => _ = self.follow_link("windowsdefender://threatsettings", cx),
                     Cmd::SecReload => {
                         o.sec_read(ping());
                         o.sec_log(ping());
@@ -690,7 +699,7 @@ impl Settings {
                     }
                     Cmd::BtPair(id) => {
                         if self.pair_note.as_ref().is_some_and(|(n, l)| *n == id && *l == Left::Unsupported) {
-                            o.open_link("ms-settings:bluetooth"); // a device that wants a password: Windows' own settings ask for it
+                            self.follow_link("ms-settings:bluetooth", cx); // a device that wants a password: Windows' own settings ask for it
                         } else {
                             self.pair_start(id, label.to_string(), cx);
                         }
@@ -702,8 +711,8 @@ impl Settings {
                         self.pair_note = None;
                         o.bt_scan(ping());
                     }
-                    Cmd::WuUninstall => o.open_link("shell:::{d450a8a1-9568-45c7-9c0e-b4f9fb4537bd}"),
-                    Cmd::WuAdvanced => o.open_link("ms-settings:windowsupdate-options"),
+                    Cmd::WuUninstall => _ = self.follow_link("shell:::{d450a8a1-9568-45c7-9c0e-b4f9fb4537bd}", cx),
+                    Cmd::WuAdvanced => _ = self.follow_link("ms-settings:windowsupdate-options", cx),
                     Cmd::NotifyMode(id, mode) => {
                         if !o.notify_set(&id, mode) {
                             self.say(denied(), cx);
@@ -716,7 +725,9 @@ impl Settings {
                     Cmd::OpenSecurity => o.open_security(),
                     Cmd::UseOurs(app) => {
                         // the documented address of one registered app's page (Windows 11); no default is written by us
-                        o.open_link(&format!("ms-settings:defaultapps?registeredAppMachine={}", app.replace(' ', "%20")));
+                        if !self.follow_link(&format!("ms-settings:defaultapps?registeredAppMachine={}", app.replace(' ', "%20")), cx) {
+                            return;
+                        }
                         self.say(tf!("Открылись параметры Windows: нажмите там «Сделать по умолчанию» для {}", "Windows\u{2019} settings are open: press \u{201c}Set default\u{201d} there for {}", ja: "Windows の設定が開きました: {} の「既定値に設定」を押してください", pt: "As configurações do Windows estão abertas: toque em \"Definir padrão\" para {}", zh: "Windows 设置已打开：请在其中为 {} 点击“设为默认值”", app), cx);
                     }
                     Cmd::SetClock => {
@@ -1198,7 +1209,7 @@ impl Settings {
                 self.read_page();
             }
             Do::ExAdd => self.excl_add_typed(cx),
-            Do::WuKb(kb) => os().open_link(&format!("https://support.microsoft.com/help/{}", kb.trim_start_matches("KB"))),
+            Do::WuKb(kb) => _ = self.follow_link(&format!("https://support.microsoft.com/help/{}", kb.trim_start_matches("KB")), cx),
         }
         cx.invalidate();
     }
