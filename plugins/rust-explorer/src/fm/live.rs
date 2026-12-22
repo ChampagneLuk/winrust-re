@@ -594,10 +594,15 @@ fn drives() -> Vec<DriveInfo> {
             let rootw = crate::w(&root);
             let ty = GetDriveTypeW(rootw.as_ptr());
             if ty == 4 {
-                // a mapped network drive: listed without label and size, they would stall the window while a share is down
+                // a mapped network drive: listed without its volume label and size, they would stall the window while a share is down;
+                // the share it stands for is in this PC's own table and answers at once
+                let (local, mut remote) = (crate::w(&format!("{letter}:")), [0u16; 512]);
+                let mut len = remote.len() as u32;
+                let known = windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW(local.as_ptr(), remote.as_mut_ptr(), &mut len) == 0;
+                let share = known.then(|| share_title(&crate::wstr(remote.as_ptr()))).flatten();
                 out.push(DriveInfo {
                     root: PathBuf::from(root),
-                    label: tf!("Сетевой диск ({}:)", "Network Drive ({}:)", ja: "ネットワーク ドライブ ({}:)", pt: "Unidade de rede ({}:)", zh: "网络驱动器（{}:）", letter),
+                    label: share.map_or_else(|| tf!("Сетевой диск ({}:)", "Network Drive ({}:)", ja: "ネットワーク ドライブ ({}:)", pt: "Unidade de rede ({}:)", zh: "网络驱动器（{}:）", letter), |s| format!("{s} ({letter}:)")),
                     kind: DriveKind::Net,
                     fs: String::new(),
                     total: 0,
@@ -636,6 +641,12 @@ fn drives() -> Vec<DriveInfo> {
         }
     }
     out
+}
+
+/// `\\server\share` as Explorer names a drive mapped to it: `share (\\server)`.
+pub(crate) fn share_title(remote: &str) -> Option<String> {
+    let (server, share) = remote.strip_prefix(r"\\")?.trim_end_matches('\\').split_once('\\')?;
+    (!server.is_empty() && !share.is_empty()).then(|| format!(r"{share} (\\{server})"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -776,6 +787,14 @@ mod tests {
         fn drop(&mut self) {
             DROPPED.fetch_add(1, Relaxed);
         }
+    }
+
+    #[test]
+    fn a_mapped_drive_is_named_after_its_share() {
+        assert_eq!(share_title(r"\\nas\leo").as_deref(), Some(r"leo (\\nas)"));
+        assert_eq!(share_title(r"\\nas\leo\").as_deref(), Some(r"leo (\\nas)"));
+        assert_eq!(share_title(r"\\nas"), None);
+        assert_eq!(share_title("leo"), None);
     }
 
     #[test]

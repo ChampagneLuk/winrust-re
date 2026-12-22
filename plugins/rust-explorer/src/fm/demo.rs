@@ -20,9 +20,9 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 27] = [
+pub const STATES: [&str; 28] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
-    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading",
+    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -422,7 +422,14 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
     };
     let pics = format!(r"{HOME}\Pictures");
     match state {
-        "this-pc" => {
+        "this-pc" | "net-share" => {
+            // the mapped drive under the name of its share
+            if state == "net-share" {
+                for d in fake.drives.lock().unwrap().iter_mut().filter(|d| d.kind == DriveKind::Net) {
+                    d.label = format!("{} (Z:)", super::live::share_title(r"\\atlas\design").unwrap_or_default());
+                }
+                fm.places = fake.places();
+            }
             fm.tabs = vec![pc_dir()];
             go(&mut fm, "pc", &mut cx);
         }
