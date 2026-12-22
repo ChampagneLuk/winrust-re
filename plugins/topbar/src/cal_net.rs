@@ -156,6 +156,18 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "downloads a public holiday calendar from the internet"]
+    fn a_public_calendar_is_downloaded_and_a_wrong_address_is_told_apart() {
+        let get = |u: &str| get(&target(u).unwrap());
+        let body = get("https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics").unwrap();
+        assert!(body.starts_with(b"BEGIN:VCALENDAR") && body.windows(6).any(|w| w == b"VEVENT"), "{} bytes", body.len());
+        println!("{} bytes", body.len());
+        assert_eq!(get("https://calendar.google.com/calendar/ical/nobody%40example.com/private-0/basic.ics"), Err(Fail::Address));
+        assert_eq!(get("https://no-such-host.invalid/a.ics"), Err(Fail::Offline));
+        assert_eq!(get("https://expired.badssl.com/a.ics"), Err(Fail::Cert));
+    }
+
+    #[test]
     fn only_https_addresses_of_named_hosts_are_taken() {
         let t = |host: &str, port: u16, path: &str| Some(Target { host: host.into(), port, path: path.into() });
         assert_eq!(target("https://calendar.google.com/calendar/ical/a%40b.com/private-1/basic.ics"), t("calendar.google.com", 443, "/calendar/ical/a%40b.com/private-1/basic.ics"));
