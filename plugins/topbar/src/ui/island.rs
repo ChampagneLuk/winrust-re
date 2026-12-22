@@ -19,8 +19,11 @@ use super::gfx::{Align, Canvas, Font, Gfx, Picture, Rect, Rgba, Sample, Surface,
 const GLIDE: CubicBezier = CubicBezier::new(0.32, 0.72, 0.0, 1.0);
 const EASE_IN_OUT: CubicBezier = CubicBezier::new(0.42, 0.0, 0.58, 1.0);
 
-/// The painted window: the widest island with room for its shadow (`0 10px 28px`) beside and under it.
-pub const WIN: (f32, f32) = (380.0 + 2.0 * 44.0, 152.0 + 58.0);
+/// The painted window: the largest island with room for its shadow (`0 10px 28px`) beside and under it.
+pub const WIN: (f32, f32) = (380.0 + 2.0 * 44.0, 152.0 + PC_ROW + 58.0);
+/// The processor, the memory and the network: how wide the compact island is with them, and the row they add to the open one.
+const PC_W: f32 = 332.0;
+const PC_ROW: f32 = 36.0;
 /// The gap between the edge and the floating shape.
 const GAP: f32 = 8.0;
 /// What the notch has more: it is that much taller, and its contents stand that much lower.
@@ -67,11 +70,11 @@ pub struct Want {
     pub folded: bool,
 }
 
-/// `thin`: the setting "Fold to a thin line"; `music`: there is something to play (paused counts).
-pub fn size_of(want: Want, thin: bool, music: bool) -> Size {
+/// `thin`: the setting "Fold to a thin line"; `busy`: there is something to play (paused counts), or the PC's readings to show.
+pub fn size_of(want: Want, thin: bool, busy: bool) -> Size {
     if want.hover || want.pin || want.peek {
         Size::Open
-    } else if want.folded || (thin && !music) {
+    } else if want.folded || (thin && !busy) {
         Size::Line
     } else {
         Size::Compact
@@ -102,9 +105,8 @@ pub fn form(size: Size, music: bool, notch: bool) -> Form {
     Form { w, h: h + pt, top: if notch { 0.0 } else { GAP }, r: f32::min(h, if notch { 52.0 } else { 76.0 }) / 2.0, pt }
 }
 
-/// What catches the mouse, in the painted window: the island itself, and around the thin line a margin.
-pub fn hit_box(size: Size, music: bool, notch: bool) -> Rect {
-    let f = form(size, music, notch);
+/// What catches the mouse of an island of the form `f`, in the painted window: the island itself, and around the thin line a margin.
+pub fn hit_box(size: Size, f: Form) -> Rect {
     let (side, under) = if size == Size::Line { (LINE_PAD, LINE_PAD) } else { (0.0, 0.0) };
     Rect::new(WIN.0 / 2.0 - f.w / 2.0 - side, f.top, f.w + 2.0 * side, f.h + under)
 }
@@ -158,6 +160,8 @@ pub struct Facts {
     pub keep: bool,
     /// A window is maximized on its monitor and the settings say "Line" for that: it rests as the line, 3 px from the top.
     pub max_line: bool,
+    /// The processor, the memory, the download and the upload as they are written, when the settings ask for them.
+    pub pc: Option<[String; 4]>,
 }
 
 /// A cover: a square of `side` premultiplied BGRA pixels.
@@ -234,18 +238,23 @@ pub enum Pace {
 // ---------------------------------------------------------------------------------------------------------------------
 // the island
 
-/// One of the four contents: its opacity, its scale (0..1: .94 to 1), and the opacity and rise of its four parts.
+/// One of the contents: its opacity, its scale (0..1: .94 to 1), and the opacity and rise of its parts (the last one is the row of the PC's readings).
 #[derive(Clone, Copy)]
 struct Layer {
     op: Transition,
     grow: Transition,
-    part: [(Transition, Transition); 4],
+    part: [(Transition, Transition); 5],
 }
 
 const C_CLOCK: usize = 0;
 const C_MUSIC: usize = 1;
 const X_CLOCK: usize = 2;
 const X_MUSIC: usize = 3;
+/// The volume, for a moment after a volume key.
+const C_VOL: usize = 4;
+/// The PC's readings beside the clock.
+const C_PC: usize = 5;
+const LAYERS: usize = 6;
 
 struct Pics {
     cover: Arc<Cover>,
@@ -270,6 +279,10 @@ pub struct Island {
     /// There is a session; without one `track` is the last there was, for the frames that fade it out.
     music: bool,
     pub want: Want,
+    /// The volume keys' indicator: the volume and whether it is muted while it is shown, the last one after that (it fades out).
+    osd: bool,
+    vol: (u8, bool),
+    level: Transition,
     w: Transition,
     h: Transition,
     r: Transition,
@@ -280,7 +293,7 @@ pub struct Island {
     tint: Transition,
     vis: Transition,
     press: Transition,
-    layer: [Layer; 4],
+    layer: [Layer; LAYERS],
     /// When the track changed.
     swap: Option<u64>,
     /// The clock of the long titles: how long they ran before the last pause, and since when they run again.
@@ -306,12 +319,15 @@ pub struct Island {
 impl Island {
     pub fn new(facts: Facts, now: u64) -> Self {
         let still = Transition::new(0.0);
-        let layer = Layer { op: still, grow: still, part: [(still, still); 4] };
+        let layer = Layer { op: still, grow: still, part: [(still, still); 5] };
         let mut s = Self {
             facts,
             track: Track::default(),
             music: false,
             want: Want::default(),
+            osd: false,
+            vol: (0, false),
+            level: still,
             w: still,
             h: still,
             r: still,
@@ -320,7 +336,7 @@ impl Island {
             tint: still,
             vis: still,
             press: still,
-            layer: [layer; 4],
+            layer: [layer; LAYERS],
             swap: None,
             ran: (0, None),
             jump: still,
@@ -348,18 +364,28 @@ impl Island {
         let w = self.want;
         if w.hover || w.pin || w.peek {
             Size::Open
+        } else if self.osd {
+            Size::Compact // from the line too, and from the open one that only the music keeps
         } else if self.facts.max_line {
             Size::Line
         } else if self.facts.keep && self.playing() && !w.folded {
             Size::Open
         } else {
-            size_of(w, self.facts.thin, self.music)
+            size_of(w, self.facts.thin, self.music || self.facts.pc.is_some())
         }
     }
 
     /// [`form`] as it stands now: the line beside a maximized window sits higher (3 px from the edge, the notch's too).
     fn form_of(&self, size: Size) -> Form {
-        let f = form(size, self.music, self.facts.notch);
+        // the volume is as wide as the music; the PC's readings make the compact clock wider and the open island a row higher
+        let mut f = form(size, self.music || (self.osd && size == Size::Compact), self.facts.notch);
+        if self.facts.pc.is_some() {
+            match size {
+                Size::Compact if !self.music && !self.osd => f.w = PC_W,
+                Size::Open => f.h += PC_ROW,
+                _ => {}
+            }
+        }
         if size == Size::Line && self.facts.max_line { Form { top: MAX_LINE_TOP, h: f.h - f.pt, pt: 0.0, ..f } } else { f }
     }
 
@@ -379,7 +405,7 @@ impl Island {
             let f = self.form_of(size);
             return Rect::new(WIN.0 / 2.0 - f.w / 2.0 - LINE_PAD, 0.0, f.w + 2.0 * LINE_PAD, f.top + f.h + MAX_LINE_UNDER);
         }
-        hit_box(size, self.music, self.facts.notch)
+        hit_box(size, self.form_of(size))
     }
 
     /// The corner radius of [`Island::hit_box`]; the notch's upper corners are square.
@@ -405,6 +431,23 @@ impl Island {
         f(&mut self.want);
         self.dirty = true; // the pin mark
         self.aim(now);
+    }
+
+    /// A volume key: the volume `v` in the compact island until `None`. False when it can not show it (it is open for the pointer
+    /// or a new track, and that view has no volume): the pill does then.
+    pub fn show_volume(&mut self, v: Option<(u8, bool)>, now: u64) -> bool {
+        let was = std::mem::replace(&mut self.osd, v.is_some());
+        if let Some(v) = v {
+            if !was {
+                self.level.snap(super::osd::level(v)); // it comes with its level: only a change on it glides
+            }
+            (self.vol, self.facts.volume) = (v, Some(v));
+            let (dur, _) = anim::timing(self.facts.motion, 120, 0);
+            self.level.set(super::osd::level(v), now, dur, 0, EASE);
+        }
+        self.dirty = true;
+        self.aim(now);
+        self.size() != Size::Open || (self.music && self.facts.battery.is_none())
     }
 
     /// Another track, another state of it, or none. True when it is another one that plays: the island opens for a moment.
@@ -475,6 +518,8 @@ impl Island {
         }
         let shown = match (size, self.music) {
             (Size::Line, _) => usize::MAX,
+            (Size::Compact, _) if self.osd => C_VOL,
+            (Size::Compact, false) if self.facts.pc.is_some() => C_PC,
             (Size::Compact, music) => C_CLOCK + usize::from(music),
             (Size::Open, music) => X_CLOCK + usize::from(music),
         };
@@ -570,7 +615,7 @@ impl Island {
     // the frames
 
     fn moving(&self, now: u64) -> bool {
-        let own = [&self.way, &self.w, &self.h, &self.r, &self.tint, &self.vis, &self.press, &self.jump];
+        let own = [&self.way, &self.w, &self.h, &self.r, &self.tint, &self.vis, &self.press, &self.jump, &self.level];
         own.into_iter().chain(&self.glow).chain(&self.push).any(|t| t.running(now))
             || self.layer.iter().any(|l| l.op.running(now) || l.grow.running(now) || l.part.iter().any(|p| p.0.running(now) || p.1.running(now)))
             || self.swap.is_some_and(|t| now < t + 500)
@@ -580,6 +625,7 @@ impl Island {
     fn long(&self, g: &mut Gfx) -> bool {
         match self.size() {
             Size::Line => false,
+            Size::Compact if self.osd => false,
             Size::Compact => compact_text(&self.track).iter().map(|(s, f, _)| g.measure(s, *f)).sum::<f32>() > COMPACT_ROOM,
             Size::Open => g.measure(self.track.title(), TITLE) > title_room(self.want.pin),
         }
@@ -589,7 +635,7 @@ impl Island {
     pub fn pace(&self, g: &mut Gfx, now: u64) -> Pace {
         if self.moving(now) {
             Pace::Screen
-        } else if self.facts.hidden || !self.full() || !self.playing() || self.size() == Size::Line {
+        } else if self.facts.hidden || !self.full() || !self.playing() || self.size() == Size::Line || (self.osd && self.size() == Size::Compact) {
             Pace::Rest
         } else if self.long(g) {
             Pace::Every(RUN_MS)
@@ -605,7 +651,11 @@ impl Island {
 
     /// Paints the frame of `now` if it is not the one that stands. True when it painted.
     pub fn frame(&mut self, g: &mut Gfx, now: u64) -> bool {
-        let shown = Shown { facts: self.facts.clone(), sec: self.second(now), look: (std::ptr::from_ref(pal()) as usize, style::light()) };
+        let mut facts = self.facts.clone();
+        if self.size() == Size::Line || (self.size() == Size::Compact && (self.music || self.osd)) {
+            facts.pc = None; // not shown there: a new reading is no reason to paint
+        }
+        let shown = Shown { facts, sec: self.second(now), look: (std::ptr::from_ref(pal()) as usize, style::light()) };
         let still = !self.dirty && self.surf.is_current() && self.shown.as_ref() == Some(&shown) && self.pace(g, now) == Pace::Rest;
         if still {
             return false;

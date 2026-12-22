@@ -42,6 +42,7 @@ fn view(apps: usize) -> View {
         tray2: false,
         chevron: true,
         blink: Vec::new(),
+        devs: Vec::new(),
     }
 }
 
@@ -1095,4 +1096,25 @@ fn a_bar_that_leaves_its_tab_keeps_the_strip_at_the_edge() {
     b.frame(&side, &live(0));
     b.frame(&side, &away(true, 10_000));
     assert!(b.frame(&side, &away(true, 15_000)).gone);
+}
+
+#[test]
+fn the_charge_of_the_devices_stands_before_the_quick_settings_and_nothing_without_one() {
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).unwrap();
+    let sh = shape(Style::Classic, Side::Bottom, 1);
+    let mut lay = |v: &View, sh: &Shape, len: f32| layout(&mut g, v, sh, sh.thick, Some(len), 0.0);
+    assert_eq!(lay(&view(3), &sh, 1440.0).rect_of(DEVBAT), None);
+    let devs = crate::ui::devs::demo();
+    let (one, all) = (View { devs: devs[1..2].to_vec(), ..view(3) }, View { devs, ..view(3) });
+    let (a, b) = (lay(&one, &sh, 1440.0), lay(&all, &sh, 1440.0));
+    let (r, qs) = (a.rect_of(DEVBAT).unwrap(), a.rect_of(SYS_GRP).unwrap());
+    assert!(r.h == 40.0 && (qs.x - r.x - r.w - 2.0).abs() < 1e-3, "right before the quick settings: {r:?} {qs:?}");
+    let w = b.rect_of(DEVBAT).unwrap().w;
+    assert!(w > 20.0 + 4.0 * 23.0 + 3.0 * 12.0 && w > 3.0 * r.w, "{w}");
+    assert_eq!(b.hit(b.rect_of(DEVBAT).unwrap().cx(), 27.0), DEVBAT);
+    let left = View { side: Side::Left, ..all };
+    let sh = shape(Style::Classic, Side::Left, 1);
+    assert_eq!(lay(&left, &sh, 900.0).rect_of(DEVBAT).unwrap().h, 16.0 + 4.0 * 33.0 + 3.0 * 8.0);
 }

@@ -45,13 +45,15 @@ impl Island {
             }
         }
         let mut inside = |c: &mut Canvas<'_>| {
-            for i in 0..4 {
-                let l = &self.layer[i];
+            for (i, l) in self.layer.iter().enumerate() {
                 let op = l.op.value(now);
                 if op <= 0.002 {
                     continue;
                 }
-                let f = form(if i < X_CLOCK { Size::Compact } else { Size::Open }, i % 2 == 1, notch);
+                let mut f = form(if i == X_CLOCK || i == X_MUSIC { Size::Open } else { Size::Compact }, matches!(i, C_MUSIC | X_MUSIC | C_VOL), notch);
+                if i == C_PC {
+                    f.w = PC_W;
+                }
                 let o = Rect::new(cx - f.w / 2.0, top + f.pt, f.w, f.h - f.pt);
                 let grow = 0.94 + 0.06 * l.grow.value(now);
                 c.faded(op, |c| {
@@ -59,8 +61,16 @@ impl Island {
                         c.transformed(o.cx(), o.cy(), grow, 0.0, 0.0, |c| match i {
                             C_CLOCK => c.text(&self.facts.time, o, Font::new(14.0, 500).tabular(), ink(), Align::Center),
                             C_MUSIC => self.compact_music(c, o, now, pics),
-                            X_CLOCK => self.open_clock(c, o, now),
-                            _ => self.open_music(c, o, now, pics),
+                            C_VOL => self.compact_volume(c, o, now),
+                            C_PC => self.compact_pc(c, o),
+                            X_CLOCK => {
+                                self.open_clock(c, o, now);
+                                self.pc_row(c, o, X_CLOCK, now);
+                            }
+                            _ => {
+                                self.open_music(c, o, now, pics);
+                                self.pc_row(c, o, X_MUSIC, now);
+                            }
                         });
                     });
                 });
@@ -120,6 +130,59 @@ impl Island {
         self.equalizer(c, o.x + o.w - 14.0 - 18.0, o.cy() - 7.0, now);
     }
 
+    /// The clock and the PC's readings (`padding: 0 16px`, 14 between them), each value in a column of its own width, so that nothing
+    /// moves from 9 % to 100 % and from 2K to 112M.
+    fn compact_pc(&self, c: &mut Canvas<'_>, o: Rect) {
+        let Some([cpu, ram, down, up]) = &self.facts.pc else { return };
+        c.text(&self.facts.time, Rect::new(o.x + 16.0, o.y, 80.0, o.h), Font::new(14.0, 500).tabular(), ink(), Align::Start);
+        let mut x = o.x + o.w - 16.0;
+        let (down, up) = (format!("↓{down}"), format!("↑{up}"));
+        for (label, value, w, gap) in [("", &up, 42.0, 4.0), ("", &down, 44.0, 14.0), ("RAM", ram, 33.0, 14.0), ("CPU", cpu, 33.0, 0.0)] {
+            x -= w;
+            c.text(value, Rect::new(x, o.y, w + 12.0, o.h), PC_VALUE, ink(), Align::Start);
+            if !label.is_empty() {
+                let lw = c.measure(label, PC_LABEL);
+                x -= 4.0 + lw;
+                c.text(label, Rect::new(x, o.y, lw + 1.0, o.h), PC_LABEL, T3, Align::Start);
+            }
+            x -= gap;
+        }
+    }
+
+    /// The readings under the open island's own contents (`.pcf`): a row of 36 with a hairline over it, the four of them spread over
+    /// its width, each value at least 32 wide.
+    fn pc_row(&self, c: &mut Canvas<'_>, o: Rect, layer: usize, now: u64) {
+        let Some(values) = &self.facts.pc else { return };
+        let r = Rect::new(o.x + 20.0, o.y + o.h, o.w - 40.0, PC_ROW);
+        part(c, self.part(layer, 4, false, now), |c| {
+            c.fill(Rect::new(r.x, r.y - 1.0, r.w, 1.0), 0.0, Rgba::white(0.1));
+            let items = ["CPU", "RAM", "↓", "↑"].into_iter().zip(values).map(|(l, v)| {
+                let w = c.measure(l, PC_LABEL);
+                (l, v, w, w + 4.0 + c.measure(v, PC_VALUE).max(32.0))
+            });
+            let items: Vec<_> = items.collect();
+            let gap = (r.w - items.iter().map(|i| i.3).sum::<f32>()) / 3.0;
+            let mut x = r.x;
+            for (label, value, lw, w) in items {
+                c.text(label, Rect::new(x, r.y, lw + 1.0, r.h), PC_LABEL, T3, Align::Start);
+                c.text(value, Rect::new(x + lw + 4.0, r.y, w - lw, r.h), PC_VALUE, ink(), Align::Start);
+                x += w + gap;
+            }
+        });
+    }
+
+    /// The speaker, the level as a track and as a number: `padding: 0 14px 0 12px`, 10 between them, the number at least 34 wide.
+    fn compact_volume(&self, c: &mut Canvas<'_>, o: Rect, now: u64) {
+        use crate::ui::osd;
+        let (words, font) = (osd::words(self.vol), Font::new(12.5, 500).tabular());
+        let color = if osd::silent(self.vol) { dim() } else { ink() };
+        let w = c.measure(&words, font).ceil().max(34.0);
+        osd::speaker(c, (o.x + 12.0 + 8.0, o.cy()), 16.0, 2.0, self.vol, color);
+        c.text(&words, Rect::new(o.x + o.w - 14.0 - w - 1.0, o.y, w + 1.0, o.h), font, color, Align::End);
+        let x = o.x + 12.0 + 16.0 + 10.0;
+        osd::track(c, Rect::new(x, o.cy() - 2.0, o.x + o.w - 14.0 - w - 10.0 - x, 4.0), self.level.value(now), ink());
+    }
+
     fn open_clock(&self, c: &mut Canvas<'_>, o: Rect, now: u64) {
         let big = Font::new(30.0, 500).tabular();
         let (time, date) = (&self.facts.time, &self.facts.date);
@@ -167,11 +230,14 @@ impl Island {
         // the cover's light behind everything, to the notch's upper edge too
         if let Some(p) = self.pictures(c, pics) {
             let up = if self.facts.notch { NOTCH } else { 0.0 };
-            c.faded(self.fresh(0, now).0, |c| {
+            let all = Rect::new(o.x, o.y - up, o.w, o.h + up);
+            let light = |c: &mut Canvas<'_>| {
                 c.picture_in(&p.glow, Rect::new(o.x + GLOW.0, o.y + GLOW.1, GLOW.2, GLOW.3), 0.0, if light { 0.5 } else { 0.42 }, Sample::Linear);
                 let (a, b) = if light { (0.35, 0.8) } else { (0.25, 0.72) };
-                c.gradient(Rect::new(o.x, o.y - up, o.w, o.h + up), 0.0, bg.alpha(a), bg.alpha(b));
-            });
+                c.gradient(all, 0.0, bg.alpha(a), bg.alpha(b));
+            };
+            // (the PC's row under it is the island's own colour)
+            c.faded(self.fresh(0, now).0, |c| if self.facts.pc.is_some() { c.clipped(all, light) } else { light(c) });
         }
         let art = Rect::new(o.x + 16.0, o.y + 16.0, 52.0, 52.0);
         part(c, self.part(X_MUSIC, 0, true, now), |c| {
@@ -276,6 +342,8 @@ impl Island {
 
 const BODY: Font = Font::new(13.0, 400);
 const STRONG: Font = Font::new(13.0, 500);
+const PC_LABEL: Font = Font::new(11.5, 400);
+const PC_VALUE: Font = Font::new(12.5, 500).tabular();
 pub(super) const TITLE: Font = Font::new(15.0, 500);
 /// The width the compact view's text has: from the cover's 6 + 20 + 8 to the equalizer's 8 + 18 + 14.
 pub(super) const COMPACT_ROOM: f32 = 230.0 - 34.0 - 40.0;

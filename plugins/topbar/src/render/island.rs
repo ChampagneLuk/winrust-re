@@ -1,6 +1,6 @@
 //! `topbar --render-panel <file.png> island [line|compact|open] [music|paused|none] [track=0..3] [batt=<percent>|batt=no] [charging]
 //! [remind] [muted] [notch] [thin] [pin] [hover=prev|play|next|date] [press] [fs] [still] [t=<ms>] [ran=<ms>] [scale=1.5] [op=85] [light]
-//! [lang=ru] [max=line|room|top] [keep]`
+//! [lang=ru] [max=line|room|top] [keep] [osd=<percent>|osd=muted] [pc|pc=first|pc=widest]`
 //!
 //! The Dynamic Island in one state of the mockup, on a plain backdrop the size of its window. `t=<ms>` is so long after the change
 //! from the compact view to the asked one (5 s: at rest), `ran=<ms>` how long a long title has run. `max=` puts a maximized
@@ -52,6 +52,7 @@ pub(crate) fn demo_facts() -> Facts {
         opacity: 85,
         keep: false,
         max_line: false,
+        pc: None,
     }
 }
 
@@ -75,6 +76,13 @@ pub(crate) unsafe fn render_island(args: &[String]) {
     (f.notch, f.thin) = (has("notch"), has("thin"));
     // maxline: a window is maximized and the island rests as the line near the edge; keep: a playing track keeps it open
     (f.max_line, f.keep) = (has("maxline") || val("max") == Some("line"), has("keep"));
+    // the PC's readings: the mockup's, its first second and its widest values
+    f.pc = match val("pc").or(has("pc").then_some("")) {
+        Some("first") => Some(["–", "40%", "–", "–"]),
+        Some("widest") => Some(["100%", "100%", "112M", "98M"]),
+        v => v.map(|_| ["12%", "40%", "2K", "15K"]),
+    }
+    .map(|v| v.map(String::from));
     f.opacity = val("op").and_then(|s| s.parse().ok()).unwrap_or(85);
     if has("still") {
         f.motion = Anim::Off;
@@ -93,6 +101,10 @@ pub(crate) unsafe fn render_island(args: &[String]) {
         w.hover = has("open");
         w.folded = has("line");
     });
+    // `osd=`: a volume key was pressed
+    if let Some(v) = val("osd") {
+        isl.show_volume(Some(v.parse().map_or((40, true), |n| (n, false))), t0);
+    }
     if has("fs") {
         let f = Facts { hidden: true, ..isl.facts().clone() };
         isl.set_facts(f, t0);

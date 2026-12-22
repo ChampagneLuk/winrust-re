@@ -183,6 +183,8 @@ const SECOND_CLOCK: i32 = 1508;
 const TRAY_DOT: i32 = 1509;
 const ISLAND_DELAY: i32 = 1510; // + the place in `style::IslandDelay::ALL`
 const ISLAND_FULL: i32 = 1513;
+const ISLAND_PC: i32 = 1514; // the processor, the memory and the network in the island
+const DEV_BATTERY: i32 = 1515; // + the place in `style::DeviceBattery::ALL`
 const BAR_OVER: i32 = 1520;
 const BAR_HOST: i32 = 1530; // + 0 the primary display, 1.. the others in the order of `SettingsPanel::displays`
 const OPEN_LOG: i32 = 830;
@@ -559,7 +561,7 @@ impl B {
 type Measure<'a> = &'a mut dyn FnMut(&str, Font) -> f32;
 
 /// Breaks `s` into lines no wider than `w`: at spaces, or between letters when a word is too long (Chinese, Japanese).
-fn wrap(m: Measure<'_>, s: &str, f: Font, w: f32) -> Vec<String> {
+pub(super) fn wrap(m: Measure<'_>, s: &str, f: Font, w: f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for word in s.split_inclusive(' ') {
@@ -1166,14 +1168,15 @@ impl SettingsPanel {
                             opts: vec![t!("Линия", "Line", ja: "線", pt: "Linha", zh: "细线"), t!("Место сверху", "Make room", ja: "上を空ける", pt: "Abrir espaço", zh: "留出空间"), t!("Поверх", "On top", ja: "前面", pt: "Por cima", zh: "置顶")],
                             cur: style::island_max() as usize,
                         },
-                        sw(ISLAND_KEEP,t!("Не сворачивать при воспроизведении", "Stay open while music plays", ja: "再生中は折りたたまない", pt: "Não recolher durante a reprodução", zh: "播放时不收起"), "", style::ISLAND_KEEP.get()),
+                        sw(ISLAND_PC, t!("Показывать процессор, память и сеть", "Show the processor, memory and network", ja: "プロセッサ、メモリ、ネットワークを表示", pt: "Mostrar processador, memória e rede", zh: "显示处理器、内存和网络"), t!("Пока играет музыка, показания видны в раскрытом острове", "While music plays, open the island to see them", ja: "音楽の再生中は展開すると表示されます", pt: "Com música tocando, abra a ilha para ver", zh: "播放音乐时展开后可见"), style::ISLAND_PC.get()),
                         R::Seg {
                             base: ISLAND_DELAY,
-                            label: t!("Задержка перед раскрытием", "Delay before it opens", ja: "開くまでの時間", pt: "Atraso para abrir", zh: "展开前的延迟"),
-                            opts: vec![t!("Короткая", "Short", ja: "短い", pt: "Curto", zh: "短"), t!("Обычная", "Normal", ja: "標準", pt: "Normal", zh: "正常"), t!("Долгая", "Long", ja: "長い", pt: "Longo", zh: "长")],
+                            label: t!("Задержка перед раскрытием", "Delay before it opens", ja: "展開までの時間", pt: "Atraso antes de abrir", zh: "展开前的延迟"),
+                            opts: vec![t!("Короткая", "Short", ja: "短い", pt: "Curto", zh: "短"), t!("Обычная", "Normal", ja: "標準", pt: "Normal", zh: "正常"), t!("Длинная", "Long", ja: "長い", pt: "Longo", zh: "长")],
                             cur: style::island_delay() as usize,
                         },
-                        sw(ISLAND_FULL, t!("Поверх полноэкранных приложений", "Stay over full-screen apps", ja: "全画面アプリの上にも表示", pt: "Ficar sobre apps em tela cheia", zh: "在全屏应用上方显示"), "", style::ISLAND_FULL.get()),
+                        sw(ISLAND_FULL, t!("Показывать и над полноэкранными приложениями", "Show over full-screen apps too", ja: "全画面アプリの上にも表示", pt: "Mostrar também sobre apps em tela cheia", zh: "全屏应用上方也显示"), "", style::ISLAND_FULL.get()),
+                        sw(ISLAND_KEEP, t!("Не сворачивать при воспроизведении", "Stay open while music plays", ja: "再生中は折りたたまない", pt: "Não recolher durante a reprodução", zh: "播放时不收起"), "", style::ISLAND_KEEP.get()),
                     ],
                 },
                 Grp {
@@ -1183,6 +1186,15 @@ impl SettingsPanel {
                         let row = Row { sub: cal_page::link_sub(), ..Row::new(cal_page::CAL_ICON, cal_page::title()) };
                         if n == 0 { row.chevron() } else { row.val(Val::Text(n.to_string())) }
                     })],
+                },
+                Grp {
+                    title: t!("Bluetooth и устройства", "Bluetooth and devices", ja: "Bluetooth とデバイス", pt: "Bluetooth e dispositivos", zh: "蓝牙和设备"),
+                    rows: vec![R::Seg {
+                        base: DEV_BATTERY,
+                        label: t!("Заряд устройств на панели", "Device battery on the bar", ja: "バーのデバイス残量", pt: "Bateria dos dispositivos na barra", zh: "任务栏上的设备电量"),
+                        opts: vec![t!("Когда мало", "When low", ja: "残量低下時", pt: "Quando baixa", zh: "电量低时"), t!("Всегда", "Always", ja: "常に", pt: "Sempre", zh: "始终"), t!("Нет", "Never", ja: "なし", pt: "Nunca", zh: "从不")],
+                        cur: style::device_battery() as usize,
+                    }],
                 },
                 Grp {
                     title: t!("Нагрузка системы", "System load", ja: "システム負荷", pt: "Carga do sistema", zh: "系统负载"),
@@ -2207,11 +2219,12 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT | ISLAND_FULL | BAR_OVER => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT | ISLAND_FULL | ISLAND_PC | BAR_OVER => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
                     BAR_OVER => &style::BAR_OVER,
                     ISLAND_FULL => &style::ISLAND_FULL,
+                    ISLAND_PC => &style::ISLAND_PC,
                     TRAY_DOT => &style::TRAY_DOT,
                     SECOND_START => &style::SECOND_START,
                     SECOND_PINS => &style::SECOND_PINS,
@@ -2232,6 +2245,10 @@ impl Content for SettingsPanel {
             }
             i if (ISLAND_DELAY..ISLAND_DELAY + 3).contains(&i) => {
                 style::set_island_delay(style::IslandDelay::ALL[(i - ISLAND_DELAY) as usize]);
+                self.relook(cx);
+            }
+            i if (DEV_BATTERY..DEV_BATTERY + 3).contains(&i) => {
+                style::set_device_battery(style::DeviceBattery::ALL[(i - DEV_BATTERY) as usize]);
                 self.relook(cx);
             }
             i if (ISLAND_MAX..ISLAND_MAX + 3).contains(&i) => {

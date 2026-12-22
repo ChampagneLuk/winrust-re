@@ -38,6 +38,7 @@ unsafe fn view_sig() -> u64 {
         (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), GPU_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
         (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon(), i18n::style::SHRINK_ICONS.get()).hash(&mut h);
         i18n::style::SHOW_HIBERNATE.get().hash(&mut h);
+        devbat::on_bar().hash(&mut h);
         [&i18n::style::SECOND_START, &i18n::style::SECOND_CLOCK, &i18n::style::SECOND_TRAY].map(|f| f.get()).hash(&mut h);
         // the glass: what the bar is made of now (the battery, the session and the system's answer are in it) and its options
         (glass::now(), i18n::style::glass_density(), i18n::style::glass_tint(), i18n::style::GLASS_RIM.get()).hash(&mut h);
@@ -214,6 +215,7 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         blink,
         tray_dot,
         chevron_dot,
+        devs: if full { devbat::on_bar() } else { Vec::new() },
     }
 }
 

@@ -2,7 +2,7 @@ use super::paint::shrink;
 use super::*;
 
 fn facts() -> Facts {
-    Facts { time: "03:57".into(), date: "Thu, 26 Nov".into(), battery: Some((98, false)), volume: Some((72, false)), reminder: None, notch: false, thin: false, hidden: false, motion: Anim::Full, opacity: 85, keep: false, max_line: false }
+    Facts { time: "03:57".into(), date: "Thu, 26 Nov".into(), battery: Some((98, false)), volume: Some((72, false)), reminder: None, notch: false, thin: false, hidden: false, motion: Anim::Full, opacity: 85, keep: false, max_line: false, pc: None }
 }
 
 fn track(title: &str, playing: bool, stamp: u64) -> Option<Track> {
@@ -38,12 +38,14 @@ fn both_shapes_have_the_mockups_sizes() {
     assert_eq!(of(false), [(96.0, 6.0, 8.0, 3.0, 0.0), (150.0, 32.0, 8.0, 16.0, 0.0), (230.0, 32.0, 8.0, 16.0, 0.0), (300.0, 84.0, 8.0, 38.0, 0.0), (380.0, 148.0, 8.0, 38.0, 0.0)]);
     assert_eq!(of(true), [(96.0, 10.0, 0.0, 3.0, 4.0), (150.0, 36.0, 0.0, 16.0, 4.0), (230.0, 36.0, 0.0, 16.0, 4.0), (300.0, 88.0, 0.0, 26.0, 4.0), (380.0, 152.0, 0.0, 26.0, 4.0)]);
     // the largest one and its shadow fit the window, in the middle of it
-    let b = hit_box(Size::Open, true, true);
+    let tall = Island::new(Facts { notch: true, pc: Some(Default::default()), ..facts() }, 0).form_of(Size::Open);
+    assert_eq!((form(Size::Open, true, true).h + PC_ROW, tall.h), (188.0, 88.0 + PC_ROW));
+    let b = hit_box(Size::Open, Form { h: 188.0, ..form(Size::Open, true, true) });
     assert!(b.cx() == WIN.0 / 2.0 && b.x >= 42.0 && b.y + b.h + 10.0 + 42.0 <= WIN.1 + 1e-3);
     // what catches the mouse is the island alone, and a margin round the line
-    assert_eq!(hit_box(Size::Compact, false, false), Rect::new(159.0, 8.0, 150.0, 32.0));
-    assert_eq!(hit_box(Size::Line, false, false), Rect::new(186.0 - 12.0, 8.0, 96.0 + 24.0, 6.0 + 12.0));
-    assert_eq!(hit_box(Size::Line, false, true), Rect::new(174.0, 0.0, 120.0, 22.0));
+    assert_eq!(hit_box(Size::Compact, form(Size::Compact, false, false)), Rect::new(159.0, 8.0, 150.0, 32.0));
+    assert_eq!(hit_box(Size::Line, form(Size::Line, false, false)), Rect::new(186.0 - 12.0, 8.0, 96.0 + 24.0, 6.0 + 12.0));
+    assert_eq!(hit_box(Size::Line, form(Size::Line, false, true)), Rect::new(174.0, 0.0, 120.0, 22.0));
 }
 
 #[test]
@@ -242,4 +244,58 @@ fn a_maximized_window_makes_it_the_line_near_the_edge_and_music_may_keep_it_open
     isl.wants(0, |w| w.folded = false);
     isl.flip(0);
     assert_eq!(isl.size(), Size::Compact, "paused: it rests again");
+}
+
+#[test]
+fn a_volume_key_shows_the_volume_in_the_compact_island_for_a_moment() {
+    let mut g = gfx();
+    let still = |f: Facts| Facts { motion: Anim::Off, ..f };
+    // over the clock, the music, the line and an island that only the music keeps open; then each is what it was
+    for (f, music, before) in [(facts(), false, Size::Compact), (Facts { thin: true, ..facts() }, false, Size::Line), (Facts { max_line: true, ..facts() }, true, Size::Line), (Facts { keep: true, ..facts() }, true, Size::Open)] {
+        let mut i = Island::new(still(f), 0);
+        i.set_track(track("A", true, 0).filter(|_| music), 0);
+        assert_eq!(i.size(), before);
+        assert!(i.show_volume(Some((40, false)), 0));
+        assert_eq!((i.size(), i.w.value(0), i.level.value(0)), (Size::Compact, 230.0, 0.4));
+        assert!(i.layer[C_VOL].op.value(0) == 1.0 && i.layer[C_MUSIC].op.value(0) == 0.0 && i.layer[C_CLOCK].op.value(0) == 0.0);
+        assert_eq!(i.pace(&mut g, 10_000), Pace::Rest, "the volume stands still, whatever plays");
+        i.show_volume(None, 1200);
+        assert_eq!(i.size(), before);
+    }
+    // open for the pointer it has no place for it (the pill shows it then), but on a desktop PC the music's view has
+    let mut i = Island::new(facts(), 0);
+    i.wants(0, |w| w.pin = true);
+    assert!(!i.show_volume(Some((40, false)), 0) && i.size() == Size::Open);
+    i.set_facts(Facts { battery: None, ..facts() }, 0);
+    i.set_track(track("A", true, 0), 0);
+    assert!(i.show_volume(Some((44, false)), 0) && i.facts().volume == Some((44, false)));
+}
+
+#[test]
+fn the_pcs_readings_stand_beside_the_clock_and_under_the_open_island_and_the_music_goes_first() {
+    let mut g = gfx();
+    let pc = |s: &str| Some(["CPU", "40%", "2K", s].map(String::from));
+    let f = |s: &str| Facts { thin: true, motion: Anim::Off, pc: pc(s), ..facts() };
+    let mut i = Island::new(f("1K"), 0);
+    // with "Fold to a thin line" too: there is something to see
+    assert_eq!((i.size(), i.hit_box()), (Size::Compact, Rect::new(WIN.0 / 2.0 - 166.0, 8.0, 332.0, 32.0)));
+    assert!(i.layer[C_PC].op.value(0) == 1.0 && i.layer[C_CLOCK].op.value(0) == 0.0);
+    assert!(i.frame(&mut g, 0) && !i.frame(&mut g, 1000), "the same values: nothing is painted");
+    i.set_facts(f("2K"), 2000);
+    assert!(i.frame(&mut g, 2000));
+    i.wants(2000, |w| w.pin = true);
+    assert_eq!((i.hit_box().w, i.hit_box().h), (300.0, 84.0 + 36.0));
+    // the music takes the compact island, and a new reading is no reason to paint; open, both are there
+    i.set_track(track("A", false, 0), 3000);
+    assert_eq!((i.hit_box().w, i.hit_box().h), (380.0, 148.0 + 36.0));
+    i.wants(3000, |w| w.pin = false);
+    assert_eq!(i.hit_box().w, 230.0);
+    assert!(i.layer[C_MUSIC].op.value(3000) == 1.0 && i.layer[C_PC].op.value(3000) == 0.0);
+    i.frame(&mut g, 3000);
+    i.set_facts(f("3K"), 4000);
+    assert!(!i.frame(&mut g, 4000));
+    // beside a maximized window it is the line
+    i.set_track(None, 5000);
+    i.set_facts(Facts { max_line: true, ..f("4K") }, 5000);
+    assert_eq!(i.size(), Size::Line);
 }

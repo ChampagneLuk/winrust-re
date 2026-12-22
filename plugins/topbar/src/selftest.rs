@@ -151,6 +151,7 @@ fn view(style: Style, side: Side, apps: Vec<barui::AppView>) -> View {
         tray2: false,
         chevron: true,
         blink: Vec::new(),
+        devs: Vec::new(),
     }
 }
 

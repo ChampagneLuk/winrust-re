@@ -392,6 +392,8 @@ pub(crate) struct Live {
     audio: Rc<qp::Audio>,
     audio_read: u32,
     audio_at: u64,
+    /// When the page's devices were asked for last.
+    bt_at: u64,
 }
 
 impl Live {
@@ -401,7 +403,21 @@ impl Live {
         let last = AUDIO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(n, a)| (*n, a.clone()));
         let (n, a) = last.unwrap_or_else(|| (0, crate::audio::read()));
         read_audio_soon();
-        Self { last: now_ms(), audio: Rc::new(a), audio_read: n, audio_at: now_ms() }
+        devbat::refresh(true); // the charge of the sound devices, and the page behind the Bluetooth tile
+        Self { last: now_ms(), audio: Rc::new(a), audio_read: n, audio_at: now_ms(), bt_at: now_ms() }
+    }
+
+    /// The sound devices, the Bluetooth ones with their charge after the word ("Bluetooth · battery 80%").
+    fn with_charge(&self) -> Rc<qp::Audio> {
+        let mut a = Rc::clone(&self.audio);
+        if a.outputs.iter().any(|d| d.sub == "Bluetooth" && devbat::charge_of(&d.name).is_some()) {
+            for d in Rc::make_mut(&mut a).outputs.iter_mut().filter(|d| d.sub == "Bluetooth") {
+                if let Some(pct) = devbat::charge_of(&d.name) {
+                    d.sub = tf!("Bluetooth · заряд {}%", "Bluetooth · battery {}%", ja: "Bluetooth · バッテリー {}%", pt: "Bluetooth · bateria {}%", zh: "蓝牙 · 电量 {}%", pct);
+                }
+            }
+        }
+        a
     }
 
     /// Takes a read that finished since the last frame.
@@ -467,7 +483,7 @@ impl qp::Host for Live {
         let vpn_status = if crate::quick::vpn_connecting() { t!("Подключение…", "Connecting…", ja: "接続中…", pt: "Conectando…", zh: "正在连接…").into() } else if vpn == Some(true) { t!("Подключён", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接").into() } else { onoff(Some(false)) };
         let tiles = vec![
             tile(q >= 0, wsub),
-            tile(bt == Some(true), onoff(bt)),
+            qp::Tile { more: bt.is_some(), ..tile(bt == Some(true), onoff(bt)) }, // no adapter, no page
             tile(air == Some(true), onoff(air)),
             tile(acc, onoff(Some(acc))),
             tile(eco, onoff(Some(eco))),
@@ -487,7 +503,7 @@ impl qp::Host for Live {
             bright: (b >= 0).then_some(b),
             media: crate::quick::MEDIA.lock().unwrap().clone().map(|m| qp::Media { title: m.title, artist: m.artist, playing: m.playing }),
             battery: (pct >= 0).then_some((pct, ac)),
-            audio: Rc::clone(&self.audio),
+            audio: self.with_charge(),
         }
     }
 
@@ -703,6 +719,35 @@ impl qp::Host for Live {
         // SAFETY: WLAN calls on the bar's thread.
         unsafe { forget(ssid) };
     }
+
+    fn bt_open(&mut self) {
+        devbat::clear_note();
+        devbat::refresh(true);
+        // SAFETY: the clock.
+        self.bt_at = unsafe { now_ms() };
+    }
+
+    fn bt_tick(&mut self) {
+        // SAFETY: the clock.
+        let now = unsafe { now_ms() };
+        if now.saturating_sub(self.bt_at) >= devbat::PAGE_MS {
+            self.bt_at = now;
+            devbat::refresh(false);
+        }
+    }
+
+    fn bt(&mut self) -> qp::Bt {
+        devbat::page()
+    }
+
+    fn bt_power(&mut self, on: bool) {
+        devbat::clear_note();
+        crate::quick::set(false, on);
+    }
+
+    fn bt_pick(&mut self, key: &str) {
+        devbat::pick(key);
+    }
 }
 
 /// The accessibility tile's menu: Narrator, Magnifier, sticky keys, filter keys.
@@ -753,10 +798,11 @@ unsafe fn night_menu() {
     });
 }
 
-/// The panel with its host, over the bar button `key`; `wifi` opens it on the Wi-Fi page.
-unsafe fn build(key: i32, wifi: bool) -> Option<(Box<dyn ui::panel::Content>, ui::panel::Anchor)> {
+/// The panel with its host, over the bar button `key`, on one of its pages.
+unsafe fn build(key: i32, page: qp::Page) -> Option<(Box<dyn ui::panel::Content>, ui::panel::Anchor)> {
     let a = anchor(key)?;
-    Some((Box::new(qp::QuickPanel::new(Box::new(Live::new()), a.side, wifi)), a))
+    let panel = qp::QuickPanel::new(Box::new(Live::new()), a.side, page == qp::Page::Wifi);
+    Some((Box::new(if page == qp::Page::Bt { panel.at_bt() } else { panel }), a))
 }
 
 /// What the panel needs read before it opens (its size depends on the brightness row).
@@ -770,19 +816,28 @@ unsafe fn prepare() {
 pub(crate) unsafe fn quick_toggle(key: i32) {
     ui::panel::toggle(ui::panel::Id::Qs, || {
         prepare();
-        build(key, false)
+        build(key, qp::Page::Main)
     });
 }
 
 /// A right click on the network button: the Wi-Fi page (a second one closes it).
 pub(crate) unsafe fn wifi_toggle() {
-    if ui::panel::is_open(ui::panel::Id::Qs) && qp::on_wifi_page() {
+    page_toggle(WIFI_I, qp::Page::Wifi);
+}
+
+/// A click on the devices' charge (or its card): the Bluetooth page (a second one closes it).
+pub(crate) unsafe fn bt_page_toggle() {
+    page_toggle(DEVBAT, qp::Page::Bt);
+}
+
+unsafe fn page_toggle(key: i32, page: qp::Page) {
+    if ui::panel::is_open(ui::panel::Id::Qs) && qp::shown_page() == page {
         return ui::panel::close();
     }
     let open_now = ui::panel::is_open(ui::panel::Id::Qs);
     let make = || {
         prepare();
-        build(WIFI_I, true)
+        build(key, page)
     };
     if open_now {
         // the panel is up on its first page: it is replaced by one that opens on the second

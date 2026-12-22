@@ -54,6 +54,8 @@ pub mod keys {
     pub const MON_NET: i32 = -22;
     /// The graphics adapter's segment, after the memory's.
     pub const MON_GPU: i32 = -23;
+    /// The charge of the mice, headsets and pads, before the quick settings.
+    pub const DEVBAT: i32 = -24;
     /// A lighter bar's own arrow and the tray icons chosen for it: `TAPP2 + slot`, like `TAPP`.
     pub const TAPP2: i32 = -2000;
 }
@@ -396,6 +398,8 @@ pub struct View {
     /// when an icon behind it does.
     pub tray_dot: Vec<bool>,
     pub chevron_dot: bool,
+    /// The devices whose charge is shown (the whole bar only).
+    pub devs: Vec<super::devs::Dev>,
 }
 
 /// The pointer and the panels that are open.
@@ -448,6 +452,8 @@ pub enum Kind {
     /// A segment of the load capsule.
     Mon,
     Lang,
+    /// The charge of the devices (`btbar`).
+    DevBat,
     Qs,
     Restart,
     Hibernate,
@@ -504,6 +510,8 @@ const FONT_TIME: Font = Font::new(13.0, 600).tabular();
 const FONT_TIME_DOCK: Font = Font::new(14.0, 600).tabular();
 const FONT_DATE: Font = Font::new(12.0, 400).tabular();
 const FONT_REC: Font = Font::new(12.0, 600).tabular();
+const FONT_DEV: Font = Font::new(12.0, 500).tabular();
+const FONT_DEV_V: Font = Font::new(11.0, 500).tabular();
 const FONT_PILL: Font = Font::new(12.5, 600).tabular();
 const FONT_LANG_V: Font = Font::new(11.0, 600).tracking(0.03);
 const FONT_STACK: Font = Font::new(15.0, 600).tracking(0.01).tabular();
@@ -537,6 +545,13 @@ impl Cell {
 
 fn group_len(g: &[Cell], gap: f32) -> f32 {
     g.iter().map(Cell::len).sum::<f32>() + gap * g.len().saturating_sub(1) as f32
+}
+
+/// A device's height on a vertical bar: the icon, 2 px and the number.
+const DEV_V: f32 = 18.0 + 2.0 + 13.0;
+
+fn dev_pct(d: &super::devs::Dev) -> String {
+    format!("{}%", d.charge.unwrap_or(0))
 }
 
 /// Start stands before the gear, not among the app buttons (a dock keeps everything together in its pill).
@@ -647,6 +662,13 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         }
         if v.buttons[3] { right.push(b(Kind::Lang, LANG, 0, (lang_w + 20.0).max(46.0), 40.0, 36.0)); }
         right.push(rsep());
+        if !v.devs.is_empty() {
+            // `btbar`: 10 px of padding, 12 between the devices, each an 18 px icon, 5 px and the number; on a vertical bar the
+            // number (13 high) stands 2 px under the icon, 8 px of padding and between them
+            let n = v.devs.len() as f32;
+            let nums: f32 = v.devs.iter().map(|d| g.measure(&dev_pct(d), FONT_DEV).ceil()).sum();
+            right.push(b(Kind::DevBat, DEVBAT, 0, 20.0 + 23.0 * n + nums + 12.0 * (n - 1.0), 40.0, 16.0 + DEV_V * n + 8.0 * (n - 1.0)));
+        }
         let qs_len = 24.0 + 18.0 * n_qs as f32 + 12.0 * (n_qs - 1) as f32;
         right.push(b(Kind::Qs, SYS_GRP, 0, qs_len, 40.0, 16.0 + 18.0 * n_qs as f32 + 8.0 * (n_qs - 1) as f32));
         if v.buttons[4] || v.buttons[5] || v.hibernate { right.push(rsep()); }

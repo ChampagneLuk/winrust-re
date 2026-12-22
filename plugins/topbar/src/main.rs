@@ -97,6 +97,7 @@ mod reminders;
 mod ical; // calendar feeds: reading them, and what falls on a range of days
 mod cal_net; // one HTTPS GET of a feed
 mod calendars; // the connected calendars: their secret addresses, kept copies and updates
+mod devbat;
 mod load;
 mod island;
 mod now_playing;

@@ -408,6 +408,7 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
                 c.text(&v.lang, Rect::new(r.x, r.y + off, r.w, r.h), font, ink.fade(t), Align::Center);
             });
         }
+        Kind::DevBat => dev_bat(c, r, v, ink, vert),
         Kind::Qs => qs(c, &lay.qs, v, ink, now),
         Kind::Restart => c.icon(icons::RESTART, (cx, cy), 18.0, 1.9, ink, 0.0),
         Kind::Hibernate => c.icon(icons::HIBERNATE, (cx, cy), 18.0, 1.9, ink, 0.0),
@@ -469,6 +470,25 @@ fn rec_button(c: &mut Canvas<'_>, r: Rect, v: &View, hover: f32, vert: bool, now
     } else {
         c.fill(Rect::new(r.x + 9.0 + 4.0 - d / 2.0, r.cy() - d / 2.0, d, d), d / 2.0, red);
         c.text(t, Rect::new(r.x + 9.0 + 8.0 + 7.0, r.y, r.w, r.h), FONT_REC, ink, Align::Start);
+    }
+}
+
+/// The charge of the devices: the icon of each and its percent, a low one in red (darker on light glass).
+fn dev_bat(c: &mut Canvas<'_>, r: Rect, v: &View, ink: Rgba, vert: bool) {
+    let low = if v.glass.is_some_and(|g| g.light()) { Rgba::hex(0xb3202a) } else { crate::ui::devs::LOW };
+    let (mut x, mut y) = (r.x + 10.0, r.y + 8.0);
+    for d in &v.devs {
+        let (ink, text) = (if d.low() { low } else { ink }, dev_pct(d));
+        if vert {
+            c.icon(d.kind.icon(), (r.cx(), y + 9.0), 18.0, 1.8, ink, 0.0);
+            c.text(&text, Rect::new(r.x, y + 20.0, r.w, 13.0), FONT_DEV_V, ink, Align::Center);
+            y += DEV_V + 8.0;
+        } else {
+            c.icon(d.kind.icon(), (x + 9.0, r.cy()), 18.0, 1.8, ink, 0.0);
+            let w = c.measure(&text, FONT_DEV).ceil();
+            c.text(&text, Rect::new(x + 23.0, r.y, w + 1.0, r.h), FONT_DEV, ink, Align::Start);
+            x += 23.0 + w + 12.0;
+        }
     }
 }
 
