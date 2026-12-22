@@ -43,8 +43,7 @@ unsafe fn fullscreen_now(bar: &bars::BarCx) -> bool {
     if IsIconic(fg) != 0 {
         return fg as isize == fs_wnd(key);
     }
-    // under a bar that takes no room a maximized window covers the monitor too, and is still only maximized (#1098)
-    if i18n::style::BAR_OVER.get() && IsZoomed(fg) != 0 {
+    if only_maximized(i18n::style::BAR_OVER.get(), IsZoomed(fg) != 0, GetWindowLongW(fg, GWL_STYLE) as u32) {
         return false;
     }
     let fs = window_covers_monitor(fg, mi.rcMonitor, IsZoomed(fg) != 0);
@@ -56,6 +55,12 @@ unsafe fn fullscreen_now(bar: &bars::BarCx) -> bool {
         fs_wnd_set(key, fg);
     }
     fs
+}
+
+/// Under a bar that takes no room (#1098) a maximized window covers the monitor too, and is still only maximized: one with a
+/// sizing frame. A browser's or a player's full screen has none, also where it keeps the maximized state.
+fn only_maximized(bar_over: bool, zoomed: bool, style: u32) -> bool {
+    bar_over && zoomed && style & WS_THICKFRAME != 0
 }
 
 /// A screen snipping overlay: it covers the monitor for a moment, and the bar sliding away under it and back flickered (#224).
@@ -427,6 +432,16 @@ unsafe fn dock_covered(bar: &bars::BarCx) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn under_a_bar_that_takes_no_room_a_full_screen_video_is_not_merely_maximized() {
+        use super::{WS_CAPTION, WS_THICKFRAME, only_maximized};
+        assert!(only_maximized(true, true, WS_CAPTION | WS_THICKFRAME), "a maximized window");
+        assert!(only_maximized(true, true, WS_THICKFRAME), "one that draws its own title bar");
+        assert!(!only_maximized(true, true, 0), "F11 or a player that stays maximized underneath: full screen");
+        assert!(!only_maximized(false, true, WS_THICKFRAME), "with room for the bar it covers no monitor anyway");
+        assert!(!only_maximized(true, false, WS_THICKFRAME));
+    }
+
     #[test]
     fn a_snipping_overlay_is_not_a_fullscreen_window() {
         use super::snip_overlay;
