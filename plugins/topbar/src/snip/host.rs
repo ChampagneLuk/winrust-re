@@ -4,11 +4,11 @@ use super::*;
 
 impl Host {
     pub(super) fn idle(&self) -> bool {
-        self.pick.is_none() && self.count.is_none() && self.rec.is_none() && self.starting.is_none()
+        self.pick.is_none() && self.count.is_none() && self.rec.is_none() && self.starting.is_none() && self.pins.is_empty()
     }
 
     /// Wants a frame at the screen's next tick.
-    fn request(&self) {
+    pub(super) fn request(&self) {
         crate::pacing::set(self.ctl as isize, true);
     }
 
@@ -141,6 +141,7 @@ impl Host {
         for (vi, v) in p.views.iter_mut().enumerate() {
             let m = p.snip.mons[v.mon];
             let px = p.frozen[vi].as_slice();
+            p.snip.hide_parts(&p.frozen);
             let (snip, mon) = (&p.snip, v.mon);
             let _ = v.gfx.paint(&mut v.surf, m.rect.w(), m.rect.h(), |c| {
                 if v.pic.as_ref().is_none_or(|pic| !c.is_current(pic)) {
@@ -183,6 +184,9 @@ impl Host {
             }
             busy |= t.saturating_sub(c.since) < 450;
         }
+        for p in &mut self.pins {
+            busy |= p.frame(t);
+        }
         crate::pacing::set(self.ctl as isize, busy);
     }
 
@@ -224,7 +228,7 @@ impl Host {
             }
             _ => {}
         }
-        if self.pick.is_none() && self.count.is_none() {
+        if self.pick.is_none() && self.count.is_none() && self.pins.iter().all(|p| !p.busy(t)) {
             crate::pacing::set(self.ctl as isize, false); // the control repaints on its own timer, not on the screen's frames
         }
     }
@@ -268,6 +272,7 @@ impl Host {
             && (pt.0 - p.last_click.1.0).abs() < 5
             && (pt.1 - p.last_click.1.1).abs() < 5
             && p.snip.editable()
+            && p.snip.tool().is_none() // two quick strokes are no double click
             && p.snip.target().is_some_and(|s| s.contains(pt));
         p.last_click = (t, pt);
         let act = if double { Act::Capture { copy_only: false } } else { p.snip.press(pt, hit, t) };
@@ -284,10 +289,15 @@ impl Host {
 
     pub(super) unsafe fn on_key(&mut self, vk: u32) {
         let held = |k: u16| GetKeyState(i32::from(k)) < 0;
-        if held(VK_CONTROL) || held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) {
+        if held(VK_MENU) || held(VK_LWIN) || held(VK_RWIN) {
             return;
         }
         let key = match vk {
+            0x5A if held(VK_CONTROL) && held(VK_SHIFT) => Key::Ctrl('Y'),
+            0x41..=0x5A if held(VK_CONTROL) => Key::Ctrl(vk as u8 as char),
+            _ if held(VK_CONTROL) => return,
+            0x09 => Key::Tab { back: held(VK_SHIFT) },
+            0x20 => Key::Space,
             0x1B => Key::Esc,
             0x0D => Key::Enter,
             0x41..=0x5A => Key::Char(vk as u8 as char),
@@ -319,7 +329,9 @@ impl Host {
             Act::None => {}
             Act::Window(i) => self.pick_window(i),
             Act::Cancel => self.command(Cmd::Cancel),
-            Act::Capture { copy_only } => self.capture(copy_only),
+            Act::Capture { copy_only } => self.capture(copy_only, false),
+            Act::Save => self.capture(false, true),
+            Act::Pin => self.pin(),
         }
     }
 
@@ -411,7 +423,7 @@ impl Host {
         p.snip.choose(sel, now());
         let opts = p.snip.opts;
         if opts.kind == Kind::Rec || (w.at == Where::Visible && !raised) {
-            return self.capture(false);
+            return self.capture(false, false);
         }
         save_opts(&opts);
         p.snip.opts_open = false;
@@ -450,11 +462,13 @@ impl Host {
     // -----------------------------------------------------------------------------------------------------------------
     // taking it
 
-    unsafe fn capture(&mut self, copy_only: bool) {
+    /// `to_file`: this one goes to a file whatever the popover says.
+    unsafe fn capture(&mut self, copy_only: bool, to_file: bool) {
         let Some(p) = &mut self.pick else { return };
         let Some(sel) = p.snip.target() else { return };
+        save_opts(&p.snip.opts);
+        p.snip.opts.save |= to_file;
         let opts = p.snip.opts;
-        save_opts(&opts);
         p.snip.opts_open = false;
         if opts.kind == Kind::Rec {
             let sel = sel.even();
@@ -470,15 +484,24 @@ impl Host {
     /// Takes `sel` from the frozen picture and plays the flash.
     unsafe fn shoot(&mut self, sel: IRect, copy_only: bool) {
         let Some(p) = &mut self.pick else { return };
-        let mi = model::mon_at(&p.snip.mons, (sel.l, sel.t));
-        let mon = p.snip.mons[mi].rect;
-        let Some(sel) = sel.intersect(mon) else { return };
-        let (px, w, h) = crop(&p.frozen[mi], mon, sel);
-        deliver(px, (w, h), p.snip.opts, copy_only);
+        let Some((px, sel, _)) = p.picture(sel, true) else { return };
+        deliver(px, (sel.w(), sel.h()), p.snip.opts, copy_only);
         p.busy = true;
         p.snip.flash(now());
         SetTimer(self.ctl, T_FLASH, 330, None);
         self.request();
+    }
+
+    /// "Pin on top": the picture stays where the selection is, in a window of its own, and the picker goes.
+    pub(super) unsafe fn pin(&mut self) {
+        let Some(p) = &mut self.pick else { return };
+        let Some((px, at, mon)) = p.snip.target().and_then(|s| p.picture(s, true)) else { return };
+        save_opts(&p.snip.opts);
+        if let Some(pin) = PinWin::new(px, at, mon) {
+            self.pins.push(pin);
+        }
+        self.end_pick(true);
+        self.frame();
     }
 
     // -----------------------------------------------------------------------------------------------------------------

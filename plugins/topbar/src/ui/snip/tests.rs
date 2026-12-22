@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::ui::gfx::Gfx;
+
 const M: IRect = IRect::new(0, 0, 2560, 1440);
 const M2: IRect = IRect::new(2560, 0, 4480, 1080);
 
@@ -46,8 +48,9 @@ fn the_monitor_of_a_point_and_the_window_under_it() {
 
 #[test]
 fn the_choices_survive_a_round_trip_and_bad_lines_keep_the_defaults() {
-    let o = Opts { kind: Kind::Rec, mode: Mode::Window, clip: false, save: true, notify: false, delay: 5, mic: false, countdown: 0 };
+    let o = Opts { kind: Kind::Rec, mode: Mode::Window, clip: false, save: true, notify: false, delay: 5, mic: false, countdown: 0, ink: 2, width: 0 };
     assert_eq!(Opts::parse(&o.to_text()), o);
+    assert_eq!((Opts::parse("ink=9\nwidth=3").ink, Opts::parse("ink=9\nwidth=3").width), (0, 1), "a colour and a width the popover does not have");
     let odd = Opts::parse("kind=rec\ndelay=7\nclip=maybe\nnonsense\nmode=full\ncountdown=5");
     assert_eq!((odd.kind, odd.mode, odd.delay, odd.clip, odd.countdown), (Kind::Rec, Mode::Full, 0, true, 5));
     assert_eq!(Opts::parse(""), Opts::default());
@@ -163,14 +166,14 @@ fn the_chrome_stands_where_the_mockup_puts_it() {
     assert_eq!(lay.hit(1070.0, 30.0), Hit::Ctl(Ctl::Kind(Kind::Rec)));
     assert_eq!(lay.hit(10.0, 500.0), Hit::Canvas);
     assert_eq!(s.layout(1, &mut |t, f| text_w(t, f)).tool, None, "the other monitor has no toolbar");
-    // a selection: the action bar below it, the size label under that
+    // a selection: the action bar below it, the size label above
     s.press((100, 100), Hit::Canvas, 0);
     s.move_to((400, 300), 1);
     s.release(2);
     let lay = s.layout(0, &mut |t, f| text_w(t, f));
     let bar = lay.bar.expect("the action bar");
     assert_eq!((bar.y, bar.h), (312.0, 40.0));
-    assert_eq!(lay.label.map(|l| l.y), Some(360.0));
+    assert_eq!(lay.label.map(|l| l.y), Some(68.0));
     assert!(lay.rect_of(Ctl::Copy).is_some() && lay.rect_of(Ctl::Go).is_some() && lay.rect_of(Ctl::Cancel).is_some());
     // a selection at the bottom puts the bar above it
     s.press((100, 1300), Hit::Canvas, 3);
@@ -409,4 +412,293 @@ fn a_recording_takes_what_is_on_this_screen_only() {
     assert_eq!(n(&s), 7, "the window of the other monitor is not offered");
     s.set_kind(Kind::Shot, 2);
     assert_eq!(n(&s), 8);
+}
+
+// ---- marking up
+
+/// A picker on one 1440 x 900 monitor with the region (100, 100)-(500, 400) chosen.
+fn marked(k: f32) -> Snip {
+    let mut s = Snip::new(vec![Mon { rect: IRect::new(0, 0, 1440, 900), scale: k }], vec![], Opts::default(), 0, 0);
+    s.press((100, 100), Hit::Canvas, 0);
+    s.move_to((500, 400), 1);
+    s.release(2);
+    s
+}
+
+fn draw(s: &mut Snip, t: Tool, pts: &[(i32, i32)]) {
+    if s.tool() != Some(t) {
+        s.press((0, 0), Hit::Ctl(Ctl::Tool(t)), 10);
+    }
+    s.press(pts[0], Hit::Canvas, 11);
+    pts[1..].iter().for_each(|&p| s.move_to(p, 12));
+    s.release(13);
+}
+
+#[test]
+fn a_tool_draws_inside_the_selection_and_undo_and_redo_go_mark_by_mark() {
+    let mut s = marked(1.0);
+    draw(&mut s, Tool::Box, &[(150, 150), (250, 220)]);
+    assert_eq!((s.marks()[0].rect(), s.marks()[0].ink, s.marks()[0].width), (IRect::new(150, 150, 250, 220), 0xff453a, 4));
+    assert_eq!(s.target(), Some(IRect::new(100, 100, 500, 400)), "with a tool on, the selection is not dragged about");
+    // a mark stays inside the selection
+    draw(&mut s, Tool::Pen, &[(300, 300), (400, 350), (900, 950)]);
+    assert_eq!(s.marks()[1].pts, [(300, 300), (400, 350), (500, 400)]);
+    // a click, or a shape under 6 DIPs, is no mark
+    draw(&mut s, Tool::Arrow, &[(300, 300), (304, 303)]);
+    draw(&mut s, Tool::Pen, &[(300, 300)]);
+    assert_eq!(s.marks().len(), 2);
+    let lay = s.layout(0, &mut |t, f| text_w(t, f));
+    assert!(lay.rect_of(Ctl::Undo).is_some(), "Undo comes with the first mark");
+    s.key(Key::Ctrl('Z'), 20);
+    s.key(Key::Ctrl('Z'), 21);
+    s.key(Key::Ctrl('Z'), 22);
+    assert!(s.marks().is_empty() && s.layout(0, &mut |t, f| text_w(t, f)).rect_of(Ctl::Undo).is_none());
+    s.key(Key::Ctrl('Y'), 23);
+    assert_eq!((s.marks().len(), s.marks()[0].tool), (1, Tool::Box), "the first one taken back last comes again first");
+    draw(&mut s, Tool::Arrow, &[(300, 300), (350, 330)]);
+    s.key(Key::Ctrl('Y'), 24);
+    assert_eq!(s.marks().len(), 2, "a new mark ends what could be done again");
+    // the same button switches the tool off: the selection moves again, the marks stay on the picture
+    s.press((0, 0), Hit::Ctl(Ctl::Tool(Tool::Arrow)), 30);
+    s.press((300, 200), Hit::Canvas, 31);
+    s.move_to((310, 210), 32);
+    s.release(33);
+    assert_eq!(s.target(), Some(IRect::new(110, 110, 510, 410)));
+    assert_eq!(s.marks()[0].rect(), IRect::new(150, 150, 250, 220));
+    // another selection starts clean
+    s.press((900, 700), Hit::Canvas, 40);
+    s.move_to((1000, 800), 41);
+    s.release(42);
+    assert!(s.marks().is_empty());
+}
+
+#[test]
+fn there_are_no_tools_for_a_recording_a_window_the_full_screen_or_after_a_delay() {
+    let has = |s: &Snip| s.layout(0, &mut |t, f| text_w(t, f)).items.iter().any(|(c, _)| matches!(c, Ctl::Tool(_) | Ctl::Palette | Ctl::Undo));
+    let mut s = marked(1.0);
+    draw(&mut s, Tool::Blur, &[(150, 150), (250, 220)]);
+    assert!(has(&s) && s.marks().len() == 1);
+    // with a delay the screen is taken anew: marks made on this picture neither show nor go into that one
+    s.opts.delay = 3;
+    assert!(!has(&s) && s.marks().is_empty() && s.tool().is_none());
+    s.opts.delay = 0;
+    s.set_kind(Kind::Rec, 50);
+    assert!(!has(&s) && s.marks().is_empty());
+    let lay = s.layout(0, &mut |t, f| text_w(t, f));
+    assert!(lay.rect_of(Ctl::Pin).is_none() && lay.rect_of(Ctl::Go).is_some());
+    s.set_kind(Kind::Shot, 51);
+    assert_eq!(s.marks().len(), 1, "a look at the recording does not lose them");
+    s.set_mode(Mode::Full, 52);
+    assert!(!has(&s));
+    assert!(s.layout(0, &mut |t, f| text_w(t, f)).rect_of(Ctl::Pin).is_some(), "the full screen can be pinned");
+    s.set_mode(Mode::Region, 53);
+    assert!(s.marks().is_empty(), "another mode starts clean");
+}
+
+#[test]
+fn esc_closes_the_popover_then_lets_go_of_the_region_then_leaves() {
+    let mut s = marked(1.0);
+    draw(&mut s, Tool::Pen, &[(150, 150), (160, 160), (170, 150)]);
+    s.press((0, 0), Hit::Ctl(Ctl::Palette), 60);
+    assert_eq!(s.press((0, 0), Hit::Ctl(Ctl::Ink(2)), 61), Act::None);
+    s.press((0, 0), Hit::Ctl(Ctl::Width(2)), 62);
+    assert_eq!((s.opts.ink, s.opts.width), (2, 2));
+    assert_eq!(s.key(Key::Esc, 63), Act::None);
+    assert!(s.layout(0, &mut |t, f| text_w(t, f)).palette.is_none() && s.marks().len() == 1);
+    assert_eq!(s.key(Key::Esc, 64), Act::None);
+    assert!(s.target().is_none() && s.marks().is_empty());
+    assert_eq!(s.key(Key::Esc, 65), Act::Cancel);
+}
+
+#[test]
+fn the_keyboard_goes_along_the_action_bar_and_its_shortcuts_work() {
+    let mut s = marked(1.0);
+    assert_eq!(s.key(Key::Ctrl('C'), 0), Act::Capture { copy_only: true });
+    assert_eq!(s.key(Key::Ctrl('S'), 0), Act::Save);
+    assert_eq!(s.key(Key::Enter, 0), Act::Capture { copy_only: false }, "Enter is Done until Tab has gone to a button");
+    let tab = |s: &mut Snip, back| {
+        s.key(Key::Tab { back }, 1);
+        s.focus
+    };
+    assert_eq!(tab(&mut s, false), Some(Ctl::Cancel));
+    assert_eq!(tab(&mut s, false), Some(Ctl::Tool(Tool::Pen)));
+    s.key(Key::Space, 2);
+    assert_eq!(s.tool(), Some(Tool::Pen));
+    (0..4).for_each(|_| _ = tab(&mut s, false));
+    assert_eq!(s.focus, Some(Ctl::Palette));
+    s.key(Key::Enter, 3);
+    assert_eq!(tab(&mut s, false), Some(Ctl::Ink(0)), "the open popover is next");
+    s.key(Key::Esc, 4);
+    assert_eq!(s.focus, Some(Ctl::Palette));
+    assert_eq!(tab(&mut s, false), Some(Ctl::Pin));
+    assert_eq!(s.key(Key::Enter, 5), Act::Pin);
+    (0..2).for_each(|_| _ = tab(&mut s, false));
+    assert_eq!(s.focus, Some(Ctl::Go));
+    assert_eq!(tab(&mut s, false), Some(Ctl::Cancel), "and round again");
+    assert_eq!(tab(&mut s, true), Some(Ctl::Go));
+    // the mouse takes over
+    s.press((0, 0), Hit::Chrome, 6);
+    assert_eq!(s.focus, None);
+    // with nothing chosen there is nothing to copy
+    s.key(Key::Esc, 7);
+    assert_eq!((s.key(Key::Ctrl('C'), 8), s.key(Key::Ctrl('S'), 8), tab(&mut s, false)), (Act::None, Act::None, None));
+}
+
+#[test]
+fn the_action_bar_keeps_to_the_monitor_and_out_of_the_toolbars_way() {
+    let at = |r: (i32, i32, i32, i32), size: (i32, i32), k: f32, palette: bool| {
+        let mut s = Snip::new(vec![Mon { rect: IRect::new(0, 0, size.0, size.1), scale: k }], vec![], Opts::default(), 0, 0);
+        s.press((r.0, r.1), Hit::Canvas, 0);
+        s.move_to((r.2, r.3), 1);
+        s.release(2);
+        s.palette = palette;
+        s.layout(0, &mut |t, f| text_w(t, f))
+    };
+    // below, its right end the selection's; the tools 2 apart, the groups 13
+    let lay = at((452, 188, 972, 518), (1440, 900), 1.0, true);
+    let (bar, pal) = (lay.bar.unwrap(), lay.palette.unwrap());
+    assert_eq!((bar.x + bar.w, bar.y), (972.0, 530.0));
+    let x = |c| lay.rect_of(c).unwrap().x - bar.x;
+    assert_eq!((x(Ctl::Cancel), x(Ctl::Tool(Tool::Pen)), x(Ctl::Tool(Tool::Box)), x(Ctl::Palette)), (4.0, 49.0, 83.0, 185.0));
+    assert_eq!((x(Ctl::Pin), x(Ctl::Copy)), (230.0, 266.0));
+    assert_eq!((pal.x - bar.x, pal.y - bar.y, pal.w, pal.h), (150.0, 48.0, 261.0, 40.0));
+    assert_eq!(lay.hit(pal.x + 20.0, pal.y + 20.0), Hit::Ctl(Ctl::Ink(0)));
+    assert_eq!(lay.hit(pal.x + 2.0, pal.y + 2.0), Hit::Chrome, "a press beside a swatch does not draw");
+    // above when there is no room below, the popover above it
+    let lay = at((452, 520, 972, 870), (1440, 900), 1.0, true);
+    assert_eq!((lay.bar.unwrap().y, lay.palette.unwrap().y), (468.0, 420.0));
+    assert_eq!(lay.label.unwrap().y, 528.0, "the size goes inside: the bar stands where it would be");
+    // inside when neither end has room, or when the toolbar is there
+    assert_eq!(at((300, 0, 1140, 900), (1440, 900), 1.0, false).bar.unwrap().y, 848.0);
+    assert_eq!(at((300, 100, 1140, 900), (1440, 900), 1.0, false).bar.unwrap().y, 848.0);
+    // a monitor of 480 DIPs: icons alone, and all of it on the screen
+    let lay = at((40, 200, 900, 700), (960, 1080), 2.0, false);
+    let bar = lay.bar.unwrap();
+    assert!(lay.narrow && bar.x >= 8.0 && bar.x + bar.w <= 472.0, "{bar:?}");
+    assert_eq!(lay.rect_of(Ctl::Copy).unwrap().w, 32.0);
+}
+
+/// Black letters' worth of noise on white: no two neighbours alike.
+fn noise(w: i32, h: i32) -> Vec<u32> {
+    (0..w * h).map(|i| if (i * 7919 + i / w * 104_729) % 5 < 2 { 0xff00_0000 } else { 0xffff_ffff }).collect()
+}
+
+/// What leaves the tool with a hidden part in it does not depend on what was there beyond the mean of each square: the letters are
+/// gone, not covered.
+#[test]
+fn a_hidden_part_is_gone_from_the_picture_that_leaves_the_tool() {
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+    let (w, h) = (300, 200);
+    let mon = Mon { rect: IRect::new(0, 0, w, h), scale: 1.0 };
+    let (sel, hidden) = (IRect::new(20, 10, 280, 190), IRect::new(60, 40, 180, 100));
+    let mut g = Gfx::new(1.0).unwrap();
+    let mut out = |screen: &[u32], lines: bool| {
+        let mut s = Snip::new(vec![mon], vec![], Opts::default(), 0, 0);
+        s.press((sel.l, sel.t), Hit::Canvas, 0);
+        s.move_to((sel.r, sel.b), 1);
+        s.release(2);
+        draw(&mut s, Tool::Blur, &[(hidden.l, hidden.t), (hidden.r, hidden.b)]);
+        draw(&mut s, Tool::Box, &[(200, 60), (260, 120)]);
+        s.hide_parts(&[screen.to_vec()]);
+        let mut px: Vec<u32> = (sel.t..sel.b).flat_map(|y| screen[(y * w + sel.l) as usize..(y * w + sel.r) as usize].to_vec()).collect();
+        let was = px.clone();
+        bake(&mut g, &mut px, sel, s.marks(), lines);
+        (px, was)
+    };
+    let screen = noise(w, h);
+    let (px, was) = out(&screen, true);
+    let at = |x: i32, y: i32| ((y - sel.t) * sel.w() + x - sel.l) as usize;
+    let inside: Vec<u32> = (hidden.t..hidden.b).flat_map(|y| (hidden.l..hidden.r).map(move |x| (x, y))).map(|(x, y)| px[at(x, y)]).collect();
+    assert!(inside.iter().all(|p| p >> 24 == 255 && (60..230).contains(&(p & 255))), "no black and no white is left of the letters");
+    // every square turned upside down: the same means, other letters, and the very same picture
+    let mut other = screen.clone();
+    for cy in 0..hidden.h() / 12 {
+        for cx in 0..hidden.w() / 12 {
+            for i in 0..72 {
+                let p = |i: i32| ((hidden.t + cy * 12 + i / 12) * w + hidden.l + cx * 12 + i % 12) as usize;
+                other.swap(p(i), p(143 - i));
+            }
+        }
+    }
+    assert!(other != screen);
+    assert!(out(&other, true).0 == px, "nothing but the means of the squares is in it");
+    // outside it, and away from the box, every pixel is the screen's
+    assert!((sel.t..sel.b).all(|y| (sel.l..hidden.l).all(|x| px[at(x, y)] == was[at(x, y)])));
+    // the box is drawn over the picture; for the reading of the text it is not, and the hidden part still is
+    assert_eq!(px[at(200, 90)], 0xffff_453a, "the middle of the box's left line");
+    let (plain, _) = out(&screen, false);
+    assert_eq!(plain[at(200, 90)], was[at(200, 90)]);
+    assert_eq!(plain[at(120, 70)], px[at(120, 70)]);
+    // squares that never came: black, not the letters
+    let mut px = was;
+    bake(&mut g, &mut px, sel, &[Mark { pts: vec![(60, 40), (180, 100)], ..Mark::new(Tool::Blur, 0, 4, (0, 0)) }], true);
+    assert!((hidden.t..hidden.b).all(|y| (hidden.l..hidden.r).all(|x| px[at(x, y)] == 0xff00_0000)));
+}
+
+#[test]
+fn what_the_picker_shows_of_the_marks_is_what_leaves_it() {
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+    for k in [1.0, 1.5] {
+        let screen: Vec<u32> = (0..1440 * 900).map(|i| 0xff00_0000 | ((i % 1440) as u32 * 255 / 1440) << 16 | ((i / 1440) as u32 * 255 / 900) << 8 | 90).collect();
+        let mut s = marked(k);
+        draw(&mut s, Tool::Blur, &[(120, 120), (300, 200)]);
+        draw(&mut s, Tool::Arrow, &[(420, 360), (330, 250)]);
+        draw(&mut s, Tool::Pen, &[(130, 300), (180, 330), (230, 290)]);
+        s.hide_parts(&[screen.clone()]);
+        let sel = s.target().unwrap();
+        let mut g = Gfx::new(k).unwrap();
+        let mut px: Vec<u32> = (sel.t..sel.b).flat_map(|y| screen[(y * 1440 + sel.l) as usize..(y * 1440 + sel.r) as usize].to_vec()).collect();
+        bake(&mut g, &mut px, sel, s.marks(), true);
+        let mut shown = crate::ui::gfx::Surface::new();
+        g.paint(&mut shown, 1440, 900, |c| {
+            let p = c.pixels(&screen, 1440, 900);
+            c.picture(p.as_ref().unwrap(), 0.0, 0.0);
+            paint_marks(c, s.marks(), (0, 0), k);
+        })
+        .unwrap();
+        // a few steps of the colour apart at most: the GPU's rounding
+        let far = (0..sel.w() * sel.h())
+            .filter(|i| {
+                let (a, b) = (px[*i as usize], shown.pixels()[((sel.t + i / sel.w()) * 1440 + sel.l + i % sel.w()) as usize]);
+                [16, 8, 0].iter().any(|s| ((a >> s) & 255).abs_diff((b >> s) & 255) > 6)
+            })
+            .count();
+        assert!(far < 40, "at {k}: {far} pixels differ");
+    }
+}
+
+#[test]
+fn a_pinned_picture_keeps_its_proportions_and_its_least_and_greatest_size() {
+    let mon = Mon { rect: IRect::new(0, 0, 1920, 1080), scale: 1.0 };
+    let at = IRect::new(100, 100, 500, 300);
+    let mut p = Pinned::new(at, mon);
+    assert_eq!((p.zoom(), p.at), (1.0, at), "pixel for pixel where it was taken");
+    // the edges resize it, the side across stays, the middle moves it
+    assert_eq!([(99, 98), (300, 98), (501, 200), (300, 200), (90, 90), (496, 290)].map(|q| p.grip_at(q)), [Some(Grip::Nw), Some(Grip::N), Some(Grip::E), Some(Grip::Move), None, Some(Grip::Se)]);
+    p.drag(at, Grip::E, (200, 0));
+    assert_eq!(p.at, IRect::new(100, 100, 700, 400));
+    p.drag(at, Grip::Nw, (-400, 0));
+    assert_eq!(p.at, IRect::new(-300, -100, 500, 300));
+    p.drag(at, Grip::Se, (-5000, -5000));
+    assert_eq!((p.at.w(), p.at.h()), (128, 64), "not under 64");
+    p.drag(at, Grip::Se, (9000, 9000));
+    assert_eq!((p.at.w(), p.at.h()), (1920, 960), "not over the monitor");
+    p.drag(at, Grip::Move, (10, -20));
+    assert_eq!(p.at, IRect::new(110, 80, 510, 280));
+    // the wheel: 10 % a notch, the point under the pointer stays
+    let mut p = Pinned::new(at, mon);
+    p.wheel(1.0, (300, 200));
+    assert_eq!(p.at, IRect::new(80, 90, 520, 310));
+    p.wheel(-1.0, (300, 200));
+    assert_eq!((p.at, p.zoom()), (at, 1.0));
+    // one that was taken smaller than the least size stays as it is
+    let mut tiny = Pinned::new(IRect::new(0, 0, 40, 20), mon);
+    tiny.wheel(-3.0, (0, 0));
+    assert_eq!((tiny.at.w(), tiny.at.h()), (40, 20));
+    // its chip has the size and the x; a small picture has room for the x alone
+    let (chip, close) = p.chip(&mut |t, f| text_w(t, f));
+    assert!(chip.x + chip.w == 392.0 && chip.w > 28.0 && close.x + close.w == 388.0);
+    assert_eq!(tiny.chip(&mut |t, f| text_w(t, f)).0.w, 28.0);
 }

@@ -47,6 +47,12 @@ impl IRect {
         Self::new(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
     }
 
+    /// `d` pixels wider on every side.
+    #[must_use]
+    pub const fn grown(self, d: i32) -> Self {
+        Self::new(self.l - d, self.t - d, self.r + d, self.b + d)
+    }
+
     /// Moved (not resized) to lie inside `m`, as far as it fits.
     #[must_use]
     pub fn moved_into(self, m: Self) -> Self {

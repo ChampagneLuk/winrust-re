@@ -21,6 +21,10 @@ impl Snip {
             }
             None => c.fill(full, 0.0, SCRIM),
         }
+        if let Some(s) = shown.filter(|_| !self.marks().is_empty()) {
+            // only what is inside the selection goes into the picture
+            c.clipped(s.dip(m.rect, m.scale), |c| marks::paint_marks(c, self.marks(), (m.rect.l, m.rect.t), m.scale));
+        }
         let k = match self.closing {
             Some(at) => 1.0 - 0.04 * EASE.ease(prog(at, now, 160)),
             None => 1.0,
@@ -81,6 +85,12 @@ impl Snip {
         } else if let Some(bar) = lay.bar {
             self.paint_bar(c, lay, bar, now);
         }
+        if let Some(pal) = lay.palette {
+            // `ovIn`: from 6 px below, .16 s
+            let p = SNAP.ease(prog(self.palette_at, now, 160));
+            c.faded(p, |c| c.transformed(0.0, 0.0, 1.0, 0.0, 6.0 * (1.0 - p), |c| self.paint_palette(c, lay, pal, now)));
+        }
+        self.paint_tip(c, lay, shown.map(|s| s.dip(m.rect, m.scale)), now);
         if let Some(tool) = lay.tool {
             if shown.is_none() && !self.opts_open && self.drag.is_none() {
                 let text = self.hint();
@@ -221,6 +231,30 @@ impl Snip {
         let r = lay.rect_of(Ctl::Cancel).unwrap_or_default();
         self.hover_fill(c, Ctl::Cancel, r, 9.0, now);
         c.icon(I_X, (r.cx(), r.cy()), 13.0, 2.4, SOFT_INK, 0.0);
+        for &x in &lay.seps {
+            c.fill(Rect::new(x, bar.y + 10.0, 1.0, 20.0), 0.0, Rgba::white(0.1));
+        }
+        for t in TOOLS {
+            let Some(r) = lay.rect_of(Ctl::Tool(t)) else { continue };
+            let ink = self.toggle(c, Ctl::Tool(t), r, self.tool == Some(t), now);
+            let (line, solid) = marks::tool_icon(t);
+            if !solid.is_empty() {
+                c.glyph(solid, (r.cx(), r.cy()), 16.0, ink.fade(0.5));
+            }
+            c.icon(line, (r.cx(), r.cy()), 16.0, 1.9, ink, 0.0);
+        }
+        if let Some(r) = lay.rect_of(Ctl::Palette) {
+            self.toggle(c, Ctl::Palette, r, self.palette, now);
+            // the dot is the colour, and grows with the width
+            let d = (8.0 + f32::from(WIDTHS[usize::from(self.opts.width)]) * 1.4).round();
+            c.ring(r.inset((32.0 - d) / 2.0 - 1.5), d, 1.5, Rgba::white(0.28));
+            c.circle(r.cx(), r.cy(), d / 2.0, marks::plain(INKS[usize::from(self.opts.ink)]));
+        }
+        for (ctl, d) in [(Ctl::Undo, I_UNDO), (Ctl::Pin, I_PIN)] {
+            let Some(r) = lay.rect_of(ctl) else { continue };
+            self.hover_fill(c, ctl, r, 9.0, now);
+            c.icon(d, (r.cx(), r.cy()), 16.0, 1.9, SOFT_INK, 0.0);
+        }
         let enter = |c: &mut Canvas<'_>, r: Rect, bg: Rgba, ink: Rgba| {
             let kw = c.measure("Enter", F_KBD) + 10.0;
             let k = Rect::new(r.x + r.w - 12.0 - kw, r.cy() - 6.5, kw, 13.0);
@@ -231,8 +265,10 @@ impl Snip {
             && let Some(r) = lay.rect_of(Ctl::Copy)
         {
                 self.hover_fill(c, Ctl::Copy, r, 9.0, now);
-                c.icon(I_COPY, (r.x + 11.0 + 7.0, r.cy()), 14.0, 2.0, INK, 0.0);
-                c.text(copy_label(), Rect::new(r.x + 11.0 + 14.0 + 7.0, r.y, r.w, r.h), F_MODE, INK, Align::Start);
+                c.icon(I_COPY, (if lay.narrow { r.cx() } else { r.x + 12.0 + 7.0 }, r.cy()), 14.0, 2.0, INK, 0.0);
+                if !lay.narrow {
+                    c.text(copy_label(), Rect::new(r.x + 12.0 + 14.0 + 8.0, r.y, r.w, r.h), F_MODE, INK, Align::Start);
+                }
         }
         if let Some(r) = lay.rect_of(Ctl::Go) {
             let hov = self.val(Ani::Hover(Ctl::Go), now);
@@ -247,11 +283,80 @@ impl Snip {
                 c.text(rec_label(), Rect::new(r.x + 10.0 + 10.0 + 8.0, r.y, r.w, r.h), F_GO, ink, Align::Start);
                 enter(c, r, Rgba::css(0, 0, 0, 0.2), ink);
             } else {
-                c.icon(I_CHECK, (r.x + 12.0 + 7.0, r.cy()), 14.0, 2.4, ink, 0.0);
-                c.text(done_label(), Rect::new(r.x + 12.0 + 14.0 + 7.0, r.y, r.w, r.h), F_GO, ink, Align::Start);
-                enter(c, r, Rgba::css(11, 18, 32, 0.18), ink);
+                c.icon(I_CHECK, (if lay.narrow { r.cx() } else { r.x + 12.0 + 7.0 }, r.cy()), 14.0, 2.4, ink, 0.0);
+                if !lay.narrow {
+                    c.text(done_label(), Rect::new(r.x + 12.0 + 14.0 + 8.0, r.y, r.w, r.h), F_GO, ink, Align::Start);
+                    enter(c, r, Rgba::css(11, 18, 32, 0.18), ink);
+                }
             }
         }
+        self.paint_focus(c, lay);
+    }
+
+    /// The button the keyboard is on (`outline: 2px; outline-offset: 1px`), in the bar or in its popover.
+    fn paint_focus(&self, c: &mut Canvas<'_>, lay: &Layout) {
+        if let Some((f, r)) = self.focus.and_then(|f| Some((f, lay.rect_of(f)?))) {
+            c.ring(r.inset(-3.0), if matches!(f, Ctl::Ink(_)) { 19.0 } else { 12.0 }, 2.0, INK);
+        }
+    }
+
+    /// The ground of a button that is on or off (`.sht`, `.sht.on`); returns its ink.
+    fn toggle(&self, c: &mut Canvas<'_>, ctl: Ctl, r: Rect, on: bool, now: u64) -> Rgba {
+        if on {
+            c.fill(r, 9.0, accent().alpha(0.26));
+            c.ring(r, 9.0, 1.0, accent().alpha(0.5));
+            INK
+        } else {
+            self.hover_fill(c, ctl, r, 9.0, now);
+            SOFT_INK
+        }
+    }
+
+    /// The popover of the colours and the widths.
+    fn paint_palette(&self, c: &mut Canvas<'_>, lay: &Layout, pal: Rect, now: u64) {
+        Self::glass(c, pal, 12.0, Rgba::css(20, 21, 28, 0.96), (14.0, 36.0, 0.5));
+        for (i, &rgb) in INKS.iter().enumerate() {
+            let Some(r) = lay.rect_of(Ctl::Ink(i)) else { continue };
+            if usize::from(self.opts.ink) == i {
+                c.ring(r, 16.0, 2.0, INK);
+            }
+            let d = 9.0 * (1.0 + 0.1 * self.val(Ani::Hover(Ctl::Ink(i)), now));
+            c.circle(r.cx(), r.cy(), d, marks::plain(rgb));
+            c.ring(Rect::new(r.cx() - d, r.cy() - d, d * 2.0, d * 2.0), d, 1.0, Rgba::css(0, 0, 0, 0.2));
+        }
+        if let (Some(a), Some(b)) = (lay.rect_of(Ctl::Ink(INKS.len() - 1)), lay.rect_of(Ctl::Width(0))) {
+            c.fill(Rect::new((a.x + a.w + b.x) / 2.0 - 0.5, pal.y + 10.0, 1.0, 20.0), 0.0, Rgba::white(0.1));
+        }
+        for (i, &w) in WIDTHS.iter().enumerate() {
+            let Some(r) = lay.rect_of(Ctl::Width(i)) else { continue };
+            let ink = self.toggle(c, Ctl::Width(i), r, usize::from(self.opts.width) == i, now);
+            c.fill(Rect::new(r.cx() - 8.0, r.cy() - f32::from(w) / 2.0, 16.0, f32::from(w)), 3.0_f32.min(f32::from(w) / 2.0), ink);
+        }
+        self.paint_focus(c, lay);
+    }
+
+    /// The hint of the button the keyboard is on, or that the pointer rests on, in the look of the bar's own hints (`ui::tip`): on
+    /// the side of the action bar that is away from the selection and from the popover.
+    fn paint_tip(&self, c: &mut Canvas<'_>, lay: &Layout, sel: Option<Rect>, now: u64) {
+        let since = if self.focus.is_some() { now.saturating_sub(200) } else { self.hot_at + TIP_MS };
+        let Some((ctl, r, bar)) = self.focus.or(self.hot).and_then(|k| Some((k, lay.rect_of(k)?, lay.bar?))) else { return };
+        let (Some(text), true) = (self.tip(ctl), now > since) else { return };
+        let (own, down) = match lay.palette {
+            Some(p) if matches!(ctl, Ctl::Ink(_) | Ctl::Width(_)) => (p, p.y > bar.y),
+            Some(p) => (bar, p.y < bar.y),
+            None => (bar, sel.is_none_or(|s| bar.y >= s.y + s.h)),
+        };
+        let (w, h) = (c.measure(&text, F_TIP).ceil() + 20.0, 25.0);
+        let down = if down { own.y + own.h + 8.0 + h <= lay.size.1 } else { own.y - 8.0 - h < 4.0 };
+        let box_ = Rect::new((r.cx() - w / 2.0).min(lay.size.0 - w - 4.0).max(4.0), if down { own.y + own.h + 8.0 } else { own.y - 8.0 - h }, w, h);
+        c.faded(EASE.ease(prog(since, now, 200)), |c| {
+            c.outside(box_, 8.0, |c| {
+                c.shadow(box_, 8.0, 8.0, 24.0, Rgba::css(0, 0, 0, 0.5));
+                c.ring(box_.inset(-1.0), 9.0, 1.0, Rgba::white(0.1));
+            });
+            c.fill(box_, 8.0, Rgba::css(27, 28, 34, 0.96));
+            c.text(&text, box_, F_TIP, INK, Align::Center);
+        });
     }
 
     fn paint_tool(&self, c: &mut Canvas<'_>, lay: &Layout, tool: Rect, now: u64) {
