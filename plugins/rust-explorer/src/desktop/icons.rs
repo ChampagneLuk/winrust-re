@@ -121,9 +121,28 @@ unsafe fn scaled(w: i32, h: i32, mut src_px: Vec<u32>, px: i32) -> HICON {
     hicon
 }
 
+/// The design board's glass Recycle Bin (`assets/icons`), empty or full, `px` pixels square.
+unsafe fn bin_art(full: bool, px: i32) -> HICON {
+    use winrust_common::glass;
+    let hicon = glass::hicon(if full { glass::BINFULL } else { glass::BIN }, px) as HICON;
+    if hicon.is_null() { return hicon; }
+    match pixels(hicon) {
+        Some((w, h, src)) if w != px => {
+            DestroyIcon(hicon);
+            scaled(w, h, src, px)
+        }
+        _ => hicon,
+    }
+}
+
 /// The shell's icon number `idx` as an icon `px` pixels square, from the list that fits `px`. Null when the shell has none.
+/// The Recycle Bin's numbers give the glass bin instead.
 pub(crate) unsafe fn icon_at(idx: i32, px: i32) -> HICON {
     if idx < 0 || px < 1 { return ptr::null_mut(); }
+    if let Some(full) = [false, true].into_iter().find(|&full| bin_icon(full) == idx) {
+        let hicon = bin_art(full, px);
+        if !hicon.is_null() { return hicon; }
+    }
     let sizes = sizes();
     let k = pick_list(px, sizes);
     let hicon = shil_icon(LISTS[k], idx);
@@ -318,6 +337,10 @@ mod tests {
                 assert_eq!(side(hicon), px);
                 DestroyIcon(hicon);
             }
+            let (got, glass) = (icon_at(idx, 48), bin_art(true, 48));
+            assert_eq!(pixels(got).unwrap().2, pixels(glass).unwrap().2, "the board's bin, not the system's");
+            DestroyIcon(got);
+            DestroyIcon(glass);
             assert!(icon_at(-1, 32).is_null());
         }
     }
