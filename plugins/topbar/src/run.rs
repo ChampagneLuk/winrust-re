@@ -288,6 +288,11 @@ fn win_nav_key(explorer_up: bool, vk: u32, win: bool, ctrl: bool, alt: bool, shi
 /// The key of Win+arrow / M / Home that was acted on and is still down: its key repeat must not throw the window over every slot.
 static WIN_NAV_HELD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// What `WIN_NAV_HELD` is after `vk` went down or came up: its release ends the hold.
+fn nav_held(held: u32, vk: u32, down: bool) -> u32 {
+    if !down && held == vk { 0 } else { held }
+}
+
 /// Win+Ctrl+D or F4 was taken: its key repeat must not make or delete more desktops.
 static DESK_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -350,6 +355,9 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 WIN_ALONE.store(false, Relaxed);
                 return 1;
             }
+            // the release of a Win+arrow key counts whatever is down by then and whoever takes the key below (Ctrl pressed meanwhile: a
+            // desktops' key; a remote desktop in front): else the next press of it did nothing
+            WIN_NAV_HELD.store(nav_held(WIN_NAV_HELD.load(Relaxed), k.vkCode, down0), Relaxed);
             // A remote desktop or VM client in front gets Win, Win+key and Alt+Tab itself (#778); our own switcher, when open, keeps its keys
             if REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed) {
                 WIN_ALONE.store(false, Relaxed); // the lone Win is the other machine's Start, not ours
@@ -462,9 +470,6 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             // Win+arrows (snap, maximize, minimize; with Shift Left/Right: to the next monitor), Win+M, Win+Shift+M, Win+Home: Explorer's,
             // so ours without it. Win+Ctrl+arrows are the desktops' keys above.
-            if !down0 && WIN_NAV_HELD.load(Relaxed) == k.vkCode {
-                WIN_NAV_HELD.store(0, Relaxed); // also when Win was let go first
-            }
             if let Some((msg, wp, lp)) = win_nav_key(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) {
                 if down0 && WIN_NAV_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
                     WIN_ALONE.store(false, Relaxed);
@@ -647,6 +652,14 @@ mod tests {
         assert_eq!(snip_wp(false, false), 0);
         assert_eq!(snip_wp(false, true), 0, "Win+Shift+S has no Alt form");
         assert!(![0, 1, 2, 3, 4].contains(&SNIP_WINDOW), "not a message the snip tool already sends");
+    }
+
+    #[test]
+    fn the_release_of_a_win_arrow_ends_its_hold_whatever_else_is_down() {
+        let left = VK_LEFT as u32;
+        assert_eq!(nav_held(left, left, false), 0, "also when Ctrl was pressed meanwhile: the hook asks this before any branch");
+        assert_eq!(nav_held(left, left, true), left, "a key repeat keeps it");
+        assert_eq!(nav_held(left, VK_RIGHT as u32, false), left, "another key's release");
     }
 
     #[test]
