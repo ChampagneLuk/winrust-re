@@ -29,6 +29,7 @@ pub mod preview;
 pub mod qs_order;
 pub mod quick_popup;
 pub mod search_panel;
+pub mod snap_hint;
 pub mod snip;
 pub mod settings_panel;
 pub mod start_panel;

@@ -987,7 +987,7 @@ impl SettingsPanel {
             groups: vec![
                 Grp {
                     title: t!("Расстановка", "Arranging", ja: "配置", pt: "Organização", zh: "排列"),
-                    rows: vec![sw(BEHAVIOR + 4, t!("Окна прилипают к краям и друг к другу", "Windows stick to edges and each other", ja: "ウィンドウを端やほかのウィンドウに吸着", pt: "Janelas grudam nas bordas e umas nas outras", zh: "窗口吸附到屏幕边缘和其他窗口"), "", crate::stick()), sw(DRAG_SNAP, t!("Привязка к краю при перетаскивании", "Snap to the screen edge when dragging", ja: "ドラッグ時に画面端へスナップ", pt: "Encaixar na borda ao arrastar", zh: "拖动时吸附屏幕边缘"), "", crate::drag_snap()), R::Link(TILE, tile)],
+                    rows: vec![sw(BEHAVIOR + 4, t!("Окна прилипают к краям и друг к другу", "Windows stick to edges and each other", ja: "ウィンドウを端やほかのウィンドウに吸着", pt: "Janelas grudam nas bordas e umas nas outras", zh: "窗口吸附到屏幕边缘和其他窗口"), "", crate::stick()), sw(DRAG_SNAP, t!("Привязка к краю при перетаскивании", "Snap to the screen edge when dragging", ja: "ドラッグ時に画面端へスナップ", pt: "Encaixar na borda ao arrastar", zh: "拖动时吸附屏幕边缘"), t!("Подсветка показывает, куда встанет окно", "A highlight shows where the window will land", ja: "移動先がハイライトされます", pt: "Um destaque mostra onde a janela vai parar", zh: "高亮显示窗口将停靠的位置"), crate::drag_snap()), R::Link(TILE, tile)],
                 },
                 Grp {
                     title: "Alt+Tab",

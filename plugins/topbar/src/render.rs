@@ -764,6 +764,28 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         let (win, _, alpha) = tip.frame(&mut gfx, t);
         blend(&mut canvas, (sw, sh), tip.surface().pixels(), win.2, (win.0, win.1), alpha);
         around(win)
+    } else if what == "snaphint" {
+        // the snap hint under a dragged window: `state=left|right|top|corner|wait` (the board's states; `wait` is the first 150 ms,
+        // when nothing shows yet). The pointer and the window stand where the board has them.
+        let work = [0, 0, sw, if side == Side::Bottom { p.rest.1 } else { sh }];
+        let px = |v: f32| (v * scale).round() as i32;
+        let (pt, win) = match fm_state {
+            "right" => ((sw - 2, px(174.0)), (sw - px(580.0), px(156.0))),
+            "top" => ((px(620.0), 1), (px(330.0), 0)),
+            "corner" => ((1, 1), (-px(200.0), 0)),
+            _ => ((1, px(174.0)), (-px(200.0), px(156.0))),
+        };
+        let target = crate::snap::edge_target(pt, [0, 0, sw, sh], work).map(|(edge, rect)| crate::snap::Target { edge, rect, dpi: (96.0 * scale).round() as u32 });
+        let mut dwell = ui::snap_hint::Dwell::default();
+        dwell.step(target, 0);
+        if let Some(t) = dwell.step(target, if fm_state == "wait" { 100 } else { ui::snap_hint::DWELL_MS }) {
+            let (w, h) = (t.rect[2] - t.rect[0], t.rect[3] - t.rect[1]);
+            let mut surf = ui::gfx::Surface::composed();
+            ui::snap_hint::paint(&mut gfx, &mut surf, (w, h), t.dpi);
+            blend(&mut canvas, (sw, sh), surf.pixels(), w, (t.rect[0], t.rect[1]), 255);
+        }
+        fake_window(&mut canvas, (sw, sh), (win.0, win.1, win.0 + px(780.0), win.1 + px(500.0)), 0); // the dragged window stands over the plate
+        (0, 0, sw, sh)
     } else {
         let content: Box<dyn ui::panel::Content> = if what == "quick" || what == "wifi" {
             let get = |k: &str| args.iter().find_map(|a| a.strip_prefix(k).and_then(|v| v.strip_prefix('=')));

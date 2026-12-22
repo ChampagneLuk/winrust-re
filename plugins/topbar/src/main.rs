@@ -859,6 +859,7 @@ fn run() {
         ui::panel::init(hi, SCALE.get(), hwnd, panel_notice);
         ui::tip::init(hi, SCALE.get(), (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
         ui::toast::init(hi, SCALE.get(), (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
+        ui::snap_hint::init(hi, SCALE.get()); // where a window dragged to a screen edge will land
         {
             // the notification pop-ups, and the icons their cards draw (the shell's, at the size they are drawn)
             let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));

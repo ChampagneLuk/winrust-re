@@ -12,8 +12,10 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
         // the drag starts: its size, so that the end can tell a move (magnet) from a resize (left alone)
         let r = frame(w);
         DRAG_SIZE.set(if IsZoomed(w) != 0 { (0, 0) } else { (r.right - r.left, r.bottom - r.top) }); // a maximized window is restored by the drag: its size says nothing
+        crate::ui::snap_hint::drag_started(w);
         return;
     }
+    crate::ui::snap_hint::drag_ended(); // gone at once, before the window lands
     // a window dropped on the other monitor takes its button to that monitor's bar (with "only that monitor's windows")
     if i18n::style::apps_on() == i18n::style::AppsOn::Here && !WIN_DIRTY.replace(true) {
         SetTimer(BAR.load(Relaxed) as HWND, 8, 30, None);
@@ -26,7 +28,8 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
     if DRAG_SIZE.get() != (0, 0) && DRAG_SIZE.get() != (r.right - r.left, r.bottom - r.top) {
         return;
     }
-    match drop_action(stick(), drag_snap() && edge_snap(w)) {
+    let snap = snap_target(w);
+    match drop_action(stick(), snap.is_some()) {
         OnDrop::Magnet => {
             if DRAG_SIZE.get() == (r.right - r.left, r.bottom - r.top) {
                 magnet_window(w, r);
@@ -36,8 +39,57 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
         OnDrop::Nothing => return,
         OnDrop::Snap => {}
     }
-    if GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME == 0 {
-        return;
+    // the same target the hint showed while the window was dragged (`snap_target` is what both ask)
+    match snap {
+        Some(t) if t.edge == Edge::Top => _ = ShowWindow(w, SW_MAXIMIZE),
+        Some(Target { rect: [l, t, r, b], .. }) => _ = SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE),
+        None => {}
+    }
+}
+
+/// The screen edge the pointer is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edge {
+    Top,
+    Left,
+    Right,
+}
+
+/// Where a window dropped now goes: the monitor's work area (the top edge: maximized) or a half of it, device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    pub edge: Edge,
+    /// left, top, right, bottom
+    pub rect: [i32; 4],
+    /// the DPI of the monitor it is on
+    pub dpi: u32,
+}
+
+/// The edge of monitor `mon` the pointer `pt` is on and what a drop there fills of the work area `work` (all left, top, right,
+/// bottom): the top edge the whole of it, the left and right edges that half. In a corner the top wins.
+pub(crate) fn edge_target(pt: (i32, i32), mon: [i32; 4], work: [i32; 4]) -> Option<(Edge, [i32; 4])> {
+    let half = (work[2] - work[0]) / 2;
+    if pt.1 <= mon[1] + 1 {
+        Some((Edge::Top, work))
+    } else if pt.0 <= mon[0] + 1 {
+        Some((Edge::Left, [work[0], work[1], work[0] + half, work[3]]))
+    } else if pt.0 >= mon[2] - 2 {
+        Some((Edge::Right, [work[0] + half, work[1], work[0] + 2 * half, work[3]]))
+    } else {
+        None
+    }
+}
+
+/// What a drop of the dragged window `w` would snap to at this moment, if anything: the snap is on, the window is visible,
+/// resizable and not maximized, it is moved and not resized, and the pointer is on a screen edge. The drop (`snap_proc`) and the
+/// hint (`ui::snap_hint`) both ask this, so the hint never shows what the drop does not do.
+pub(crate) unsafe fn snap_target(w: HWND) -> Option<Target> {
+    if !drag_snap() || IsWindowVisible(w) == 0 || IsZoomed(w) != 0 || GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME == 0 {
+        return None;
+    }
+    let r = frame(w);
+    if DRAG_SIZE.get() != (0, 0) && DRAG_SIZE.get() != (r.right - r.left, r.bottom - r.top) {
+        return None; // a resize: the pointer at the screen edge only means the border was dragged there
     }
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
@@ -45,19 +97,13 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
     if GetMonitorInfoW(mon, &mut mi) == 0 {
-        return;
+        return None;
     }
-    let (m, a) = (mi.rcMonitor, mi.rcWork);
-    let half = (a.right - a.left) / 2;
-    if pt.y <= m.top + 1 {
-        ShowWindow(w, SW_MAXIMIZE);
-    } else if pt.x <= m.left + 1 {
-        SetWindowPos(w, null_mut(), a.left, a.top, half, a.bottom - a.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    } else if pt.x >= m.right - 2 {
-        SetWindowPos(w, null_mut(), a.left + half, a.top, half, a.bottom - a.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    let (edge, rect) = edge_target((pt.x, pt.y), arr(mi.rcMonitor), arr(mi.rcWork))?;
+    let (mut dx, mut dy) = (96u32, 96u32);
+    windows_sys::Win32::UI::HiDpi::GetDpiForMonitor(mon, 0, &mut dx, &mut dy); // MDT_EFFECTIVE_DPI; 96 stays when it fails
+    Some(Target { edge, rect, dpi: dx.max(96) })
 }
-
 // ---------- window magnet (#133): a dragged window that ends near a screen edge or another window's edge sticks to it ----------
 
 thread_local! {
@@ -118,17 +164,6 @@ pub(crate) fn drag_snap() -> bool {
 pub(crate) fn set_drag_snap(on: bool) {
     DRAG_SNAP.store(on as u8, Relaxed);
     let _ = std::fs::write(drag_snap_file(), if on { "0" } else { "1" });
-}
-
-/// Would the edge snap above take this drop (the pointer on a screen edge)?
-unsafe fn edge_snap(w: HWND) -> bool {
-    let mut pt: POINT = zeroed();
-    GetCursorPos(&mut pt);
-    let mut mi: MONITORINFO = zeroed();
-    mi.cbSize = size_of::<MONITORINFO>() as u32;
-    GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi) != 0
-        && GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME != 0
-        && (pt.y <= mi.rcMonitor.top + 1 || pt.x <= mi.rcMonitor.left + 1 || pt.x >= mi.rcMonitor.right - 2)
 }
 
 /// The window's visible frame (without the invisible resize borders Windows 10/11 add around it).
@@ -359,6 +394,28 @@ mod tests {
         assert_eq!(act(false, true), Snap);
         assert_eq!(act(true, false), Magnet, "anywhere else the magnet; also on an edge once snapping is off (#936)");
         assert_eq!(act(false, false), Nothing);
+    }
+
+    #[test]
+    fn the_edge_under_the_pointer_gives_the_whole_work_area_or_a_half() {
+        use super::{Edge::*, edge_target as t};
+        let (mon, work) = ([0, 0, 1920, 1080], [0, 0, 1920, 1040]);
+        assert_eq!(t((0, 500), mon, work), Some((Left, [0, 0, 960, 1040])));
+        assert_eq!(t((1, 500), mon, work), Some((Left, [0, 0, 960, 1040])));
+        assert_eq!(t((2, 500), mon, work), None);
+        assert_eq!(t((1918, 500), mon, work), Some((Right, [960, 0, 1920, 1040])));
+        assert_eq!(t((1917, 500), mon, work), None);
+        assert_eq!(t((700, 1), mon, work), Some((Top, work)), "the top edge maximizes: the whole work area, not the bar's strip");
+        assert_eq!(t((0, 0), mon, work), Some((Top, work)), "in a corner the top wins");
+        assert_eq!(t((1919, 1), mon, work), Some((Top, work)));
+        assert_eq!(t((700, 500), mon, work), None);
+        // a portrait monitor to the left, at negative coordinates, with a bar on its left side and an odd width
+        let (mon, work) = ([-1080, -400, 0, 1520], [-1026, -400, 0, 1520]);
+        assert_eq!(t((-1080, 0), mon, work), Some((Left, [-1026, -400, -513, 1520])));
+        assert_eq!(t((-2, 0), mon, work), Some((Right, [-513, -400, 0, 1520])));
+        assert_eq!(t((-500, -399), mon, work), Some((Top, work)));
+        let odd = [0, 0, 1367, 728];
+        assert_eq!(t((1366, 300), [0, 0, 1367, 768], odd), Some((Right, [683, 0, 1366, 728])), "both halves are floor(width / 2) wide");
     }
 
     #[test]
