@@ -113,6 +113,24 @@ fn enter_keeps_the_display_mode_and_esc_goes_back_and_the_dialogs_buttons_do_the
 }
 
 #[test]
+fn closing_the_window_or_signing_out_during_the_countdown_goes_back_to_the_previous_mode() {
+    for session_ends in [false, true] {
+        let (mut s, d) = win("display");
+        let at = id(&s, |l| matches!(&l.row, Row::Cycle(_, _, Op::Scale)), P_CTL);
+        click(&mut s, at);
+        s.command(TAG_PICK, 4, &mut Cx::default()); // 200 %, not confirmed
+        d.clear_log();
+        assert!(if session_ends { s.end_session(&mut Cx::default()) } else { s.close(&mut Cx::default()) }, "the window goes");
+        assert_eq!(d.log(), vec!["display_revert"], "session_ends={session_ends}: nobody confirmed it");
+        assert_eq!(os().display_scale(), Some(150));
+    }
+    // and with nothing to confirm, closing touches nothing
+    let (mut s, d) = win("display");
+    s.close(&mut Cx::default());
+    assert!(d.log().is_empty());
+}
+
+#[test]
 fn while_the_dialog_is_up_other_keys_do_nothing() {
     let (mut s, d) = win("dialog-keep-display");
     assert!(s.confirm.is_some());

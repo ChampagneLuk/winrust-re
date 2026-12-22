@@ -35,9 +35,17 @@ impl App for Settings {
         self.demo_clicks.clone()
     }
 
-    /// The window is closing: a pairing that waits for an answer is let go, nothing is accepted.
-    fn close(&mut self, _cx: &mut Cx) -> bool {
+    /// The window is closing: a display change nobody confirmed goes back, and a pairing that waits for an answer is let go,
+    /// nothing is accepted.
+    fn close(&mut self, cx: &mut Cx) -> bool {
+        self.end_confirm(false, cx);
         self.pair_abort();
+        true
+    }
+
+    /// Signing out or shutting down during the countdown: the scale and the screen mode would stay after the restart.
+    fn end_session(&mut self, cx: &mut Cx) -> bool {
+        self.end_confirm(false, cx);
         true
     }
 
