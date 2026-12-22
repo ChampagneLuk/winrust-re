@@ -147,7 +147,9 @@ pub trait Os {
     fn app_icon(&self, src: &[crate::appicon::Src]) -> Option<isize>;
     /// Loads the icons of these programs that are not loaded yet, off the window's thread, a batch at a time; `done` says a batch is in.
     fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping);
-    fn uninstall(&self, program: &ext::App) -> bool;
+    /// Starts the program's own uninstaller off the window's thread (it can wait for Windows' prompt); `failed` runs when
+    /// nothing was started.
+    fn uninstall(&self, program: &ext::App, failed: Ping);
     fn wu_state(&self) -> wu::State;
     fn wu_extra(&self) -> WuExtra;
     /// Restarts the PC now (the user confirmed); false when Windows refused.
@@ -535,8 +537,16 @@ impl Os for Live {
     fn app_icons_load(&self, want: Vec<Vec<crate::appicon::Src>>, done: Ping) {
         crate::appicon::load(want, done);
     }
-    fn uninstall(&self, program: &ext::App) -> bool {
-        ext::uninstall(program)
+    fn uninstall(&self, program: &ext::App, failed: Ping) {
+        let program = program.clone();
+        std::thread::spawn(move || {
+            use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+            // SAFETY: COM for the shell's prompt on a thread of its own, which ends right after.
+            unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+            if !ext::uninstall(&program) {
+                failed();
+            }
+        });
     }
     fn wu_state(&self) -> wu::State {
         wu::state()

@@ -564,8 +564,9 @@ impl Settings {
             // destructive ones need a second click on the same row
             Cmd::Uninstall(p) => {
                 if self.once_more(key) {
-                    let m = if o.uninstall(&p) { tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", label) } else { tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", label) };
-                    self.say(m, cx);
+                    let (say, failed) = (note(), tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", label));
+                    o.uninstall(&p, Box::new(move || say(failed)));
+                    self.say(tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", label), cx);
                 }
             }
             Cmd::BtUnpair(id) => {

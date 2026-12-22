@@ -365,9 +365,8 @@ impl Os for Demo {
         None // the demo draws the plain tile
     }
     fn app_icons_load(&self, _want: Vec<Vec<crate::appicon::Src>>, _done: Ping) {}
-    fn uninstall(&self, program: &ext::App) -> bool {
+    fn uninstall(&self, program: &ext::App, _failed: Ping) {
         self.note(format!("uninstall {}", program.uninstall));
-        true
     }
     fn wu_state(&self) -> wu::State {
         self.with(|s| s.wu.clone())
