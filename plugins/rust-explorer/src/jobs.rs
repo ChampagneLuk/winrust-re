@@ -341,14 +341,15 @@ fn with_cache_if_refused(dst: &Path, raw: bool, p: &Progress, mut copy: impl FnM
     copy(false)
 }
 
-/// Moves `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own boxes ask about every
-/// clash): the window keeps answering, and the end comes as WM_JOB like the copier's. A cancelled move is an error, so a cut stays.
-pub fn shell_move(h: isize, from: Vec<PathBuf>, to: PathBuf) -> bool {
+/// Moves (`cut`) or copies `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own
+/// boxes ask about every clash): the window keeps answering, and the end comes as WM_JOB like the copier's. A cancelled one is an
+/// error, so a cut stays.
+pub fn shell_transfer(h: isize, from: Vec<PathBuf>, to: PathBuf, cut: bool) -> bool {
     use windows::Win32::{Foundation::E_ABORT, System::Ole::{OleInitialize, OleUninitialize}};
-    let what = t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动").to_string();
+    let what = if cut { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制") }.to_string();
     spawn(h, what, move |_| {
         unsafe { OleInitialize(None) }.map_err(|e| e.message())?; // the shell's boxes want a COM apartment of their own
-        let r = crate::sh::fileop(h as _, crate::sh::Op::Move, &from, &to);
+        let r = crate::sh::fileop(h as _, if cut { crate::sh::Op::Move } else { crate::sh::Op::Copy }, &from, &to);
         crate::undo::record_unsupported(); // it merges folders: file by file, with the shell's own answers; no way back from here
         unsafe { OleUninitialize() };
         r.map_err(|e| if e.code() == E_ABORT { t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消").to_string() } else { e.message() })
