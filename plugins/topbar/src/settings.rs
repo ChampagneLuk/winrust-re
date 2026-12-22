@@ -111,6 +111,11 @@ fn alt_space_file() -> Option<PathBuf> {
 static ALT_SPACE_ON: AtomicU8 = AtomicU8::new(0); // 0 not read yet, 1 on, 2 off
 static ALT_SPACE_AT: AtomicU64 = AtomicU64::new(0);
 
+/// What [`alt_space`] said last, without reading anything: for the keyboard hook.
+pub(crate) fn alt_space_on() -> bool {
+    ALT_SPACE_ON.load(Relaxed) != 2
+}
+
 pub(crate) fn alt_space() -> bool {
     // SAFETY: a plain clock read.
     let now = unsafe { GetTickCount64() };

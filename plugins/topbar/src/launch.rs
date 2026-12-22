@@ -44,9 +44,9 @@ pub(crate) unsafe fn keys(vks: &[u16]) {
     vks.iter().rev().for_each(|&v| send(v, true));
 }
 
-/// Hands a swallowed Win release back to the shell (see `run::kb_hook`): an unassigned key tap (so no Start opens), then
-/// the Win key's own up, in one SendInput call: no real key lands in between, and a refusal cannot take only the tap and
-/// leave Win held (#308). false = Windows took nothing or only a part (UIPI, the secure desktop).
+/// Hands a swallowed Win or Alt release back (see `run::kb_hook`): an unassigned key tap (so no Start or window menu
+/// opens), then the key's own up, in one SendInput call: no real key lands in between, and a refusal cannot take only the
+/// tap and leave the key held (#308). false = Windows took nothing or only a part (UIPI, the secure desktop).
 pub(crate) unsafe fn win_release(vk: u16) -> bool {
     let key = |vk: u16, flags: KEYBD_EVENT_FLAGS| {
         let mut i: INPUT = zeroed();
@@ -55,7 +55,8 @@ pub(crate) unsafe fn win_release(vk: u16) -> bool {
         i.Anonymous.ki.dwFlags = flags;
         i
     };
-    let v = [key(0xE8, 0), key(0xE8, KEYEVENTF_KEYUP), key(vk, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY)];
+    let extended = if vk == VK_LMENU { 0 } else { KEYEVENTF_EXTENDEDKEY }; // both Win keys and the right Alt are
+    let v = [key(0xE8, 0), key(0xE8, KEYEVENTF_KEYUP), key(vk, KEYEVENTF_KEYUP | extended)];
     SendInput(v.len() as u32, v.as_ptr(), size_of::<INPUT>() as i32) == v.len() as u32
 }
 

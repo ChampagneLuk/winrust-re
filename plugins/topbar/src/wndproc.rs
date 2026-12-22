@@ -419,6 +419,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WIN_ARROW => win_arrow(wp, lp == 1),
         WIN_MIN => min_windows(wp),
         WIN_X => start_menu(),
+        WIN_RUN => run_box(),
         WIN_V => {
             ui::panel::forget_deact(); // pressed right after the card closed by losing the focus: it must open again
             hist::toggle();

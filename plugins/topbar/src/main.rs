@@ -188,6 +188,7 @@ const VOLKEY: u32 = WM_APP + 14; // posted by the keyboard hook: a volume key (w
 const WIN_ARROW: u32 = WM_APP + 28; // posted by the keyboard hook: Win+arrow with no explorer (wp 0 left, 1 right, 2 up, 3 down; lp 1 = Shift) (snap::win_arrow)
 const WIN_MIN: u32 = WM_APP + 31; // posted by the keyboard hook with no explorer: wp 0 Win+M, 1 Win+Shift+M, 2 Win+Home (snap::min_windows)
 const WIN_V: u32 = WM_APP + 18; // posted by the keyboard hook: Win+V with no explorer (our clipboard history, #171)
+const WIN_RUN: u32 = WM_APP + 51; // posted by the keyboard hook: Win+R = the Run box (run::run_box)
 const WIN_EMOJI: u32 = WM_APP + 29; // posted by the keyboard hook: Win+. or Win+; with no explorer (our emoji picker, #581)
 const ALT_SPACE: u32 = WM_APP + 19; // posted by the keyboard hook: Alt+Space = our search panel (not rs-launcher's card)
 const SHOT_UPLOADED: u32 = WM_APP + 33; // posted by the upload's thread: curl has answered (shot::upload_notice)
@@ -948,6 +949,7 @@ fn run() {
         for (a, b) in [(0x0003, 0x0003), (0x0016, 0x0017), (0x8000, 0x8003), (0x800C, 0x800C), (0x8017, 0x8018)] {
             windows_sys::Win32::UI::Accessibility::SetWinEventHook(a, b, null_mut(), Some(win_event), 0, 0, 2);
         }
+        run::start_synth(); // the hook's own key presses go out from another thread
         thread::spawn(|| {
             // every key in the system waits for this thread: a game using all cores must not delay it (#308)
             use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};

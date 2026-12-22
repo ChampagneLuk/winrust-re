@@ -273,6 +273,7 @@ pub(crate) fn refresh_windows() {
 
 /// Everything polled once a second: battery, volume, wifi, explorer, dead tray icons.
 pub(crate) fn refresh_status() {
+    read_hook_switches();
     apps::prune_icons();
     unsafe { badges::refresh() };
     let n = TICK.get();
@@ -364,6 +365,7 @@ pub(crate) unsafe extern "system" fn win_event(_: windows_sys::Win32::UI::Access
     let top = || GetAncestor(w, GA_PARENT) == GetDesktopWindow();
     let relevant = match ev {
         0x0003 => {
+            guard_start(w); // Windows' Start over ours after a Win it could not be kept from (#664)
             desks_win::focused(w); // the bar's own desktop gives the focus back to this window when the user returns to it
             remaximize_lost(w); // in front now: a window under the bar's strip that lost its maximized state is put right
             fs_update(bar); // EVENT_SYSTEM_FOREGROUND: the active button and fullscreen may change
