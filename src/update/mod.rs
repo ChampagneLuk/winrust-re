@@ -110,21 +110,44 @@ impl Drop for OneAtATime {
     }
 }
 
-/// `autoupdate`: one check. Each file is on its own: a failed download leaves the others updated and itself as it was.
+/// `autoupdate`: the scheduled check.
 pub(crate) fn autoupdate() -> Result<String, String> {
-    // the one switch (`autoupdate off`): while it is off nothing runs, whoever started it (the task, a manual run, the respawn below)
+    // the one switch (`autoupdate off`): while it is off nothing runs by itself; a person asks with `check_now`
     if !autoupdate_enabled() {
         return Ok(t!("автообновление отключено", "autoupdate: disabled", ja: "自動更新: 無効", pt: "autoupdate: desativado", zh: "自动更新：已禁用").into());
     }
-    // One at a time: the daily task, a manual run and the respawn below would delete each other's download folder and interleave
-    // the renames of a swap (the failure that leaves an exe missing).
-    let Some(one) = OneAtATime::take() else { return Ok("another update is already running".into()) };
+    update(None)
+}
+
+/// A person asks for a check: the switch of the daily one does not apply, and nothing is installed without a yes to the version
+/// found (`confirm`). Up to date and "no release" are answers too.
+pub(crate) fn check_now(confirm: impl FnOnce(&str) -> bool) -> Result<String, String> {
+    let have = installed().unwrap_or_else(|| current().to_string());
+    approved_update(probe(&have), &have, confirm, |v| update(Some(v)))
+}
+
+/// Only an explicit yes gets to `apply`, and `apply` gets the version that was shown.
+fn approved_update(found: Result<Option<String>, String>, have: &str, confirm: impl FnOnce(&str) -> bool, apply: impl FnOnce(&str) -> Result<String, String>) -> Result<String, String> {
+    match found? {
+        None => Ok(tf!("{}: всё актуально", "{}: up to date", ja: "{}: 最新です", pt: "{}: atualizado", zh: "{}：已是最新", have)),
+        Some(v) if confirm(&v) => apply(&v),
+        Some(_) => Ok(t!("Обновление отменено", "Update canceled", ja: "更新をキャンセルしました", pt: "Atualização cancelada", zh: "已取消更新").into()),
+    }
+}
+
+/// Downloads and swaps in the latest release; `approved`: only if it still is this version.
+fn update(approved: Option<&str>) -> Result<String, String> {
+    // One at a time: the daily task and a manual run would delete each other's download folder and interleave the renames of a
+    // swap (the failure that leaves an exe missing).
+    let Some(one) = OneAtATime::take() else {
+        return Ok(t!("обновление уже выполняется", "another update is already running", ja: "別の更新が実行中です", pt: "outra atualização já está em execução", zh: "另一个更新正在进行").into());
+    };
     sweep();
     standin_repair();
     let work = home().join("update"); // under Program Files: a normal user cannot swap a file between check and copy
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let r = check(&work);
+    let r = check(&work, approved);
     // A new WinRust.exe was swapped in: it brings its own plugins now, not at the next daily run. It runs while we wait and hold
     // the lock, so its result lands in this answer and nothing else swaps files meanwhile.
     let own = if r.as_ref().is_ok_and(|m| m.contains("WinRust.exe")) { run_self_apply() } else { from_self(&work) };
@@ -274,21 +297,33 @@ pub(crate) fn installed() -> Option<String> {
 
 /// Asks GitHub for the latest signed manifest (only to compare versions, nothing is installed); remembers a newer one in `NEWER`.
 pub(crate) fn look_for_update() -> Option<String> {
-    let work = env::temp_dir().join(format!("winrust-vercheck-{}", std::process::id()));
-    fs::create_dir_all(&work).ok()?;
-    let r = (|| {
-        let (mt, ms) = (work.join("manifest.txt"), work.join("manifest.sig"));
-        fetch(&format!("{BASE}/latest/download/manifest.txt"), &mt).ok()?;
-        fetch(&format!("{BASE}/latest/download/manifest.sig"), &ms).ok()?;
-        let m = verify(&fs::read(&mt).ok()?, &fs::read_to_string(&ms).ok()?, KEY).ok()?;
-        (ver(&m.version)? > ver(current())?).then_some(m.version)
-    })();
-    let _ = fs::remove_dir_all(&work);
+    let r = probe(current()).ok().flatten();
     *NEWER.lock().unwrap() = r.clone();
     r
 }
 
-fn check(work: &Path) -> Result<String, String> {
+/// The latest release when it is newer than `have`. A repository with no release yet has none.
+fn probe(have: &str) -> Result<Option<String>, String> {
+    // a new folder with a name of its own: a folder (or link) waiting there is not written into
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let work = env::temp_dir().join(format!("winrust-vercheck-{}-{nonce}", std::process::id()));
+    fs::create_dir(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let r = (|| {
+        let (mt, ms) = (work.join("manifest.txt"), work.join("manifest.sig"));
+        for (file, dst) in [("manifest.txt", &mt), ("manifest.sig", &ms)] {
+            match fetch(&format!("{BASE}/latest/download/{file}"), dst) {
+                Err(e) if is_not_found(&e) => return Ok(None),
+                r => r?,
+            }
+        }
+        let m = verify(&fs::read(&mt).map_err(|e| e.to_string())?, &fs::read_to_string(&ms).map_err(|e| e.to_string())?, KEY)?;
+        Ok((ver(&m.version) > ver(have)).then_some(m.version))
+    })();
+    let _ = fs::remove_dir_all(&work);
+    r
+}
+
+fn check(work: &Path, approved: Option<&str>) -> Result<String, String> {
     let (mt, ms) = (work.join("manifest.txt"), work.join("manifest.sig"));
     // a repository that has published no release yet (the fork before its first one) answers 404: nothing to do, not a failure
     for (url, dst) in [(format!("{BASE}/latest/download/manifest.txt"), &mt), (format!("{BASE}/latest/download/manifest.sig"), &ms)] {
@@ -299,6 +334,9 @@ fn check(work: &Path) -> Result<String, String> {
     let text = fs::read(&mt).map_err(|e| e.to_string())?;
     let sig = fs::read_to_string(&ms).map_err(|e| e.to_string())?;
     let m = verify(&text, &sig, KEY)?;
+    if approved.is_some_and(|v| v != m.version) {
+        return Err(t!("Версия изменилась, проверьте ещё раз", "The release changed, check again", ja: "リリースが変わりました。もう一度確認してください", pt: "A versão mudou; verifique novamente", zh: "版本已变化，请重新检查").into());
+    }
     // Only a newer release replaces anything: an older signed manifest is a rollback attack, an equal one would
     // overwrite a local build of the same version.
     let new_v = ver(&m.version).ok_or("manifest version is not like v1.2.3")?;
@@ -440,6 +478,17 @@ mod tests {
         assert_eq!(shown_version(Some("v0.8.0"), "v0.8.12"), "0.8.12");
         assert_eq!(shown_version(None, "v0.8.12"), "0.8.12");
         assert_eq!(shown_version(Some("junk"), "v0.8.12"), "0.8.12");
+    }
+
+    #[test]
+    fn a_check_asked_for_installs_only_after_a_yes_to_the_version_shown() {
+        let no_apply = |_: &str| -> Result<String, String> { panic!("must not install") };
+        assert_eq!(approved_update(Ok(None), "v1.0.0", |_| panic!("nothing to ask"), no_apply).unwrap().split(':').next(), Some("v1.0.0"));
+        assert!(approved_update(Err("offline".into()), "v1.0.0", |_| true, no_apply).is_err());
+        assert!(approved_update(Ok(Some("v1.0.1".into())), "v1.0.0", |_| false, no_apply).is_ok());
+        let mut got = String::new();
+        approved_update(Ok(Some("v1.0.1".into())), "v1.0.0", |v| v == "v1.0.1", |v| { got = v.into(); Ok(String::new()) }).unwrap();
+        assert_eq!(got, "v1.0.1");
     }
 
     #[test]
