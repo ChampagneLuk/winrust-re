@@ -65,7 +65,7 @@ pub fn program(target: &str) -> bool {
         if target.contains('"') {
             return false;
         }
-        let cmd = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\cmd.exe");
+        let cmd = crate::system::system32().join("cmd.exe");
         let line = if exe_like { format!("\"{target}\"") } else { format!("\"{}\" /c start \"\" \"{target}\"", cmd.display()) };
         return as_session_user(&line).is_some() || (exe_like && Command::new("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok());
     }
@@ -82,9 +82,9 @@ pub fn program(target: &str) -> bool {
 /// name alone is looked for in folders the user can write.
 fn system_program(target: &str) -> String {
     if !target.contains(['\\', '/', ':']) {
-        let full = format!(r"{}\System32\{target}", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
-        if std::path::Path::new(&full).is_file() {
-            return full;
+        let full = crate::system::system32().join(target);
+        if full.is_file() {
+            return full.display().to_string();
         }
     }
     target.to_string()
@@ -350,6 +350,34 @@ mod tests {
         assert!(super::system_program("taskmgr.exe").to_lowercase().ends_with(r"\system32\taskmgr.exe"));
         assert_eq!(super::system_program(r"D:\tools\taskmgr.exe"), r"D:\tools\taskmgr.exe");
         assert_eq!(super::system_program("no-such-winrust-tool.exe"), "no-such-winrust-tool.exe");
+    }
+
+    /// An elevated start inherits the user's environment: a `SystemRoot` of theirs must not choose the programs. The test
+    /// runs itself again with a fake one.
+    #[test]
+    fn a_users_system_root_does_not_choose_windows_programs() {
+        const CHILD: &str = "WINRUST_TEST_FAKE_ROOT";
+        if let Some(fake) = std::env::var_os(CHILD) {
+            let fake = fake.to_string_lossy().to_lowercase();
+            for found in [super::system_program("cmd.exe"), crate::proc::system_explorer().display().to_string()] {
+                assert!(!found.to_lowercase().starts_with(&fake) && std::path::Path::new(&found).is_file(), "{found}");
+            }
+            return;
+        }
+        let fake = std::env::temp_dir().join(format!("winrust-root-{}", std::process::id()));
+        std::fs::create_dir_all(fake.join("System32")).unwrap();
+        for f in [r"System32\cmd.exe", "explorer.exe"] {
+            std::fs::write(fake.join(f), b"planted").unwrap();
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "launch::tests::a_users_system_root_does_not_choose_windows_programs", "--nocapture"])
+            .env(CHILD, &fake)
+            .env("SystemRoot", &fake)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&fake);
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
     }
 
     #[test]
