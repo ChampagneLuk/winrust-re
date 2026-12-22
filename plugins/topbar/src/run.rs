@@ -106,6 +106,35 @@ pub(crate) fn read_hook_switches() {
     alt_space();
 }
 
+/// A screenshot tool that takes PrtSc for itself runs in this session; kept by a thread, the hook only reads it.
+static OTHER_CAPTURE: AtomicBool = AtomicBool::new(false);
+
+fn takes_prtsc(exe: &str) -> bool {
+    ["ShareX.exe", "Greenshot.exe", "Snipaste.exe", "PicPick.exe"].iter().any(|t| exe.eq_ignore_ascii_case(t))
+}
+
+fn session_of(pid: u32) -> Option<u32> {
+    let mut session = 0;
+    // SAFETY: a plain query into a local.
+    (unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
+}
+
+/// Whether a process of session `session` has an exe name `wanted` picks.
+fn running_in(session: u32, wanted: impl Fn(&str) -> bool) -> bool {
+    winrust_common::proc::list().into_iter().any(|(pid, name)| wanted(&name) && session_of(pid) == Some(session))
+}
+
+/// Looks for such a tool every two seconds: it may start or close at any time.
+pub(crate) fn watch_capture_tools() {
+    std::thread::spawn(|| {
+        let Some(session) = session_of(std::process::id()) else { return };
+        loop {
+            OTHER_CAPTURE.store(running_in(session, takes_prtsc), Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+}
+
 /// The window in front refuses our input.
 unsafe fn blocks_input(w: HWND, pid: u32) -> bool {
     if crate::emoji::blocked(w) {
@@ -303,7 +332,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 1;
             }
-            if k.vkCode == VK_SNAPSHOT as u32 && k.flags & LLKHF_INJECTED != 0 && CAPTURE_ON.load(Relaxed) {
+            if k.vkCode == VK_SNAPSHOT as u32 && k.flags & LLKHF_INJECTED != 0 && CAPTURE_ON.load(Relaxed) && !OTHER_CAPTURE.load(Relaxed) {
                 if down0 {
                     PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_wp(true, GetAsyncKeyState(VK_MENU as i32) < 0), 0);
                 }
@@ -343,7 +372,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             let mods = [(VK_CONTROL, shotcfg::CTRL), (VK_SHIFT, shotcfg::SHIFT), (VK_MENU, shotcfg::ALT), (VK_LWIN, shotcfg::WIN), (VK_RWIN, shotcfg::WIN)].into_iter().filter(|&(vk, _)| held(vk)).fold(0, |m, (_, bit)| m | bit);
             // the capture key is PrtSc or the one set on the Screenshots page; with Alt it takes the window in front
-            let capture = shotcfg::owned(EXPLORER_UP.load(Relaxed), shot::ALWAYS.load(Relaxed), shot::KEY.load(Relaxed), k.vkCode, down0, mods);
+            let capture = shotcfg::owned(EXPLORER_UP.load(Relaxed), shot::ALWAYS.load(Relaxed), OTHER_CAPTURE.load(Relaxed), shot::KEY.load(Relaxed), k.vkCode, down0, mods);
             // Win+Shift+R is the screen recording: starts the picker for one, or stops the one in progress
             let win_shift_r = k.vkCode == b'R' as u32 && down0 && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU);
             if win_shift_r {
@@ -566,6 +595,16 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screenshot_tool_is_known_by_its_exe_and_session() {
+        assert!(takes_prtsc("sHaReX.EXE") && takes_prtsc("Greenshot.exe") && takes_prtsc("Snipaste.exe") && takes_prtsc("picpick.exe"));
+        assert!(!takes_prtsc("ShareX-helper.exe") && !takes_prtsc("SnippingTool.exe"));
+        let here = session_of(std::process::id()).unwrap();
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(running_in(here, |n| n.eq_ignore_ascii_case(&me)));
+        assert!(!running_in(here + 100, |n| n.eq_ignore_ascii_case(&me)), "another session's does not count");
+    }
 
     #[test]
     fn a_lone_win_is_swallowed_only_when_it_can_be_sent_again() {

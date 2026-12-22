@@ -950,6 +950,7 @@ fn run() {
             windows_sys::Win32::UI::Accessibility::SetWinEventHook(a, b, null_mut(), Some(win_event), 0, 0, 2);
         }
         run::start_synth(); // the hook's own key presses go out from another thread
+        run::watch_capture_tools(); // PrtSc is another screenshot tool's while one runs
         thread::spawn(|| {
             // every key in the system waits for this thread: a game using all cores must not delay it (#308)
             use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
