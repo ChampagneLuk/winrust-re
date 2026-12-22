@@ -295,8 +295,9 @@ fn base64(data: &[u8]) -> String {
 /// it may make curl read a local file or speak anything but HTTP(S): values go through `--form-string`, the picture through
 /// standard input, and the arguments are a list, never a command line for a shell.
 pub(crate) fn upload(c: &Cfg, name: &str, mime: &str, picture: &[u8]) -> Result<(Vec<String>, Vec<u8>), &'static str> {
+    let made = command(c, name, mime, picture)?;
     vouched(c, settings_file().and_then(|f| winrust_common::trust::read(&f).ok()))?;
-    command(c, name, mime, picture)
+    Ok(made)
 }
 
 /// Sent only as a file that nobody below the bar could have written says, read here again.
