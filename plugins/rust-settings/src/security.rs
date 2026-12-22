@@ -260,11 +260,17 @@ fn tail_of(p: &str, keep: usize) -> String {
     if n > keep + 1 { format!("\u{2026}{}", p.chars().skip(n - keep).collect::<String>()) } else { p.to_string() }
 }
 
-/// The line under an armed Restore: where the file goes back to, and the seconds left to confirm.
+/// The line under an armed Restore: that Defender holds the file for dangerous, where it goes back to, and the seconds left to confirm.
 #[must_use]
 pub fn armed_text(path: &str, left: u32) -> String {
     let dir = path.rsplit_once('\\').map_or(path, |x| x.0);
-    tf!("Файл вернётся в {} \u{b7} {} с", "The file goes back to {} \u{b7} {} s", ja: "ファイルは {} に戻ります \u{b7} {} 秒", pt: "O arquivo volta para {} \u{b7} {} s", zh: "文件将还原到 {} \u{b7} {} 秒", tail_of(dir, 22), left)
+    tf!("Defender счёл его опасным \u{b7} вернётся в {} \u{b7} {} с", "Defender found it dangerous \u{b7} back to {} \u{b7} {} s", ja: "Defender が危険と判定 \u{b7} {} に戻ります \u{b7} {} 秒", pt: "Defender: perigoso \u{b7} volta para {} \u{b7} {} s", zh: "Defender 认定其危险 \u{b7} 将还原到 {} \u{b7} {} 秒", tail_of(dir, 16), left)
+}
+
+/// Our restore worked: Defender's tool said so and the file is there. A file that is there proves nothing by itself.
+#[must_use]
+pub fn restore_ok(exit: Option<u32>, there: bool) -> bool {
+    exit == Some(0) && there
 }
 
 /// What the history says a detection's action was.
@@ -527,7 +533,7 @@ pub fn parse(xml: &str) -> (Vec<Threat>, usize) {
 
 pub mod live {
     //! The real system. The last reading is kept here; a worker thread renews it and says when.
-    use super::{Health, Log, QUARANTINE, Run, Sec, other_product, parse, restore_params, restore_text, result_text, run_args};
+    use super::{Health, Log, Run, Sec, other_product, parse, restore_ok, restore_params, restore_text, result_text, run_args};
     use crate::{
         os::{Note, Ping},
         sys, sysx,
@@ -673,9 +679,6 @@ pub mod live {
             Ok(o) if o.status.success() => {
                 let wide: Vec<u16> = o.stdout.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
                 let (list, total) = parse(&String::from_utf16_lossy(&wide));
-                // a quarantined file that is back at its place was restored (here or in Windows' window)
-                let back: Vec<String> = list.iter().filter(|t| t.act == QUARANTINE && std::path::Path::new(&t.path).is_file()).map(|t| t.id.clone()).collect();
-                with(|s| back.into_iter().for_each(|id| if !s.restored.contains(&id) { s.restored.push(id) }));
                 Log::List(list, total)
             }
             _ => Log::Error,
@@ -739,11 +742,12 @@ pub mod live {
         std::thread::spawn(move || {
             use windows_sys::Win32::{
                 Foundation::CloseHandle,
-                System::Threading::{INFINITE, WaitForSingleObject},
+                System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
                 UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
             };
             let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
             let (verb, exe, args) = (wide("runas"), wide(&mpcmdrun().to_string_lossy()), wide(&params));
+            let mut exit = None; // none: Windows' prompt was declined, or nothing started
             // SAFETY: a zeroed SHELLEXECUTEINFOW is valid; the strings outlive the call; the process handle is closed here.
             unsafe {
                 let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -753,10 +757,12 @@ pub mod live {
                 (info.lpVerb, info.lpFile, info.lpParameters) = (verb.as_ptr(), exe.as_ptr(), args.as_ptr());
                 if ShellExecuteExW(&mut info) != 0 && !info.hProcess.is_null() {
                     WaitForSingleObject(info.hProcess, INFINITE);
+                    let mut code = 0;
+                    exit = (GetExitCodeProcess(info.hProcess, &mut code) != 0).then_some(code);
                     CloseHandle(info.hProcess);
                 }
             }
-            let ok = std::path::Path::new(&path).is_file();
+            let ok = restore_ok(exit, std::path::Path::new(&path).is_file());
             with(|s| {
                 s.restoring = None;
                 if ok && !s.restored.contains(&id) {
@@ -864,11 +870,22 @@ mod tests {
     }
 
     #[test]
+    fn going_back_is_warned_of_and_only_our_own_restore_marks_it() {
+        assert!(armed_text(r"C:\Users\Lime\Downloads\x.exe", 15).starts_with("Defender счёл его опасным"), "before the second click");
+        assert!(restore_ok(Some(0), true));
+        // Windows' prompt declined or Defender failed, with a new clean file at the same path meanwhile
+        assert!(!restore_ok(None, true) && !restore_ok(Some(2), true));
+        assert!(!restore_ok(Some(0), false));
+        // nothing else marks a detection as restored (reading the history used to, for any file at the path)
+        assert_eq!(include_str!("security.rs").matches(concat!("restored", ".push(")).count(), 1);
+    }
+
+    #[test]
     fn a_long_path_keeps_its_end() {
         assert_eq!(tail(r"C:\x.exe"), r"C:\x.exe");
         let p = format!(r"C:\{}\setup_helper.exe", "a".repeat(80));
         let t = tail(&p);
         assert!(t.starts_with('\u{2026}') && t.ends_with("setup_helper.exe") && t.chars().count() == 52, "{t}");
-        assert!(armed_text(r"C:\Users\Lime\Downloads\x.exe", 15).contains(r"C:\Users\Lime\Downloads"));
+        assert!(armed_text(r"C:\Users\Lime\Downloads\x.exe", 15).contains(r"Lime\Downloads"));
     }
 }
