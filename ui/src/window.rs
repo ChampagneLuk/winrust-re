@@ -120,6 +120,8 @@ pub(crate) struct Host {
     full_size: (i32, i32),
     /// The cursor was taken away (`Cursor::Hidden`) and not given back yet.
     cursor_hidden: bool,
+    /// Made off the screen on purpose (the benchmark, the self-tests): it is not brought back.
+    off_screen: bool,
 }
 
 thread_local! {
@@ -650,6 +652,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             unsafe { windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet(windows_sys::Win32::System::Threading::GetCurrentProcess()) };
         }
         return 0;
+    }
+    // shown, activated, or the screens changed: a window left beyond all of them comes back
+    if (msg == WM_SIZE && wp as u32 == SIZE_RESTORED) || (msg == WM_ACTIVATE && wp & 0xffff != 0) || msg == WM_DISPLAYCHANGE {
+        if let Some(sizable) = with(hwnd, |h| (!h.off_screen).then(|| h.core.app.fixed_size().is_none())).flatten() {
+            ensure_on_screen(hwnd, sizable);
+        }
     }
     match msg {
         WM_NCCALCSIZE => {
@@ -1188,6 +1196,26 @@ fn centered(w: i32, h: i32, a: RECT, shrink: bool) -> (i32, i32, i32, i32) {
     (a.left + (aw - w) / 2, a.top + ((ah - h) / 2).max(0), w, h)
 }
 
+/// A window that is shown, neither minimized nor maximized, and on no monitor at all (a display change can leave it at -32000
+/// or where a screen that is gone was, as Remote Desktop does) is put in the middle of the primary monitor. A minimized or a
+/// hidden window is where somebody put it: it is not touched.
+fn ensure_on_screen(hwnd: HWND, sizable: bool) {
+    // SAFETY: calls on our own window and the primary monitor, made with no borrow of the host held (SetWindowPos sends messages).
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 || !MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL).is_null() {
+            return;
+        }
+        let mut r: RECT = std::mem::zeroed();
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetWindowRect(hwnd, &mut r) == 0 || GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut mi) == 0 {
+            return;
+        }
+        let (x, y, w, h) = centered(r.right - r.left, r.bottom - r.top, mi.rcWork, sizable);
+        SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 /// Makes the window of an app (hidden until its first frame is drawn, so there is no white or black flash). `composed` picks
 /// DirectComposition (`gfx::compose_windows()` says whether the machine can); `at` puts it somewhere (the benchmark and the
 /// self-tests keep it off the screen).
@@ -1285,6 +1313,7 @@ pub(crate) fn create(app: Box<dyn App>, o: &Options, composed: bool, at: Option<
             topmost_before: false,
             full_size: (0, 0),
             cursor_hidden: false,
+            off_screen: at.is_some(),
         };
         HOSTS.with_borrow_mut(|m| m.insert(hwnd as isize, host));
         with(hwnd, |h| h.core.app.start(hwnd as isize));
@@ -1407,6 +1436,44 @@ pub fn set_clipboard_text(hwnd: isize, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real window on a desktop of its own that is never shown: nothing of the user's screen is touched.
+    #[test]
+    fn a_window_beyond_every_screen_comes_back_and_a_minimized_or_hidden_one_stays() {
+        use windows_sys::Win32::System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop};
+        std::thread::spawn(|| unsafe {
+            let name = winrust_common::wide(&format!("winrust-ui-screen-{}", std::process::id()));
+            let desk = CreateDesktopW(name.as_ptr(), null(), null(), 0, 0x1000_0000, null()); // GENERIC_ALL
+            assert!(!desk.is_null() && SetThreadDesktop(desk) != 0, "a desktop of our own");
+            let class = winrust_common::wide("STATIC");
+            let hwnd = CreateWindowExW(0, class.as_ptr(), null(), WS_OVERLAPPEDWINDOW, -32000, -32000, 860, 560, null_mut(), null_mut(), null_mut(), null());
+            assert!(!hwnd.is_null());
+            let bounds = || {
+                let mut r: RECT = std::mem::zeroed();
+                assert!(GetWindowRect(hwnd, &mut r) != 0);
+                (r.left, r.top, r.right, r.bottom)
+            };
+            let on_screen = || !MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL).is_null();
+            let hidden = bounds();
+            ensure_on_screen(hwnd, true);
+            assert_eq!(bounds(), hidden, "a hidden window stays put");
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetWindowPos(hwnd, null_mut(), -32000, -32000, 860, 560, SWP_NOZORDER | SWP_NOACTIVATE);
+            assert!(!on_screen());
+            ensure_on_screen(hwnd, true);
+            assert!(on_screen(), "left at {:?}", bounds());
+            let good = bounds();
+            ensure_on_screen(hwnd, true);
+            assert_eq!(bounds(), good, "a window that is on a screen is not moved");
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            let small = bounds();
+            ensure_on_screen(hwnd, true);
+            assert!(IsIconic(hwnd) != 0 && bounds() == small, "a minimized window stays");
+            DestroyWindow(hwnd);
+        })
+        .join()
+        .unwrap();
+    }
 
     const MONITOR: Px = (0, 0, 1920, 1080);
     const WORK: Px = (0, 0, 1920, 1040);
