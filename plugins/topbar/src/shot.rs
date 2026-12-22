@@ -41,13 +41,19 @@ pub(crate) fn cfg_file() -> Option<PathBuf> {
     winrust_common::data_file("shot.txt")
 }
 
+/// The file's text, only when nobody with fewer rights than the bar could have written it (`winrust_common::trust`): any
+/// user can make a file in %ProgramData%, and this one can name an address the pictures go to.
+fn cfg_read() -> Option<String> {
+    cfg_file().and_then(|f| winrust_common::trust::read(&f).ok())
+}
+
 fn cfg_text() -> String {
-    cfg_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_else(|| TEMPLATE.replace('\n', "\r\n"))
+    cfg_read().unwrap_or_else(|| TEMPLATE.replace('\n', "\r\n"))
 }
 
 /// The settings as the file has them now; the hook's copies follow.
 pub(crate) fn cfg() -> Cfg {
-    let c = shotcfg::parse(&cfg_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default());
+    let c = shotcfg::parse(&cfg_read().unwrap_or_default());
     KEY.store(c.key, Relaxed);
     ALWAYS.store(c.always, Relaxed);
     c
@@ -60,10 +66,26 @@ pub(crate) fn reload() {
 
 fn write(text: String) {
     if let Some(f) = cfg_file() {
-        let _ = std::fs::create_dir_all(f.parent().unwrap_or(&f));
-        let _ = std::fs::write(f, text);
+        let _ = save(&f, &text);
     }
     reload();
+}
+
+/// Writes the settings file; one that someone else could have written goes first (nothing of it is kept).
+fn save(f: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let _ = std::fs::create_dir_all(f.parent().unwrap_or(f));
+    match winrust_common::trust::write(f, text) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            std::fs::remove_file(f)?;
+            winrust_common::trust::write(f, text)
+        }
+        r => r,
+    }
+}
+
+/// The file is there and not to be trusted.
+fn foreign(f: &std::path::Path) -> bool {
+    winrust_common::trust::read(f).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 /// Writes one setting of the page.
@@ -81,7 +103,7 @@ pub(crate) fn reset() {
 /// The settings file in Notepad, made first if it is not there (the address and the fields are typed there).
 pub(crate) fn edit_cfg() {
     let Some(file) = cfg_file() else { return };
-    if !file.is_file() {
+    if !file.is_file() || foreign(&file) {
         write(cfg_text());
     }
     let notepad = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\notepad.exe");
@@ -516,6 +538,31 @@ pub(crate) unsafe fn screenshot_notice(bar: HWND, window: bool) {
 
 #[cfg(test)]
 mod tests {
+    fn icacls(f: &std::path::Path, args: &[&str]) {
+        let o = std::process::Command::new("icacls").arg(f).args(args).output().unwrap();
+        assert!(o.status.success(), "icacls {args:?}: {}", String::from_utf8_lossy(&o.stdout));
+    }
+
+    // only on files of a temp folder
+    #[test]
+    fn saving_settings_replaces_a_file_someone_else_could_write() {
+        let dir = std::env::temp_dir().join(format!("winrust-shotcfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if winrust_common::proc::elevated() {
+            // as %ProgramData%: what an administrator makes here is the administrators' alone
+            icacls(&dir, &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"]);
+        }
+        let f = dir.join("shot.txt");
+        std::fs::write(&f, "url = https://planted.test/u\r\n").unwrap();
+        icacls(&f, &["/grant", "*S-1-1-0:(F)"]);
+        assert!(super::foreign(&f));
+        super::save(&f, "copy = 1\r\n").unwrap();
+        assert!(!super::foreign(&f));
+        assert_eq!(winrust_common::trust::read(&f).unwrap(), "copy = 1\r\n", "nothing of the planted file is kept");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_window_shot_keeps_to_what_is_on_a_screen() {
         let screen = [0, 0, 2560, 1080];
