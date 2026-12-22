@@ -472,13 +472,21 @@ fn excluded(idx: &Index, drive: char, mut rec: u32, rules: &[Exclude]) -> bool {
     rules.iter().any(|r| r.hides(drive, &names))
 }
 
+/// `*.mp3` means the name ends with `.mp3` (#967); any other term is looked for anywhere in the name.
+fn term_matches(name: &str, t: &str) -> bool {
+    match t.strip_prefix('*').filter(|e| e.starts_with('.')) {
+        Some(e) => name.len() >= e.len() && name.as_bytes()[name.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes()),
+        None => contains_ci(name, t),
+    }
+}
+
 /// Ranked paths (exact name, then name starts with first term, then the rest; shorter names first) and total hit count.
 /// Paths under `rules` (the user's search-exclude.txt) are not hits at all, so they cannot fill the 100 rows.
 fn query(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> (Vec<String>, usize) {
     // Shortcuts (.lnk) are candidates first: Start Menu entries are how apps get found, and a plain
     // name-length cut could drop "Google Chrome.lnk" behind hundreds of chrome_*.pak files.
     let mut hits: Vec<(u8, u8, usize, u32)> = idx.par_filter_map(|rec, n| {
-        if !terms.iter().all(|t| contains_ci(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
+        if !terms.iter().all(|t| term_matches(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
             return None;
         }
         let n = n.to_lowercase(); // only for the few hits
@@ -954,11 +962,62 @@ mod tests {
     }
 
     #[test]
+    fn star_dot_term_is_an_extension() {
+        assert!(term_matches("Song.MP3", "*.mp3"));
+        assert!(!term_matches("song.mp3.txt", "*.mp3"));
+        assert!(!term_matches("a", "*.mp3"));
+        assert!(term_matches("my.mp3.bak", ".mp3"));
+        let mut idx = sample();
+        idx.insert(50, 6, "song.mp3");
+        idx.insert(51, 6, "song.mp3.txt");
+        assert_eq!(query(&idx, 'C', &split_terms("*.MP3"), &[]), (vec![r"C:\Users\Docs\song.mp3".to_string()], 1));
+    }
+
+    #[test]
     fn contains_ci_handles_ascii_and_unicode() {
         assert!(contains_ci("Report Final.TXT", "final"));
         assert!(!contains_ci("abc", "abcd"));
         assert!(contains_ci("ÄPFEL.txt", "äpfel")); // non-ASCII falls back to to_lowercase
         assert!(contains_ci("anything", ""));
+    }
+
+    /// 1.6 M names as a disk holds them: a few levels of folders, mixed kinds of file, some Start Menu shortcuts.
+    fn big() -> Index {
+        let mut idx = Index::new();
+        let mut put = |rec: u64, parent: u64, name: &str| idx.insert(rec, parent, name);
+        for (i, n) in ["Users", "Alice", "src", "ProgramData", "Start Menu", "Programs", "WinSxS"].iter().enumerate() {
+            put(10 + i as u64, [0, 10, 11, 0, 13, 14, 0][i], n);
+        }
+        const DIRS: u64 = 40_000;
+        for d in 0..DIRS {
+            put(100 + d, if d < 40 { [11, 12, 16, 10][d as usize % 4] } else { 100 + (d - 40) / 8 }, &format!("folder_{d}"));
+        }
+        for i in 0..1_600_000u64 {
+            let ext = ["dat", "txt", "dll", "png", "js", "exe", "mp3", "json"][i as usize % 8];
+            let parent = if i % 4000 == 5 { 15 } else { 100 + (i * 7919) % DIRS };
+            let ext = if parent == 15 { "lnk" } else { ext };
+            put(100 + DIRS + i, parent, &format!("Some_File_Name_{i}.{ext}"));
+        }
+        idx
+    }
+
+    // cargo test --release bench_typing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bench_typing_over_1_6m_names() {
+        let idx = big();
+        for q in ["e", "s", "name", "some_file", "name_77", "name_123456", "file exe", "folder_12", "zzzz"] {
+            let terms = split_terms(q);
+            let mut times: Vec<_> = (0..7)
+                .map(|_| {
+                    let t = Instant::now();
+                    std::hint::black_box(render(&idx, 'C', &terms, &[]));
+                    t.elapsed()
+                })
+                .collect();
+            times.sort();
+            eprintln!("{q:?}: {} hits, median {:?}, worst {:?}", query(&idx, 'C', &terms, &[]).1, times[3], times[6]);
+        }
     }
 
     // cargo test --release -- --ignored --nocapture

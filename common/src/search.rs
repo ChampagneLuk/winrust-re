@@ -302,7 +302,8 @@ pub fn pin_first(paths: &mut Vec<String>, q: &str, pins: &[String], exists: impl
     for pin in pins {
         let l = pin.to_lowercase();
         let file = l.rsplit('\\').next().unwrap_or(&l);
-        if !terms.iter().all(|t| file.contains(t.as_str())) || front.iter().any(|f| f.eq_ignore_ascii_case(pin)) {
+        let holds = |t: &String| t.strip_prefix('*').filter(|e| e.starts_with('.')).map_or_else(|| file.contains(t.as_str()), |e| file.ends_with(e)); // as the service: `*.mp3` is an extension
+        if !terms.iter().all(holds) || front.iter().any(|f| f.eq_ignore_ascii_case(pin)) {
             continue;
         }
         match paths.iter().position(|p| p.eq_ignore_ascii_case(pin)) {
@@ -407,6 +408,8 @@ mod tests {
         assert_eq!(paths[0], r"A:\Games\XboxPcApp.exe");
         assert_eq!(pin_first(&mut vec![], "xbox steam", &pins, |_| true), 0);
         assert_eq!(pin_first(&mut vec![], "   ", &pins, |_| true), 0);
+        assert_eq!(pin_first(&mut vec![], "*.exe xbox", &pins, |_| true), 1);
+        assert_eq!(pin_first(&mut vec![], "*.lnk", &pins, |_| true), 0);
     }
 
     #[test]
