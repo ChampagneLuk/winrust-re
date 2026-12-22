@@ -36,8 +36,9 @@ pub(crate) unsafe fn tile_windows() {
     TileWindows(null_mut(), MDITILE_VERTICAL, &wa, wins.len() as u32, wins.as_ptr());
 }
 
-unsafe fn click(h: i32, left: bool, mid: bool) {
+pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
     match h {
+        MORE if left => more::toggle(), // the app buttons that did not fit
         SEARCH if left => search_toggle(),
         // Task view: our own (`ui::taskview`): the windows of the desktop live, the virtual desktops in a row (#83, #120)
         TASKVIEW if left => taskview_toggle(),

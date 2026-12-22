@@ -81,6 +81,7 @@ mod snap;
 mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
 mod launch;
+mod more; // the app buttons that did not fit: the popup of "+N"
 mod jumpdest; // the apps' own jump lists (tasks, categories) from CustomDestinations
 mod jumplist;
 mod wndproc;
@@ -289,6 +290,7 @@ unsafe fn tip_text(h: i32) -> String {
     match h {
         SEARCH => "Search".into(),
         TASKVIEW => t!("Представление задач", "Task View", ja: "タスク ビュー", pt: "Visão de Tarefas").into(),
+        MORE => more::tip(),
         TRASH => t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站").into(),
         POW_R => t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启").into(),
         POW_S => t!("Завершение работы", "Shut down", ja: "シャットダウン", pt: "Desligar", zh: "关机").into(),

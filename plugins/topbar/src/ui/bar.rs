@@ -16,6 +16,7 @@ use super::gfx::{self, Align, Canvas, Font, Gfx, Rect, Rgba, Rgn, Surface};
 use super::icons;
 
 mod painter;
+pub use painter::cell_badges;
 use painter::*;
 
 /// Hit-test results and motion keys. App buttons are `>= 1` (their index in the button list, Start is 0); the tray's chevron
@@ -26,6 +27,8 @@ pub mod keys {
     pub const TASKVIEW: i32 = -14;
     /// The Recycle Bin button, after Task view.
     pub const TRASH: i32 = -40;
+    /// The "+N" button after the app buttons that fit: the ones that do not are in its popup.
+    pub const MORE: i32 = -41;
     pub const CLOCK: i32 = -4;
     pub const LANG: i32 = -6;
     pub const WIFI_I: i32 = -7;
@@ -239,6 +242,8 @@ pub struct View {
     pub align_left: bool,
     /// A classic or floating bottom bar as long as its contents (never under 240), in the middle (`fit-content.txt`).
     pub fit: bool,
+    /// The app icons get smaller before any app button goes under "+N" (the "Shrink icons when they do not fit" switch).
+    pub shrink: bool,
     /// Start stands at the far end of the bar, before the gear, instead of among the app buttons (#181).
     pub start_left: bool,
     /// Visibility of gear, search, Task view, input language, restart and shutdown.
@@ -311,6 +316,8 @@ pub struct Live {
     pub tray: bool,
     /// Task view is open.
     pub task: bool,
+    /// The popup of the "+N" button is open.
+    pub more: bool,
     /// The app button whose jump list is open (`.app.ctxa`).
     pub jump: Option<i32>,
     /// The bar is slid away (auto-hide, a fullscreen window).
@@ -333,6 +340,8 @@ pub enum Kind {
     Trash,
     Start,
     App,
+    /// "+N": the app buttons that did not fit, in a popup.
+    More,
     Chevron,
     Tray,
     /// A segment of the load capsule.
@@ -379,6 +388,10 @@ pub struct Layout {
     pub natural: f32,
     /// Centres of the three icons inside the quick settings button (Wi-Fi, volume, battery), with their keys.
     pub qs: Vec<(i32, f32, f32)>,
+    /// The app buttons did not fit at their own size: they are the smaller ones (`.dks`), and so are their icons.
+    pub small: bool,
+    /// How many apps, the last of `View::apps`, have no button: they are behind "+N".
+    pub hidden: usize,
 }
 
 const FONT_LANG: Font = Font::new(12.0, 600).tracking(0.03);
@@ -565,17 +578,46 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     let gap_left = if vert { 2.0 } else { 0.0 };
     let mut gs = groups(g, v, &sh, None, clock_extra);
     let (mut l1, mut l2, mut l3) = (group_len(&gs[0], gap_left), group_len(&gs[1], gap_mid), group_len(&gs[2], gap_right));
-    // too long for the bar: the app buttons give way, first by shrinking, then (nothing to scroll to yet: ponytail, an overflow
-    // menu would be the way) the last ones are left off, so that nothing overlaps the right group or leaves the screen. The dock
-    // is as long as its content, so its limit is the screen.
+    // too long for the bar: the app buttons give way, so that nothing overlaps the right group or leaves the screen. First the
+    // icons get smaller (`.dks`, when the settings let them), then the last buttons go under "+N". The dock is as long as its
+    // content, so its limit is the screen. A vertical bar has no "+N" in the design: its buttons shrink evenly and the last
+    // ones are left off, as before.
+    // The room is what the design's 1440 px screen gives: its dock holds 14 apps (16 smaller ones), its other bars 9 (11),
+    // because the centre group stays in the middle of the bar, `CLEAR` of the wider of its neighbours, instead of sliding
+    // aside to make room. (A bar with a very long right group would have next to no room that way: it keeps half of what
+    // there is beside the groups, and its buttons do slide aside.) Buttons on the left and a bar as long as its contents
+    // have nothing to keep in the middle: their room is what the other groups leave.
     let pad = if dock { 8.0 } else { 10.0 };
     let n = v.apps.len();
     let room = match bar_len {
-        Some(len) => len - 2.0 * pad - l1 - l3 - if !vert && v.align_left && l1 > 0.0 { 12.0 } else { 0.0 },
-        None if (if vert { v.screen.1 } else { v.screen.0 }) > 0.0 => (if vert { v.screen.1 } else { v.screen.0 }) - 2.0 * pad - l1 - l3 - 40.0, // 40: the dock's own spacers, and some air
+        Some(len) => {
+            let beside = len - 2.0 * pad - l1 - l3 - if !vert && v.align_left && l1 > 0.0 { 12.0 } else { 0.0 };
+            if vert || v.align_left || v.fit { beside } else { (len - 2.0 * pad - 2.0 * (l1.max(l3) + CLEAR)).max(beside / 2.0).min(beside) }
+        }
+        // a side dock: its own spacers, and some air; a bottom one: its spacers (18) and 40 px to each side of the screen
+        None if (if vert { v.screen.1 } else { v.screen.0 }) > 0.0 => (if vert { v.screen.1 } else { v.screen.0 }) - 2.0 * pad - l1 - l3 - if vert { 40.0 } else { 18.0 + 80.0 },
         None => f32::INFINITY,
     };
-    if n > 0 && l2 > room {
+    let (mut small, mut hidden) = (false, 0);
+    if n > 0 && l2 > room && !vert {
+        let head = mid_head(v, dock);
+        let len = |main: f32, shown: usize, more: Option<f32>| group_len(&gs[1][..head], gap_mid) + shown as f32 * (gap_mid + main) + more.map_or(0.0, |w| gap_mid + w);
+        let (own, less) = (gs[1][head].main, (if dock { 44.0 } else { 36.0 } + v.app_gap).min(gs[1][head].main));
+        small = v.shrink;
+        let main = if small { less } else { own };
+        // "+N" is as wide as an app button of the dock (48, 44 among the smaller ones) and 42 on the other bars
+        let more = if !dock { 42.0 } else if small { 44.0 } else { 48.0 };
+        let shown = if small && len(main, n, None) <= room { n } else { (0..n).rev().find(|&k| len(main, k, Some(more)) <= room).unwrap_or(0) };
+        hidden = n - shown;
+        gs[1].truncate(head + shown);
+        for c in &mut gs[1][head..] {
+            (c.main, c.cross) = (main, if dock && small { 48.0 } else { c.cross });
+        }
+        if hidden > 0 {
+            gs[1].push(Cell::btn(Kind::More, MORE, 0, more, if !dock { 42.0 } else if small { 48.0 } else { 56.0 }));
+        }
+        l2 = group_len(&gs[1], gap_mid);
+    } else if n > 0 && l2 > room {
         let head = mid_head(v, dock);
         let cur = gs[1][head].main;
         let shrink = ((l2 - room) / n as f32).ceil();
@@ -656,11 +698,21 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     }
     lay.bar = if vert { Rect::new(0.0, 0.0, thick, len) } else { Rect::new(0.0, 0.0, len, thick) };
     lay.natural = 2.0 * pad + l1 + l2 + l3 + 2.0 * FIT_GAP;
+    (lay.small, lay.hidden) = (small, hidden);
     lay
+}
+
+/// What "+N" shows for the `hidden` last apps it stands for: the dot when one of them runs, the attention look when one asks.
+#[must_use]
+pub fn behind_more(v: &View, hidden: usize) -> (bool, bool) {
+    let hid = &v.apps[v.apps.len().saturating_sub(hidden)..];
+    (hid.iter().any(|a| a.wins > 0), hid.iter().any(|a| a.flash))
 }
 
 /// The room between the groups of a bar that fits its contents, and how short it may get.
 const FIT_GAP: f32 = 12.0;
+/// How far the centre group keeps from the wider of its neighbours while it stands in the middle of the bar.
+const CLEAR: f32 = 20.0;
 pub const FIT_MIN: f32 = 240.0;
 
 impl Layout {
@@ -685,7 +737,9 @@ impl Layout {
     #[must_use]
     pub fn rect_of(&self, key: i32) -> Option<Rect> {
         let key = if matches!(key, WIFI_I | VOL_I | BAT_I) { SYS_GRP } else { key };
-        self.items.iter().find(|i| i.key == key).map(|i| i.rect)
+        // an app behind "+N" is where that button is: its jump list, its previews and its window's minimize animation go there
+        let of = |key: i32| self.items.iter().find(|i| i.key == key).map(|i| i.rect);
+        of(key).or_else(|| of(MORE).filter(|_| key >= 1))
     }
 
     /// The centre of an element along the bar, for its tooltip and menus; quick settings icons have their own.
@@ -1190,6 +1244,7 @@ impl Bar {
                 Kind::Qs => (live.qs, 0.13),
                 Kind::Clock => (live.cal, 0.13),
                 Kind::TaskView => (live.task, 0.11),
+                Kind::More => (live.more, 0.0),
                 _ => (false, 0.0),
             };
             match it.kind {
@@ -1203,6 +1258,8 @@ impl Bar {
                     let len = if pressed { 20.0 } else if hover || on { 26.0 } else { 16.0 };
                     m.go(key, SHD_PILL, len, now, 300, SPRING);
                 }
+                // `.ovt`: the chip goes from 8 % of the ink to 14 % under the pointer and while its popup is open (`.14s ease`)
+                Kind::More => m.go(key, BG, f32::from(hover || open), now, 140, EASE),
                 Kind::App => {
                     let a = &v.apps[it.idx];
                     m.go(key, BG, if a.active || live.jump == Some(key) { 0.11 } else { 0.0 }, now, 250, EASE);

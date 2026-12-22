@@ -126,8 +126,47 @@ pub(crate) const APPS: [(&str, u32, usize, &str); 8] = [
     ("Telegram", 0x3fb4ea, 1, r"C:\Windows\System32\control.exe"),
 ];
 
+/// The apps the design adds to those eight to fill the bar past its room (`apps=<n>`): name, windows, an exe for the icon.
+const MORE_APPS: [(&str, usize, &str); 18] = [
+    ("Terminal", 1, r"C:\Windows\System32\cmd.exe"),
+    ("Settings", 0, r"C:\Windows\System32\control.exe"),
+    ("Photos", 0, r"C:\Windows\System32\mspaint.exe"),
+    ("Notepad", 1, r"C:\Windows\System32\notepad.exe"),
+    ("Calculator", 0, r"C:\Windows\System32\calc.exe"),
+    ("Calendar", 0, r"C:\Windows\System32\mmc.exe"),
+    ("Paint", 0, r"C:\Windows\System32\mspaint.exe"),
+    ("Maps", 0, r"C:\Windows\System32\magnify.exe"),
+    ("Weather", 0, r"C:\Windows\System32\perfmon.exe"),
+    ("Store", 0, r"C:\Windows\System32\msinfo32.exe"),
+    ("Clock", 0, r"C:\Windows\System32\resmon.exe"),
+    ("Snipping Tool", 0, r"C:\Windows\System32\SnippingTool.exe"),
+    ("Mail", 1, r"C:\Windows\System32\charmap.exe"),
+    ("Media Player", 0, r"C:\Windows\System32\dxdiag.exe"),
+    ("Sticky Notes", 0, r"C:\Windows\System32\osk.exe"),
+    ("Camera", 0, r"C:\Windows\System32\cleanmgr.exe"),
+    ("Disk map", 0, r"C:\Windows\System32\dfrgui.exe"),
+    ("Video player", 0, r"C:\Windows\System32\taskmgr.exe"),
+];
+
+/// The demo's app `i` (0..): the mockup's eight, then the design's eighteen more, then those again.
+pub(crate) fn demo_app(i: usize) -> (&'static str, u32, usize, &'static str) {
+    match i.checked_sub(APPS.len()) {
+        None => APPS[i],
+        Some(k) => {
+            let (name, wins, exe) = MORE_APPS[k % MORE_APPS.len()];
+            (name, 0x8a90a2, wins, exe)
+        }
+    }
+}
+
+thread_local! {
+    /// What the popup of "+N" lists in a picture (`--render-panel more`).
+    static MORE_ROWS: RefCell<Vec<ui::more_popup::Row>> = const { RefCell::new(Vec::new()) };
+}
+
 fn key_of(name: &str) -> i32 {
     match name {
+        "more" => MORE,
         "gear" => GEAR,
         "search" => SEARCH,
         "taskview" => TASKVIEW,
@@ -259,6 +298,7 @@ pub(crate) unsafe fn render(args: &[String]) {
                 "bottom" | "left" | "right" => side = Side::parse(a),
                 "light" | "dark" => {} // the mode: set once in main
                 "nodot" | "net" | "netoff" => {} // read above
+                "noshrink" => {} // the "Shrink icons" switch is off: read where the view is made
                 s => style = Style::parse(s),
             },
         }
@@ -273,14 +313,14 @@ pub(crate) unsafe fn render(args: &[String]) {
     // through the function that decides the live bar's: with `nocombine` every window has its own
     let win = |i: usize, k: usize| (i * 16 + k + 1) as HWND;
     let pinned = (0..n_apps).map(|i| {
-        let wins = desk.map_or(APPS[i % APPS.len()].2, |d| crate::desks_demo::windows_of(i, d));
+        let wins = desk.map_or(demo_app(i).2, |d| crate::desks_demo::windows_of(i, d));
         Btn { pin: Some(i), wins: (0..wins).map(|k| win(i, k)).collect(), icon: null_mut(), app: 0 }
     });
     let apps: Vec<barui::AppView> = btns_of(pinned.collect(), nocombine, &mut Vec::new(), |_| null_mut())
         .iter()
         .map(|b| {
             let i = b.pin.unwrap_or(0);
-            let (_, color, _, exe) = APPS[i % APPS.len()];
+            let (name, color, _, exe) = demo_app(i);
             let active = b.wins.contains(&win(1, 0));
             barui::AppView {
                 icon: icon(exe),
@@ -290,7 +330,7 @@ pub(crate) unsafe fn render(args: &[String]) {
                 color: ui::gfx::Rgba::hex(color),
                 mark: (markc == Some(i)).then(|| ui::gfx::Rgba::hex(0xf472b6)),
                 overlay: wicon(std::ptr::null_mut()),
-                count: if APPS[i % APPS.len()].0 == "Discord" { discord } else { 0 },
+                count: if name == "Discord" { discord } else { 0 },
             }
         })
         .collect();
@@ -308,6 +348,7 @@ pub(crate) unsafe fn render(args: &[String]) {
         size,
         align_left: args.iter().any(|a| a == "alignl"),
         fit: args.iter().any(|a| a == "fit"),
+        shrink: !args.iter().any(|a| a == "noshrink"),
         start_left: args.iter().any(|a| a == "startl"),
         buttons: [true; 6],
         recycle: false,
@@ -351,6 +392,7 @@ pub(crate) unsafe fn render(args: &[String]) {
         lang: open == "lang",
         tray: open == "tray",
         task: open == "taskview",
+        more: open == "more",
         jump: None,
         hidden: false,
         drag: None,
@@ -474,6 +516,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut notes_arg, mut expand, mut reply_text, mut pops_arg) = ("demo", "", None::<&str>, "msg,shot,cal");
     let (mut dnd_flag, mut undo_flag) = (false, false);
     let (mut n_wins, mut recent, mut kind, mut n_desks) = (3usize, false, "ctx", 2usize);
+    let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
@@ -523,6 +566,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             Some(("expand", v)) => expand = Box::leak(v.to_string().into_boxed_str()),
             Some(("reply", v)) => reply_text = Some(Box::leak(v.to_string().into_boxed_str())),
             Some(("pops", v)) => pops_arg = Box::leak(v.to_string().into_boxed_str()),
+            Some(("apps", v)) => n_apps = v.parse().unwrap_or(8),
+            Some(("attn", v)) => attn = v.parse().ok(),
             _ => match a.as_str() {
                 "dnd" => dnd_flag = true,
                 "undo" => undo_flag = true,
@@ -541,6 +586,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 "recent" => recent = true,
                 "island" => {} // `settings:widgets island`: read where the switches are set
                 "nokill" => {} // `jumplist nokill`: "End process" is switched off; read where the jump list is made
+                "noshrink" => {} // `more noshrink`: the "Shrink icons" switch is off; read where the view is made
                 "bottom" | "left" | "right" => side = Side::parse(a),
                 "light" | "dark" => {} // the mode: set once in main
                 s => style = Style::parse(s),
@@ -589,10 +635,10 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         let ic = if std::path::Path::new(path).exists() { item_icon(path, icon_load_px(0, scale)) } else { null_mut() };
         wicon(ic)
     };
-    let apps: Vec<barui::AppView> = (0..8)
+    let apps: Vec<barui::AppView> = (0..n_apps)
         .map(|i| {
-            let (_, color, wins, exe) = APPS[i % APPS.len()];
-            barui::AppView { icon: icon(exe), wins, active: i == 1, flash: false, color: ui::gfx::Rgba::hex(color), mark: None, overlay: wicon(std::ptr::null_mut()), count: 0 }
+            let (_, color, wins, exe) = demo_app(i);
+            barui::AppView { icon: icon(exe), wins, active: i == 1, flash: attn == Some(i), color: ui::gfx::Rgba::hex(color), mark: None, overlay: wicon(std::ptr::null_mut()), count: 0 }
         })
         .collect();
     // the load capsule's card: the mockup's made-up minute, under high load with `state=hot`
@@ -613,6 +659,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         size: if what == "load" { bar_size } else { 1 },
         align_left: false,
         fit: false,
+        shrink: !args.iter().any(|a| a == "noshrink"),
         start_left: false,
         buttons: [true; 6],
         recycle: false,
@@ -653,6 +700,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         qs: what == "quick" || what == "wifi",
         cal: what == "calendar",
         task: what == "taskview",
+        more: what == "more",
         jump: (what == "jumplist").then_some(at),
         ..Default::default()
     };
@@ -741,6 +789,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         ("settings" | "toast", _) => GEAR,
         ("load", _) => load_key,
         ("tray2", _) => TAPP2,
+        ("more", _) => MORE,
         _ => TAPP,
     };
     let r = bar.screen_rect(key).unwrap_or((0, 0, 0, 0));
@@ -801,6 +850,11 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 (_, _, Some(d)) => panel.dragging(d[0] as usize, d[1] as usize, d[2]),
                 _ => panel,
             })
+        } else if what == "more" {
+            // the popup of "+N": the apps the bar above left off (`apps=<n>`, `noshrink`, `attn=<app>`), as the live one lists them
+            let n = view.apps.len();
+            MORE_ROWS.set((n - bar.layout().hidden..n).map(|i| ui::more_popup::Row { app: view.apps[i].clone(), name: demo_app(i).0.into(), key: i as i32 + 1 }).collect());
+            Box::new(ui::more_popup::MorePanel::new(|| MORE_ROWS.with_borrow(Clone::clone), |_, _| {}, 16.0 - (r.1 - p.rest.1) as f32 / scale))
         } else if what == "popups" {
             Box::new(ui::tray_popup::TrayPanel::new(demo_cells, |_, _, _| {})) // not shown: `render_popups` takes over
         } else if what == "alarms" {

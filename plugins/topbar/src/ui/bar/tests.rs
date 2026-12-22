@@ -7,6 +7,7 @@ fn view(apps: usize) -> View {
         size: 1,
         align_left: false,
         fit: false,
+        shrink: true,
         start_left: false,
         buttons: [true; 6],
         recycle: false,
@@ -690,11 +691,146 @@ fn a_charging_battery_fills_bar_by_bar_and_wants_a_frame_only_at_its_steps() {
 #[test]
 fn a_chosen_app_icon_size_is_drawn_and_loaded_at_that_size() {
     // Auto is the design's own: 30 dip (the dock's 40), from a 64 px picture
-    assert_eq!([painter::icon_size(0, false), painter::icon_size(0, true)], [30.0, 40.0]);
+    assert_eq!([painter::icon_size(0, false, false), painter::icon_size(0, true, false)], [30.0, 40.0]);
     assert_eq!([crate::icon_load_px(0, 1.0), crate::icon_load_px(0, 1.5)], [64, 96]);
     // a size of the row is that size in every style, and its picture is the shell's own for it on this screen: none is stretched
     for px in winrust_common::style::APP_ICON_SIZES.into_iter().skip(1) {
-        assert_eq!([painter::icon_size(px, false), painter::icon_size(px, true)], [f32::from(px); 2], "{px}");
+        assert_eq!([painter::icon_size(px, false, false), painter::icon_size(px, true, false)], [f32::from(px); 2], "{px}");
     }
     assert_eq!([crate::icon_load_px(16, 1.0), crate::icon_load_px(20, 1.25), crate::icon_load_px(32, 1.5)], [16, 25, 48]);
+}
+
+/// The app buttons of a layout along a horizontal bar: (key, x, width, height), and the "+N" button's rect.
+fn apps_of(l: &Layout) -> (Vec<(i32, f32, f32, f32)>, Option<Rect>) {
+    (l.items.iter().filter(|i| i.kind == Kind::App).map(|i| (i.key, i.rect.x, i.rect.w, i.rect.h)).collect(), l.items.iter().find(|i| i.kind == Kind::More).map(|i| i.rect))
+}
+
+fn lay_1440(g: &mut Gfx, v: &View) -> Layout {
+    let sh = shape(v.style, v.side, v.size);
+    layout(g, v, &sh, sh.thick, (!sh.dock).then_some(1440.0), 0.0)
+}
+
+fn com() -> Gfx {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    Gfx::new(1.0).expect("direct2d")
+}
+
+/// The design's 1440 px screen: its dock holds 14 apps as they are and 16 smaller ones, its other bars 9 and 11; one more
+/// and the last go under "+N".
+#[test]
+fn icons_get_smaller_before_any_button_goes_under_plus_n_and_the_designs_screen_holds_what_the_design_says() {
+    let mut g = com();
+    for (style, fit, small, (w, h), (sw, sh_), more) in [(Style::Dock, 14, 16, (52.0, 56.0), (44.0, 48.0), (44.0, 48.0)), (Style::Classic, 9, 11, (42.0, 42.0), (36.0, 42.0), (42.0, 42.0)), (Style::Floating, 9, 11, (42.0, 42.0), (36.0, 42.0), (42.0, 42.0))] {
+        for n in 1..=30usize {
+            let l = lay_1440(&mut g, &View { style, ..view(n) });
+            let (apps, plus) = apps_of(&l);
+            let at = format!("{style:?} {n}");
+            assert_eq!(l.small, n > fit, "{at}");
+            assert_eq!(l.hidden, if n > small { n - apps.len() } else { 0 }, "{at}");
+            assert_eq!(plus.is_some(), n > small, "{at}");
+            assert!(apps.iter().all(|a| (a.2, a.3) == if n > fit { (sw, sh_) } else { (w, h) }), "{at} {apps:?}");
+            // the buttons that stay are the first ones, with the keys they always had
+            assert_eq!(apps.iter().map(|a| a.0).collect::<Vec<_>>(), (1..=(n - l.hidden) as i32).collect::<Vec<_>>(), "{at}");
+            if let Some(p) = plus {
+                assert!(l.hidden >= 2, "\"+1\" would take the place of the one button it hides: {at}");
+                assert_eq!((p.w, p.h), more, "{at}");
+                let last = apps.last().expect("some buttons stay");
+                assert!(p.x >= last.1 + last.2 && p.x + p.w <= l.rect_of(CLOCK).unwrap().x && l.bar.w <= 1440.0, "after the last button, clear of the right group, on the screen: {at}");
+                // a hidden button's key leads to "+N": that is where its jump list opens and its window flies when minimized
+                assert_eq!((l.rect_of(n as i32), l.hit(p.cx(), p.cy())), (Some(p), MORE), "{at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn with_the_switch_off_icons_never_shrink_and_plus_n_comes_sooner() {
+    let mut g = com();
+    for (style, fit, size) in [(Style::Dock, 14, (52.0, 56.0)), (Style::Classic, 9, (42.0, 42.0))] {
+        for n in 1..=30usize {
+            let l = lay_1440(&mut g, &View { style, shrink: false, ..view(n) });
+            let (apps, plus) = apps_of(&l);
+            assert!(!l.small && apps.iter().all(|a| (a.2, a.3) == size), "{style:?} {n} {apps:?}");
+            assert_eq!((l.hidden > 0, plus.is_some()), (n > fit, n > fit), "{style:?} {n}");
+            assert!(plus.is_none_or(|p| (p.w, p.h) == if style == Style::Dock { (48.0, 56.0) } else { (42.0, 42.0) }));
+        }
+    }
+}
+
+/// The switch and the whole of this change are about a bar that is short of room: one whose buttons fit is laid out to the
+/// pixel as it always was, whichever way the switch stands.
+#[test]
+fn a_bar_whose_buttons_fit_is_laid_out_as_it_always_was_whichever_way_the_switch_stands() {
+    let mut g = com();
+    for style in style::ALL {
+        for side in [Side::Bottom, Side::Left, Side::Right] {
+            for (align_left, fit) in [(false, false), (true, false), (false, true)] {
+                let v = View { style, side, align_left, fit, ..view(8) };
+                let sh = shape(style, side, 1);
+                let lay = |g: &mut Gfx, v: &View| layout(g, v, &sh, sh.thick, (!sh.dock).then_some(if sh.vert { 900.0 } else { 1440.0 }), 0.0);
+                let (on, off) = (lay(&mut g, &v), lay(&mut g, &View { shrink: false, ..v.clone() }));
+                let rects = |l: &Layout| l.items.iter().map(|i| (i.key, i.rect)).collect::<Vec<_>>();
+                assert_eq!((rects(&on), on.bar, on.small, on.hidden), (rects(&off), off.bar, false, 0), "{style:?} {side:?}");
+                assert!(on.items.iter().all(|i| i.kind != Kind::More));
+                let b = on.rect_of(1).unwrap();
+                assert!(sh.vert || (b.w, b.h) == if sh.dock { (52.0, 56.0) } else { (42.0, 42.0) }, "{style:?} {side:?} {b:?}");
+            }
+        }
+    }
+    // the mockup's own bar, to the pixel: `classic_bar_matches_the_mockup_numbers` holds the numbers
+}
+
+/// The design has no "+N" for a bar on the left or the right: its buttons shrink evenly and the last are left off, as before.
+#[test]
+fn a_vertical_bar_has_no_plus_n() {
+    let mut g = com();
+    for style in style::ALL {
+        for side in [Side::Left, Side::Right] {
+            let sh = shape(style, side, 1);
+            let l = layout(&mut g, &View { style, side, ..view(60) }, &sh, sh.thick, (!sh.dock).then_some(900.0), 0.0);
+            assert!(l.items.iter().all(|i| i.kind != Kind::More) && l.hidden == 0 && !l.small, "{style:?} {side:?}");
+        }
+    }
+}
+
+#[test]
+fn plus_n_runs_when_a_hidden_app_runs_and_asks_when_a_hidden_app_asks() {
+    let mut v = view(20);
+    for a in &mut v.apps {
+        a.wins = 0;
+    }
+    assert_eq!(behind_more(&v, 9), (false, false));
+    v.apps[10].flash = true; // a button that is on the bar: its own business
+    v.apps[10].wins = 1;
+    assert_eq!(behind_more(&v, 9), (false, false));
+    v.apps[11].wins = 2;
+    assert_eq!(behind_more(&v, 9), (true, false));
+    v.apps[19].flash = true;
+    assert_eq!(behind_more(&v, 9), (true, true));
+    assert_eq!(behind_more(&v, 0), (false, false), "no \"+N\": nothing behind it");
+}
+
+#[test]
+fn icons_of_shrunken_buttons_are_the_designs_26_and_32_unless_a_smaller_size_was_chosen() {
+    assert_eq!((icon_size(0, false, false), icon_size(0, false, true), icon_size(0, true, false), icon_size(0, true, true)), (30.0, 26.0, 40.0, 32.0));
+    assert_eq!((icon_size(20, false, true), icon_size(20, true, true), icon_size(32, false, true)), (20.0, 20.0, 26.0));
+}
+
+#[test]
+fn plus_n_lights_under_the_pointer_and_while_its_popup_is_open() {
+    let mut b = bar();
+    let v = View { style: Style::Dock, ..view(26) };
+    b.frame(&v, &live(0));
+    let p = b.layout().rect_of(MORE).expect("26 apps: the dock has \"+N\"");
+    assert_eq!(b.layout().hit(p.cx(), p.cy()), MORE);
+    assert!(!b.frame(&v, &live(2_000)).busy && b.motion.val(MORE, BG, 2_000) == 0.0, "at rest it asks for no frames");
+    b.frame(&v, &Live { hot: MORE, ..live(3_000) });
+    assert!(!b.frame(&v, &Live { hot: MORE, ..live(4_000) }).busy && b.motion.val(MORE, BG, 4_000) == 1.0, "lit under the pointer, and still");
+    b.frame(&v, &live(5_000));
+    b.frame(&v, &Live { more: true, ..live(6_000) });
+    assert!(!b.frame(&v, &Live { more: true, ..live(7_000) }).busy && b.motion.val(MORE, BG, 7_000) == 1.0, "lit while its popup is open, and still");
+    b.frame(&v, &live(8_000));
+    assert!(!b.frame(&v, &live(9_000)).busy && b.motion.val(MORE, BG, 9_000) == 0.0, "and dark again once it closed");
 }

@@ -91,7 +91,8 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
                     }
                 }
                 Kind::ShowDesk => shd(c, it, bar, v, m, now, look, pal, vert),
-                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon),
+                Kind::App => app(c, &placed(it), &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small)),
+                Kind::More => more(c, it, lay, v, m, now, pal, dock),
                 _ => button(c, it, lay, v, live, m, pal, dock, vert),
             }
         }
@@ -114,7 +115,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
             c.fill(r, 12.0, pal.bg.alpha(0.96 * lift));
             c.fill(r, 12.0, Rgba::white(0.1 * lift));
             c.ring(r, 12.0, 1.0, pal.line.fade(lift));
-            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, v.icon);
+            app(c, &at, &v.apps[it.idx], m, now, pal, dock, vert, left, (v.icon, lay.small));
         });
     }
 }
@@ -311,7 +312,7 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
         Kind::Clock => clock(c, r, v, pal, dock, vert, (m, now)),
         Kind::Rec => rec_button(c, r, v, a, vert, now),
         Kind::Alarm => alarm_pill(c, r, v, (a, live.alarm), pal, vert, now),
-        Kind::App | Kind::ShowDesk | Kind::Mon => {}
+        Kind::App | Kind::More | Kind::ShowDesk | Kind::Mon => {}
     }
 }
 
@@ -467,16 +468,57 @@ fn badge(c: &mut Canvas<'_>, at: Rect, v: &View, pal: &Palette, t: f32) {
 }
 
 /// The side of an app icon, in dips: the size chosen in the "App icons" row, or with Auto (0) the design's 30 (the dock's 40).
-pub(super) fn icon_size(choice: u8, dock: bool) -> f32 {
-    match choice {
+/// Among the smaller buttons of a bar that is too full (`small`, the design's `.dks`) it is 26 at most, the dock's 32.
+pub(super) fn icon_size(choice: u8, dock: bool, small: bool) -> f32 {
+    let own = match choice {
         0 if dock => 40.0,
         0 => 30.0,
         px => f32::from(px),
+    };
+    if small { own.min(if dock { 32.0 } else { 26.0 }) } else { own }
+}
+
+/// "+N" (`.ovb`, `.ovt`): a chip with the number of app buttons that did not fit, where the next icon would stand: 30 high
+/// with corners of 9 and 12 px type, the dock's 36 / 11 / 13 (32 / 10 / 12 among its smaller buttons); at least as wide, 4 px
+/// beside the number. 8 % of the ink with a ring of 8 %, 14 % under the pointer and while its popup is open, the number then
+/// in the text's colour. Under it the dot of a running app (`.xdot`: 4 px, half the ink) when any of the hidden ones runs.
+/// One that asks for attention shows here as it would on its own button: the red dot at the chip's corner, or the accent over
+/// the chip (the design has no look for it).
+#[allow(clippy::too_many_arguments)]
+fn more(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, m: &Motion, now: u64, pal: &Palette, dock: bool) {
+    let (r, on) = (it.rect, m.val(it.key, BG, now));
+    let (side, rad, font) = match (dock, lay.small) {
+        (false, _) => (30.0, 9.0, Font::new(12.0, 600).tabular()),
+        (true, false) => (36.0, 11.0, Font::new(13.0, 600).tabular()),
+        (true, true) => (32.0, 10.0, Font::new(12.0, 600).tabular()),
+    };
+    let label = format!("+{}", lay.hidden);
+    let w = (c.measure(&label, font).ceil() + 8.0).max(side);
+    let chip = Rect::new(r.cx() - w / 2.0, r.y + (r.h - if dock { 6.0 } else { 4.0 } - side) / 2.0, w, side);
+    let (running, flash) = behind_more(v, lay.hidden);
+    c.fill(chip, rad, Rgba::white(0.08 + 0.06 * on));
+    if flash && !style::ATTENTION_DOT.get() {
+        c.fill(chip, rad, pal.accent.alpha(0.4));
+    }
+    c.ring(chip, rad, 1.0, Rgba::white(0.08));
+    c.text(&label, chip, font, pal.dim.mix(pal.text, on), Align::Center);
+    if running {
+        c.fill(Rect::new(r.cx() - 2.0, r.y + r.h - 5.0, 4.0, 4.0), 2.0, Rgba::white(0.5));
+    }
+    if flash && style::ATTENTION_DOT.get() {
+        let p = Rect::new(chip.x + chip.w - 7.0, chip.y - 3.0, 10.0, 10.0);
+        c.fill(p.inset(-2.0), 7.0, pal.bg.alpha(1.0));
+        c.fill(p, 5.0, BADGE_RED);
     }
 }
 
+/// What sits on the icon of an app that has no button on the bar (a cell of the "+N" popup): the same badges as on a button.
+pub fn cell_badges(c: &mut Canvas<'_>, cell: Rect, icon: Rect, a: &AppView) {
+    badges(c, cell, icon, a, a.flash && style::ATTENTION_DOT.get(), &Palette::now());
+}
+
 #[allow(clippy::too_many_arguments)]
-fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, icon: u8) {
+fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &Palette, dock: bool, vert: bool, left: bool, (icon, small): (u8, bool)) {
     let r = it.rect;
     let bg = m.val(it.key, BG, now);
     if bg > 0.0 {
@@ -501,7 +543,7 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
         c.fill(p, 12.0 * pk, Rgba::white(if vert { 0.09 } else { 0.1 } * plate));
     }
     // the icon: 30 px (dock 40) or the size the settings ask for, centred above the indicator strip
-    let size = icon_size(icon, dock);
+    let size = icon_size(icon, dock, small);
     let pad_b = if vert { 0.0 } else if dock { 6.0 } else { 4.0 };
     let (cx, cy) = (r.cx(), r.y + (r.h - pad_b) / 2.0);
     let (ty, zoom, drop) = (m.val(it.key, LIFT, now), m.val(it.key, ZOOM, now), m.val(it.key, DROP, now));
