@@ -146,7 +146,8 @@ struct St {
     purge: Option<Purge>,
     run: bool,              // Run mode (Win+R through the topbar): rows are commands, Enter starts the selected one
     run_src: Vec<run::Src>, // where each row of `results` comes from, in Run mode
-    programs: Vec<String>,  // what Run can start by name (PATH, App Paths): read when Run mode opens
+    programs: Vec<String>,  // what Run can start by name (PATH, App Paths, installed apps): read when Run mode opens
+    apps: Vec<(String, String)>, // the installed apps and what opens each (run::apps)
     ime: Option<(i32, i32, i32)>, // (caret x, composition y, candidate y) for the TSF fallback, see `place_ime`
 }
 thread_local!(static ST: RefCell<St> = RefCell::new(St::default()));
@@ -223,7 +224,8 @@ unsafe fn start_anim(h: HWND) {
 }
 
 const WM_PROGRAMS: u32 = WM_APP + 11;
-static PROGRAMS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+type Programs = (Vec<String>, Vec<(String, String)>);
+static PROGRAMS: std::sync::Mutex<Option<Programs>> = std::sync::Mutex::new(None);
 
 /// Reads what Run can start by name (PATH, App Paths) on a thread of its own: a slow folder on PATH (a network share) must never
 /// delay the card. The suggestions use the previous list until this one is in; at most one scan runs, across reopens.
@@ -235,7 +237,11 @@ fn refresh_programs(h: HWND) {
     }
     let hw = h as isize;
     let started = std::thread::Builder::new().spawn(move || {
-        *PROGRAMS.lock().unwrap() = Some(run::programs());
+        let (mut names, apps) = (run::programs(), run::apps());
+        names.extend(apps.iter().map(|a| a.0.clone())); // suggested like any program, after the ones with a command
+        names.sort_by_cached_key(|s| s.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        *PROGRAMS.lock().unwrap() = Some((names, apps));
         BUSY.store(false, Relaxed);
         unsafe { PostMessageW(hw as HWND, WM_PROGRAMS, 0, 0) };
     });
@@ -471,32 +477,86 @@ fn open_path(p: String) {
 /// Run mode: starts the selected row (the typed text unless another row was picked), from the user's folder
 /// like the Windows Run box. Only what started goes into the history.
 unsafe fn run_selected(h: HWND, line: &str, admin: bool) {
-    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
-    let (file, args) = run::split_cmd(&run::expand(line), |p| std::path::Path::new(p).exists());
+    let (mut file, mut args) = run::split_cmd(&run::expand(line), |p| std::path::Path::new(p).exists());
+    // a whole line of several words that is an installed app's name is that app: "Git Bash" is not `git` with "Bash"
+    if let Some(row) = line.trim().contains(' ').then(|| st(|s| run::app_row(line, &s.apps).map(String::from))).flatten() {
+        (file, args) = (row, String::new());
+    }
     if admin && !run::can_admin(&file) {
-        return; // a URL, a folder or a document has nothing to elevate: the card stays
+        return; // a URL, a folder, a document or a Store app has nothing to elevate: the card stays
     }
     AllowSetForegroundWindow(ASFW_ANY); // what starts may come to the front (#272)
     hide(h);
-    let (verb, file_w, args_w, dir_w) = (wide(if admin { "runas" } else { "open" }), wide(&file), wide(&args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
+    let store = file.starts_with(run::APPS_FOLDER) && file.contains('!');
+    if store {
+        let line = line.to_string();
+        std::thread::spawn(move || {
+            if run::activate(&file[run::APPS_FOLDER.len()..]) {
+                run::remember(&line);
+            } else {
+                not_found(&file);
+            }
+        });
+        return;
+    }
+    let Err(error) = start(&file, &args, admin, 0) else { return run::remember(line) };
+    if error == ERROR_CANCELLED {
+    } else if error == ERROR_FILE_NOT_FOUND {
+        // no command of that name: perhaps an installed app has it, the whole line, exactly (#1315). The list is read anew,
+        // off the window's thread.
+        let line = line.to_string();
+        std::thread::spawn(move || {
+            let apps = run::apps();
+            let started = run::app_row(&line, &apps).is_some_and(|row| match row.strip_prefix(run::APPS_FOLDER) {
+                Some(id) => !admin && run::activate(id),
+                None => unsafe { start_on_thread(row, admin) },
+            });
+            if started {
+                run::remember(&line);
+            } else {
+                not_found(&file);
+            }
+        });
+    } else if admin {
+        // elevation failed for a reason of its own (not "the name is wrong"): say what Windows says
+        note(&format!("{file}\n{}", std::io::Error::from_raw_os_error(error as i32)), MB_ICONERROR);
+    } else {
+        not_found(&file);
+    }
+}
+
+/// Starts `file` from the user's folder; the Windows error when it did not start.
+unsafe fn start(file: &str, args: &str, admin: bool, flags: u32) -> Result<(), u32> {
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let (verb, file_w, args_w, dir_w) = (wide(if admin { "runas" } else { "open" }), wide(file), wide(args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
     let mut ei: SHELLEXECUTEINFOW = zeroed();
     ei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-    ei.fMask = SEE_MASK_FLAG_NO_UI;
+    ei.fMask = SEE_MASK_FLAG_NO_UI | flags;
     ei.lpVerb = verb.as_ptr();
     ei.lpFile = file_w.as_ptr();
     ei.lpParameters = if args.is_empty() { null() } else { args_w.as_ptr() };
     ei.lpDirectory = dir_w.as_ptr();
     ei.nShow = SW_SHOWNORMAL;
-    if ShellExecuteExW(&mut ei) != 0 {
-        run::remember(line);
-    } else if admin && GetLastError() != ERROR_CANCELLED {
-        // elevation failed for a reason of its own (not "the name is wrong"): say what Windows says
-        note(&format!("{file}\n{}", std::io::Error::from_raw_os_error(GetLastError() as i32)), MB_ICONERROR);
-    } else if GetLastError() != ERROR_CANCELLED {
-        note(&winrust_common::tf!("Не удалось найти «{}». Проверьте имя и попробуйте ещё раз.", "Windows cannot find '{}'. Make sure you typed the name correctly, and then try again.", ja: "Windows が '{}' を見つけられません。名前が正しいか確認して、もう一度お試しください。", pt: "O Windows não encontrou '{}'. Verifique se digitou o nome corretamente e tente novamente.", zh: "Windows 找不到“{}”。请检查名称拼写是否正确，然后重试。", file), MB_ICONERROR);
-    }
+    if ShellExecuteExW(&mut ei) != 0 { Ok(()) } else { Err(GetLastError()) }
 }
 
+/// `start` on a thread that ends right after: an STA for the shell's handlers, and the shell finishes before it returns.
+unsafe fn start_on_thread(file: &str, admin: bool) -> bool {
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::Shell::SEE_MASK_NOASYNC,
+    };
+    let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+    let started = start(file, "", admin, SEE_MASK_NOASYNC).is_ok();
+    if com {
+        CoUninitialize();
+    }
+    started
+}
+
+fn not_found(file: &str) {
+    note(&winrust_common::tf!("Не удалось найти «{}». Проверьте имя и попробуйте ещё раз.", "Windows cannot find '{}'. Make sure you typed the name correctly, and then try again.", ja: "Windows が '{}' を見つけられません。名前が正しいか確認して、もう一度お試しください。", pt: "O Windows não encontrou '{}'. Verifique se digitou o nome corretamente e tente novamente.", zh: "Windows 找不到“{}”。请检查名称拼写是否正确，然后重试。", file), MB_ICONERROR);
+}
 fn move_sel(delta: isize) {
     st(|s| {
         if s.results.is_empty() || s.rename.is_some() {
@@ -815,9 +875,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         WM_PROGRAMS => {
             let names = PROGRAMS.lock().unwrap().take();
-            if let Some(names) = names {
+            if let Some((names, apps)) = names {
                 let update = st(|s| {
-                    s.programs = names;
+                    (s.programs, s.apps) = (names, apps);
                     // never move a selection or change the command under an open menu
                     s.run && s.ta > 0.0 && s.menu.is_none() && s.sel == 0 && !s.all && !s.text.is_empty()
                 });

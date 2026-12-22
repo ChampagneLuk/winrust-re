@@ -164,13 +164,19 @@ pub(crate) unsafe fn ensure_icons(h: HWND) {
     if need.is_empty() {
         return;
     }
+    // Run mode: a suggested app's name has no icon of its own, its shortcut has
+    let need: Vec<(String, Option<String>)> = st(|s| need.into_iter().map(|p| (s.run.then(|| run::app_row(&p, &s.apps).map(String::from)).flatten(), p)).map(|(row, p)| (p, row)).collect());
     let hw = h as isize;
     std::thread::spawn(move || unsafe {
         use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
-        for p in need {
+        for (p, row) in need {
             let mut fi: SHFILEINFOW = zeroed();
-            let path = wide(&icon_path(&p));
+            let mut found = icon_path(&p);
+            if found == p {
+                found = row.filter(|r| r.ends_with(".lnk")).unwrap_or(found); // a command of that name comes first, as in Run
+            }
+            let path = wide(&found);
             SHGetFileInfoW(path.as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
             if fi.hIcon.is_null() {
                 // no icon of its own (unregistered type, vanished file): the generic one for that extension
