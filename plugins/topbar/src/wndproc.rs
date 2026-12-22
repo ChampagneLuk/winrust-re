@@ -138,10 +138,27 @@ struct ShellHookInfo {
     rc: RECT,
 }
 
+/// Which of the bar's two shell hook windows acts on a code of the "SHELLHOOK" message. The bar's own window is NOT let past
+/// UIPI for it: code 5 (HSHELL_GETMINRECT) carries a pointer the bar writes a rectangle to, and the bar may run elevated, so
+/// only the system and processes of the bar's own rights may send it there. The keys window (`open`) is let past UIPI, because
+/// HSHELL_APPCOMMAND (12) arrives from the unelevated app in front (#574); it acts on that code alone, which carries a number,
+/// and the bar's window leaves 12 to it, so a key is never acted on twice.
+pub(crate) const fn hook_takes(open: bool, code: usize) -> bool {
+    (code == 12) == open
+}
+
 /// HSHELL_GETMINRECT: a window is minimizing / restoring and asks where its taskbar button is: the shrink animation
-/// flies there instead of to the bottom left corner of the screen.
-unsafe fn min_rect(info: *mut ShellHookInfo, _bar: HWND) {
-    let w = (*info).hwnd;
+/// flies there instead of to the bottom left corner of the screen. `info` is an address from a message: it is never
+/// dereferenced. It is read and written through Read/WriteProcessMemory on this process, which fail on memory that is not
+/// there or not writable instead of faulting, and nothing is written unless it names a window.
+unsafe fn min_rect(info: usize) -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+    let me = windows_sys::Win32::System::Threading::GetCurrentProcess();
+    let mut got: ShellHookInfo = zeroed();
+    if ReadProcessMemory(me, info as *const _, (&raw mut got).cast(), size_of::<ShellHookInfo>(), null_mut()) == 0 || IsWindow(got.hwnd) == 0 {
+        return false;
+    }
+    let w = got.hwnd;
     let exe = exe_of(w);
     // the button on the bar of the window's own monitor (the others when it has none there), by the window, else by its exe
     let at = bars::monitor_of(w);
@@ -153,10 +170,51 @@ unsafe fn min_rect(info: *mut ShellHookInfo, _bar: HWND) {
         drop(shown);
         // no button (yet): fly to Start
         if let Some((left, top, right, bottom)) = b.ui.borrow().as_ref().and_then(|u| u.screen_rect(key.map_or(0, |i| i as i32 + 1))) {
-            (*info).rc = RECT { left, top, right, bottom };
-            return;
+            let rc = RECT { left, top, right, bottom };
+            let to = info.wrapping_add(std::mem::offset_of!(ShellHookInfo, rc));
+            return WriteProcessMemory(me, to as *const _, (&raw const rc).cast(), size_of::<RECT>(), null_mut()) != 0;
         }
     }
+    false
+}
+
+/// The hidden window that hears the keyboard's media and launch keys (HSHELL_APPCOMMAND) from apps of any rights: a second
+/// shell hook window, let past UIPI, that acts on that one code (see [`hook_takes`]). Made on the bar's thread.
+pub(crate) unsafe fn create_keys_window() {
+    let (hi, class) = (GetModuleHandleW(null()), wide("WinRustShellKeys"));
+    RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(keys_proc), hInstance: hi, lpszClassName: class.as_ptr(), ..zeroed() });
+    let w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), hi, null());
+    if w.is_null() {
+        return;
+    }
+    ChangeWindowMessageFilterEx(w, SH_MSG.get(), MSGFLT_ALLOW, null_mut());
+    RegisterShellHookWindow(w);
+}
+
+unsafe extern "system" fn keys_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg != 0 && msg == SH_MSG.get() {
+        // any process may send this: only the code without a pointer is looked at, and its lParam is a number
+        let bar = BAR.load(Relaxed) as HWND;
+        if hook_takes(true, wp) && !bar.is_null() && !EXPLORER_UP.load(Relaxed) {
+            return bars::serving(bar, || app_command_run(bar, lp));
+        }
+        return 0;
+    }
+    DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+/// HSHELL_APPCOMMAND: media and launch keys nobody else answers without Explorer.
+unsafe fn app_command_run(bar: HWND, lp: LPARAM) -> LRESULT {
+    let Some(c) = app_command(lp) else { return 0 };
+    match c {
+        AppCmd::Volume(v) => _ = PostMessageW(bar, VOLKEY, v, 0),
+        AppCmd::Media(m) => crate::quick::media(m),
+        AppCmd::Calculator => open(&wide("calc.exe")),
+        AppCmd::ThisPc => open(&wide("shell:MyComputerFolder")),
+        AppCmd::Mail => open(&wide("mailto:")),
+        AppCmd::Search => search_toggle(),
+    }
+    1
 }
 
 /// A bar's window procedure: every bar's messages are handled with that bar being served (see `bars::cur`); the keyboard's
@@ -199,22 +257,12 @@ fn app_command(lp: LPARAM) -> Option<AppCmd> {
 
 unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != 0 && msg == SH_MSG.get() {
-        if wp == 5 && lp != 0 {
-            min_rect(lp as *mut ShellHookInfo, hwnd); // HSHELL_GETMINRECT
-            return 1;
+        // this window is not let past UIPI for the message (see `hook_takes`): what arrives is the system's or of our own rights
+        if !hook_takes(false, wp) {
+            return 0; // HSHELL_APPCOMMAND is the keys window's
         }
-        // HSHELL_APPCOMMAND: media and launch keys nobody else answers without Explorer
-        if wp == 12 && !EXPLORER_UP.load(Relaxed) {
-            let Some(c) = app_command(lp) else { return 0 };
-            match c {
-                AppCmd::Volume(v) => _ = PostMessageW(hwnd, VOLKEY, v, 0),
-                AppCmd::Media(m) => crate::quick::media(m),
-                AppCmd::Calculator => open(&wide("calc.exe")),
-                AppCmd::ThisPc => open(&wide("shell:MyComputerFolder")),
-                AppCmd::Mail => open(&wide("mailto:")),
-                AppCmd::Search => search_toggle(),
-            }
-            return 1;
+        if wp == 5 && lp != 0 {
+            return min_rect(lp as usize) as LRESULT; // HSHELL_GETMINRECT
         }
         let w = lp as HWND;
         match wp {
@@ -659,5 +707,20 @@ mod tests {
         assert_eq!(app_command((((0x1000u32 | 12) << 16) | 4) as i32 as isize), Some(AppCmd::Media(0)));
         assert_eq!(app_command(18 << 16), Some(AppCmd::Calculator));
         assert_eq!(app_command(1 << 16), None, "browser back is the app's");
+    }
+}
+
+#[cfg(test)]
+mod hook_tests {
+    use super::hook_takes;
+
+    /// The window any process can reach acts on the one code that carries no pointer; the bar's own window on the rest.
+    #[test]
+    fn the_open_window_takes_only_the_app_command() {
+        for code in (0..64).chain([0x8004, 0x8006, usize::MAX]) {
+            assert_eq!(hook_takes(true, code), code == 12, "{code}");
+            assert_ne!(hook_takes(true, code), hook_takes(false, code), "{code}: one window, never both");
+        }
+        assert!(hook_takes(false, 5) && !hook_takes(true, 5), "HSHELL_GETMINRECT (a pointer) never through the opening");
     }
 }

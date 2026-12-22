@@ -853,7 +853,9 @@ fn run() {
         let hwnd = main_bar.hwnd;
         create_host(); // our own Shell_TrayWnd: apps register their tray icons here
         // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (appbar callbacks).
-        ChangeWindowMessageFilterEx(hwnd, SH_MSG.get(), MSGFLT_ALLOW, null_mut()); // the shell's messages (HSHELL_APPCOMMAND from unelevated apps, #574)
+        // "SHELLHOOK" is NOT let past UIPI on the bar's window: its HSHELL_GETMINRECT carries a pointer the bar writes to. The media
+        // and launch keys of unelevated apps (HSHELL_APPCOMMAND, #574) come to a window of their own, which takes nothing else.
+        wndproc::create_keys_window();
         ui::panel::init(hi, SCALE.get(), hwnd, panel_notice);
         ui::tip::init(hi, SCALE.get(), (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
         ui::toast::init(hi, SCALE.get(), (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
@@ -888,7 +890,7 @@ fn run() {
         }
         bars::sync(); // the bars of the other monitors, if the setting asks for them
         hist::init(hwnd);
-    shot::reload(); // the keyboard hook learns the capture key
+        shot::reload(); // the keyboard hook learns the capture key
         alarms_live::init(); // the alarms ring from the bar: their store, and one timer for the next one due
         SetTimer(hwnd, 3, 250, None); // fullscreen watch
         windows_sys::Win32::UI::Accessibility::SetWinEventHook(0x000A, 0x000B, null_mut(), Some(snap_proc), 0, 0, 0); // EVENT_SYSTEM_MOVESIZESTART..END
