@@ -117,12 +117,12 @@ pub(crate) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], key: bool) {
     if one { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名"))); }
     if let [p] = paths && p.is_dir() { extra.push((MENU_PIN, if pins::pins().contains(p) { t!("Открепить от быстрого доступа", "Unpin from Quick access", ja: "クイック アクセスからピン留めを解除", pt: "Desafixar do Acesso rápido", zh: "从快速访问取消固定") } else { t!("Закрепить в быстром доступе", "Pin to Quick access", ja: "クイック アクセスにピン留め", pt: "Fixar no Acesso rápido", zh: "固定到快速访问") })); }
     if !in_zip() { extra.push((MENU_DELETE, t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除"))); }
-    if one { extra.push((MENU_PROPS, t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性"))); }
+    extra.push((MENU_PROPS, t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")));
     match sh::own_menu(h, &extra) {
         Some(MENU_OPEN) => unsafe { activate(h, paths[0].clone(), paths[0].is_dir()) },
         Some(MENU_RUNAS) => run_as(h, &paths[0]),
         Some(MENU_COPY_PATH) => shellmenu::copy_paths_text(h, paths),
-        Some(MENU_PROPS) => properties(&paths[0]),
+        Some(MENU_PROPS) => if one { properties(&paths[0]) } else { sh::properties_of(h, paths) },
         Some(MENU_DELETE) => { let _ = undo::recycle(h, paths); reload(h); }
         Some(MENU_PIN) => { if let Err(e) = pins::toggle_pin(&paths[0]) { warn(h, &e); } }
         Some(MENU_RENAME) => rename_row(&paths[0]),
@@ -155,7 +155,9 @@ fn bin_menu(h: HWND) {
     let mut extra: Vec<(u32, &str)> = vec![(MENU_OPEN, t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开"))];
     // an empty bin says so, greyed
     extra.push(if recycle::state() == 2 { (EMPTY, t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站")) } else { (0, t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空")) });
+    extra.push((MENU_PROPS, t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")));
     match sh::own_menu(h, &extra) {
+        Some(MENU_PROPS) => properties(Path::new(recycle::NAME)),
         Some(MENU_OPEN) => open_bin(),
         Some(EMPTY) => { recycle::empty_with_ui(h); bin_changed(h); }
         _ => {}
@@ -648,6 +650,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                                     .map(|(b, gw, gh)| sh::Ghost { bitmap: windows::Win32::Graphics::Gdi::HBITMAP(b), w: gw, h: gh })
                             };
                             let _ = sh::drag_with(h, &paths, ghost);
+                            desk::forget_if_cancelled();
                             // dropped on the desktop itself: the icons were moved (or went into a folder icon), no reload needed
                             let handled = desk::drag_end(h, list);
                             if !handled { reload(h); }

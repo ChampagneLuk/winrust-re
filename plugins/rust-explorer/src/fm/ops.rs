@@ -10,14 +10,17 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Do, Flag},
+    backend::{Do, Flag, Scope},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE},
-    model::{Fm, ID_LIST, Ren, TAG_FOLDER, TAG_ITEM, TAG_PLACE, TAG_PURGE, View, bin_dir, is_pc_address, pc_dir},
+    model::{Fm, ID_LIST, Ren, TAG_FOLDER, TAG_ITEM, TAG_PLACE, TAG_PURGE, View, bin_dir, display_name, is_pc_address, pc_dir},
 };
 
 // the choices of the folder's menu
 pub const F_VIEW_LIST: usize = 1;
 pub const F_VIEW_ICONS: usize = 2;
+pub const F_PASTE_LINK: usize = 38;
+pub const F_NEW_TYPE: usize = 100; // 100..124: the registered types of "New"
+pub const F_SIZE: usize = 50; // 50..54: small, medium, large and extra large icons (`zoom::SCALE`)
 pub const F_SORT: usize = 10; // 10..14: name, date, type, size
 pub const F_ASC: usize = 20;
 pub const F_DESC: usize = 21;
@@ -165,11 +168,33 @@ impl Fm {
         if self.in_zip() || self.virtual_dir() {
             return;
         }
+        self.leave_search();
+        let Some(name) = self.be.new_entry(&self.dir, folder) else { return };
+        self.name_new(name, cx);
+    }
+
+    /// A new file of the registered type number `i`.
+    fn new_typed(&mut self, i: usize, cx: &mut Cx) {
+        if self.in_zip() || self.virtual_dir() {
+            return;
+        }
+        let Some(t) = self.new_types.get(i).cloned() else { return };
+        self.leave_search();
+        match self.be.new_typed(&self.dir, &t) {
+            Ok(name) => self.name_new(name, cx),
+            Err(e) => cx.toast(e, None),
+        }
+    }
+
+    fn leave_search(&mut self) {
         if self.searching() {
             self.query = None;
             self.srch.set_text("");
         }
-        let Some(name) = self.be.new_entry(&self.dir, folder) else { return };
+    }
+
+    /// The folder is listed again with the new item `name` picked and its name open for editing.
+    fn name_new(&mut self, name: String, cx: &mut Cx) {
         let d = self.dir.clone();
         self.load(d, false, true, cx);
         self.select_names(std::slice::from_ref(&name));
@@ -182,6 +207,9 @@ impl Fm {
         let p = self.current().map_or_else(|| self.dir.clone(), |i| self.row_path(i));
         if self.at_bin() {
             return;
+        }
+        if self.list.sel.len() > 1 && !self.virtual_dir() {
+            return self.be.run(self.hwnd, Do::PropsOf(self.sel_paths()));
         }
         if !self.at_pc() || self.current().is_some() {
             self.be.run(self.hwnd, Do::Props(p));
@@ -196,10 +224,12 @@ impl Fm {
             return;
         }
         let Some(r) = self.rows.get(i) else { return };
+        // a shortcut is renamed without its hidden `.lnk`
+        let shown = display_name(&r.name, r.dir);
         let mut field = TextField::new();
-        field.set_text(&r.name);
+        field.set_text(shown);
         // a file's name is selected without its extension, as in Explorer
-        let stem = if r.dir { r.name.len() } else { r.name.rfind('.').filter(|&d| d > 0).unwrap_or(r.name.len()) };
+        let stem = if r.dir || shown != r.name { shown.len() } else { shown.rfind('.').filter(|&d| d > 0).unwrap_or(shown.len()) };
         field.anchor = 0;
         field.caret = stem;
         self.ren = Some(Ren { name: r.name.clone(), field, bad: 0 });
@@ -220,7 +250,11 @@ impl Fm {
     /// Enter in the box, or the box losing the pointer: renames when the name is good, shakes and says why when it is not.
     pub fn rename_commit(&mut self, cx: &mut Cx) {
         let Some(r) = self.ren.as_mut() else { return };
-        let (old, new) = (r.name.clone(), r.field.text.trim().to_string());
+        let (old, typed) = (r.name.clone(), r.field.text.trim().to_string());
+        // what the box did not show stays on the name
+        let hidden = old.len() - display_name(&old, self.rows.iter().any(|x| x.dir && x.name == old)).len();
+        let new = if typed.is_empty() { typed } else { format!("{typed}{}", &old[old.len() - hidden..]) };
+        let Some(r) = self.ren.as_mut() else { return };
         if new.is_empty() || new == old {
             return self.rename_cancel(cx);
         }
@@ -336,7 +370,7 @@ impl Fm {
             v.push(MenuItem::sep());
             v.push(MenuItem::new(t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除")).icon(ic::DEL).kbd("Del").danger().value(I_DELETE));
             v.push(MenuItem::sep());
-            v.push(MenuItem::new(t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")).icon(ic::PROPS).kbd("Alt+Enter").disabled(one.is_none()).value(I_PROPS));
+            v.push(MenuItem::new(t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")).icon(ic::PROPS).kbd("Alt+Enter").value(I_PROPS));
         }
         let _ = all_dirs;
         v
@@ -416,12 +450,7 @@ impl Fm {
             v.extend(self.bin_actions());
             v.push(MenuItem::sep());
         }
-        v.push(
-            MenuItem::new(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看")).icon(ic::VIEW).submenu(vec![
-                MenuItem::new(t!("Список", "List", ja: "リスト", pt: "Lista", zh: "列表")).radio(self.view == View::List).value(F_VIEW_LIST),
-                MenuItem::new(t!("Крупные значки", "Large icons", ja: "大きいアイコン", pt: "Ícones grandes", zh: "大图标")).radio(self.view == View::Icons).value(F_VIEW_ICONS),
-            ]),
-        );
+        v.push(MenuItem::new(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看")).icon(ic::VIEW).submenu(self.view_items()));
         let (col, asc) = self.sort;
         let by = |i: usize, label: &str| MenuItem::new(label).radio(col == i).value(F_SORT + i);
         v.push(MenuItem::new(t!("Сортировка", "Sort by", ja: "並べ替え", pt: "Classificar por", zh: "排序方式")).icon(ic::SORT).submenu(vec![
@@ -438,11 +467,9 @@ impl Fm {
         if !pc && !bin {
             v.push(MenuItem::new(if self.group { t!("Не группировать", "Ungroup", ja: "グループ化を解除", pt: "Desagrupar", zh: "取消分组") } else { t!("Группировать по дате", "Group by date", ja: "日付でグループ化", pt: "Agrupar por data", zh: "按日期分组") }).icon(ic::GROUP).value(F_GROUP));
             v.push(MenuItem::sep());
-            v.push(MenuItem::new(t!("Создать", "New", ja: "新規作成", pt: "Novo", zh: "新建")).icon(ic::NEW).disabled(self.in_zip() || self.searching()).submenu(vec![
-                MenuItem::new(t!("Папку", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹")).value(F_NEW_FOLDER),
-                MenuItem::new(t!("Текстовый документ", "Text document", ja: "テキスト ドキュメント", pt: "Documento de texto", zh: "文本文档")).value(F_NEW_TEXT),
-            ]));
+            v.push(MenuItem::new(t!("Создать", "New", ja: "新規作成", pt: "Novo", zh: "新建")).icon(ic::NEW).disabled(self.in_zip() || self.searching()).submenu(self.new_items()));
             v.push(MenuItem::new(t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴")).icon(ic::PASTE).kbd("Ctrl+V").disabled(self.in_zip() || self.searching() || !self.be.can_paste()).value(F_PASTE));
+            v.push(MenuItem::new(t!("Вставить ярлык", "Paste shortcut", ja: "ショートカットの貼り付け", pt: "Colar atalho", zh: "粘贴快捷方式")).disabled(self.in_zip() || self.searching() || self.clip.is_empty()).value(F_PASTE_LINK));
         } else {
             v.push(MenuItem::sep());
         }
@@ -463,10 +490,37 @@ impl Fm {
         cx.menu(TAG_FOLDER, v, at);
     }
 
+    /// "View": Explorer's sizes, biggest first, with the keys that pick them.
+    pub(super) fn view_items(&self) -> Vec<MenuItem> {
+        let size = self.size();
+        let icons = |i: usize, label: &str, key: &str| MenuItem::new(label).radio(size == Some(i)).kbd(key).value(F_SIZE + i);
+        vec![
+            icons(3, t!("Огромные значки", "Extra large icons", ja: "特大アイコン", pt: "Ícones extragrandes", zh: "超大图标"), "Ctrl+Shift+1"),
+            icons(2, t!("Крупные значки", "Large icons", ja: "大アイコン", pt: "Ícones grandes", zh: "大图标"), "Ctrl+Shift+2"),
+            icons(1, t!("Обычные значки", "Medium icons", ja: "中アイコン", pt: "Ícones médios", zh: "中等图标"), "Ctrl+Shift+3"),
+            icons(0, t!("Мелкие значки", "Small icons", ja: "小アイコン", pt: "Ícones pequenos", zh: "小图标"), "Ctrl+Shift+4"),
+            MenuItem::new(t!("Список", "List", ja: "リスト", pt: "Lista", zh: "列表")).radio(size.is_none()).kbd("Ctrl+Shift+6").value(F_VIEW_LIST),
+        ]
+    }
+
+    /// "New": a folder, a text document, then the registered types.
+    pub(super) fn new_items(&self) -> Vec<MenuItem> {
+        let mut new = vec![
+            MenuItem::new(t!("Папку", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹")).value(F_NEW_FOLDER),
+            MenuItem::new(t!("Текстовый документ", "Text document", ja: "テキスト ドキュメント", pt: "Documento de texto", zh: "文本文档")).value(F_NEW_TEXT),
+        ];
+        if !self.new_types.is_empty() {
+            new.push(MenuItem::sep());
+            new.extend(self.new_types.iter().enumerate().map(|(i, t)| MenuItem::new(&t.name).value(F_NEW_TYPE + i)));
+        }
+        new
+    }
+
     pub fn folder_command(&mut self, choice: usize, cx: &mut Cx) {
         match choice {
             F_VIEW_LIST => self.set_view(View::List, cx),
             F_VIEW_ICONS => self.set_view(View::Icons, cx),
+            c if (F_SIZE..F_SIZE + super::zoom::SCALE.len()).contains(&c) => self.set_size(Some(c - F_SIZE), cx),
             c if (F_SORT..F_SORT + 4).contains(&c) => {
                 let col = c - F_SORT;
                 self.set_sort(col, self.sort.1, cx);
@@ -477,7 +531,9 @@ impl Fm {
             F_GROUP => self.set_group(!self.group, cx),
             F_NEW_FOLDER => self.new_entry(true, cx),
             F_NEW_TEXT => self.new_entry(false, cx),
+            c if (F_NEW_TYPE..F_NEW_TYPE + super::newtypes::MAX).contains(&c) => self.new_typed(c - F_NEW_TYPE, cx),
             F_PASTE => self.paste(),
+            F_PASTE_LINK => self.be.run(self.hwnd, Do::Shortcuts { dir: self.dir.clone(), of: Vec::new() }),
             F_REFRESH => self.reload(cx),
             F_TERMINAL => self.be.run(self.hwnd, Do::Terminal(self.dir.clone())),
             F_DISK => self.be.run(self.hwnd, Do::DiskUsage(self.dir.clone())),
@@ -575,6 +631,7 @@ impl Fm {
         if let Some(w) = self.be.setting("nav").and_then(|s| s.trim().parse::<f32>().ok()).filter(|w| w.is_finite()) {
             self.side_w = w.clamp(super::draw::SIDE_MIN, super::draw::SIDE_MAX);
         }
+        self.scope = self.be.setting("search-scope").and_then(|s| Scope::from_name(&s));
         // the size the window was left at (#780)
         if let Some(at) = self.be.setting("view-size").and_then(|s| super::zoom::decode(&s)) {
             if let Some(i) = at {
@@ -645,9 +702,18 @@ impl Fm {
         } else if crate::files::unc_share(&p).is_some() {
             // a share that is not open yet: Windows asks for the login (#23), on a worker; `net_done` hears how it went
             self.be.run(self.hwnd, Do::NetConnect(p));
+        } else if !self.virtual_dir() && !self.in_zip() && let Some((exe, args)) = self.command_of(&text) {
+            // "cmd", "code ." and the like run in the folder shown
+            self.be.run(self.hwnd, Do::Command { exe, args, dir: self.dir.clone() });
+            self.addr_cancel(cx);
         } else {
             self.not_found(&text, cx);
         }
+    }
+
+    fn command_of(&self, text: &str) -> Option<(PathBuf, String)> {
+        let (name, args) = crate::files::command_line(text);
+        self.be.program(name).map(|exe| (exe, args.to_string()))
     }
 
     fn not_found(&mut self, text: &str, cx: &mut Cx) {

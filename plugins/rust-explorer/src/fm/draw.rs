@@ -203,6 +203,7 @@ impl Fm {
         c.fill(Rect::new(side_w - 1.0, TOP, 1.0, body_h), 0.0, accent().alpha(0.6 * grip.hover.max(f32::from(self.side_grab))));
         self.caption(c, f, w);
         self.toolbar(c, f, w);
+        self.tear_hint(c, f);
         self.demo_ids(c, f);
     }
 
@@ -215,6 +216,18 @@ impl Fm {
 
     // -----------------------------------------------------------------------------------------------------------------
     // the caption: tabs
+
+    /// Under the pointer while a tab is off the strip: what letting go does.
+    fn tear_hint(&self, c: &mut Canvas<'_>, f: &Frame<'_>) {
+        let (Some(_), true) = (self.tab_drag, self.tab_out) else { return };
+        let label = t!("Отпустите: вкладка откроется в своём окне", "Release to open the tab in its own window", ja: "放すとタブが別のウィンドウで開きます", pt: "Solte para abrir a guia em outra janela", zh: "松开即可在新窗口中打开标签页");
+        let w = c.measure(label, SMALL).ceil() + 24.0;
+        let r = Rect::new((f.size.0 - w) / 2.0, CAPTION_H + 10.0, w, 30.0);
+        c.shadow(r, 8.0, 4.0, 14.0, Rgba::css(0, 0, 0, 0.4));
+        c.fill(r, 8.0, BAR);
+        c.ring(r, 8.0, 1.0, accent().alpha(0.6));
+        c.text(label, r, SMALL, T1, Align::Center);
+    }
 
     fn caption(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, w: f32) {
         let bar = Rect::new(0.0, 0.0, w, CAPTION_H);
@@ -255,7 +268,8 @@ impl Fm {
             }
             let dragging = self.tab_drag == Some(i);
             if dragging {
-                c.ring(r, 9.0, 1.0, accent().alpha(0.5));
+                // off the strip it is on its way out: the ring says it is in the hand
+                c.ring(r, 9.0, if self.tab_out { 2.0 } else { 1.0 }, accent().alpha(if self.tab_out { 1.0 } else { 0.5 }));
             }
             plates_icon(c, kinds[i], (r.x + 10.0 + 8.0, r.cy()), 16.0);
             let label_w = (tw - 10.0 - 16.0 - 8.0 - 8.0 - 22.0 - 4.0).max(0.0);
@@ -589,7 +603,24 @@ impl Fm {
         if self.searching() {
             c.fill(Rect::new(r.x, y + INFO_H - 1.0, r.w, 1.0), 0.0, ink(0.05));
             c.icon(SEARCH_IC, (r.x + 20.0 + 6.5, y + INFO_H / 2.0), 13.0, 2.2, T3, 0.0);
-            c.text_fit(&self.search_info, Rect::new(r.x + 20.0 + 13.0 + 8.0, y, r.w - 60.0, INFO_H), SMALL, T3, Align::Start);
+            // where to look: chips at the right end of the line, the one the results are of lit
+            let mut x = r.x + r.w - 12.0;
+            for (i, (s, label)) in self.scopes().into_iter().enumerate().rev() {
+                let cw = c.measure(&label, SMALL).ceil() + 18.0;
+                x -= cw;
+                let b = Rect::new(x, y + (INFO_H - 24.0) / 2.0, cw, 24.0);
+                let hot = f.focusable(ID_SCOPE + i as Id, b);
+                f.hand();
+                let on = self.looked == Some(s);
+                c.fill(b, 7.0, ink(if on { 0.12 } else { 0.08 * hot.hover }));
+                c.text(&label, b, SMALL, if on { T1 } else { T2 }, Align::Center);
+                if hot.focus {
+                    c.ring(b.inset(-1.0), 8.0, 2.0, look_ring());
+                }
+                x -= 4.0;
+            }
+            let room = (x - (r.x + 41.0) - 8.0).max(0.0);
+            c.text_fit(&self.search_info, Rect::new(r.x + 20.0 + 13.0 + 8.0, y, room, INFO_H), SMALL, T3, Align::Start);
             y += INFO_H;
         }
         let status_y = r.y + r.h - STATUS_H;
@@ -642,7 +673,7 @@ impl Fm {
         let hits = self.searching();
         let single = list.sel.len() == 1;
         let hl_row = match &self.drop_hl {
-            Some(DropAt::Row(i, _)) => Some(*i),
+            Some(DropAt::Row(i, _) | DropAt::Program(i, _)) => Some(*i),
             _ => None,
         };
         let clock = self.clock;
@@ -712,9 +743,9 @@ impl Fm {
                     } else if let Some(b) = bin.get(i) {
                         b.name()
                     } else if hits {
-                        std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned())
+                        display_name(&std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned()), row.dir).to_string()
                     } else {
-                        row.name.clone()
+                        display_name(&row.name, row.dir).to_string()
                     };
                     let renaming = ren.as_ref().is_some_and(|rn| rn.name == row.name) && !pc && st.cursor;
                     if renaming {
@@ -790,7 +821,7 @@ impl Fm {
         let hits = self.searching();
         let dir = self.dir.clone();
         let hl_row = match &self.drop_hl {
-            Some(DropAt::Row(i, _)) => Some(*i),
+            Some(DropAt::Row(i, _) | DropAt::Program(i, _)) => Some(*i),
             _ => None,
         };
         let mut want: Vec<usize> = Vec::new();
@@ -828,9 +859,9 @@ impl Fm {
                 } else if let Some(b) = bin.get(i) {
                     b.name()
                 } else if hits {
-                    std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned())
+                    display_name(&std::path::Path::new(&row.name).file_name().map_or_else(|| row.name.clone(), |n| n.to_string_lossy().into_owned()), row.dir).to_string()
                 } else {
-                    row.name.clone()
+                    display_name(&row.name, row.dir).to_string()
                 };
                 let renaming = ren.as_ref().is_some_and(|rn| rn.name == row.name) && !pc && st.cursor;
                 let nfont = Font::new(12.0, 500);
@@ -897,7 +928,9 @@ impl Fm {
     }
 
     fn empty_state(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect) {
-        let (title, sub, btn, kind): (String, String, Option<&str>, IconKind) = if self.at_bin() && !self.bin_filtering() {
+        let (title, sub, btn, kind): (String, String, Option<&str>, IconKind) = if self.at_bin() && self.bin_wait && self.bin_all.is_empty() {
+            (t!("Чтение…", "Loading\u{2026}", ja: "読み込んでいます…", pt: "Carregando\u{2026}", zh: "正在加载…").into(), String::new(), None, IconKind::Bin)
+        } else if self.at_bin() && !self.bin_filtering() {
             (
                 t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空").into(),
                 t!("Удалённые файлы появятся здесь и останутся, пока вы не очистите корзину", "Deleted files show up here and stay until you empty it", ja: "削除したファイルはここに表示され、ごみ箱を空にするまで残ります", pt: "Os arquivos excluídos aparecem aqui até você esvaziar a Lixeira", zh: "删除的文件会显示在这里，直到你清空回收站").into(),
@@ -910,6 +943,13 @@ impl Fm {
                 tf!("В корзине нет ничего с «{}»", "Nothing in the Recycle Bin matches \u{201C}{}\u{201D}", ja: "ごみ箱に「{}」に一致する項目はありません", pt: "Nada na Lixeira corresponde a \u{201C}{}\u{201D}", zh: "回收站中没有与「{}」匹配的项目", self.bin_filter),
                 Some(t!("Очистить поиск", "Clear search", ja: "検索をクリア", pt: "Limpar pesquisa", zh: "清除搜索")),
                 IconKind::Bin,
+            )
+        } else if self.search_wait {
+            (
+                t!("Поиск…", "Searching\u{2026}", ja: "検索しています…", pt: "Procurando\u{2026}", zh: "正在搜索…").into(),
+                tf!("Ищем «{}»", "Looking for \u{201C}{}\u{201D}", ja: "「{}」を探しています", pt: "Procurando por \u{201C}{}\u{201D}", zh: "正在查找「{}」", self.query.clone().unwrap_or_default()),
+                None,
+                IconKind::Folder(None),
             )
         } else if self.searching() {
             (

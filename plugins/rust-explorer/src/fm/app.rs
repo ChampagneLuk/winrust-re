@@ -18,8 +18,8 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{BinDone, Do},
-    live::{MSG_BIN_DONE, MSG_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
+    backend::{BinDone, BinItem, Do, Found, NewType},
+    live::{MSG_BIN_DONE, MSG_BIN_ITEMS, MSG_DONE, MSG_FOUND, MSG_NEWTYPES, MSG_TAKETAB, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
@@ -200,6 +200,12 @@ impl Fm {
                     field::text(&mut r.field, s, now);
                 }
             }
+            // ` opens a terminal in the folder shown (the character, so it is this key in any layout that has it)
+            _ if s == "`" => {
+                if !cx.repeat && !self.virtual_dir() && !self.in_zip() {
+                    self.be.run(self.hwnd, Do::Terminal(self.dir.clone()));
+                }
+            }
             _ => {
                 if self.skip_space && s == " " {
                     self.skip_space = false;
@@ -227,12 +233,27 @@ impl Fm {
         let target = self.geo.tabs.iter().position(|r| x >= r.x && x < r.x + r.w);
         if let Some(j) = target.filter(|&j| j != i) {
             self.tabs.swap(i, j);
+            self.tab_mem.resize_with(self.tabs.len(), || None);
+            self.tab_mem.swap(i, j);
             if self.active == i {
                 self.active = j;
             } else if self.active == j {
                 self.active = i;
             }
             self.tab_drag = Some(j);
+        }
+    }
+
+    /// The folder that files with no place on disk (a mail attachment) dropped at `(x, y)` would be written into.
+    pub(super) fn virtual_target(&self, x: f32, y: f32) -> Option<PathBuf> {
+        self.drop_at(x, y).filter(|d| !matches!(d, DropAt::Program(..))).map(|d| self.drop_path(&d)).filter(|p| *p != pc_dir() && *p != bin_dir())
+    }
+
+    /// The pointer moved with a tab in its hand: along the strip the tab changes places, far from it the tab is on its way out.
+    fn move_tab(&mut self, x: f32, y: f32) {
+        self.tab_out = self.tabs.len() > 1 && (y > super::draw::CAPTION_H + 48.0 || y < -48.0 || x < -48.0 || x > self.geo.size.0 + 48.0);
+        if !self.tab_out {
+            self.drag_tab(x);
         }
     }
 
@@ -256,6 +277,12 @@ impl Fm {
         if let Some((_, i)) = self.geo.rows.iter().find(|(r, i)| r.contains(x, y) && !self.at_bin() && self.rows.get(*i).is_some_and(|r| r.dir)) {
             return Some(DropAt::Row(*i, self.row_path(*i)));
         }
+        if !self.virtual_dir()
+            && !self.in_zip()
+            && let Some((_, i)) = self.geo.rows.iter().find(|(r, i)| r.contains(x, y) && self.rows.get(*i).is_some_and(|r| is_program(&r.name)))
+        {
+            return Some(DropAt::Program(*i, self.row_path(*i)));
+        }
         if self.geo.content.contains(x, y) && !self.virtual_dir() && !self.in_zip() && !self.searching() {
             return Some(DropAt::Here);
         }
@@ -264,7 +291,7 @@ impl Fm {
 
     fn drop_path(&self, d: &DropAt) -> PathBuf {
         match d {
-            DropAt::Place(p) | DropAt::Row(_, p) | DropAt::Tab(_, p) => p.clone(),
+            DropAt::Place(p) | DropAt::Row(_, p) | DropAt::Program(_, p) | DropAt::Tab(_, p) => p.clone(),
             DropAt::Here => self.dir.clone(),
         }
     }
@@ -327,6 +354,10 @@ impl App for Fm {
     fn start(&mut self, hwnd: isize) {
         self.hwnd = hwnd;
         self.be.run(hwnd, Do::Start);
+        // the window was opened on the Recycle Bin: it is read now that there is a window to hand it to
+        if self.bin_wait {
+            let _ = self.be.bin_items(hwnd, self.bin_seq);
+        }
         // the folder was listed before the window was there: it is watched for the window now
         if !self.virtual_dir() && !self.searching() {
             self.be.run(hwnd, Do::Navigated(self.dir.clone()));
@@ -414,7 +445,7 @@ impl App for Fm {
                 r.field.mouse_drag(x, now);
             }
         } else if self.tab_drag.is_some() {
-            self.drag_tab(x);
+            self.move_tab(x, y);
         } else if let Some((k, px, py)) = self.pin_press
             && id == ID_PLACE + k as Id
             && (self.pin_moved || winrust_ui::widgets::list_model::drag_threshold(x - px, y - py))
@@ -464,7 +495,11 @@ impl App for Fm {
         {
             r.field.mouse_up();
         }
-        self.tab_drag = None;
+        if let Some(i) = self.tab_drag.take()
+            && std::mem::take(&mut self.tab_out)
+        {
+            self.tab_tear(i, cx);
+        }
         if !self.dragging {
             self.press = None;
         }
@@ -502,6 +537,8 @@ impl App for Fm {
                     self.item_menu_own(Some((420.0, 300.0)), cx);
                 }
                 Hook::FolderMenu => self.open_folder_menu_at_pointer(640.0, 520.0, cx),
+                Hook::NewMenu => cx.menu(TAG_FOLDER, self.new_items(), Rect::new(640.0, 300.0, 0.0, 0.0)),
+                Hook::ViewMenu => cx.menu(TAG_FOLDER, self.view_items(), Rect::new(640.0, 300.0, 0.0, 0.0)),
                 Hook::EmptyAsk => self.bin_empty_ask(cx),
                 Hook::PurgeAsk => self.delete_or_purge(true, cx),
                 Hook::PlaceMenu => self.place_menu(3, (150.0, 300.0), cx),
@@ -577,6 +614,11 @@ impl App for Fm {
                 }
             }
             ID_JOB_CANCEL => self.be.run(self.hwnd, Do::JobCancel),
+            i if (ID_SCOPE..ID_SCOPE + 3).contains(&i) => {
+                if let Some((s, _)) = self.scopes().get((i - ID_SCOPE) as usize) {
+                    self.set_scope(*s, cx);
+                }
+            }
             ID_PV_OPEN => {
                 if self.at_bin() {
                     // the preview's button of an item in the bin puts it back
@@ -768,6 +810,12 @@ impl App for Fm {
                 let (p, ok) = unsafe { *Box::from_raw(wp as *mut (PathBuf, bool)) };
                 self.net_done(p, ok, cx);
             }
+            MSG_TAKETAB => {
+                // SAFETY: `lp` is the `Box<PathBuf>` the subclass posted for this window, taken back exactly once.
+                let p = unsafe { *Box::from_raw(lp as *mut PathBuf) };
+                self.tab_take(p, cx);
+                super::live::raise(self.hwnd);
+            }
             MSG_NEWTAB => {
                 // SAFETY: `lp` is the `Box<PathBuf>` the bar's menu posted for this message, taken back exactly once.
                 let p = unsafe { *Box::from_raw(lp as *mut PathBuf) };
@@ -832,6 +880,18 @@ impl App for Fm {
                 let d = unsafe { *Box::from_raw(wp as *mut BinDone) };
                 self.bin_done(&d, cx);
             }
+            MSG_FOUND => {
+                // SAFETY: `wp` is the `Box<(u32, Found)>` the search's worker posted for this window, taken back exactly once.
+                let (seq, found) = unsafe { *Box::from_raw(wp as *mut (u32, Found)) };
+                self.found(seq, found, cx);
+            }
+            MSG_BIN_ITEMS => {
+                // SAFETY: `wp` is the `Box<(u32, Vec<BinItem>)>` the reading's worker posted for this window, taken back exactly once.
+                let (seq, items) = unsafe { *Box::from_raw(wp as *mut (u32, Vec<BinItem>)) };
+                self.bin_loaded(seq, items, cx);
+            }
+            // SAFETY: `wp` is the `Box<Vec<NewType>>` the reading's worker posted for this window, taken back exactly once.
+            MSG_NEWTYPES => self.new_types = unsafe { *Box::from_raw(wp as *mut Vec<NewType>) },
             MSG_TICK => self.job = self.be.job(),
             MSG_RELOAD | MSG_DONE => {
                 self.job = self.be.job();
@@ -874,22 +934,37 @@ impl App for Fm {
         let at = self.drop_at(x, y);
         if from_bin(paths) {
             // items out of the bin go into a folder on disk, always as a move; onto the bin itself (or its list) nothing happens
-            let ok = at.as_ref().is_some_and(|d| bin_target(paths, &self.drop_path(d)));
+            let ok = at.as_ref().is_some_and(|d| !matches!(d, DropAt::Program(..)) && bin_target(paths, &self.drop_path(d)));
             self.fx_move.set(true);
             self.drop_hl = if ok { at.filter(|d| !matches!(d, DropAt::Here)) } else { None };
             return ok;
         }
-        // dragging the rows over the folder they come from is no drop
-        let own_dir = paths.first().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf);
-        let ok = match &at {
-            None => false,
-            Some(d) => {
-                let to = self.drop_path(d);
-                // a folder cannot go into itself
-                !paths.iter().any(|p| std::path::Path::new(p) == to || to.starts_with(p)) && own_dir.as_deref() != Some(to.as_path())
-            }
-        };
-        let cross = paths.first().zip(at.as_ref()).is_some_and(|(p, d)| std::path::Path::new(p).components().next() != self.drop_path(d).components().next());
+        let virt = is_virtual(paths);
+        self.fx_run.set(virt || matches!(at, Some(DropAt::Program(..))));
+        if virt {
+            let ok = self.virtual_target(x, y).is_some();
+            self.drop_hl = at.filter(|d| ok && !matches!(d, DropAt::Here));
+            return ok;
+        }
+        if let Some(DropAt::Program(_, exe)) = &at {
+            let ok = !paths.iter().any(|p| std::path::Path::new(p) == exe);
+            self.drop_hl = at.filter(|_| ok);
+            return ok;
+        }
+        // with Alt a shortcut is made, also of what lies there already
+        let link = self.be.link_keys() && at.is_some();
+        self.fx_link.set(link);
+        if link {
+            let ok = at.as_ref().map(|d| self.drop_path(d)).is_some_and(|to| to != pc_dir() && to != bin_dir());
+            self.drop_hl = at.filter(|d| ok && !matches!(d, DropAt::Here));
+            return ok;
+        }
+        // what is in the folder under the pointer already stays where it is; a drag of nothing but such things is no drop
+        let to = at.as_ref().map(|d| self.drop_path(d));
+        let goes = to.as_deref().and_then(|to| paths.iter().find(|p| !is_in(std::path::Path::new(p), to)));
+        // a folder cannot go into itself
+        let ok = goes.is_some() && to.as_deref().is_some_and(|to| !paths.iter().any(|p| std::path::Path::new(p) == to || to.starts_with(p)));
+        let cross = goes.zip(to.as_deref()).is_some_and(|(p, to)| std::path::Path::new(p).components().next() != to.components().next());
         self.fx_move.set(!cross);
         self.drop_hl = if ok { at.filter(|d| !matches!(d, DropAt::Here)) } else { None };
         ok
@@ -906,6 +981,12 @@ impl App for Fm {
         }
         self.fx_ctrl.set(ctrl);
         self.fx_shift.set(shift);
+        if self.fx_run.get() {
+            return DropFx::Copy;
+        }
+        if self.fx_link.get() {
+            return DropFx::Link;
+        }
         // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move (Ctrl wins)
         if ctrl || !(self.fx_move.get() || shift) { DropFx::Copy } else { DropFx::Move }
     }
@@ -913,6 +994,25 @@ impl App for Fm {
     fn drop_effect(&self, paths: &[String], ctrl: bool, shift: bool) -> DropFx {
         // the restore is done later by a worker: the source is told nothing was moved, and takes nothing away
         if from_bin(paths) { DropFx::Handled } else { self.drag_effect(paths, ctrl, shift) }
+    }
+
+    fn takes_virtual(&self) -> bool {
+        true
+    }
+
+    fn virtual_drop(&mut self, x: f32, y: f32, cx: &mut Cx) -> Option<winrust_ui::dnd::VirtualWrite> {
+        let to = self.virtual_target(x, y);
+        self.drop_hl = None;
+        cx.invalidate();
+        let (to, hwnd) = (to?, self.hwnd);
+        Some(Box::new(move |data| {
+            if let Err(e) = crate::sh::drop_virtual(hwnd as *mut std::ffi::c_void, data, &to)
+                && e.code() != windows::Win32::Foundation::E_ABORT
+            {
+                super::live::post_boxed(hwnd, super::live::MSG_SAY, e.message());
+            }
+            winrust_ui::window::post(hwnd, MSG_RELOAD, 0, 0);
+        }))
     }
 
     fn drop(&mut self, paths: Vec<String>, x: f32, y: f32, cx: &mut Cx) {
@@ -927,8 +1027,25 @@ impl App for Fm {
             }
             return;
         }
-        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        if paths.is_empty() || paths.iter().any(|p| *p == to || to.starts_with(p)) || paths[0].parent() == Some(to.as_path()) {
+        let mut paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        if self.fx_link.get() && !matches!(at, DropAt::Program(..)) {
+            if !paths.is_empty() && to != pc_dir() && to != bin_dir() {
+                self.be.run(self.hwnd, Do::Shortcuts { dir: to, of: paths });
+            }
+            return;
+        }
+        if let DropAt::Program(_, exe) = at {
+            if !paths.is_empty() && !paths.contains(&exe) {
+                self.be.run(self.hwnd, Do::OpenFiles { exe, files: paths });
+            }
+            return;
+        }
+        if paths.iter().any(|p| *p == to || to.starts_with(p)) {
+            return;
+        }
+        // the ones that lie there already are left alone; the others still go
+        paths.retain(|p| !is_in(p, &to));
+        if paths.is_empty() {
             return;
         }
         // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move
@@ -940,6 +1057,21 @@ impl App for Fm {
     fn close(&mut self, _cx: &mut Cx) -> bool {
         true
     }
+}
+
+/// A drag of files with no place on disk (the host's one "path" for it).
+fn is_virtual(paths: &[String]) -> bool {
+    paths.first().is_some_and(|p| p == winrust_ui::dnd::VIRTUAL_DRAG)
+}
+
+/// Files dropped on a row of this name start it with them, as in Explorer (a document takes no drop).
+fn is_program(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| ["exe", "com", "bat", "cmd", "lnk"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// Whether `p` lies in the folder `dir` itself.
+fn is_in(p: &std::path::Path, dir: &std::path::Path) -> bool {
+    p.parent().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(dir.as_os_str()))
 }
 
 /// What a drag carries is items of the Recycle Bin (their `$R` files, see `sh::drag`).

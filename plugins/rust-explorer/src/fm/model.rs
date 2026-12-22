@@ -20,7 +20,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinItem, Clock, Do, Facts, Flag, JobView, Opts, Place, Places},
+    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, NewType, Opts, Place, Places, Scope},
     look::{self, IconKind},
     text,
     thumbcache::Lru,
@@ -79,6 +79,7 @@ pub const ID_REN: Id = 534;
 pub const ID_CONTENT: Id = 536;
 pub const ID_PV_BODY: Id = 537;
 pub const ID_DEMO: Id = 540;
+pub const ID_SCOPE: Id = 541; // 541..544: the chips over the results of a search
 pub const ID_LIST: Id = 1000;
 
 pub const MAX_TABS: usize = 40;
@@ -145,6 +146,15 @@ pub struct Thumb {
     pub pic: Option<Picture>,
 }
 
+/// Where a tab was when it was left: the folder, how far down, what was picked.
+#[derive(Clone)]
+pub struct TabMem {
+    pub dir: PathBuf,
+    pub scroll: Scroll,
+    pub sel: Vec<String>,
+    pub cursor: Option<String>,
+}
+
 /// What the last frame knew of where things are: what a drop or a key needs.
 #[derive(Default)]
 pub struct Geo {
@@ -169,6 +179,15 @@ impl Geo {
     }
 }
 
+/// The name of a file as the window shows it: a shortcut without its `.lnk`, as Explorer has it.
+#[must_use]
+pub fn display_name(name: &str, dir: bool) -> &str {
+    match name.len().checked_sub(4).filter(|&cut| !dir && cut > 0 && name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".lnk")) {
+        Some(cut) => &name[..cut],
+        None => name,
+    }
+}
+
 /// Where a drop would land.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropAt {
@@ -176,6 +195,8 @@ pub enum DropAt {
     Place(PathBuf),
     /// A folder row.
     Row(usize, PathBuf),
+    /// A program's row (or a shortcut's): it is started with what is dropped.
+    Program(usize, PathBuf),
     /// A tab: the folder it holds.
     Tab(usize, PathBuf),
     /// The folder shown.
@@ -191,6 +212,9 @@ pub enum Hook {
     ItemMenu,
     /// The folder's menu from "More".
     FolderMenu,
+    /// Its "New" and "View" submenus by themselves (a render cannot hover).
+    NewMenu,
+    ViewMenu,
     /// The question "Empty the Recycle Bin?".
     EmptyAsk,
     /// The question of Shift+Del about the picked row.
@@ -208,6 +232,10 @@ pub struct Fm {
     pub dir: PathBuf,
     pub tabs: Vec<PathBuf>,
     pub active: usize,
+    /// What each tab looked like when it was left, one to a tab (short when nothing was left yet).
+    pub tab_mem: Vec<Option<TabMem>>,
+    /// A tab of the Recycle Bin shown before the bin was read: its place, put back when the items come.
+    pub restore: Option<TabMem>,
     pub hist: Hist,
     // the listing
     pub rows: Vec<Row>,
@@ -218,6 +246,9 @@ pub struct Fm {
     /// header. Empty away from the bin.
     pub bin_all: Vec<BinItem>,
     pub bin: Vec<BinItem>,
+    /// The number of the last reading of the bin asked for, and whether it is still awaited.
+    pub bin_seq: u32,
+    pub bin_wait: bool,
     /// What the search box asks of the bin (it filters, as typed): empty for all.
     pub bin_filter: String,
     /// The items a question of the bin is about (their `$I` files), or the files the question of Shift+Del is about.
@@ -233,6 +264,14 @@ pub struct Fm {
     /// The results of this query are listed (None: a folder is).
     pub query: Option<String>,
     pub search_info: String,
+    /// The number of the last search asked for, and whether its answer is still awaited.
+    pub search_seq: u32,
+    pub search_wait: bool,
+    /// The chip the user picked over the results (None: none yet), and the one the results on screen are of.
+    pub scope: Option<Scope>,
+    pub looked: Option<Scope>,
+    /// The registered file types of "New" (read by a worker when the window came up).
+    pub new_types: Vec<NewType>,
     pub clock: Clock,
     pub era: u32,
     // fields
@@ -261,6 +300,10 @@ pub struct Fm {
     /// Shift was held over the last drag: it moves, whatever drive the files are going to (Ctrl wins).
     pub fx_shift: std::cell::Cell<bool>,
     pub fx_move: std::cell::Cell<bool>,
+    /// The last drag is over a program: it takes a copy, whatever the keys say (nothing is moved by starting it).
+    pub fx_run: std::cell::Cell<bool>,
+    /// The last drag makes shortcuts (Alt).
+    pub fx_link: std::cell::Cell<bool>,
     /// F11: the window is full screen.
     pub full: bool,
     /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
@@ -278,6 +321,8 @@ pub struct Fm {
     pub clip: super::clipcue::ClipCue,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
+    /// The tab in the hand is off the strip: let go there, it becomes a window of its own (or goes to the window under it).
+    pub tab_out: bool,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
     pub tab_dwell: Option<(usize, u64)>,
     /// When the folder last changed (the rows come in over 260 ms), and whether the first frame of that has been seen.
@@ -324,12 +369,16 @@ impl Fm {
             dir: dir.clone(),
             tabs: vec![dir],
             active: 0,
+            tab_mem: Vec::new(),
+            restore: None,
             hist: Hist::default(),
             rows: Vec::new(),
             heads: Vec::new(),
             drives: Vec::new(),
             bin_all: Vec::new(),
             bin: Vec::new(),
+            bin_seq: 0,
+            bin_wait: false,
             bin_filter: String::new(),
             bin_ask: Vec::new(),
             list: ListState::default(),
@@ -342,6 +391,11 @@ impl Fm {
             pv: true,
             query: None,
             search_info: String::new(),
+            search_seq: 0,
+            search_wait: false,
+            scope: None,
+            looked: None,
+            new_types: Vec::new(),
             clock: Clock { now: 0, off: 0 },
             era: 0,
             addr: TextField::new(),
@@ -364,6 +418,8 @@ impl Fm {
             fx_ctrl: std::cell::Cell::new(false),
             fx_shift: std::cell::Cell::new(false),
             fx_move: std::cell::Cell::new(false),
+            fx_run: std::cell::Cell::new(false),
+            fx_link: std::cell::Cell::new(false),
             full: false,
             tile: super::zoom::DEFAULT,
             zoom_rest: 0.0,
@@ -374,6 +430,7 @@ impl Fm {
             pin_moved: false,
             clip: super::clipcue::ClipCue::default(),
             tab_drag: None,
+            tab_out: false,
             tab_dwell: None,
             nav_at: 0,
             nav_fresh: false,
@@ -502,7 +559,8 @@ impl Fm {
         if self.at_bin() {
             return self.bin.get(i).map_or_else(|| r.name.clone(), BinItem::name);
         }
-        if self.searching() { Path::new(&r.name).file_name().map_or_else(|| r.name.clone(), |n| n.to_string_lossy().into_owned()) } else { r.name.clone() }
+        let name = if self.searching() { Path::new(&r.name).file_name().map_or_else(|| r.name.clone(), |n| n.to_string_lossy().into_owned()) } else { r.name.clone() };
+        display_name(&name, r.dir).to_string()
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -516,6 +574,8 @@ impl Fm {
             text::drives(n)
         } else if self.at_bin() {
             self.bin_status()
+        } else if self.search_wait && n == 0 {
+            t!("Поиск…", "Searching\u{2026}", ja: "検索しています…", pt: "Procurando\u{2026}", zh: "正在搜索…").into()
         } else if self.searching() {
             text::results(n)
         } else {
@@ -651,7 +711,13 @@ impl Fm {
                 self.bin_filter.clear();
                 self.srch.set_text("");
             }
-            self.bin_all = self.be.bin_items();
+            self.bin_seq = self.bin_seq.wrapping_add(1);
+            // until a worker has read it, what was on screen stays (the first visit shows nothing yet)
+            let got = self.be.bin_items(self.hwnd, self.bin_seq);
+            self.bin_wait = got.is_none();
+            if let Some(items) = got {
+                self.bin_all = items;
+            }
             self.drives.clear();
             self.dir = dir;
             self.clock = self.be.clock();
@@ -680,6 +746,7 @@ impl Fm {
             self.dir = dir;
         }
         if was_bin && !self.at_bin() {
+            self.bin_wait = false;
             self.bin.clear();
             self.bin_all.clear();
             if !self.bin_filter.is_empty() {
@@ -688,7 +755,11 @@ impl Fm {
             }
         }
         self.query = None;
+        self.restore = None;
         self.search_info.clear();
+        if std::mem::take(&mut self.search_wait) {
+            self.be.run(self.hwnd, Do::SearchStop);
+        }
         self.era = self.be.era();
         if !same || !self.quiet {
             self.thumbs.clear();
@@ -833,6 +904,7 @@ impl Fm {
         if self.tabs.len() >= MAX_TABS {
             return;
         }
+        self.tab_remember();
         let d = self.dir.clone();
         self.tabs.push(d);
         self.active = self.tabs.len() - 1;
@@ -852,9 +924,42 @@ impl Fm {
         if i >= self.tabs.len() || i == self.active {
             return;
         }
+        self.tab_remember();
         self.active = i;
         let d = self.tabs[i].clone();
         self.load(d, true, false, cx);
+        self.tab_recall();
+    }
+
+    /// What the shown tab looks like, for when it is come back to (search results are not its folder: they are left).
+    fn tab_remember(&mut self) {
+        if self.searching() {
+            return;
+        }
+        let cursor = self.list.cursor.and_then(|i| self.rows.get(i)).map(|r| r.name.clone());
+        let mem = TabMem { dir: self.dir.clone(), scroll: self.list.scroll.clone(), sel: self.sel_names(), cursor };
+        self.tab_mem.resize_with(self.tabs.len(), || None);
+        self.tab_mem[self.active] = Some(mem);
+    }
+
+    /// The shown tab is put back as it was left, when it still shows the folder it did.
+    fn tab_recall(&mut self) {
+        let Some(mem) = self.tab_mem.get(self.active).cloned().flatten().filter(|m| m.dir == self.dir) else { return };
+        if self.at_bin() && self.bin_wait {
+            self.restore = Some(mem);
+        } else {
+            self.apply(&mem);
+        }
+    }
+
+    /// Picks what `mem` had picked and scrolls to where it was (the cursor row is not brought into view on top of that).
+    pub(super) fn apply(&mut self, mem: &TabMem) {
+        self.select_names(&mem.sel);
+        if let Some(c) = mem.cursor.as_ref().and_then(|n| self.rows.iter().position(|r| r.name == *n)) {
+            self.list.cursor = Some(c);
+        }
+        self.list.scroll = mem.scroll.clone();
+        self.list.shown = self.list.cursor;
     }
 
     /// Closes tab `i` (the last one stays). The listing changes only when the tab was the active one.
@@ -862,14 +967,36 @@ impl Fm {
         if self.tabs.len() < 2 || i >= self.tabs.len() {
             return;
         }
+        self.tab_mem.resize_with(self.tabs.len(), || None);
+        self.tab_mem.remove(i);
         self.tabs.remove(i);
         let before = self.active;
         self.active = if i < before { before - 1 } else { before.min(self.tabs.len() - 1) };
         if i == before {
             let d = self.tabs[self.active].clone();
             self.load(d, true, false, cx);
+            self.tab_recall();
         } else {
             cx.invalidate();
+        }
+    }
+
+    /// Tab `i` was let go far from the strip: it leaves this window. The only tab stays (the window itself is dragged by its caption).
+    pub fn tab_tear(&mut self, i: usize, cx: &mut Cx) {
+        if self.tabs.len() < 2 || i >= self.tabs.len() {
+            return;
+        }
+        let dir = if i == self.active { self.dir.clone() } else { self.tabs[i].clone() };
+        self.be.run(self.hwnd, Do::TearTab(dir));
+        self.tab_close(i, cx);
+    }
+
+    /// A tab another window let go over this one: it is added and shown.
+    pub fn tab_take(&mut self, dir: PathBuf, cx: &mut Cx) {
+        let n = self.tabs.len();
+        self.tab_open(dir, cx);
+        if self.tabs.len() > n {
+            self.tab_select(n, cx);
         }
     }
 
@@ -897,28 +1024,82 @@ impl Fm {
             cx.toast(t!("Сначала откройте диск", "Open a drive first", ja: "先にドライブを開いてください", pt: "Abra uma unidade primeiro", zh: "请先打开一个驱动器"), None);
             return;
         }
-        let found = self.be.search(&self.dir, q, &self.opts());
-        self.clock = self.be.clock();
+        // the same search again (F5, after a delete) keeps what is on screen until the answer is there
+        let again = self.query.as_deref() == Some(q);
         self.query = Some(q.to_string());
+        self.search_seq = self.search_seq.wrapping_add(1).max(1);
+        self.search_wait = true;
+        self.facts = None;
+        self.ren = None;
+        self.press = None;
+        self.drop_hl = None;
+        self.be.run(self.hwnd, Do::Unwatch); // the hits are all over the disk
+        if !again {
+            self.looked = self.scope;
+            self.search_info = tf!("Поиск «{}»…", "Searching for \u{201C}{}\u{201D}\u{2026}", ja: "「{}」を検索しています…", pt: "Procurando \u{201C}{}\u{201D}\u{2026}", zh: "正在搜索「{}」…", q);
+            self.list = ListState::default();
+            self.set_rows(Vec::new());
+        }
+        self.set_titles();
+        cx.invalidate();
+        self.settle(cx);
+        if let Some(found) = self.be.search(self.hwnd, self.search_seq, &self.dir, q, self.scope) {
+            self.found(self.search_seq, found, cx);
+        }
+    }
+
+    /// The answer of search number `seq`: nothing when another search, or another folder, has been asked for since.
+    pub fn found(&mut self, seq: u32, found: Found, cx: &mut Cx) {
+        let Some(q) = self.query.clone() else { return };
+        if !self.search_wait || seq != self.search_seq {
+            return;
+        }
+        self.search_wait = false;
+        self.looked = Some(found.scope);
+        self.clock = self.be.clock();
         let n = found.rows.len();
-        let place = if found.indexed { String::new() } else { tf!(" в «{}» и вложенных папках", " in {} and its folders", ja: "（{} とその下）", pt: " em {} e subpastas", zh: "（{} 及其子文件夹）", self.label_of(&self.dir)) };
+        let place = if found.indexed || found.scope != Scope::Folder { String::new() } else { tf!(" в «{}» и вложенных папках", " in {} and its folders", ja: "（{} とその下）", pt: " em {} e subpastas", zh: "（{} 及其子文件夹）", self.label_of(&self.dir)) };
         self.search_info = format!("{}{}{}", tf!("{} для «{}»", "{} for \u{201C}{}\u{201D}", ja: "「{1}」の検索結果: {0}", pt: "{} para \u{201C}{}\u{201D}", zh: "「{1}」的搜索结果：{0}", text::results(n), q), place, found.more);
         self.era = self.be.era();
         self.thumbs.clear();
         self.asked.clear();
         self.facts = None;
-        self.ren = None;
-        self.be.run(self.hwnd, Do::Unwatch); // the hits are all over the disk
         let mut rows = found.rows;
         // the hits are sorted by the window's column like a folder's rows (without date headings)
         let o = Opts { group: false, ..self.opts() };
         self.be.sort(&mut rows, &o);
+        // what was picked among the old hits stays picked, where the list was
+        let (names, scroll) = (self.sel_names(), self.list.scroll.clone());
+        let again = !self.rows.is_empty();
         self.list = ListState::default();
         self.set_rows(rows);
+        if again {
+            self.select_names(&names);
+            self.list.scroll = scroll;
+        }
         self.set_titles();
-        self.nav_fresh = self.hwnd != 0;
+        self.nav_fresh = self.hwnd != 0 && !again;
         cx.invalidate();
         self.settle(cx);
+    }
+
+    /// The chips over the results, in order: the folder shown, its drive (a path with a letter only), everything.
+    #[must_use]
+    pub fn scopes(&self) -> Vec<(Scope, String)> {
+        let mut v = vec![(Scope::Folder, t!("В этой папке", "This folder", ja: "このフォルダー", pt: "Esta pasta", zh: "此文件夹").to_string())];
+        if let Some(d) = crate::search::drive_of(&self.dir) {
+            v.push((Scope::Drive, tf!("Диск {}:", "Drive {}:", ja: "{}: ドライブ", pt: "Unidade {}:", zh: "{}: 盘", d)));
+        }
+        v.push((Scope::Pc, t!("Весь компьютер", "This PC", ja: "PC 全体", pt: "Este Computador", zh: "此电脑").to_string()));
+        v
+    }
+
+    /// A chip was picked: the same words are looked for there, and the pick is kept.
+    pub fn set_scope(&mut self, scope: Scope, cx: &mut Cx) {
+        let Some(q) = self.query.take() else { return };
+        self.scope = Some(scope);
+        self.be.set_setting("search-scope", scope.name());
+        self.run_search(&q, cx);
     }
 
     pub fn clear_search(&mut self, cx: &mut Cx) {

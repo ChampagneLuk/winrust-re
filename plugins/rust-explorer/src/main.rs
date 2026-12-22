@@ -4,14 +4,14 @@
 // and folders (the shell's own items, drawn by the bar), OLE drag and drop, copy / pack / unpack jobs with progress, archives as folders.
 // Keys: Enter open, Backspace up, F2 rename, Del recycle, Shift+Del delete for good (asks first), Ctrl+C/X/V copy/cut/paste, Ctrl+Shift+N new folder,
 // Ctrl+Z / Ctrl+Y undo / redo of rename, move, copy, new folder and delete to the bin (src/undo.rs; it refuses rather than overwrite),
-// Ctrl+N or Ctrl+T new tab, Ctrl+W/Tab tabs (Ctrl+W on the last tab closes the window), Ctrl+M thumbnails, Ctrl+L/F4 address bar, Ctrl+F or "? terms" in the bar = instant search through the rs service, right click / Menu key = shell context menu.
+// Ctrl+N or Ctrl+T new tab, Ctrl+W/Tab tabs (Ctrl+W on the last tab closes the window; a tab pulled off the strip gets its own window), ` terminal here, Ctrl+M thumbnails, Ctrl+L/F4 address bar, Ctrl+F or "? terms" in the bar = instant search through the rs service, right click / Menu key = shell context menu.
 // Clipboard is the system one (Ctrl+C/X/V interoperate with Explorer). Also: Alt+Left/Right back/forward, Alt+Up up,
 // Alt+Enter properties, F5 refresh, Ctrl+H hidden files, click a column header to sort, right click on empty space = folder menu,
 // middle click on a folder = open it in a new tab, Space = a quick look at a file (the preview pane when there is none).
 // shortcuts: folders are listed with FindFirstFileExW (listing.rs), the Size of a folder is filled in by a worker (read_dir, no cache),
 // icons are drawn from the design's set (the shell's own only for exe/lnk/ico/url/scr), thumbnails: one background thread, no disk cache,
-// search blocks the UI while it waits for the service (no async), the service pipe is admin-only so run as admin,
-// tabs remember only the folder (no selection/scroll), eject of a USB drive is only drawn.
+// the service pipe is admin-only so run as admin, search results come in one piece (no streaming), a torn-off tab's window opens
+// where the last one was closed (not at the pointer), eject of a USB drive is only drawn.
 // upgrade: each of those one at a time; then register as the folder-open handler.
 // rust-explorer --render <png> state=<name> | --render-all <dir> | --bench | --selftest: the window on a made-up machine (no real folder,
 //   never the desktop), see src/fm/demo.rs and src/fm/check.rs.

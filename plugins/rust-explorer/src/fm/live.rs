@@ -55,6 +55,16 @@ pub const MSG_TAB_HOP: u32 = WM_APP + 25;
 pub const MSG_SAY: u32 = WM_APP + 26;
 /// The clipboard changed: the window asks it again for the files that are cut or copied (#681).
 pub const MSG_CLIPCUE: u32 = WM_APP + 27;
+/// A search is done: `wp` is a `Box<(u32, Found)>`, its number and what it found.
+pub const MSG_FOUND: u32 = WM_APP + 28;
+/// The Recycle Bin has been read: `wp` is a `Box<(u32, Vec<BinItem>)>`, the number of the asking and the items.
+pub const MSG_BIN_ITEMS: u32 = WM_APP + 29;
+/// The registered file types of "New" have been read: `wp` is a `Box<Vec<NewType>>`.
+pub const MSG_NEWTYPES: u32 = WM_APP + 30;
+/// Another window's tab was let go over this one: `lp` is a `Box<PathBuf>`, the folder.
+pub const MSG_TAKETAB: u32 = WM_APP + 31;
+/// `dwData` of the WM_COPYDATA that hands a tab to a window: its folder in UTF-16.
+pub const COPY_TAB: usize = 0x5753_5442;
 /// WM_CLIPBOARDUPDATE, which `AddClipboardFormatListener` makes the window get.
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 /// Posted to wake the subclass so that it runs what was queued.
@@ -167,6 +177,15 @@ unsafe extern "system" fn subclass(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
             let path = PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(w));
             // SAFETY: a message to our own window; WM_SHELL_SELECT takes the box back.
             unsafe { PostMessageW(h, crate::shellwin::WM_SHELL_SELECT, 0, Box::into_raw(Box::new(path)) as LPARAM) };
+            return 1;
+        }
+        // a tab pulled off another window and let go over this one
+        if cds.dwData == COPY_TAB && !cds.lpData.is_null() {
+            // SAFETY: cbData bytes of UTF-16 at lpData, as the other window sent them.
+            let w = unsafe { std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2) };
+            let path = PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(w));
+            // SAFETY: a message to our own window, which takes the box back.
+            unsafe { PostMessageW(h, MSG_TAKETAB, 0, boxed(path)) };
             return 1;
         }
         // the "Choose an app" window (a process of its own) could not start what was chosen: this window, which asked, says so
@@ -315,6 +334,30 @@ pub fn run(owner: isize, d: Do) {
     match d {
         Do::Open(p) => crate::open_file(h, p, MSG_OPENED),
         Do::RunAs(p) => crate::run_as(h, &p),
+        Do::Command { exe, args, dir } => {
+            let name = exe.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            crate::run_in(h, &exe, &args, &dir, move |code| {
+                // 5 is also "No" to the security warning or the UAC prompt
+                if code <= 32 && code != 5 {
+                    post_boxed(owner, MSG_SAY, tf!("Не удаётся открыть «{}»", "Can\u{2019}t open \u{201C}{}\u{201D}", ja: "「{}」を開けません", pt: "Não foi possível abrir \u{201C}{}\u{201D}", zh: "无法打开「{}」", name));
+                }
+            });
+        }
+        Do::TearTab(dir) => {
+            if !hand_tab(owner, &dir) && let Err(e) = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(window_args(&dir)).spawn()) {
+                post_boxed(owner, MSG_SAY, e.to_string());
+            }
+        }
+        Do::OpenFiles { exe, files } => {
+            std::thread::spawn(move || {
+                let files: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                // never with more rights than the desktop's: an elevated window hands the start to the session's own token
+                if !winrust_common::launch::open_files_with(&exe.to_string_lossy(), "", &files) {
+                    let name = exe.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    post_boxed(owner, MSG_SAY, tf!("Не удаётся открыть «{}»", "Can\u{2019}t open \u{201C}{}\u{201D}", ja: "「{}」を開けません", pt: "Não foi possível abrir \u{201C}{}\u{201D}", zh: "无法打开「{}」", name));
+                }
+            });
+        }
         Do::TabHop(i) => winrust_ui::window::post(owner, MSG_TAB_HOP, i, 0),
         Do::NetConnect(p) => {
             std::thread::spawn(move || {
@@ -337,6 +380,13 @@ pub fn run(owner: isize, d: Do) {
             crate::paste(hw(owner), &dir);
             post(owner, MSG_RELOAD);
         }),
+        Do::Shortcuts { dir, of } => defer(move || {
+            let of = if of.is_empty() { crate::sh::clip_get().map(|c| c.0).unwrap_or_default() } else { of };
+            if let Err(e) = crate::make_shortcuts(&dir, &of) {
+                post_boxed(owner, MSG_SAY, e);
+            }
+            post(owner, MSG_RELOAD);
+        }),
         Do::Delete { paths, .. } => defer(move || {
             // the shell's own confirmation and undo
             let _ = crate::undo::recycle(hw(owner), &paths);
@@ -349,6 +399,7 @@ pub fn run(owner: isize, d: Do) {
             post(owner, MSG_RELOAD);
         }),
         Do::Props(p) => crate::properties(&p),
+        Do::PropsOf(paths) => defer(move || crate::sh::properties_of(hw(owner), &paths)),
         Do::Undo => defer(move || undo_redo(owner, true)),
         Do::Redo => defer(move || undo_redo(owner, false)),
         Do::ItemMenu { dir, paths, at } => defer(move || {
@@ -429,8 +480,17 @@ pub fn run(owner: isize, d: Do) {
             WATCH.set(w.map(|w| (dir, owner, w)));
         }
         Do::Unwatch => WATCH.set(None),
+        Do::SearchStop => crate::search::LATEST.store(0, std::sync::atomic::Ordering::Relaxed),
         Do::Start => {
             attach(owner);
+            crate::pins::import_explorer_once();
+            std::thread::spawn(move || {
+                // SAFETY: COM for this thread: the shell is asked what it calls the types.
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+                }
+                post_boxed(owner, MSG_NEWTYPES, super::newtypes::scan());
+            });
             post(owner, MSG_REGISTER);
         }
         Do::Register => crate::shellwin::register(owner),
@@ -519,6 +579,61 @@ pub(crate) fn post_boxed<T>(owner: isize, msg: u32, v: T) -> bool {
     true
 }
 
+/// Looks for `q` on a thread of its own (a walk, or the services and a look at every hit): the window stays alive meanwhile.
+pub fn search(owner: isize, seq: u32, dir: PathBuf, q: String, scope: Option<crate::search::Scope>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::search::LATEST.store(seq, Relaxed);
+    std::thread::spawn(move || {
+        let found = crate::search_rows(&dir, &q, scope, &|| crate::search::LATEST.load(Relaxed) != seq);
+        post_boxed(owner, MSG_FOUND, (seq, found));
+    });
+}
+
+/// Reads the Recycle Bin of every drive on a thread of its own: a big one takes seconds.
+pub fn read_bin(owner: isize, seq: u32) {
+    std::thread::spawn(move || {
+        let items = crate::recycle::list();
+        post_boxed(owner, MSG_BIN_ITEMS, (seq, items));
+    });
+}
+
+/// The command line of a window on `dir` (the places that are no folders have their own words).
+fn window_args(dir: &std::path::Path) -> Vec<std::ffi::OsString> {
+    if dir == super::model::pc_dir() {
+        vec!["shell:MyComputerFolder".into()]
+    } else if dir == super::model::bin_dir() {
+        vec!["--bin".into()]
+    } else {
+        vec![dir.into()]
+    }
+}
+
+/// Hands the tab to the file manager window under the pointer (not `owner`); false when there is none, or it did not take it.
+fn hand_tab(owner: isize, dir: &std::path::Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{
+        System::DataExchange::COPYDATASTRUCT,
+        UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WindowFromPoint},
+    };
+    let mut text: Vec<u16> = dir.as_os_str().encode_wide().collect();
+    // SAFETY: plain queries about the window under the pointer; the data lives until the send returns.
+    unsafe {
+        let mut at = POINT { x: 0, y: 0 };
+        if GetCursorPos(&mut at) == 0 {
+            return false;
+        }
+        let w = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        let mut class = [0u16; 32];
+        let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        if w.is_null() || w == hw(owner) || String::from_utf16_lossy(&class[..n]) != super::CLASS {
+            return false;
+        }
+        let cds = COPYDATASTRUCT { dwData: COPY_TAB, cbData: (text.len() * 2) as u32, lpData: text.as_mut_ptr().cast() };
+        let mut taken = 0;
+        SendMessageTimeoutW(w, WM_COPYDATA, owner as WPARAM, (&raw const cds) as LPARAM, SMTO_ABORTIFHUNG, 2000, &mut taken) != 0 && taken == 1
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // the places of the sidebar
 
@@ -571,10 +686,15 @@ fn drives() -> Vec<DriveInfo> {
             let rootw = crate::w(&root);
             let ty = GetDriveTypeW(rootw.as_ptr());
             if ty == 4 {
-                // a mapped network drive: listed without label and size, they would stall the window while a share is down
+                // a mapped network drive: listed without its volume label and size, they would stall the window while a share is down;
+                // the share it stands for is in this PC's own table and answers at once
+                let (local, mut remote) = (crate::w(&format!("{letter}:")), [0u16; 512]);
+                let mut len = remote.len() as u32;
+                let known = windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW(local.as_ptr(), remote.as_mut_ptr(), &mut len) == 0;
+                let share = known.then(|| share_title(&crate::wstr(remote.as_ptr()))).flatten();
                 out.push(DriveInfo {
                     root: PathBuf::from(root),
-                    label: tf!("Сетевой диск ({}:)", "Network Drive ({}:)", ja: "ネットワーク ドライブ ({}:)", pt: "Unidade de rede ({}:)", zh: "网络驱动器（{}:）", letter),
+                    label: share.map_or_else(|| tf!("Сетевой диск ({}:)", "Network Drive ({}:)", ja: "ネットワーク ドライブ ({}:)", pt: "Unidade de rede ({}:)", zh: "网络驱动器（{}:）", letter), |s| format!("{s} ({letter}:)")),
                     kind: DriveKind::Net,
                     fs: String::new(),
                     total: 0,
@@ -613,6 +733,12 @@ fn drives() -> Vec<DriveInfo> {
         }
     }
     out
+}
+
+/// `\\server\share` as Explorer names a drive mapped to it: `share (\\server)`.
+pub(crate) fn share_title(remote: &str) -> Option<String> {
+    let (server, share) = remote.strip_prefix(r"\\")?.trim_end_matches('\\').split_once('\\')?;
+    (!server.is_empty() && !share.is_empty()).then(|| format!(r"{share} (\\{server})"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -753,6 +879,14 @@ mod tests {
         fn drop(&mut self) {
             DROPPED.fetch_add(1, Relaxed);
         }
+    }
+
+    #[test]
+    fn a_mapped_drive_is_named_after_its_share() {
+        assert_eq!(share_title(r"\\nas\leo").as_deref(), Some(r"leo (\\nas)"));
+        assert_eq!(share_title(r"\\nas\leo\").as_deref(), Some(r"leo (\\nas)"));
+        assert_eq!(share_title(r"\\nas"), None);
+        assert_eq!(share_title("leo"), None);
     }
 
     #[test]

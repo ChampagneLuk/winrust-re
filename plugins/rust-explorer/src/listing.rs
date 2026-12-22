@@ -29,6 +29,12 @@ impl Item {
         self.attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && !(self.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && self.reparse & 0x2000_0000 != 0)
     }
 
+    /// A symbolic link to a file: the entry itself is empty.
+    #[must_use]
+    pub fn is_file_link(&self) -> bool {
+        self.reparse == 0xA000_000C && self.attrs & FILE_ATTRIBUTE_DIRECTORY == 0 // IO_REPARSE_TAG_SYMLINK
+    }
+
     pub fn hidden(&self) -> bool {
         self.attrs & 2 != 0 // FILE_ATTRIBUTE_HIDDEN
     }

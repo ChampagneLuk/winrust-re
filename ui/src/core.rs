@@ -70,6 +70,16 @@ pub trait App {
     }
     /// Files were dropped on the window.
     fn drop(&mut self, _paths: Vec<String>, _x: f32, _y: f32, _cx: &mut Cx) {}
+    /// Whether files that are on no disk (a mail attachment, a remote desktop's file) may be dropped on the window: a drag of them
+    /// is then told to [`App::drag_over`] as the one path [`crate::dnd::VIRTUAL_DRAG`].
+    fn takes_virtual(&self) -> bool {
+        false
+    }
+    /// Such files were dropped at `(x, y)`: what writes them from the drag's data object. The host runs it with nothing of the
+    /// window borrowed (the shell may ask about a name, and pumps messages while it does). None: they are not taken.
+    fn virtual_drop(&mut self, _x: f32, _y: f32, _cx: &mut Cx) -> Option<crate::dnd::VirtualWrite> {
+        None
+    }
     /// The window is about to close; false refuses (unsaved work, a copy in progress).
     fn close(&mut self, _cx: &mut Cx) -> bool {
         true
@@ -116,6 +126,8 @@ pub trait App {
 pub enum DropFx {
     Copy,
     Move,
+    /// A shortcut to what is dragged is made (when the source allows it).
+    Link,
     /// Only as the answer of a drop: the app takes it from here, the source is told "nothing" and must take nothing away.
     Handled,
 }
@@ -560,6 +572,15 @@ impl Core {
         App::drop(self.app.as_mut(), paths, x, y, &mut cx);
         self.finish(cx, now);
         self.redraw = true;
+    }
+
+    /// [`App::virtual_drop`], with what the app asked for done.
+    pub fn virtual_drop(&mut self, x: f32, y: f32, now: u64) -> Option<crate::dnd::VirtualWrite> {
+        let mut cx = self.cx();
+        let write = self.app.virtual_drop(x, y, &mut cx);
+        self.finish(cx, now);
+        self.redraw = true;
+        write
     }
 
     /// Files are dragged over the window at `(x, y)` DIPs (the first time or again): whether the app takes them.

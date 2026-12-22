@@ -11,7 +11,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, Opts, Places},
+    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, NewType, Opts, Places, Scope},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE, sort_bin},
     demo::{Fake, build},
     live::{MSG_BIN_DONE, MSG_CLIPCUE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
@@ -752,14 +752,14 @@ impl Backend for Barred {
     fn bar(&self) -> bool {
         true
     }
-    fn bin_items(&self) -> Vec<BinItem> {
-        self.0.bin_items()
+    fn bin_items(&self, owner: isize, seq: u32) -> Option<Vec<BinItem>> {
+        self.0.bin_items(owner, seq)
     }
     fn places(&self) -> Places {
         self.0.places()
     }
-    fn search(&self, d: &std::path::Path, q: &str, o: &Opts) -> Found {
-        self.0.search(d, q, o)
+    fn search(&self, owner: isize, seq: u32, d: &std::path::Path, q: &str, s: Option<Scope>) -> Option<Found> {
+        self.0.search(owner, seq, d, q, s)
     }
     fn flag(&self, f: Flag) -> bool {
         self.0.flag(f)
@@ -769,6 +769,9 @@ impl Backend for Barred {
     }
     fn new_entry(&self, d: &std::path::Path, f: bool) -> Option<String> {
         self.0.new_entry(d, f)
+    }
+    fn new_typed(&self, d: &std::path::Path, t: &NewType) -> Result<String, String> {
+        self.0.new_typed(d, t)
     }
     fn rename(&self, d: &std::path::Path, a: &str, b: &str) -> Result<(), String> {
         self.0.rename(d, a, b)
@@ -841,6 +844,13 @@ fn the_folders_menu_changes_the_view_the_sort_and_the_grouping() {
     t.fm.folder_command(F_VIEW_ICONS, &mut cx);
     assert_eq!(t.fm.view, View::Icons);
     t.fm.folder_command(F_VIEW_LIST, &mut cx);
+    // Explorer's four sizes are in the View menu, and the pick is kept for next time like Ctrl+wheel's
+    t.fm.folder_command(F_SIZE + 3, &mut cx);
+    assert_eq!(t.fm.size(), Some(3));
+    assert_eq!(t.fake.settings.lock().unwrap().get("view-size").map(String::as_str), Some("3"));
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Menu { items, .. } if format!("{items:?}").contains(&format!("{}", F_SIZE)))));
+    t.fm.folder_command(F_VIEW_LIST, &mut cx);
     t.fm.folder_command(F_SORT + 3, &mut cx);
     t.fm.folder_command(F_DESC, &mut cx);
     assert_eq!(t.fm.sort, (3, false));
@@ -907,6 +917,322 @@ fn a_drop_on_a_crumb_a_place_or_a_folder_row_moves_on_a_drive_and_copies_across(
     assert_eq!(calls[2], r#"DropOn { paths: ["C:\\Temp\\winhelper.exe"], to: "C:\\Windows", copy: false }"#);
     t.fm.drag_leave(&mut cx);
     assert!(t.fm.drop_hl.is_none());
+}
+
+#[test]
+fn a_drop_of_several_moves_the_others_when_the_first_lies_there_already() {
+    let mut t = T::new("folder");
+    t.fm.geo.places = vec![(Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents"))];
+    let mut cx = Cx::default();
+    let from: Vec<String> = [r"C:\users\alex\documents\here.txt", r"D:\there.txt", r"C:\Temp\winhelper.exe"].map(String::from).to_vec();
+    assert!(t.fm.drag_over(&from, 20.0, 210.0));
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Copy, "the first that goes is on another drive");
+    t.fm.drop(from, 20.0, 210.0, &mut cx);
+    assert_eq!(t.calls(), [r#"DropOn { paths: ["D:\\there.txt", "C:\\Temp\\winhelper.exe"], to: "C:\\Users\\Alex\\Documents", copy: true }"#]);
+    // nothing but what is there: no drop
+    let there = vec![r"C:\Users\Alex\Documents\here.txt".to_string()];
+    assert!(!t.fm.drag_over(&there, 20.0, 210.0));
+    t.fm.drop(there, 20.0, 210.0, &mut cx);
+    assert!(t.calls().is_empty());
+}
+
+#[test]
+fn a_search_answer_that_comes_later_is_taken_only_for_the_search_still_on_screen() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    t.fake.slow.store(true, Relaxed);
+    let hit = |name: &str| Row { name: name.into(), dir: false, size: 1, time: 1, icon: -1, hdr: false };
+    let found = |names: &[&str]| Found { rows: names.iter().map(|n| hit(n)).collect(), more: String::new(), indexed: true, scope: Scope::Pc };
+    let mut cx = Cx::default();
+    t.fm.run_search("one", &mut cx);
+    let first = t.fm.search_seq;
+    assert!(t.fm.searching() && t.fm.search_wait && t.fm.rows.is_empty(), "the window does not wait for it");
+    t.fm.run_search("two", &mut cx);
+    let second = t.fm.search_seq;
+    t.fm.found(first, found(&[r"C:\old-one.txt"]), &mut cx);
+    assert!(t.fm.search_wait && t.fm.rows.is_empty(), "the answer of the search before is dropped");
+    t.fm.found(second, found(&[r"C:\b.txt", r"C:\a.txt"]), &mut cx);
+    assert!(!t.fm.search_wait);
+    assert_eq!(t.names(), [r"C:\a.txt", r"C:\b.txt"], "sorted like a folder");
+    // F5: the same search keeps what is shown and picked until the new answer is there
+    t.select(r"C:\b.txt");
+    t.fm.reload(&mut cx);
+    assert_eq!((t.fm.rows.len(), t.one().as_deref()), (2, Some(r"C:\b.txt")));
+    t.fm.found(t.fm.search_seq, found(&[r"C:\a.txt", r"C:\b.txt", r"C:\c.txt"]), &mut cx);
+    assert_eq!((t.fm.rows.len(), t.one().as_deref()), (3, Some(r"C:\b.txt")));
+    // left for a folder before the answer: the walk is told to stop and the answer changes nothing
+    t.fm.run_search("three", &mut cx);
+    let third = t.fm.search_seq;
+    t.calls();
+    t.fm.go(PathBuf::from(r"C:\Windows"), &mut cx);
+    assert!(t.calls().contains(&"SearchStop".to_string()));
+    let shown = t.names();
+    t.fm.found(third, found(&[r"C:\late.txt"]), &mut cx);
+    assert_eq!(t.names(), shown);
+    assert!(!t.fm.searching());
+}
+
+#[test]
+fn the_bin_is_on_screen_at_once_and_filled_when_it_has_been_read() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    t.fake.slow.store(true, Relaxed);
+    let mut cx = Cx::default();
+    t.fm.go(bin_dir(), &mut cx);
+    assert!(t.fm.at_bin() && t.fm.bin_wait && t.fm.rows.is_empty());
+    let all = t.fake.bin.lock().unwrap().clone();
+    let seq = t.fm.bin_seq;
+    t.fm.bin_loaded(seq.wrapping_sub(1), all.clone(), &mut cx);
+    assert!(t.fm.rows.is_empty(), "an older reading is dropped");
+    t.fm.bin_loaded(seq, all.clone(), &mut cx);
+    assert!(!t.fm.bin_wait);
+    assert_eq!(t.fm.rows.len(), all.len());
+    // read again after one is gone: the list stays meanwhile, then the one that took its place is picked
+    let second = t.fm.row_path(1).to_string_lossy().into_owned();
+    t.fm.select_names(std::slice::from_ref(&second));
+    t.fm.reload(&mut cx);
+    assert_eq!((t.fm.rows.len(), t.fm.one()), (all.len(), Some(1)));
+    let left: Vec<BinItem> = all.iter().filter(|i| i.info.to_string_lossy() != second).cloned().collect();
+    t.fm.bin_loaded(t.fm.bin_seq, left, &mut cx);
+    assert_eq!((t.fm.rows.len(), t.fm.one()), (all.len() - 1, Some(1)));
+    // left before the answer: nothing of the bin comes into the folder
+    t.fm.reload(&mut cx);
+    let seq = t.fm.bin_seq;
+    t.fm.go(PathBuf::from(r"C:\Windows"), &mut cx);
+    let shown = t.names();
+    t.fm.bin_loaded(seq, all, &mut cx);
+    assert_eq!(t.names(), shown);
+    assert!(!t.fm.bin_wait && t.fm.bin.is_empty());
+}
+
+#[test]
+fn a_tab_is_come_back_to_where_it_was_left() {
+    let mut t = T::new("many");
+    let mut cx = Cx::default();
+    let (first, cursor) = (t.fm.row_path(40), 40);
+    let name = first.file_name().unwrap().to_string_lossy().into_owned();
+    t.fm.list.click(cursor, false, false);
+    t.fm.list.scroll.set_extent(400_000.0, 600.0);
+    t.fm.list.scroll.scroll_to(1234.0, 0);
+    t.fm.tab_new(&mut cx);
+    t.fm.go(PathBuf::from(r"C:\Windows"), &mut cx);
+    assert_eq!(t.fm.list.scroll.target(), 0.0);
+    t.fm.tab_select(0, &mut cx);
+    assert_eq!((t.fm.list.scroll.target(), t.one()), (1234.0, Some(name.clone())));
+    assert_eq!(t.fm.list.shown, t.fm.list.cursor, "the pick does not pull the list to itself");
+    // the other tab keeps its own, and closing a tab before it does not shift what it remembers
+    t.fm.tab_select(2, &mut cx);
+    assert_eq!(t.dir(), r"C:\Windows");
+    t.fm.tab_close(0, &mut cx);
+    assert_eq!(t.fm.tabs.len(), 2);
+    assert_eq!((t.dir().as_str(), t.fm.list.scroll.target()), (r"C:\Windows", 0.0));
+}
+
+#[test]
+fn files_dropped_on_a_program_start_it_and_a_document_takes_no_drop() {
+    let mut t = T::new("folder");
+    t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
+    let dll = t.row("appverifUI.dll");
+    t.fm.rows[dll].name = "tool.EXE".into();
+    let (exe, doc) = (t.row("tool.EXE"), t.row("install.log"));
+    t.fm.geo.rows = vec![(Rect::new(224.0, 400.0, 680.0, 36.0), exe), (Rect::new(224.0, 440.0, 680.0, 36.0), doc)];
+    let from = vec![r"C:\a b\one.txt".to_string(), r"C:\config.toml".to_string()];
+    let mut cx = Cx::default();
+    assert!(t.fm.drag_over(&from, 400.0, 410.0));
+    assert!(matches!(t.fm.drop_hl, Some(DropAt::Program(i, _)) if i == exe));
+    for (ctrl, shift) in [(false, false), (false, true)] {
+        assert_eq!(t.fm.drag_effect(&from, ctrl, shift), DropFx::Copy, "nothing is moved by starting a program");
+    }
+    t.fm.drop(from.clone(), 400.0, 410.0, &mut cx);
+    assert_eq!(t.calls(), [r#"OpenFiles { exe: "C:\\tool.EXE", files: ["C:\\a b\\one.txt", "C:\\config.toml"] }"#]);
+    assert!(!t.fm.drag_over(&[r"C:\tool.EXE".to_string()], 400.0, 410.0), "not on itself");
+    // a document is no program: its row is just the folder under the pointer, where these lie already
+    assert!(!t.fm.drag_over(&[r"C:\config.toml".to_string()], 400.0, 450.0));
+    assert_eq!(t.fm.drag_effect(&from, false, true), DropFx::Move, "and the keys rule again");
+}
+
+#[test]
+fn a_mail_attachment_is_dropped_into_a_folder_as_a_copy() {
+    let mut t = T::new("folder");
+    assert!(t.fm.takes_virtual());
+    t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
+    t.fm.geo.places = vec![(Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents")), (Rect::new(8.0, 240.0, 200.0, 32.0), bin_dir())];
+    let drag = vec![winrust_ui::dnd::VIRTUAL_DRAG.to_string()];
+    assert!(t.fm.drag_over(&drag, 20.0, 210.0));
+    assert_eq!(t.fm.drag_effect(&drag, false, true), DropFx::Copy, "the mail keeps its attachment, whatever Shift says");
+    assert_eq!(t.fm.virtual_target(20.0, 210.0), Some(PathBuf::from(r"C:\Users\Alex\Documents")));
+    assert!(t.fm.drag_over(&drag, 500.0, 300.0), "the folder shown takes them");
+    assert_eq!(t.fm.virtual_target(500.0, 300.0), Some(PathBuf::from(r"C:\")));
+    assert!(!t.fm.drag_over(&drag, 20.0, 250.0), "nothing into the bin");
+    assert_eq!(t.fm.virtual_target(20.0, 250.0), None);
+}
+
+#[test]
+fn a_shortcut_is_shown_and_renamed_without_its_lnk() {
+    assert_eq!(display_name("WinRust.LNK", false), "WinRust");
+    assert_eq!(display_name("folder.lnk", true), "folder.lnk");
+    assert_eq!(display_name(".lnk", false), ".lnk");
+    assert_eq!(display_name("ярлык.lnk", false), "ярлык");
+    let mut t = T::new("shortcuts");
+    let i = t.row("WinRust.lnk");
+    assert_eq!(t.fm.shown_name(i), "WinRust");
+    assert!(t.press(VK_F2));
+    let ren = t.fm.ren.as_ref().unwrap();
+    assert_eq!((ren.field.text.as_str(), ren.field.caret), ("WinRust", 7));
+    t.press(VK_RETURN);
+    assert!(t.calls().is_empty(), "the same name: nothing is renamed");
+    t.press(VK_F2);
+    t.fm.ren.as_mut().unwrap().field.set_text("Start v1.2");
+    t.press(VK_RETURN);
+    assert_eq!(t.calls()[0], "rename WinRust.lnk -> Start v1.2.lnk");
+}
+
+#[test]
+fn a_backtick_opens_a_terminal_in_the_folder_shown_and_is_typed_into_a_box_as_usual() {
+    let mut t = T::new("folder");
+    t.text("`");
+    assert_eq!(t.calls(), [r#"Terminal("C:\\")"#]);
+    t.focus = Some(ID_SEARCH);
+    t.text("`");
+    assert_eq!(t.fm.srch.text, "`");
+    t.focus = None;
+    t.repeat = true;
+    t.text("`");
+    t.repeat = false;
+    t.fm.go(pc_dir(), &mut Cx::default());
+    t.calls();
+    t.text("`");
+    assert!(t.calls().is_empty(), "held down, or on This PC: nothing");
+}
+
+#[test]
+fn a_command_in_the_address_box_runs_in_the_folder_shown() {
+    let mut t = T::new("folder");
+    let mut cx = Cx::default();
+    t.fm.addr_begin(&mut cx);
+    t.fm.addr.set_text("code .");
+    t.fm.addr_enter(&mut cx);
+    assert_eq!(t.calls(), [r#"Command { exe: "C:\\Windows\\System32\\code.exe", args: ".", dir: "C:\\" }"#]);
+    assert!(!t.fm.addr_edit, "the box closes");
+    assert_eq!(t.dir(), r"C:\");
+    t.fm.addr_begin(&mut cx);
+    t.fm.addr.set_text("nothing-like-this");
+    t.fm.addr_enter(&mut cx);
+    assert!(t.calls().is_empty() && t.fm.addr_bad);
+    t.fm.addr_cancel(&mut cx);
+    t.fm.go(pc_dir(), &mut cx);
+    t.calls();
+    t.fm.addr_begin(&mut cx);
+    t.fm.addr.set_text("cmd");
+    t.fm.addr_enter(&mut cx);
+    assert!(t.calls().is_empty(), "This PC is no folder to run it in");
+}
+
+#[test]
+fn properties_of_several_items_is_one_window_for_all_of_them() {
+    let mut t = T::new("folder");
+    t.fm.select_names(&["config.toml".to_string(), "Projects".to_string()]);
+    t.calls();
+    assert!(t.alt(VK_RETURN));
+    assert_eq!(t.calls(), [r#"PropsOf(["C:\\Projects", "C:\\config.toml"])"#]);
+    t.select("Projects");
+    t.alt(VK_RETURN);
+    assert_eq!(t.calls(), [r#"Props("C:\\Projects")"#]);
+}
+
+#[test]
+fn a_drag_with_alt_makes_shortcuts_and_the_folder_menu_pastes_one() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
+    t.fake.alt.store(true, Relaxed);
+    let from = vec![r"C:\config.toml".to_string()];
+    let mut cx = Cx::default();
+    assert!(t.fm.drag_over(&from, 500.0, 300.0), "into its own folder too: a shortcut beside it");
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Link);
+    t.fm.drop(from.clone(), 500.0, 300.0, &mut cx);
+    assert_eq!(t.calls(), [r#"Shortcuts { dir: "C:\\", of: ["C:\\config.toml"] }"#]);
+    t.fake.alt.store(false, Relaxed);
+    assert!(!t.fm.drag_over(&from, 500.0, 300.0));
+    // the menu: greyed with no files on the clipboard
+    let link = |t: &T| t.menu.as_ref().unwrap().1.iter().find(|m| format!("{m:?}").contains(&format!("{}", F_PASTE_LINK))).map(|m| format!("{m:?}"));
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    t.settle(std::mem::take(&mut cx));
+    let greyed = link(&t).unwrap();
+    *t.fake.clip.lock().unwrap() = Some((vec![PathBuf::from(r"C:\Temp\a")], false));
+    t.fm.clip_refresh();
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    t.settle(std::mem::take(&mut cx));
+    assert_ne!(link(&t).unwrap(), greyed);
+    t.fm.folder_command(F_PASTE_LINK, &mut cx);
+    assert_eq!(t.calls(), [r#"Shortcuts { dir: "C:\\", of: [] }"#]);
+}
+
+#[test]
+fn a_chip_over_the_results_says_where_to_look_and_is_remembered() {
+    let mut t = T::new("folder");
+    let mut cx = Cx::default();
+    t.fm.go(PathBuf::from(r"C:\Projects"), &mut cx);
+    t.calls();
+    t.fm.run_search("notes", &mut cx);
+    assert_eq!((t.calls(), t.fm.looked), (vec!["search notes".to_string()], Some(Scope::Folder)));
+    assert_eq!(t.fm.scopes().iter().map(|s| s.0).collect::<Vec<_>>(), [Scope::Folder, Scope::Drive, Scope::Pc]);
+    let here = t.fm.rows.len();
+    t.click(ID_SCOPE + 2, Button::Left);
+    assert_eq!((t.calls(), t.fm.looked), (vec!["search notes pc".to_string()], Some(Scope::Pc)));
+    assert!(t.fm.rows.len() > here, "the other drives are looked at too");
+    assert_eq!(t.fake.settings.lock().unwrap().get("search-scope").map(String::as_str), Some("pc"));
+    // a window opened later starts where it was left
+    let mut fm = Fm::new(t.fake.clone(), PathBuf::from(r"C:\"));
+    fm.flags_from_backend();
+    assert_eq!(fm.scope, Some(Scope::Pc));
+}
+
+#[test]
+fn the_new_menu_makes_a_registered_type_and_opens_its_name() {
+    let mut t = T::new("folder");
+    t.fm.new_types = vec![NewType { ext: ".docx".into(), name: "Word document".into(), make: super::newtypes::Make::Empty }];
+    let mut cx = Cx::default();
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    t.settle(std::mem::take(&mut cx));
+    assert!(format!("{:?}", t.menu.as_ref().unwrap().1).contains("Word document"));
+    t.calls();
+    t.fm.folder_command(F_NEW_TYPE, &mut cx);
+    assert_eq!(t.calls(), ["new_typed New Word document.docx"]);
+    assert_eq!(t.one().as_deref(), Some("New Word document.docx"));
+    let ren = t.fm.ren.as_ref().expect("its name is open");
+    assert_eq!(&ren.field.text[..ren.field.caret], "New Word document", "selected without the extension");
+}
+
+#[test]
+fn a_tab_pulled_off_the_strip_leaves_for_a_window_of_its_own_and_one_let_go_here_is_taken() {
+    let mut t = T::new("folder");
+    t.fm.geo.tabs = vec![Rect::new(10.0, 7.0, 160.0, 32.0), Rect::new(172.0, 7.0, 160.0, 32.0)];
+    t.fm.geo.size = (1100.0, 700.0);
+    let id = ID_TAB + 1;
+    let mut cx = Cx::default();
+    t.calls();
+    // a small move down is still the strip: no window
+    t.fm.down(id, Button::Left, 200.0, 20.0, &mut cx);
+    t.fm.drag(id, 200.0, 60.0, &mut cx);
+    t.fm.release(id, &mut cx);
+    assert_eq!((t.fm.tabs.len(), t.calls().len()), (2, 0));
+    // far down: the tab goes, the window keeps the other
+    t.fm.down(id, Button::Left, 200.0, 20.0, &mut cx);
+    t.fm.drag(id, 200.0, 300.0, &mut cx);
+    assert!(t.fm.tab_out);
+    t.fm.release(id, &mut cx);
+    assert_eq!(t.calls(), [r#"TearTab("C:\\Users\\Alex\\Downloads")"#]);
+    assert_eq!((t.fm.tabs.len(), t.fm.active, t.fm.tab_out), (1, 0, false));
+    // the only tab stays
+    t.fm.down(ID_TAB, Button::Left, 20.0, 20.0, &mut cx);
+    t.fm.drag(ID_TAB, 20.0, 500.0, &mut cx);
+    t.fm.release(ID_TAB, &mut cx);
+    assert_eq!(t.fm.tabs.len(), 1);
+    assert!(t.calls().is_empty());
+    // another window's tab, let go over this one
+    t.fm.tab_take(PathBuf::from(r"C:\Windows"), &mut cx);
+    assert_eq!((t.fm.tabs.len(), t.fm.active, t.dir().as_str()), (2, 1, r"C:\Windows"));
 }
 
 #[test]
@@ -1451,13 +1777,13 @@ fn a_folder_that_cannot_be_read_leaves_the_window_as_it_was() {
 }
 
 #[test]
-fn a_new_tab_remembers_only_the_folder_like_before() {
+fn a_new_tab_opens_on_the_same_folder_and_the_old_one_keeps_its_pick() {
     let mut t = T::new("folder");
     t.select("Windows");
     t.ctrl(T_);
-    t.fm.tab_select(0, &mut Cx::default());
     assert_eq!(t.fm.tabs[2], PathBuf::from(r"C:\"));
-    assert!(t.fm.list.sel.is_empty(), "no selection or scroll is kept per tab");
+    t.fm.tab_select(0, &mut Cx::default());
+    assert_eq!(t.one().as_deref(), Some("Windows"));
 }
 
 /// Scrolls the list of `t` to `y` at once, as a user's wheel and a few frames would leave it.
@@ -2176,12 +2502,17 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     let data: Vec<String> = ["AAA.txt", "BBB"].iter().map(|i| d.join(format!("$R{i}")).to_string_lossy().into_owned()).collect();
     let infos: Vec<String> = ["AAA.txt", "BBB"].iter().map(|i| d.join(format!("$I{i}")).to_string_lossy().into_owned()).collect();
     let mut t = T::new("folder");
+    // the made-up bin lies in the temp folder: "its drive" is that one, whichever it is
+    let here = format!("{}\\", d.components().next().unwrap().as_os_str().to_string_lossy());
+    let other = if here.eq_ignore_ascii_case(r"D:\") { r"C:\" } else { r"D:\" };
+    let docs = PathBuf::from(format!(r"{here}Users\Alex\Documents"));
+    t.fm.dir = PathBuf::from(&here);
     t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
     t.fm.geo.places = vec![
-        (Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents")),
+        (Rect::new(8.0, 200.0, 200.0, 32.0), docs.clone()),
         (Rect::new(8.0, 240.0, 200.0, 32.0), bin_dir()),
         (Rect::new(8.0, 280.0, 200.0, 32.0), pc_dir()),
-        (Rect::new(8.0, 320.0, 200.0, 32.0), PathBuf::from(r"D:\")),
+        (Rect::new(8.0, 320.0, 200.0, 32.0), PathBuf::from(other)),
     ];
     let mut cx = Cx::default();
     // a folder of a place on the drive of the bin: a move, whatever Ctrl says; and the drop tells the source nothing was moved (a worker does
@@ -2193,7 +2524,7 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     assert_eq!(t.fm.drop_effect(&[r"C:\x.txt".to_string()], false, false), DropFx::Move, "files of the disk are answered as ever");
     t.fm.drop(data.clone(), 20.0, 210.0, &mut cx);
     let calls = t.calls();
-    assert_eq!(calls, [format!("BinTake {{ ids: {:?}, to: {:?} }}", infos.iter().map(PathBuf::from).collect::<Vec<_>>(), r"C:\Users\Alex\Documents")], "the `$I` files are named: that is what the bin knows items by");
+    assert_eq!(calls, [format!("BinTake {{ ids: {:?}, to: {:?} }}", infos.iter().map(PathBuf::from).collect::<Vec<_>>(), docs)], "the `$I` files are named: that is what the bin knows items by");
     // another drive is Restore's: no drop cursor, nothing done
     assert!(!t.fm.drag_over(&data, 20.0, 330.0));
     t.fm.drop(data.clone(), 20.0, 330.0, &mut cx);
@@ -2201,7 +2532,7 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     // the list of the folder shown takes them too
     assert!(t.fm.drag_over(&data, 500.0, 300.0));
     t.fm.drop(data.clone(), 500.0, 300.0, &mut cx);
-    assert!(t.calls()[0].ends_with(r#"to: "C:\\" }"#));
+    assert!(t.calls()[0].ends_with(&format!("to: {:?} }}", t.fm.dir)));
     // the bin itself and This PC are no place to drop them on: nothing is offered and nothing is done
     for y in [250.0, 290.0] {
         assert!(!t.fm.drag_over(&data, 20.0, y), "{y}");

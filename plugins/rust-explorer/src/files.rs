@@ -184,6 +184,38 @@ pub(crate) fn new_entry_named(dir: &Path, base: &str, folder: bool) -> Option<St
     path.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
+/// A shortcut to each of `targets` in the folder `dir`, named as Explorer names them ("a - Shortcut.lnk"), over nothing. The first
+/// failure is told after the others have been made.
+pub(crate) fn make_shortcuts(dir: &Path, targets: &[PathBuf]) -> Result<(), String> {
+    use windows::{
+        Win32::{System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile}, UI::Shell::{IShellLinkW, ShellLink}},
+        core::{Interface, PCWSTR},
+    };
+    let mut failed = None;
+    for target in targets {
+        let name = target.file_name().unwrap_or(target.as_os_str()).to_string_lossy();
+        // a drive has no name of its own: its letter
+        let name = name.trim_end_matches(['\\', ':']);
+        let file = jobs::free_name(dir, &tf!("{} — ярлык.lnk", "{} - Shortcut.lnk", ja: "{} - ショートカット.lnk", pt: "{} - Atalho.lnk", zh: "{} - 快捷方式.lnk", name), false);
+        let (path, start, link_file) = (w(&target.to_string_lossy()), target.parent().map(|p| w(&p.to_string_lossy())), w(&file.to_string_lossy()));
+        // SAFETY: a shell link object of this thread, filled with NUL-terminated paths that outlive the calls, and saved.
+        let made = unsafe {
+            CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER).and_then(|l| {
+                l.SetPath(PCWSTR(path.as_ptr()))?;
+                if let Some(d) = &start {
+                    l.SetWorkingDirectory(PCWSTR(d.as_ptr()))?;
+                }
+                l.cast::<IPersistFile>()?.Save(PCWSTR(link_file.as_ptr()), true)
+            })
+        };
+        match made {
+            Ok(()) => undo::record_made(&file, false),
+            Err(e) => _ = failed.get_or_insert_with(|| e.message()),
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
 /// Pastes what is on the system clipboard (files copied or cut here or in any other file manager, or items with no file path that
 /// Explorer copied out of a .zip or a phone).
 /// Copies and moves to another drive run in our own copier (jobs.rs: parallel on SSDs, unbuffered for big files); moves on the
@@ -392,6 +424,56 @@ fn told(owner: isize, msg: u32, file: PathBuf, code: isize) {
 /// "Run as administrator".
 pub(crate) fn run_as(h: HWND, p: &Path) { shell_call(h, Some("runas"), p, None, |_| {}) }
 
+/// What was typed in the address box as a command: the program's name (in quotes when it has spaces) and the rest.
+pub(crate) fn command_line(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    let (name, rest) = match text.strip_prefix('"') {
+        Some(q) => q.split_once('"').unwrap_or((q, "")),
+        None => text.split_once(char::is_whitespace).unwrap_or((text, "")),
+    };
+    (name, rest.trim())
+}
+
+/// The program a bare name stands for, looked for in `dirs` only: never a path, never a file of the folder shown (a download called
+/// `cmd.bat` must not run because someone typed "cmd"). Without an extension: `.exe`, `.com`, `.bat`, `.cmd`, in that order.
+pub(crate) fn program_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    const RUNS: [&str; 4] = ["exe", "com", "bat", "cmd"];
+    if name.is_empty() || name.contains(['\\', '/', ':']) {
+        return None;
+    }
+    let own = name.rsplit_once('.').is_some_and(|(_, e)| RUNS.iter().any(|r| e.eq_ignore_ascii_case(r)));
+    dirs.iter().filter(|d| d.is_absolute()).find_map(|d| {
+        if own {
+            Some(d.join(name)).filter(|p| p.is_file())
+        } else {
+            RUNS.iter().map(|e| d.join(format!("{name}.{e}"))).find(|p| p.is_file())
+        }
+    })
+}
+
+/// [`program_in`] Windows' own folders and then the PATH, leaving out the folders on shares (asking one that is away would stall).
+pub(crate) fn program_on_path(name: &str) -> Option<PathBuf> {
+    let win = PathBuf::from(env::var_os("SystemRoot")?);
+    let mut dirs = vec![win.join("System32"), win.clone()];
+    dirs.extend(env::var_os("PATH").iter().flat_map(env::split_paths).filter(|d| !d.to_string_lossy().starts_with(r"\\")));
+    program_in(name, &dirs)
+}
+
+/// Starts `exe` with `args` in the folder `dir` (a command of the address box), on a thread of its own like any start.
+pub(crate) fn run_in(h: HWND, exe: &Path, args: &str, dir: &Path, done: impl FnOnce(isize) + Send + 'static) {
+    let (file, args, dir, owner) = (w(&exe.to_string_lossy()), w(args), w(&dir.to_string_lossy()), h as isize);
+    std::thread::spawn(move || {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+        // SAFETY: as in `shell_call`: the shell's own apartment, and strings that live until the call returns.
+        unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+            let code = ShellExecuteW(owner as HWND, ptr::null(), file.as_ptr(), args.as_ptr(), dir.as_ptr(), SW_SHOWNORMAL) as isize;
+            if com { CoUninitialize() }
+            done(code);
+        }
+    });
+}
+
 /// Starts a file through the shell on a thread of its own, the way Explorer does. Before an exe that came from the internet
 /// runs, the shell checks its signature, which reads the whole file (seconds for a 1.5 GB installer), and then asks in its
 /// security warning; on the window's thread the window froze until the warning came up. The warning and the UAC prompt are
@@ -421,6 +503,55 @@ pub(crate) fn shell_call(h: HWND, verb: Option<&str>, p: &Path, args: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_of_the_address_box_is_a_name_of_the_path_and_never_a_path_or_a_file_of_the_folder() {
+        assert_eq!(command_line("  cmd /k dir "), ("cmd", "/k dir"));
+        assert_eq!(command_line(r#""my tool" -x"#), ("my tool", "-x"));
+        assert_eq!(command_line("code ."), ("code", "."));
+        let d = std::env::temp_dir().join(format!("rx-command-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["tool.cmd", "tool.exe", "other.bat", "doc.txt"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let dirs = [PathBuf::from("."), d.clone()];
+        assert_eq!(program_in("tool", &dirs), Some(d.join("tool.exe")), "exe first");
+        assert_eq!(program_in("other", &dirs), Some(d.join("other.bat")));
+        assert_eq!(program_in("tool.cmd", &dirs), Some(d.join("tool.cmd")));
+        assert_eq!(program_in("doc.txt", &dirs), None, "a document is no command");
+        assert_eq!(program_in("doc", &dirs), None);
+        assert_eq!(program_in(&d.join("tool").to_string_lossy(), &dirs), None, "a path is no name");
+        assert_eq!(program_in("tool", &[PathBuf::from(".")]), None, "a relative folder of the PATH is not looked in");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_shortcut_is_made_beside_others_and_points_at_its_target() {
+        use windows::{
+            Win32::{System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ}, UI::Shell::{IShellLinkW, ShellLink}},
+            core::{Interface, PCWSTR},
+        };
+        crate::sh::init();
+        let d = std::env::temp_dir().join(format!("rx-shortcut-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("to")).unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        make_shortcuts(&d.join("to"), &[d.join("a.txt")]).unwrap();
+        make_shortcuts(&d.join("to"), &[d.join("a.txt")]).unwrap();
+        let mut made: Vec<PathBuf> = std::fs::read_dir(d.join("to")).unwrap().flatten().map(|e| e.path()).collect();
+        made.sort();
+        assert_eq!(made.len(), 2, "the second takes no other's name: {made:?}");
+        let target = unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            let f = w(&made[0].to_string_lossy());
+            l.cast::<IPersistFile>().unwrap().Load(PCWSTR(f.as_ptr()), STGM_READ).unwrap();
+            let mut buf = [0u16; 520];
+            l.GetPath(&mut buf, std::ptr::null_mut(), 0).unwrap();
+            PathBuf::from(wstr(buf.as_ptr()))
+        };
+        assert_eq!(std::fs::canonicalize(target).unwrap(), std::fs::canonicalize(d.join("a.txt")).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_cut_empties_the_clipboard_only_when_the_move_arrived_and_the_clipboard_is_still_that_cut() {

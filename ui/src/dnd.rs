@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, POINT, POINTL};
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, OleInitialize, ReleaseStgMedium, RegisterDragDrop, RevokeDragDrop};
+use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, OleInitialize, ReleaseStgMedium, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::core::{Ref, Result, implement};
@@ -35,11 +35,28 @@ fn hdrop_paths(o: &IDataObject) -> Vec<String> {
     }
 }
 
+/// The one "path" of a drag that carries files with no place on disk ([`App::takes_virtual`]).
+pub const VIRTUAL_DRAG: &str = "::virtual";
+
+/// What writes such files out of the data object of the drop.
+pub type VirtualWrite = Box<dyn FnOnce(&IDataObject)>;
+
+/// Whether a drag describes files it can write (`FileGroupDescriptorW`) and has none on disk.
+fn has_virtual(o: &IDataObject) -> bool {
+    // SAFETY: a registered format is asked about; nothing is read.
+    unsafe {
+        let name: Vec<u16> = "FileGroupDescriptorW\0".encode_utf16().collect();
+        let cf = windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW(name.as_ptr()) as u16;
+        let fmt = FORMATETC { cfFormat: cf, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        o.QueryGetData(&fmt) == windows::Win32::Foundation::S_OK
+    }
+}
+
 /// What to answer the drag source: the app's wish, within what the source allows (`allowed`: the effect OLE handed in). A move the source
 /// does not offer becomes a copy (a copy-only source, like an archive or a mail, never deletes anything); a copy it does not offer is refused.
 fn answer(allowed: DROPEFFECT, ok: bool, fx: DropFx) -> DROPEFFECT {
     let has = |e: DROPEFFECT| allowed.0 & e.0 != 0;
-    if !ok || fx == DropFx::Handled { DROPEFFECT_NONE } else if fx == DropFx::Move && has(DROPEFFECT_MOVE) { DROPEFFECT_MOVE } else if has(DROPEFFECT_COPY) { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
+    if !ok || fx == DropFx::Handled { DROPEFFECT_NONE } else if fx == DropFx::Link { if has(DROPEFFECT_LINK) { DROPEFFECT_LINK } else { DROPEFFECT_NONE } } else if fx == DropFx::Move && has(DROPEFFECT_MOVE) { DROPEFFECT_MOVE } else if has(DROPEFFECT_COPY) { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
 }
 
 #[implement(IDropTarget)]
@@ -79,7 +96,11 @@ impl Target {
 
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, o: Ref<'_, IDataObject>, k: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        *self.paths.borrow_mut() = o.as_ref().map(hdrop_paths).unwrap_or_default();
+        let mut paths = o.as_ref().map(hdrop_paths).unwrap_or_default();
+        if paths.is_empty() && o.as_ref().is_some_and(has_virtual) && with(self.hwnd as _, |h| h.core.app.takes_virtual()) == Some(true) {
+            paths = vec![VIRTUAL_DRAG.to_string()];
+        }
+        *self.paths.borrow_mut() = paths;
         self.over(k, pt, effect);
         Ok(())
     }
@@ -100,8 +121,26 @@ impl IDropTarget_Impl for Target_Impl {
 
     fn Drop(&self, o: Ref<'_, IDataObject>, k: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let paths = o.as_ref().map(hdrop_paths).unwrap_or_default();
+        let virt = self.paths.borrow().first().is_some_and(|p| p == VIRTUAL_DRAG);
         self.paths.borrow_mut().clear();
         let (x, y) = self.client(pt);
+        if virt {
+            let mut write = None;
+            event(self.hwnd as _, |h| {
+                h.core.drag_leave(anim::now_ms());
+                write = h.core.virtual_drop(x, y, anim::now_ms());
+                None
+            });
+            // SAFETY: OLE gives a valid pointer to the effect.
+            let allowed = unsafe { *effect };
+            let got = write.is_some() && answer(allowed, true, DropFx::Copy) != DROPEFFECT_NONE;
+            if got && let (Some(write), Some(data)) = (write, o.as_ref()) {
+                write(data);
+            }
+            // SAFETY: as above. A copy: the source keeps what it has.
+            unsafe { *effect = answer(allowed, got, DropFx::Copy) };
+            return Ok(());
+        }
         // SAFETY: OLE gives a valid pointer to the effect, which holds what the source allows.
         let allowed = unsafe { *effect };
         let got = !paths.is_empty() && answer(allowed, true, DropFx::Copy) != DROPEFFECT_NONE;
@@ -151,6 +190,8 @@ mod tests {
         assert_eq!(answer(DROPEFFECT_COPY, true, DropFx::Move), DROPEFFECT_COPY, "a copy-only source is never told about a move");
         assert_eq!(answer(DROPEFFECT_MOVE, true, DropFx::Copy), DROPEFFECT_NONE, "a copy it does not offer is refused");
         assert_eq!(answer(DROPEFFECT(4), true, DropFx::Move), DROPEFFECT_NONE, "link only");
+        assert_eq!(answer(DROPEFFECT(4), true, DropFx::Link), DROPEFFECT_LINK);
+        assert_eq!(answer(both, true, DropFx::Link), DROPEFFECT_NONE, "a source that offers no link gets none");
         assert_eq!(answer(both, false, DropFx::Copy), DROPEFFECT_NONE);
         assert_eq!(answer(both, true, DropFx::Handled), DROPEFFECT_NONE, "done by the app itself: the source takes nothing away");
     }

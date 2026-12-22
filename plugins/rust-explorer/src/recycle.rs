@@ -159,7 +159,13 @@ pub fn list() -> Vec<Item> {
 #[must_use]
 pub fn list_in(dir: &Path) -> Vec<Item> {
     let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
-    rd.flatten().filter_map(|e| item_at(&e.path())).collect()
+    let found: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    // every item costs a few calls to the disk: eight at a time, so that a bin of thousands is there in a fraction of the time
+    let part = found.len().div_ceil(8).max(1);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = found.chunks(part).map(|c| s.spawn(move || c.iter().filter_map(|p| item_at(p)).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
 }
 
 /// The bin folder of the drive `p` is on (`X:\$Recycle.Bin\<SID>`); None for a path with no drive letter or a drive with no bin

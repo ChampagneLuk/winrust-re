@@ -131,7 +131,7 @@ fn has_format(data: &IDataObject, name: PCWSTR) -> bool {
 }
 
 /// Files with no path of their own (`FileGroupDescriptorW` + `FileContents`), as the remote desktop clipboard has them.
-fn has_virtual_files(data: &IDataObject) -> bool {
+pub(crate) fn has_virtual_files(data: &IDataObject) -> bool {
     has_format(data, w!("FileGroupDescriptorW")) || has_format(data, w!("FileGroupDescriptor"))
 }
 
@@ -165,6 +165,13 @@ fn drop_onto_folder(h: HWND, data: &IDataObject, dest: &IShellItem) -> Result<()
         }
         target.Drop(data, MODIFIERKEYS_FLAGS(0), POINTL::default(), &mut eff)
     }
+}
+
+/// Files with no place on disk that were dropped (a mail attachment): the folder `to`'s own drop target writes them, as when they
+/// are pasted. Must not be called while ST is borrowed.
+pub fn drop_virtual(h: *mut c_void, data: &IDataObject, to: &std::path::Path) -> Result<()> {
+    let dest: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(wide(to).as_ptr()), None)? };
+    drop_onto_folder(HWND(h), data, &dest)
 }
 
 /// [`clip_get`] for the marks on the rows: asked at every change of the clipboard, so a clipboard with no files is told by the format
@@ -243,6 +250,14 @@ pub(crate) fn ui<T: Interface>(h: HWND, paths: &[PathBuf]) -> Result<T> {
         let parent: IShellFolder = SHBindToParent(abs.0[0], None)?;
         let kids: Vec<*const ITEMIDLIST> = abs.0.iter().map(|&p| ILFindLastID(p) as *const _).collect();
         parent.GetUIObjectOf(h, &kids, None)
+    }
+}
+
+/// Windows' one Properties window for several files and folders (their count and size together).
+pub fn properties_of(h: *mut c_void, paths: &[PathBuf]) {
+    if let Ok(data) = ui::<IDataObject>(HWND(h), paths) {
+        // SAFETY: a data object of the shell's own for these items.
+        let _ = unsafe { SHMultiFileProperties(&data, 0) };
     }
 }
 
@@ -544,6 +559,11 @@ mod tests {
         assert!(paste_data_object(HWND::default(), &data, &dir).expect("the virtual files are written"));
         assert_eq!(std::fs::read(dir.join("hello.txt")).unwrap(), b"from rdp");
         assert_eq!(std::fs::read(dir.join("sub").join("nested.txt")).unwrap(), b"nested payload");
+        // dropped, as a mail program's attachment is
+        let dropped = dir.join("dropped");
+        std::fs::create_dir_all(&dropped).unwrap();
+        drop_virtual(std::ptr::null_mut(), &data, &dropped).expect("the dropped files are written");
+        assert_eq!(std::fs::read(dropped.join("hello.txt")).unwrap(), b"from rdp");
 
         let empty: IDataObject = VirtualFiles { cf_desc: 0, cf_contents: 0, cf_effect: 0, items: vec![] }.into();
         assert!(!has_virtual_files(&empty));

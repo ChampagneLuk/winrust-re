@@ -90,6 +90,81 @@ pub fn known_dirs() -> Vec<Option<PathBuf>> {
     [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().map(|id| crate::sh::known_dir(id)).collect()
 }
 
+/// The folders Windows Explorer has pinned to its Quick access, in its order: asked of the shell's Home folder, which answers without
+/// explorer.exe running. Empty when it does not answer. Takes a moment: not for the window's thread.
+fn explorer_pins() -> Vec<PathBuf> {
+    use windows::{
+        Win32::{
+            System::{Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree}, SystemServices::SFGAO_FOLDER},
+            UI::Shell::{BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, PropertiesSystem::PSGetPropertyKeyFromName, SHCreateItemFromParsingName, SIGDN_FILESYSPATH},
+        },
+        core::{Interface, w},
+    };
+    let ask = || -> windows::core::Result<Vec<PathBuf>> {
+        let mut out = Vec::new();
+        // SAFETY: plain shell calls on this thread's own apartment; the name the shell allocates is copied and freed.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let mut pinned = Default::default();
+            PSGetPropertyKeyFromName(w!("System.Home.IsPinned"), &mut pinned)?;
+            let home: IShellItem = SHCreateItemFromParsingName(w!("shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}"), None)?;
+            let all: IEnumShellItems = home.BindToHandler(None, &BHID_EnumItems)?;
+            loop {
+                let mut one = [None];
+                all.Next(&mut one, None)?;
+                let Some(item) = one[0].take() else { break };
+                if !item.cast::<IShellItem2>()?.GetBool(&pinned).is_ok_and(|b| b.as_bool()) || item.GetAttributes(SFGAO_FOLDER).map_or(true, |a| a.0 == 0) {
+                    continue;
+                }
+                let Ok(name) = item.GetDisplayName(SIGDN_FILESYSPATH) else { continue }; // a library, a phone: no folder of the disk
+                if let Ok(s) = name.to_string() {
+                    out.push(PathBuf::from(s));
+                }
+                CoTaskMemFree(Some(name.0 as *const _));
+            }
+        }
+        Ok(out)
+    };
+    ask().unwrap_or_default()
+}
+
+/// Makes the first list of Quick access in `file` out of `theirs` (Explorer's pins) and after them the standard folders not among
+/// them. Nothing when Explorer has none, or when there is a list already: what the user has is never written over. True when written.
+fn import_in(file: &Path, theirs: &[PathBuf], defaults: &[PathBuf]) -> io::Result<bool> {
+    if theirs.is_empty() || file.exists() {
+        return Ok(false);
+    }
+    update_in(file, defaults, |v| {
+        v.clear();
+        for p in theirs.iter().chain(defaults) {
+            if !v.iter().any(|x| same(x, p)) { v.push(p.clone()); }
+        }
+        true
+    })?;
+    Ok(true)
+}
+
+/// On the first run (no list of our own yet) Quick access starts with what was pinned in Explorer; the open windows are told.
+/// On a thread of its own: the shell is asked.
+pub fn import_explorer_once() {
+    let Some(file) = pins_file() else { return };
+    if file.exists() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let defaults: Vec<PathBuf> = known_dirs().into_iter().flatten().collect();
+        if import_in(&file, &explorer_pins(), &defaults).unwrap_or(false) {
+            tell();
+        }
+    });
+}
+
+/// Tells every window that the list of Quick access changed.
+fn tell() {
+    // SAFETY: a post to every top-level window; only ours know the message.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(windows_sys::Win32::UI::WindowsAndMessaging::HWND_BROADCAST, changed_msg(), 0, 0) };
+}
+
 /// The folders of Quick access, in order.
 pub fn pins() -> Vec<PathBuf> {
     let defaults: Vec<PathBuf> = known_dirs().into_iter().flatten().collect();
@@ -119,8 +194,7 @@ fn save_and_tell(write: impl FnOnce(&Path, &[PathBuf]) -> io::Result<()>) -> Res
     if saved.is_err() {
         return Err(winrust_common::t!("Не удалось сохранить быстрый доступ", "Couldn\u{2019}t save Quick access", ja: "クイック アクセスを保存できませんでした", pt: "Não foi possível salvar o Acesso rápido", zh: "无法保存快速访问").to_string());
     }
-    // SAFETY: a post to every top-level window; only ours know the message.
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(windows_sys::Win32::UI::WindowsAndMessaging::HWND_BROADCAST, changed_msg(), 0, 0) };
+    tell();
     Ok(())
 }
 
@@ -166,6 +240,21 @@ mod tests {
         fs::write(&g, "# WinRust Quick access v2\nD:\\Work\n").unwrap();
         assert!(toggle_in(&g, &defaults, &p(r"D:\Other")).is_err());
         assert_eq!(fs::read_to_string(&g).unwrap(), "# WinRust Quick access v2\nD:\\Work\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_first_list_is_explorers_pins_then_the_standard_folders_and_an_own_list_is_never_replaced() {
+        let d = std::env::temp_dir().join(format!("rx-pins-import-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let f = d.join("pins.txt");
+        let defaults = [p(r"C:\Users\A\Desktop"), p(r"C:\Users\A\Documents")];
+        assert!(!import_in(&f, &[], &defaults).unwrap() && !f.exists(), "nothing pinned there: the usual list, and it may come later");
+        let theirs = [p(r"D:\Work"), p(r"c:\users\a\documents")];
+        assert!(import_in(&f, &theirs, &defaults).unwrap());
+        assert_eq!(decode(&fs::read_to_string(&f).unwrap(), &defaults).unwrap(), [p(r"D:\Work"), p(r"c:\users\a\documents"), p(r"C:\Users\A\Desktop")]);
+        assert!(!import_in(&f, &[p(r"E:\New")], &defaults).unwrap(), "there is a list: it is the user's");
+        assert!(!fs::read_to_string(&f).unwrap().contains("New"));
         let _ = fs::remove_dir_all(&d);
     }
 

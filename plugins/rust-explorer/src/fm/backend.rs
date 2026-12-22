@@ -11,6 +11,8 @@ use super::look::{DriveKind, IconKind};
 use crate::Row;
 
 pub use crate::recycle::{BinDone, BinOp, Item as BinItem};
+pub use super::newtypes::NewType;
+pub use crate::search::Scope;
 
 /// How a listing is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +74,10 @@ pub struct Found {
     pub rows: Vec<Row>,
     /// What the line over the results adds ("stopped early", the other layout's query).
     pub more: String,
-    /// The rust-search service answered (otherwise this folder and below were walked).
+    /// The rust-search service answered (otherwise folders were walked).
     pub indexed: bool,
+    /// Where it looked.
+    pub scope: Scope,
 }
 
 /// What the preview pane shows of an item beyond its row.
@@ -117,12 +121,22 @@ pub enum Do {
     MapDrive,
     /// "Run as administrator".
     RunAs(PathBuf),
+    /// A command typed in the address box: the program, started in the folder shown.
+    Command { exe: PathBuf, args: String, dir: PathBuf },
+    /// Files were dropped on a program: it is started with them on its command line.
+    OpenFiles { exe: PathBuf, files: Vec<PathBuf> },
     Clip { paths: Vec<PathBuf>, cut: bool },
     Paste(PathBuf),
+    /// Shortcuts in `dir`: to what is on the clipboard (`of` empty), or to `of` (dragged with Alt).
+    Shortcuts { dir: PathBuf, of: Vec<PathBuf> },
     Delete { paths: Vec<PathBuf>, dir: PathBuf },
     /// Shift+Del, after the window's question was answered: deleted for good, past the Recycle Bin.
     Purge { paths: Vec<PathBuf>, dir: PathBuf },
     Props(PathBuf),
+    /// A tab holding `dir` was pulled off the window: the file manager window under the pointer takes it, else a new one opens.
+    TearTab(PathBuf),
+    /// Windows' one Properties window for several items.
+    PropsOf(Vec<PathBuf>),
     /// Ctrl+Z / Ctrl+Y: the last file operation of this program is undone, or done again (`crate::undo`). The window is told what came
     /// of it (`MSG_SAY`) and lists the folder again.
     Undo,
@@ -159,6 +173,8 @@ pub enum Do {
     Navigated(PathBuf),
     /// Nothing is watched (This PC, search results).
     Unwatch,
+    /// The search the window waited for is left: its walk may stop.
+    SearchStop,
     /// The window exists: it takes the messages the host does not know.
     Start,
     /// Registers the window as a shell window (after the first frame: Windows' shell is asked, which takes a moment).
@@ -191,7 +207,9 @@ pub trait Backend: Send + Sync {
     /// The bar is there to draw the shell's menu of an item.
     fn bar(&self) -> bool;
     fn places(&self) -> Places;
-    fn search(&self, dir: &Path, q: &str, o: &Opts) -> Found;
+    /// Search number `seq` for `q` from `dir`. None: a worker looks and the window gets `MSG_FOUND` with a `Box<(u32, Found)>`; the
+    /// made-up machine answers at once.
+    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str, scope: Option<Scope>) -> Option<Found>;
     fn flag(&self, f: Flag) -> bool;
     fn set_flag(&self, f: Flag, on: bool);
     /// A small setting the window keeps for next time (the size of the icons, the width of the sidebar): its text, if it was ever set.
@@ -201,6 +219,10 @@ pub trait Backend: Send + Sync {
     fn set_setting(&self, _name: &str, _value: &str) {}
     /// Makes "New folder" / "New text document.txt" in `dir`; the name it got.
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String>;
+    /// Makes a new file of a registered type in `dir`; the name it got.
+    fn new_typed(&self, dir: &Path, t: &NewType) -> Result<String, String> {
+        super::newtypes::make(dir, t)
+    }
     fn rename(&self, dir: &Path, old: &str, new: &str) -> Result<(), String>;
     /// `paths` as files on disk: things inside an archive are taken out of it first.
     fn real_paths(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, String>;
@@ -224,9 +246,19 @@ pub trait Backend: Send + Sync {
     fn clip_files(&self) -> Option<(Vec<PathBuf>, bool)> {
         None
     }
-    /// What the Recycle Bin holds (the bin is a place of the window like This PC: it is no folder).
-    fn bin_items(&self) -> Vec<BinItem> {
-        Vec::new()
+    /// What the Recycle Bin holds (the bin is a place of the window like This PC: it is no folder). None: a worker reads it and the
+    /// window gets `MSG_BIN_ITEMS` with a `Box<(u32, Vec<BinItem>)>`, `seq` and the items (nothing is started while there is no
+    /// window yet: `owner` 0); the made-up machine answers at once.
+    fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
+        Some(Vec::new())
+    }
+    /// Alt, or Ctrl and Shift together, are held: a drag makes shortcuts.
+    fn link_keys(&self) -> bool {
+        false
+    }
+    /// The program a command of the address box stands for (Windows' folders and the PATH), if there is one.
+    fn program(&self, _name: &str) -> Option<PathBuf> {
+        None
     }
     fn run(&self, owner: isize, d: Do);
 }
@@ -295,8 +327,9 @@ impl Backend for Real {
         super::live::places()
     }
 
-    fn search(&self, dir: &Path, q: &str, _o: &Opts) -> Found {
-        crate::search_rows(dir, q)
+    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str, scope: Option<Scope>) -> Option<Found> {
+        super::live::search(owner, seq, dir.to_path_buf(), q.to_string(), scope);
+        None
     }
 
     fn flag(&self, f: Flag) -> bool {
@@ -396,8 +429,22 @@ impl Backend for Real {
         f._bitfield & 0x20 == 0 // fDoubleClickInWebView, the 6th flag
     }
 
-    fn bin_items(&self) -> Vec<BinItem> {
-        crate::recycle::list()
+    fn bin_items(&self, owner: isize, seq: u32) -> Option<Vec<BinItem>> {
+        if owner != 0 {
+            super::live::read_bin(owner, seq);
+        }
+        None
+    }
+
+    fn program(&self, name: &str) -> Option<PathBuf> {
+        crate::program_on_path(name)
+    }
+
+    fn link_keys(&self) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+        // SAFETY: plain queries of keys.
+        let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
+        down(VK_MENU) || (down(VK_CONTROL) && down(VK_SHIFT))
     }
 
     fn run(&self, owner: isize, d: Do) {

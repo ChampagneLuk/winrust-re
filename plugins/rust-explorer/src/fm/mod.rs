@@ -16,6 +16,7 @@ pub mod draw;
 pub mod live;
 pub mod look;
 pub mod model;
+pub mod newtypes;
 pub mod ops;
 pub mod text;
 pub mod thumbcache;
@@ -33,6 +34,9 @@ use winrust_ui::{
 use backend::Real;
 use model::Fm;
 use windows_sys::Win32::Foundation::RECT;
+
+/// The window's class: what another of its windows looks for when a tab is let go over it.
+pub const CLASS: &str = "RustExplorer";
 
 /// Where the file manager window was when it last closed: %APPDATA%\rust-explorer\window.txt, `max|normal left top right bottom`
 /// (the restored rectangle, so un-maximizing goes back to the size it had).
@@ -91,7 +95,7 @@ pub fn open(dir: PathBuf, pick: Option<String>) -> i32 {
     if !fm.virtual_dir() {
         crate::shellwin::navigated(&fm.dir);
     }
-    let code = run(Box::new(fm), Options { class: "RustExplorer", size: (1160.0, 740.0), icon: 1, place_file: place });
+    let code = run(Box::new(fm), Options { class: CLASS, size: (1160.0, 740.0), icon: 1, place_file: place });
     crate::shellwin::revoke();
     code
 }
