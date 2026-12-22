@@ -289,9 +289,55 @@ unsafe fn wifi_join(n: &NetInfo, pass: &str) {
     if ok {
         wifi_connect(&n.ssid, &n.g);
         start_connecting(&n.ssid);
+        if !pass.is_empty() && n.profile.is_none() {
+            drop_if_never_connects(n.ssid.clone(), n.raw.clone(), n.g);
+        }
     } else {
         NOTE.set(t!("Не удалось сохранить сеть (неверный формат пароля?)", "Could not save the network (wrong password format?)", ja: "ネットワークを保存できませんでした (パスワードの形式が違いませんか?)", pt: "Não foi possível salvar a rede (formato de senha errado?)", zh: "无法保存网络（密码格式有误？）").into());
     }
+}
+
+/// A new profile that has not connected within 25 s (a wrong password, mostly) is deleted: Windows would keep it, and the
+/// network would offer to connect with that password for ever instead of asking again. On a thread of its own: the panel may
+/// be closed by then. A later attempt on the same network takes the decision over.
+fn drop_if_never_connects(ssid: String, raw: Vec<u8>, g: windows_sys::core::GUID) {
+    static TRIES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let tries = |t: &[String], s: &str| t.iter().filter(|x| *x == s).count();
+    let mine = {
+        let mut t = TRIES.lock().unwrap_or_else(|e| e.into_inner());
+        t.push(ssid.clone());
+        tries(&t, &ssid)
+    };
+    std::thread::spawn(move || {
+        for _ in 0..25 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            // SAFETY: WLAN calls with a handle of this thread's own.
+            if tries(&TRIES.lock().unwrap_or_else(|e| e.into_inner()), &ssid) != mine || unsafe { connected_to(&g, &raw) } {
+                return;
+            }
+        }
+        let w = wide(&ssid);
+        // SAFETY: as above; the name is NUL-terminated.
+        unsafe { with_iface(&g, |h, g| WlanDeleteProfile(h, g, w.as_ptr(), null())) };
+    });
+}
+
+/// Fully connected to the network of these SSID bytes: still authenticating does not count, a wrong password gets that far.
+unsafe fn connected_to(g: &windows_sys::core::GUID, raw: &[u8]) -> bool {
+    with_iface(g, |h, g| {
+        let (mut size, mut data) = (0u32, null_mut());
+        if WlanQueryInterface(h, g, wlan_intf_opcode_current_connection, null(), &mut size, &mut data, null_mut()) != 0 || data.is_null() {
+            return false;
+        }
+        let ok = size as usize >= size_of::<WLAN_CONNECTION_ATTRIBUTES>() && {
+            let at = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
+            let s = &at.wlanAssociationAttributes.dot11Ssid;
+            at.isState == wlan_interface_state_connected && s.ucSSID[..(s.uSSIDLength as usize).min(32)] == *raw
+        };
+        WlanFreeMemory(data);
+        ok
+    })
+    .unwrap_or(false)
 }
 
 /// Wi-Fi radio on/off (the Wi-Fi tile), software radio of every adapter (first PHY of each).
