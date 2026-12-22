@@ -139,7 +139,9 @@ fn dock() -> bool {
 }
 /// The bar's look now: thickness, gap to the screen edge, corner radius (spec section 1).
 fn shape() -> barui::Shape {
-    barui::shape(style(), i18n::style::side(), i18n::style::bar_size())
+    // (a glass dock is as high as its icons ask)
+    let glass = unsafe { glass::now() } != glass::Material::Off;
+    barui::shape(style(), i18n::style::side(), i18n::style::bar_size()).on(glass.then(|| barui::Glass { icon: i18n::style::dock_icon(), ..Default::default() }))
 }
 /// Design pixels to device pixels, rounded like the renderer does.
 fn dp(v: f32) -> i32 {
@@ -351,6 +353,17 @@ fn vol_tip() -> String {
 }
 
 /// The hint of bar element `key` after `delay` ms (the mockup waits .25 s), `hold` ms at most.
+/// An app button of a glass bar with "Name above the icon" on shows its name as the design's label (`glbl`), not as the
+/// usual hint: whether the glass is light, and whether the icon rises under the pointer (the label stands 4 px higher then).
+unsafe fn label_of(key: i32) -> Option<(bool, bool)> {
+    use i18n::style::{DOCK_LABEL, DOCK_LIFT};
+    if key < 1 || !DOCK_LABEL.get() || glass::now() == glass::Material::Off {
+        return None;
+    }
+    let tint = i18n::style::glass_tint();
+    Some((tint == i18n::style::GlassTint::Light || (tint == i18n::style::GlassTint::Bar && i18n::style::light()), DOCK_LIFT.get()))
+}
+
 unsafe fn key_tip(key: i32, text: String, delay: u32, hold: Option<u32>) {
     // a lighter bar has no volume button for the wheel's readout, and so on: nothing to hang the hint on
     if bars::cur().is_none_or(|b| b.ui.borrow().as_ref().is_none_or(|u| u.layout().rect_of(key).is_none())) {
@@ -359,7 +372,13 @@ unsafe fn key_tip(key: i32, text: String, delay: u32, hold: Option<u32>) {
     let Some(a) = anchor(key) else { return };
     let along = tip_cx(key);
     let scale = bars::cur().map_or(SCALE.get(), |b| b.scale.get());
-    ui::tip::show(&text, ui::tip::Place::button(a.side, a.button, along, scale).on((a.origin.0, a.origin.1, a.screen.0, a.screen.1)), delay, hold);
+    let mon = (a.origin.0, a.origin.1, a.screen.0, a.screen.1);
+    if let Some((light, lift)) = label_of(key) {
+        // the window title of a running app is long: the label is the hint's first line, and comes after the design's .12 s
+        let name = text.lines().next().unwrap_or_default();
+        return ui::tip::show(name, ui::tip::Place::label(a.side, a.button, along, scale, light, lift).on(mon), delay.min(120), hold);
+    }
+    ui::tip::show(&text, ui::tip::Place::button(a.side, a.button, along, scale).on(mon), delay, hold);
 }
 
 /// The app button `key` (>= 1) of the bar being served: its pin, the windows it shows on that bar and its icon. A bar's keys

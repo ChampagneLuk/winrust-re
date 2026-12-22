@@ -15,7 +15,7 @@
 //! anyway, and the machine is asked again only when Windows says something changed (`probe`). If anything about the blur
 //! fails, the bar is solid: it never counts on a blur it did not get.
 use super::*;
-use i18n::style::{GLASS, GLASS_BATTERY, GLASS_RIM, GlassDensity};
+use i18n::style::{DOCK_LIFT, GLASS, GLASS_BATTERY, GLASS_RIM, GlassDensity};
 
 /// Why the glass is solid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,7 +95,8 @@ pub(crate) unsafe fn view(bar: &bars::BarCx) -> Option<barui::Glass> {
     }
     let density = i18n::style::glass_density();
     let solid = material != Material::Glass || !backdrop(bar, density);
-    Some(barui::Glass { density, tint: i18n::style::glass_tint(), rim: GLASS_RIM.get(), solid })
+    let field = i18n::style::dock_search() == i18n::style::DockSearch::Field;
+    Some(barui::Glass { density, tint: i18n::style::glass_tint(), rim: GLASS_RIM.get(), solid, icon: i18n::style::dock_icon(), lift: DOCK_LIFT.get(), field })
 }
 
 /// DWM's accent states: a plain blur behind the window, and acrylic (a wider blur with its noise).

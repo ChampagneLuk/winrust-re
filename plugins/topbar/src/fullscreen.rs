@@ -204,19 +204,29 @@ pub(crate) unsafe fn fs_update(_hwnd: HWND) {
         let (m, shown) = (bar.rect(), bar.visible());
         // the hot zone is a 6 dip strip at the edge; while the bar is out, the pointer over it keeps it there
         let (edge, outer) = (bar.dp(6.0), bar.outer());
+        // what the glass bar does over a full-screen window (the "Glass and icons" page): its tab and the pointer, nothing, or it
+        // stays on top; without glass the pointer brings it, as before
+        use i18n::style::DockFull;
+        let full = if glass::now() == glass::Material::Off { None } else { Some(i18n::style::dock_full()) };
+        // (the tab is 14 dip high: the pointer on it counts as at the edge)
+        let edge = if full == Some(DockFull::Peek) { bar.dp(14.0) } else { edge };
         let over = bars::pointer_at_edge(m, i18n::style::side(), (pt.x, pt.y), if shown { outer } else { edge });
         let mut peek = bar.fs_peek.get();
-        let was_out = peek.out();
+        let (was_out, was_may) = (peek.out(), peek.may());
         if fs {
             let ok = fs_peek::allowed(fs_wnd(bar.hwnd as isize) as HWND); // the window fullscreen on this monitor
-            peek.step(now, ok, over, popup_open());
+            match full {
+                Some(DockFull::Hide) => peek.reset(),
+                Some(DockFull::Top) => peek.hold(now, ok),
+                _ => _ = peek.step(now, ok, over, popup_open()),
+            }
             // the dwell needs the pointer looked at while it lasts; over a game nothing is watched, as before
-            poll |= ok;
+            poll |= ok && full != Some(DockFull::Hide);
         } else {
             peek.reset();
         }
         bar.fs_peek.set(peek);
-        if peek.out() != was_out {
+        if (peek.out(), peek.may()) != (was_out, was_may) {
             redraw(bar.hwnd);
         }
         // what lets the bar leave: always, or (smart) only a window in its way, when the desktop in front is no reason to

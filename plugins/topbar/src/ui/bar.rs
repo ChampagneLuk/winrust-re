@@ -87,6 +87,19 @@ pub fn shape(style: Style, side: Side, size: u8) -> Shape {
 }
 
 impl Shape {
+    /// The same bar made of glass: the dock is as high as its icons ask (56 / 64 / 72 / 80, the design's `hP`: the button and
+    /// 4 px each side) and rounder, 42 % of its height. The other bars keep their shape, and so does every bar without glass.
+    #[must_use]
+    pub fn on(self, glass: Option<Glass>) -> Self {
+        match glass {
+            Some(g) if self.dock => {
+                let thick = g.dock_app().1 + 8.0;
+                Self { thick, radius: (thick * 0.42).round(), ..self }
+            }
+            _ => self,
+        }
+    }
+
     /// Thickness plus the gap to the screen edge: the mockup's `barOuter`, popups stand 12 px beyond it.
     #[must_use]
     pub fn outer(&self) -> f32 {
@@ -235,7 +248,7 @@ pub struct AlarmPill {
 
 /// The glass material of the bar as a frame draws it (the design's `GL`): the system blurs what is behind the bar, the frame
 /// paints the tint, the sheen and the lit edge over it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Glass {
     pub density: style::GlassDensity,
     pub tint: style::GlassTint,
@@ -244,9 +257,31 @@ pub struct Glass {
     /// Nothing blurs behind the bar now (on battery, a remote session, no transparency effects, the system refused): the same
     /// shape, filled (`gflat`).
     pub solid: bool,
+    /// The size of the app icons on the dock (`gi-s` .. `gi-xl`); the other bars keep theirs.
+    pub icon: style::DockIcon,
+    /// The icon under the pointer rises and grows a little, and its neighbours less (`gmag`).
+    pub lift: bool,
+    /// Search is a field with its words and keys, not a button (`dkfield`; a horizontal bar only).
+    pub field: bool,
 }
 
+/// The search field of a glass bar (`.dkfield`): 216 by 40, 4 px of room each side.
+const FIELD: (f32, f32) = (216.0, 40.0);
+/// How the icon under the pointer moves on glass: `transform .2s cubic-bezier(.2,.8,.2,1)`.
+const GLIDE: CubicBezier = CubicBezier::new(0.2, 0.8, 0.2, 1.0);
+
 impl Glass {
+    /// An app button of the glass dock and its icon: (width, height, icon), `gi-s` 44x48 and 32 up to `gi-xl` 64x72 and 52.
+    #[must_use]
+    pub fn dock_app(&self) -> (f32, f32, f32) {
+        match self.icon {
+            style::DockIcon::S => (44.0, 48.0, 32.0),
+            style::DockIcon::M => (52.0, 56.0, 40.0),
+            style::DockIcon::L => (58.0, 64.0, 46.0),
+            style::DockIcon::Xl => (64.0, 72.0, 52.0),
+        }
+    }
+
     /// The glass is light: what stands on it is drawn in the light mode's ink (`glight`).
     #[must_use]
     pub fn light(&self) -> bool {
@@ -373,6 +408,8 @@ pub struct Live {
     pub jump: Option<i32>,
     /// The bar is slid away (auto-hide, a fullscreen window).
     pub hidden: bool,
+    /// Slid away, a bottom bar leaves its tab at the edge of the screen (`.dktab`: the glass bar over a full-screen window).
+    pub tab: bool,
     /// A pinned app button is being dragged to another place: the key of the slot it holds now (the list is reordered as it
     /// goes) and where its middle is along the bar, in window-local DIPs. It is drawn there, lifted, the slot is marked
     /// and the rest of the bar steps back.
@@ -503,7 +540,12 @@ fn mid_head(v: &View, dock: bool) -> usize {
 fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra: f32) -> [Vec<Cell>; 3] {
     let (vert, dock) = (sh.vert, sh.dock);
     let bw = sh.thick - 8.0; // a vertical bar's buttons are the bar less 4 px each side
-    let app_w = if dock { 52.0 } else { 42.0 };
+    // an app button: 42 square, the dock's 52 by 56, the glass dock's as its icons ask
+    let (app_w, app_h) = match v.glass {
+        Some(g) if dock => (g.dock_app().0, g.dock_app().1),
+        _ if dock => (52.0, 56.0),
+        _ => (42.0, 42.0),
+    };
     // the "Space between icons" row (#866): the app buttons are wider or narrower along the bar, not across it
     let gap = v.app_gap;
     // (main, cross) of a button in a horizontal bar; vertical bars swap to (cross, main) below
@@ -522,7 +564,13 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     }
 
     let mut mid = Vec::new();
-    if v.buttons[1] { mid.push(b(Kind::Search, SEARCH, 0, 42.0, 42.0, 36.0)); }
+    if v.buttons[1] && v.glass.is_some_and(|g| g.field) && !vert {
+        let mut field = Cell::btn(Kind::Search, SEARCH, 0, FIELD.0, FIELD.1);
+        (field.mb, field.ma) = (4.0, 4.0);
+        mid.push(field);
+    } else if v.buttons[1] {
+        mid.push(b(Kind::Search, SEARCH, 0, 42.0, 42.0, 36.0));
+    }
     if v.buttons[2] { mid.push(b(Kind::TaskView, TASKVIEW, 0, 42.0, 42.0, 36.0)); }
     if v.recycle { mid.push(b(Kind::Trash, TRASH, 0, 42.0, 42.0, 36.0)); }
     if !start_left(v, dock) {
@@ -532,9 +580,9 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     for i in 0..v.apps.len() {
         let key = i as i32 + 1;
         mid.push(if vert {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { 44.0 } else { 38.0 } + gap), if dock { app_w } else { bw })
+            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { app_w - 8.0 } else { 38.0 } + gap), if dock { app_w } else { bw })
         } else {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w + gap), if dock { 56.0 } else { 42.0 })
+            Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w + gap), app_h)
         });
     }
 
@@ -653,7 +701,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     if n > 0 && l2 > room && !vert {
         let head = mid_head(v, dock);
         let len = |main: f32, shown: usize, more: Option<f32>| group_len(&gs[1][..head], gap_mid) + shown as f32 * (gap_mid + main) + more.map_or(0.0, |w| gap_mid + w);
-        let (own, less) = (gs[1][head].main, (if dock { 44.0 } else { 36.0 } + v.app_gap).min(gs[1][head].main));
+        let (own, less, cross) = (gs[1][head].main, (if dock { 44.0 } else { 36.0 } + v.app_gap).min(gs[1][head].main), gs[1][head].cross);
         small = v.shrink;
         let main = if small { less } else { own };
         // "+N" is as wide as an app button of the dock (48, 44 among the smaller ones) and 42 on the other bars
@@ -665,7 +713,8 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
             (c.main, c.cross) = (main, if dock && small { 48.0 } else { c.cross });
         }
         if hidden > 0 {
-            gs[1].push(Cell::btn(Kind::More, MORE, 0, more, if !dock { 42.0 } else if small { 48.0 } else { 56.0 }));
+            // as high as the app buttons beside it (the glass dock's are as its icons ask)
+            gs[1].push(Cell::btn(Kind::More, MORE, 0, more, if !dock { 42.0 } else if small { 48.0 } else { cross }));
         }
         l2 = group_len(&gs[1], gap_mid);
     } else if n > 0 && l2 > room {
@@ -850,6 +899,8 @@ const RING: u8 = 7;
 const SHADOW: u8 = 8;
 /// How far the bar has stepped back behind a dragged app button (0 at rest, 1 dimmed).
 const DIM: u8 = 9;
+/// The tab a slid-away glass bar leaves at the edge, 0..1.
+const TAB: u8 = 10;
 /// What is left of the brightness of everything but the dragged button.
 const DIMMED: f32 = 0.5;
 
@@ -1071,7 +1122,7 @@ impl Bar {
         let now = live.now;
         let s = self.scale;
         self.motion.mode = Some(style::anim());
-        let sh = shape(v.style, v.side, v.size);
+        let sh = shape(v.style, v.side, v.size).on(v.glass);
 
         // the bar itself: thickness, gap, corner and edge follow the theme; a new look of the dock starts the entry again
         let first = self.seen.is_none();
@@ -1080,8 +1131,6 @@ impl Bar {
             Style::Classic => (1.0, 0.0, if v.glass.is_some() { 1.0 } else { 0.0 }), // the flat glass casts a shadow up the screen
             _ => (0.0, 1.0, 1.0),
         };
-        // the glass dock is rounder: 42 % of its height (`Math.round(GL.hP * .42)`)
-        let sh = Shape { radius: if v.glass.is_some() && sh.dock { (sh.thick * 0.42).round() } else { sh.radius }, ..sh };
         if first {
             m.t.clear();
             for (p, to) in [(THICK, sh.thick), (INSET, sh.inset), (RADIUS, sh.radius), (OP, v.op), (EDGE, edge), (RING, ring), (SHADOW, shadow), (HIDE, 0.0)] {
@@ -1095,6 +1144,9 @@ impl Bar {
         }
         m.go(BAR_KEY, APPEAR, 1.0, now, entry_ms, SNAP);
         m.go(BAR_KEY, HIDE, f32::from(live.hidden), now, 350, SNAP);
+        // the tab comes in half a second, from 8 px lower (`dkTabIn`), and goes with the bar's return
+        let tab = live.hidden && live.tab && !sh.vert;
+        m.go(BAR_KEY, TAB, f32::from(tab), now, if tab { 500 } else { 200 }, SNAP);
         m.go(BAR_KEY, THICK, sh.thick, now, 400, SNAP);
         m.go(BAR_KEY, INSET, sh.inset, now, 400, SNAP);
         m.go(BAR_KEY, RADIUS, sh.radius, now, 400, EASE);
@@ -1133,7 +1185,9 @@ impl Bar {
         let len_px = px(if sh.dock { lay.bar.w.max(lay.bar.h) } else { bar_len.unwrap_or(0.0) });
         // slide: the entry (14 px up from below), the hide (its own length and 14 px more)
         let rise = px((1.0 - appear) * 14.0);
-        let slide = (hide * (thick + sh.inset + 14.0) * s).round() as i32;
+        // (with the tab the strip above the bar stays on the screen: the tab is drawn in it)
+        let tab_k = m.val(BAR_KEY, TAB, now);
+        let slide = (hide * (thick + sh.inset + if tab { 0.0 } else { 14.0 }) * s).round() as i32;
         let head = if sh.vert { 0 } else { px(HEAD) };
         let (bx, by, bw, bh) = if sh.vert {
             let y = if sh.dock { (shh - len_px) / 2 } else { inset_t };
@@ -1174,6 +1228,15 @@ impl Bar {
             let look = Look { bg: v.glass.map_or(colors.bg.alpha(op), |g| g.plate(Palette::now().bg)), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
             let _ = self.gfx.paint(&mut self.surf, win_w, win_h, |c| {
                 paint(c, lay_ref, v, live, motion, &look, &colors, dock, vert);
+                if tab_k > 0.001 {
+                    // `.dktab span`: 96 by 4, 4 px above the edge, 62 % white with a hairline ring and a shadow
+                    let r = Rect::new(lay_ref.bar.cx() - 48.0, lay_ref.bar.y - 8.0 + 8.0 * (1.0 - tab_k), 96.0, 4.0);
+                    c.faded(tab_k, |c| {
+                        c.shadow(r, 2.0, 2.0, 8.0, Rgba::new(0.0, 0.0, 0.0, 0.4));
+                        c.fill(r, 2.0, Rgba::pure_white(if live.hot == NONE { 0.62 } else { 0.9 }));
+                        c.ring(r, 2.0, 0.5, Rgba::pure_white(0.4));
+                    });
+                }
             });
             look
         });
@@ -1189,6 +1252,9 @@ impl Bar {
                     let dx = app_shift(&lay, &self.motion, live, it, false);
                     (px(it.rect.x + dx - 14.0), px(it.rect.x + it.rect.w + dx + 14.0))
                 }));
+            }
+            if tab_k > 0.001 {
+                lifted.push((bw / 2 - px(84.0), bw / 2 + px(84.0))); // the tab's button, 168 wide and as high as the strip
             }
             Some(bar_region((0, head, bw, bh), px(look.radius), head, &lifted))
         };
@@ -1238,7 +1304,7 @@ impl Bar {
             glass: v.glass.filter(|g| !g.solid).map(|_| px(look.radius)),
             shadow: shadow_rect.map(|(x, y, w, h)| (mx + x, my + y, w, h)),
             shadow_alpha,
-            gone: hide >= 0.999 && live.hidden,
+            gone: hide >= 0.999 && live.hidden && !tab,
             busy: self.motion.running(now),
             pulse: style::anim() == style::Anim::Full && (v.mon.iter().any(|s| s.pct >= MON_HOT) || (v.tray2 && v.blink.contains(&true)) || v.alarm.as_ref().is_some_and(|a| a.state == PillState::Ring)),
             // only where the battery is drawn: a bar without it has nothing to step
@@ -1348,17 +1414,22 @@ impl Bar {
                     m.go(key, BG, if a.active || live.jump == Some(key) { 0.11 } else { 0.0 }, now, 250, EASE);
                     let pressed = hover && live.press == key;
                     let near = live.hot >= 1 && (live.hot - key).abs() == 1;
-                    let (ty, zoom) = match (hover, pressed, near, vert) {
-                        (true, true, _, _) => (-2.0, 1.1),
-                        (true, _, _, false) => (-6.0, 1.24),
-                        (true, _, _, true) => (0.0, 1.12),
-                        (_, _, true, false) => (-2.0, 1.09),
-                        (_, _, true, true) => (0.0, 1.03),
+                    // on glass the icon rises 4 px and grows to 1.14 from its foot, its neighbours 2 px and 1.05 (`gmag`), in
+                    // .2 s; with "Lift on hover" off it stays where it is
+                    let (ty, zoom) = match (v.glass, hover, pressed, near, vert) {
+                        (Some(g), ..) if !g.lift => (0.0, 1.0),
+                        (_, true, true, _, _) => (-2.0, 1.1),
+                        (Some(_), true, _, _, false) => (-4.0, 1.14),
+                        (Some(_), _, _, true, false) => (-2.0, 1.05),
+                        (_, true, _, _, false) => (-6.0, 1.24),
+                        (_, true, _, _, true) => (0.0, 1.12),
+                        (_, _, _, true, false) => (-2.0, 1.09),
+                        (_, _, _, true, true) => (0.0, 1.03),
                         _ => (0.0, 1.0),
                     };
-                    let dur = if pressed { 120 } else { 450 };
-                    m.go(key, LIFT, ty, now, dur, SPRING);
-                    m.go(key, ZOOM, zoom, now, dur, SPRING);
+                    let (dur, ease) = if pressed { (120, SPRING) } else if v.glass.is_some() { (200, GLIDE) } else { (450, SPRING) };
+                    m.go(key, LIFT, ty, now, dur, ease);
+                    m.go(key, ZOOM, zoom, now, dur, ease);
                     m.go(key, DROP, f32::from(hover && !vert), now, 450, EASE);
                     m.go(key, PLATE, f32::from(hover), now, 300, EASE);
                     m.go(key, PLATE_K, if hover { 1.0 } else if vert { 0.85 } else { 0.7 }, now, 450, SPRING);

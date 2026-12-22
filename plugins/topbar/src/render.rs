@@ -217,14 +217,21 @@ pub(crate) fn blend(dst: &mut [u32], (dw, dh): (i32, i32), src: &[u32], sw: i32,
     }
 }
 
+/// Why the settings page of a picture says glass is solid (`gl=`): 0 nothing, then `glass::Why` in its order.
+static GLASS_WHY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The glass a picture is asked for: `glass[=clear|reg|thick]` (the density), `tint=bar|light|dark`, `norim` (no lit edge) and
-/// `solid` (the fallback: nothing blurs behind the bar). `None` without `glass` and `solid`: the bar as it always was.
+/// `solid` (the fallback: nothing blurs behind the bar). `None` without `glass` and `solid`: the bar as it always was. On it:
+/// `icons=s|m|l|xl` (the dock's app icons), `nolift` (the icon under the pointer stays put), `field` (search as a field);
+/// `render` also takes `nosearch` (no search at all), `label` (the name above the hovered app's icon) and `fs` (a full-screen
+/// window is in front: the bar has left its tab).
 fn glass_arg(args: &[String]) -> Option<barui::Glass> {
-    use i18n::style::{GlassDensity, GlassTint};
+    use i18n::style::{DockIcon, GlassDensity, GlassTint};
     let get = |k: &str| args.iter().find_map(|a| a.strip_prefix(k));
     let solid = args.iter().any(|a| a == "solid");
     let density = get("glass=").map(GlassDensity::parse).or_else(|| (solid || args.iter().any(|a| a == "glass")).then(GlassDensity::default))?;
-    Some(barui::Glass { density, tint: get("tint=").map_or(GlassTint::Bar, GlassTint::parse), rim: !args.iter().any(|a| a == "norim"), solid })
+    let has = |k: &str| args.iter().any(|a| a == k);
+    Some(barui::Glass { density, tint: get("tint=").map_or(GlassTint::Bar, GlassTint::parse), rim: !has("norim"), solid, icon: get("icons=").map_or(DockIcon::M, DockIcon::parse), lift: !has("nolift"), field: has("field") })
 }
 
 /// What the system does behind a glass bar, for a picture: the canvas under the bar's last frame blurred and saturated as the
@@ -285,7 +292,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
     let Some(file) = args.first() else { return };
     for a in &args[1..] {
         match a.split_once('=') {
-            Some(("mark" | "glass" | "tint" | "wall", _)) => {}
+            Some(("mark" | "glass" | "tint" | "wall" | "icons", _)) => {}
             Some(("markc", v)) => markc = v.parse().ok(),
             Some(("discord", v)) => discord = v.parse().unwrap_or(0),
             Some(("attn", v)) => attn = v.parse().ok(),
@@ -339,7 +346,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
                 "light" | "dark" => {} // the mode: set once in main
                 "nodot" | "net" | "netoff" => {} // read above
                 "noshrink" => {} // the "Shrink icons" switch is off: read where the view is made
-                "glass" | "norim" | "solid" => {} // the glass: read by `glass_arg`, like "glass=", "tint=" and "wall=" above
+                "glass" | "norim" | "solid" | "nolift" | "field" | "nosearch" | "label" | "fs" => {} // the glass: read by `glass_arg`, like "glass=", "tint=" and "wall=" above
                 s => style = Style::parse(s),
             },
         }
@@ -392,7 +399,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         fit: args.iter().any(|a| a == "fit"),
         shrink: !args.iter().any(|a| a == "noshrink"),
         start_left: args.iter().any(|a| a == "startl"),
-        buttons: [true; 6],
+        buttons: [true, !args.iter().any(|a| a == "nosearch"), true, true, true, true],
         recycle: false,
         app_gap: 0.0,
         tray_px: 18.0,
@@ -436,7 +443,8 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         task: open == "taskview",
         more: open == "more",
         jump: None,
-        hidden: false,
+        hidden: args.iter().any(|a| a == "fs"), // `fs`: a full-screen window is in front, the glass bar has left its tab
+        tab: true,
         drag: None,
     };
     bar.frame(&view, &still);
@@ -488,6 +496,15 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         glass_backdrop(&mut canvas, (sw, sh), &p, g, scale);
     }
     blend(&mut canvas, (sw, sh), bar_surf.pixels(), p.win.2, (p.win.0, p.win.1), p.alpha);
+    // `label`: the name above the hovered app's icon, as the glass bar shows it instead of the hint
+    if let (Some(g), Some(r), true) = (view.glass, bar.screen_rect(hover).filter(|_| hover >= 1), args.iter().any(|a| a == "label")) {
+        let mut tip = ui::tip::Tip::new(scale, (sw, sh));
+        let along = if side == Side::Bottom { (r.0 + r.2) / 2 } else { (r.1 + r.3) / 2 };
+        let Ok(mut gfx) = ui::gfx::Gfx::new(scale) else { return };
+        tip.show(&mut gfx, demo_app(hover as usize - 1).0, ui::tip::Place::label(side, r, along, scale, g.light(), g.lift), 0, 120, None);
+        let (win, _, alpha) = tip.frame(&mut gfx, 10_000);
+        blend(&mut canvas, (sw, sh), tip.surface().pixels(), win.2, (win.0, win.1), alpha);
+    }
     let (x0, y0, x1, y1) = match (side, style) {
         (Side::Bottom, _) => (0, sh - (170.0 * scale) as i32, sw, sh),
         (Side::Left, _) => (0, 0, (200.0 * scale) as i32, sh),
@@ -572,6 +589,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
+            Some(("gl" | "density" | "icons" | "dsearch" | "dfull" | "cal" | "scroll", _)) => {} // the glass and calendars pages: read where the panel is made
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
             Some(("height", v)) => screen_h = v.parse().unwrap_or(900.0),
             Some(("q", v)) => query = v.to_string(),
@@ -1097,7 +1115,22 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                     ui::settings_panel::Display { key: "main".into(), name: "1 · DELL U2723QE · 2560×1440".into(), main: true, on: true },
                     ui::settings_panel::Display { key: "second".into(), name: "2 · Generic PnP Monitor · 1920×1080".into(), main: false, on: true },
                 ],
+                glass: || [None, Some(glass::Why::Remote), Some(glass::Why::NoTransparency), Some(glass::Why::Refused), Some(glass::Why::Battery)][GLASS_WHY.load(Relaxed).min(4)],
             };
+            // `settings:glass` and `settings:layout`: `gl=on|off|remote|notransp|refused|battery` (the glass and why it is solid),
+            // `density=clear|reg|thick`, `tint=bar|light|dark`, `icons=s|m|l|xl`, `dsearch=off|icon|field`, `dfull=peek|hide|top`
+            if let Some(g) = args.iter().find_map(|a| a.strip_prefix("gl=")) {
+                use i18n::style as st;
+                st::GLASS.set(g != "off");
+                GLASS_WHY.store(["remote", "notransp", "refused", "battery"].iter().position(|&w| w == g).map_or(0, |i| i + 1), Relaxed);
+                let get = |k: &str| args.iter().find_map(|a| a.strip_prefix(k));
+                // (what is not asked for is the default, whatever an earlier picture left in the scratch folder)
+                st::set_glass_density(st::GlassDensity::parse(get("density=").unwrap_or_default()));
+                st::set_glass_tint(st::GlassTint::parse(get("tint=").unwrap_or_default()));
+                st::set_dock_icon(st::DockIcon::parse(get("icons=").unwrap_or_default()));
+                st::set_dock_search(st::DockSearch::parse(get("dsearch=").unwrap_or_default()));
+                st::set_dock_full(st::DockFull::parse(get("dfull=").unwrap_or_default()));
+            }
             let named = |k: usize| follow.split(',').nth(k).and_then(|n| n.parse::<usize>().ok()).filter(|&n| n > 0).map(|n| format!("Template {n}")).unwrap_or_default();
             let mut panel = SettingsPanel::new(info, themes, page).typed(&query).following(&named(0), &named(1));
             let state = match upd {
@@ -1123,6 +1156,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 let low = matches!(fm_state, "jpg" | "nowebp" | "upload" | "sending" | "noaddr"); // these states are at the page's end
                 let scroll = args.iter().find_map(|a| a.strip_prefix("scroll=")).and_then(|v| v.parse().ok()).unwrap_or(if low { 9999.0 } else { 0.0 });
                 panel = panel.with_shot(text, (fm_state != "off", fm_state != "nowebp", fm_state == "sending"), rec, warn).scrolled(scroll);
+            } else if let Some(px) = args.iter().find_map(|a| a.strip_prefix("scroll=")).and_then(|v| v.parse().ok()) {
+                panel = panel.scrolled(px); // the other long pages (`settings:glass scroll=9999`: its end)
             }
             Box::new(panel)
         } else if what == "load" {
@@ -1288,7 +1323,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         blend(&mut canvas, (sw, sh), bar_surf.pixels(), p.win.2, (p.win.0, p.win.1), p.alpha); // the bar stands above every panel
         if let Some((text, along, top)) = popup.tip() {
             let mut tip = ui::tip::Tip::new(scale, (sw, sh));
-            let place = ui::tip::Place { side: Side::Bottom, along, edge: top - (8.0 * scale).round() as i32, mon: (0, 0, 0, 0) };
+            let place = ui::tip::Place { side: Side::Bottom, along, edge: top - (8.0 * scale).round() as i32, mon: (0, 0, 0, 0), glass: None };
             tip.show(&mut gfx, &text, place, 0, 0, None);
             let (win, _, alpha) = tip.frame(&mut gfx, 5000);
             blend(&mut canvas, (sw, sh), tip.surface().pixels(), win.2, (win.0, win.1), alpha);

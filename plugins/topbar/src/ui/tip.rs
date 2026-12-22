@@ -25,6 +25,8 @@ const LINE: f32 = 15.0;
 const PAD: f32 = 44.0;
 /// How far the label slides in, DIPs.
 const SLIDE: f32 = 6.0;
+/// The glass label's way in: `cubic-bezier(.2,.8,.2,1)`.
+const GLIDE: anim::CubicBezier = anim::CubicBezier::new(0.2, 0.8, 0.2, 1.0);
 
 /// Where the label stands: `edge` is the line it keeps to (device pixels) and `along` the point it is centred on along the
 /// bar. For a bottom bar the label stands above `edge`; for a left bar it starts right of it; for a right bar it ends left of it.
@@ -35,9 +37,23 @@ pub struct Place {
     pub edge: i32,
     /// The monitor it stands on (left, top, width, height, device pixels); zero width: the primary one the tip was made for.
     pub mon: (i32, i32, i32, i32),
+    /// The name above an app icon of a glass bar (`.bar.gl.glbl .app::after`), on light glass or dark: rounder, with more
+    /// room around the words, in the glass's own colours, quicker. `None`: the usual hint.
+    pub glass: Option<bool>,
 }
 
 impl Place {
+    /// The name above an app icon of a glass bar: 12 px above a bottom bar's button (16 when the icon rises under the
+    /// pointer), beside a side bar's like any hint.
+    #[must_use]
+    pub fn label(side: Side, rect: (i32, i32, i32, i32), along: i32, scale: f32, light: bool, lifted: bool) -> Self {
+        let mut p = Self::button(side, rect, along, scale);
+        if side == Side::Bottom {
+            p.edge = rect.1 - (if lifted { 16.0 } else { 12.0 } * scale).round() as i32;
+        }
+        Self { glass: Some(light), ..p }
+    }
+
     /// The label of a bar button: `bottom:58px` above a bottom bar's button, 12 px beside a side bar's.
     #[must_use]
     pub fn button(side: Side, rect: (i32, i32, i32, i32), along: i32, scale: f32) -> Self {
@@ -47,7 +63,7 @@ impl Place {
             Side::Left => rect.2 + dp(12.0),
             Side::Right => rect.0 - dp(12.0),
         };
-        Self { side, along, edge, mon: (0, 0, 0, 0) }
+        Self { side, along, edge, mon: (0, 0, 0, 0), glass: None }
     }
 
     /// The same label on the monitor `mon` (left, top, width, height).
@@ -82,7 +98,7 @@ impl Tip {
         Self {
             lines: Vec::new(),
             size: (0.0, 0.0),
-            place: Place { side: Side::Bottom, along: 0, edge: 0, mon: (0, 0, 0, 0) },
+            place: Place { side: Side::Bottom, along: 0, edge: 0, mon: (0, 0, 0, 0), glass: None },
             screen,
             scale,
             op: Transition::new(0.0),
@@ -113,14 +129,17 @@ impl Tip {
         self.pending = None;
         self.lines = text.split('\n').map(str::to_string).collect();
         let w = self.lines.iter().map(|l| g.measure(l, FONT)).fold(0.0, f32::max).ceil();
-        self.size = (w + 20.0, LINE * self.lines.len() as f32 + 10.0);
+        // the glass label: `padding: 6px 12px`, in over .14 s, 4 px up over .2 s
+        let label = place.glass.is_some();
+        self.size = if label { (w + 24.0, LINE * self.lines.len() as f32 + 12.0) } else { (w + 20.0, LINE * self.lines.len() as f32 + 10.0) };
         self.place = place;
-        let (od, odel) = anim::timing(style::anim(), 200, delay);
-        let (md, mdel) = anim::timing(style::anim(), 350, delay);
+        let (od, odel) = anim::timing(style::anim(), if label { 140 } else { 200 }, delay);
+        let (md, mdel) = anim::timing(style::anim(), if label { 200 } else { 350 }, delay);
+        let slide = if label { 4.0 } else { SLIDE };
         self.op.snap(0.0);
-        self.mv.snap(SLIDE);
+        self.mv.snap(slide);
         self.op.set(1.0, now, od, odel, EASE);
-        self.mv.set(0.0, now, md, mdel, SPRING);
+        self.mv.set(0.0, now, md, mdel, if label { GLIDE } else { SPRING });
         self.hide_at = hold.map(|h| now + u64::from(h) + u64::from(delay));
         self.painted = None;
     }
@@ -140,7 +159,7 @@ impl Tip {
         let (od, _) = anim::timing(style::anim(), 200, 0);
         let (md, _) = anim::timing(style::anim(), 350, 0);
         self.op.set(0.0, now, od, 0, EASE);
-        self.mv.set(SLIDE, now, md, 0, SPRING);
+        self.mv.set(if self.place.glass.is_some() { 4.0 } else { SLIDE }, now, md, 0, SPRING);
     }
 
     /// Something is moving: frames on every tick of the screen. Waiting (the hold of a readout) is not that: see [`Tip::wake`].
@@ -207,7 +226,24 @@ impl Tip {
             let (w, h) = self.size;
             let r = Rect::new(PAD + dx, PAD + dy, w, h);
             let lines = &self.lines;
+            let glass = self.place.glass;
             let _ = g.paint(&mut self.surf, ww, wh, |c: &mut Canvas<'_>| {
+                if let Some(light) = glass {
+                    // nothing blurs behind this window, so the plate is denser than the design's 78 %
+                    let (ink, bg, ring, shade) = if light {
+                        (Rgba::css(21, 23, 29, 1.0), Rgba::css(255, 255, 255, 0.94), Rgba::css(0, 0, 0, 0.08), 0.16)
+                    } else {
+                        (Rgba::css(241, 242, 245, 1.0), Rgba::css(24, 26, 33, 0.94), Rgba::css(255, 255, 255, 0.14), 0.3)
+                    };
+                    c.shadow(r, 10.0, 8.0, 24.0, Rgba::css(0, 0, 0, shade));
+                    c.erase(r, 10.0);
+                    c.fill(r, 10.0, bg);
+                    c.ring(r, 10.0, 0.5, ring);
+                    for (i, l) in lines.iter().enumerate() {
+                        c.text(l, Rect::new(r.x + 12.0, r.y + 6.0 + LINE * i as f32, w - 24.0, LINE), FONT, ink, Align::Start);
+                    }
+                    return;
+                }
                 c.shadow(r, 8.0, 8.0, 24.0, Rgba::css(0, 0, 0, 0.5));
                 c.ring(r.inset(-1.0), 9.0, 1.0, Rgba::white(0.1));
                 c.erase(r, 8.0);

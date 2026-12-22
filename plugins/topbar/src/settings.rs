@@ -55,7 +55,7 @@ unsafe fn pick_folder() -> Option<String> {
 
 /// What the panel needs to know about the program around it.
 fn info() -> Info {
-    Info { version: version(), auto: auto_update, act, system, wallpaper, displays: || unsafe { bars::displays() } }
+    Info { version: version(), auto: auto_update, act, system, wallpaper, displays: || unsafe { bars::displays() }, glass: || match unsafe { glass::now() } { glass::Material::Solid(why) => Some(why), _ => None } }
 }
 
 /// The desktop wallpaper's file, for the previews.

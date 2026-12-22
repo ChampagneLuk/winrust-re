@@ -141,7 +141,17 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
                 c.text(s, r, Font::new(11.0, 400), SOFT, Align::Center);
             });
         }
-        K::Seg { labels, cur, base } => draw_seg(c, f, r, labels, *cur, *base),
+        K::Seg { labels, cur, base } => c.faded(if *base < 0 { 0.45 } else { 1.0 }, |c| draw_seg(c, f, r, labels, *cur, *base)),
+        K::GlassPreview { on, flat } => draw_glass_preview(c, r, d, *on, *flat),
+        K::GlassNote { title, sub } => {
+            // `.gnote`: amber, 10 % with a ring of 22 %, the warning sign before the two lines
+            let amber = Rgba::css(229, 162, 58, 1.0);
+            c.fill(r, 12.0, amber.alpha(0.1));
+            c.ring(r, 12.0, 1.0, amber.alpha(0.22));
+            c.icon("M12 4l9 15.5H3zM12 10v4.5M12 17.2v.3", (r.x + 22.0, r.cy()), 18.0, 1.9, amber, 0.0);
+            c.text_fit(title, Rect::new(r.x + 42.0, r.cy() - 17.0, r.w - 52.0, 17.0), MEDIUM, INK, Align::Start);
+            c.text_fit(sub, Rect::new(r.x + 42.0, r.cy() + 1.0, r.w - 52.0, 16.0), SMALL, SOFT, Align::Start);
+        }
         K::Hit => {}
         K::Shot(s) => shot_page::draw(c, f, it, s, d),
         K::Switch { label, sub, kbd, on, off } => {
@@ -493,6 +503,65 @@ fn draw_preview(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
             c.ring(bar, rad, 0.5, Rgba::white(0.2));
         });
     });
+    c.ring(r, 12.0, 1.0, Rgba::white(0.08));
+}
+
+/// The glass page's preview (`.gpvbox`): the wallpaper and on it a little bar of the style in use: the dock's pill in the
+/// middle, the classic bar along the bottom, the floating one 8 px inside. Its plate is the glass as the settings make it (the
+/// tint as dense as the density says, the sheen and the lit edge), the plain bar while glass is off, and solid when nothing may
+/// blur; seven icons of the size picked for the dock, the first four running. A chip in the corner says "off" or "solid".
+fn draw_glass_preview(c: &mut Canvas<'_>, r: Rect, d: &Dc<'_>, on: bool, flat: bool) {
+    use style::DockIcon;
+    wallpaper(c, r, 12.0, d.walls.and_then(|w| w.preview.as_ref()), 1.0, false);
+    let st = style::style();
+    let icon = match (st == Style::Dock && on, style::dock_icon()) {
+        (true, DockIcon::S) => 15.0,
+        (true, DockIcon::L) => 22.0,
+        (true, DockIcon::Xl) => 25.0,
+        _ => 19.0,
+    };
+    let (w, h) = (7.0 * icon + 6.0 * 4.0 + 16.0, icon + 14.0);
+    let (bar, rad) = match st {
+        Style::Dock => (Rect::new(r.cx() - w / 2.0, r.y + r.h - 12.0 - h, w, h), 14.0),
+        Style::Floating => (Rect::new(r.x + 8.0, r.y + r.h - 8.0 - h, r.w - 16.0, h), 10.0),
+        Style::Classic => (Rect::new(r.x, r.y + r.h - h, r.w, h), 0.0),
+    };
+    let glass = crate::ui::bar::Glass { density: style::glass_density(), tint: style::glass_tint(), rim: style::GLASS_RIM.get(), solid: flat, ..Default::default() };
+    let white = Rgba::pure_white;
+    c.clipped(r, |c| {
+        c.shadow(bar, rad, 8.0, 20.0, Rgba::new(0.0, 0.0, 0.0, 0.28));
+        if on {
+            c.fill(bar, rad, glass.plate(Rgba::colorref(pal().bg))); // the plate of the bar itself
+            if let Some((top, bottom)) = glass.sheen() {
+                c.gradient(bar, rad, white(top), white(bottom));
+            }
+            c.ring(bar, rad, 0.5, white(0.14));
+            if glass.rim && !flat {
+                let s = if glass.light() { [0.9, 0.3, 0.1, 0.5] } else { [0.42, 0.06, 0.0, 0.14] }.map(white);
+                c.ring_gradient(bar, rad, 1.0, &[(0.0, s[0]), (0.4, s[1]), (0.6, s[2]), (1.0, s[3])]);
+            }
+        } else {
+            c.fill(bar, rad, Rgba::colorref(pal().bg).alpha(f32::from(style::bar_opacity()) / 100.0));
+            c.ring(bar, rad, 0.5, Rgba::white(0.2));
+        }
+        // the design's seven apps (Files, Edge, Spotify, Task Manager, Outlook, Discord, Telegram) as tiles of their colours
+        let x0 = bar.cx() - (7.0 * icon + 6.0 * 4.0) / 2.0;
+        for (i, hex) in [0xf5c542, 0x2b88d8, 0x1db954, 0x4aa3df, 0x0a64ad, 0x5865f2, 0x2aabee].into_iter().enumerate() {
+            let t = Rect::new(x0 + i as f32 * (icon + 4.0), bar.y + 6.0, icon, icon);
+            c.shadow(t, icon * 0.24, 2.0, 3.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
+            c.fill(t, icon * 0.24, Rgba::hex(hex));
+            if i < 4 {
+                c.circle(t.cx(), t.y + icon + 3.5, 1.5, white(0.85));
+            }
+        }
+    });
+    if !on || flat {
+        let s = if on { solid_fill() } else { t!("Стекло выключено", "Glass is off", ja: "ガラスはオフ", pt: "Vidro desligado", zh: "玻璃已关闭") };
+        let f = Font::new(11.0, 400);
+        let chip = Rect::new(r.x + 10.0, r.y + 10.0, c.measure(s, f).ceil() + 16.0, 20.0);
+        c.fill(chip, 7.0, Rgba::new(10.0 / 255.0, 12.0 / 255.0, 18.0 / 255.0, 0.55));
+        c.text(s, chip, f, Rgba::new(232.0 / 255.0, 234.0 / 255.0, 240.0 / 255.0, 1.0), Align::Center);
+    }
     c.ring(r, 12.0, 1.0, Rgba::white(0.08));
 }
 

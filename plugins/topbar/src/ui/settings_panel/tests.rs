@@ -1,7 +1,7 @@
 use super::*;
 
 fn panel(page: Page, themes: usize) -> SettingsPanel {
-    let info = Info { version: "0.5.9".into(), auto: || None, act: |_| {}, system: System::default, wallpaper: String::new, displays: Vec::new };
+    let info = Info { version: "0.5.9".into(), auto: || None, act: |_| {}, system: System::default, wallpaper: String::new, displays: Vec::new, glass: || None };
     let themes = (0..themes).map(|i| Theme { name: format!("T{i}"), style: Style::Classic, colors: [u32::MAX; 7], opacity: 85, accent: Accent::Blue }).collect();
     SettingsPanel::new(info, themes, page).following("", "") // not the machine's own pair
 }
@@ -77,6 +77,7 @@ fn ids(groups: &[Grp]) -> Vec<i32> {
     groups.iter().flat_map(|g| &g.rows).map(|r| match r {
         R::Sw { id, .. } | R::Link(id, _) => *id,
         R::Seg { base, .. } => *base,
+        R::SegOff { .. } => 0,
     }).collect()
 }
 
@@ -84,11 +85,11 @@ fn ids(groups: &[Grp]) -> Vec<i32> {
 fn every_setting_of_the_old_pages_is_on_a_page() {
     let p = panel(Page::Main, 0);
     let cats = p.cats();
-    assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Displays, Page::AppButtons]);
+    assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Displays, Page::AppButtons, Page::Glass]);
     let on = |page: Page| ids(&cats.iter().find(|c| c.page == page).unwrap().groups);
     // (a switch that the dock or a vertical bar greys out answers 0, so the count is what is asserted for those)
-    assert_eq!(on(Page::Layout).len(), 7); // position, size; hide, buttons left, Start left; the links to the buttons' page and the displays'
-    for id in [SIDE, SIZE, AUTOHIDE, GO_BUTTONS, GO_DISPLAYS] {
+    assert_eq!(on(Page::Layout).len(), 9); // position, size; hide, buttons left, Start left; the links to the buttons' page and the displays'; the glass and its page
+    for id in [SIDE, SIZE, AUTOHIDE, GO_BUTTONS, GO_DISPLAYS, GLASS_ON, GO_GLASS] {
         assert!(on(Page::Layout).contains(&id), "{id}");
     }
     // the displays page: all displays, apps on, other bars, then the other monitors' tray (and a switch per display, see below)
@@ -230,4 +231,38 @@ fn pages_parse_by_name() {
     assert_eq!(["layout", "buttons", "displays", "apps", "widgets", "windows", "keys", "system", "help"].map(Page::parse), [Page::Layout, Page::Buttons, Page::Displays, Page::AppButtons, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help].map(Some));
     assert_eq!(Page::parse("nope"), None);
     assert_eq!(colorref(0x62a0ea), 0xea_a0_62);
+}
+
+/// The "Glass and icons" page: what can not act now is greyed out (the design's disabled rows), the note says why glass is
+/// solid, and the page scrolls under its head. (No setting is written here: a test leaves the machine's as they are.)
+#[test]
+fn the_glass_page_greys_out_what_can_not_act_and_says_why_glass_is_solid() {
+    let rows = |on: bool, flat: bool, dock: bool| ids(&SettingsPanel::glass_page(on, flat, dock).groups);
+    // off: density, tint, the lit edge and the dock's icon size wait for the glass; the rest can be set beforehand
+    assert_eq!(rows(false, false, true), [GLASS_ON + 1, 0, 0, 0, 0, GLASS_FLAG + 2, GLASS_FLAG + 3, DOCK_SEARCH, DOCK_FULL, GLASS_FLAG + 1]);
+    // on, on the dock: everything answers; another style has no icon size of its own
+    assert_eq!(rows(true, false, true), [GLASS_ON + 1, GLASS_DENSITY, GLASS_TINT, GLASS_FLAG, DOCK_ICON, GLASS_FLAG + 2, GLASS_FLAG + 3, DOCK_SEARCH, DOCK_FULL, GLASS_FLAG + 1]);
+    assert_eq!(rows(true, false, false)[4], 0);
+    // solid: density and the lit edge have nothing to act on, the tint still colours the plate
+    assert_eq!(rows(true, true, true)[..4], [GLASS_ON + 1, 0, GLASS_TINT, 0]);
+    // what the layout page's link says
+    assert_eq!([(false, false), (true, true)].map(|(on, flat)| SettingsPanel::glass_word(on, flat)), ["Выключено", "Сплошной фон"]);
+    assert!(["Прозрачное", "Обычное", "Плотное"].contains(&SettingsPanel::glass_word(true, false)));
+    // each reason has its own words; on battery the page's own switch is the reason, and there is no note
+    use crate::glass::Why;
+    assert_eq!(glass_note(Why::Remote), Some("В удалённом сеансе нет фона, док сплошной"));
+    assert!(glass_note(Why::NoTransparency).is_some_and(|s| s.contains("Windows")) && glass_note(Why::Refused).is_some() && glass_note(Why::Battery).is_none());
+    assert!(glass_note(Why::NoTransparency) != glass_note(Why::Refused));
+    // the page has its preview, is longer than a 900 px screen lets a panel be, and scrolls under its head
+    let mut g = gfx();
+    let mut p = panel(Page::Glass, 0);
+    let h = p.size(&mut g).1;
+    assert!(p.items.iter().any(|it| matches!(it.k, K::GlassPreview { .. })));
+    assert!(h <= shot_page::TOP + shot_page::VIEW + PAD && p.shot.over > 0.0, "{h}");
+    p.wheel(0.0, 0.0, false);
+    assert_eq!(p.shot.scroll, 64.0);
+    // what has scrolled under the head is not there to click; Back is
+    assert_eq!(p.hit(PAD + 10.0, PAD + 10.0), Some(BACK));
+    assert_eq!(p.hit(100.0, 60.0), None);
+    assert_eq!(Page::parse("glass"), Some(Page::Glass));
 }
