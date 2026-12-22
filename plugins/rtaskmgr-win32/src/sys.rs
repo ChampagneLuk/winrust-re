@@ -297,20 +297,20 @@ pub fn set_efficiency(pid: u32, on: bool) -> bool {
         control: u32,
         state: u32,
     }
-    // the priority a process had before we turned the mode on: that is what it gets back. (PID, creation time): a PID is reused.
-    static BEFORE: std::sync::Mutex<Vec<((u32, u32, u32), u32)>> = std::sync::Mutex::new(Vec::new());
+    // the priority a process had before we turned the mode on: that is what it gets back. (PID, creation time, class): a PID is reused.
+    static BEFORE: std::sync::Mutex<Vec<(u32, u64, u32)>> = std::sync::Mutex::new(Vec::new());
     with_proc(pid, PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, |h| unsafe {
         let mut t: [winapi::shared::minwindef::FILETIME; 4] = std::mem::zeroed();
         let [born, exit, kernel, user] = &mut t;
         winapi::um::processthreadsapi::GetProcessTimes(h, born, exit, kernel, user);
-        let key = (pid, born.dwLowDateTime, born.dwHighDateTime);
+        let born = (born.dwHighDateTime as u64) << 32 | born.dwLowDateTime as u64;
         // control = 0 when turned off: Windows decides about throttling again (control 1 with state 0 would forbid it)
         let t = Throttle { version: 1, control: on as u32 /*EXECUTION_SPEED*/, state: on as u32 };
         let a = SetProcessInformation(h, 4 /*ProcessPowerThrottling*/, &t as *const _ as *const _, std::mem::size_of::<Throttle>() as u32) != 0;
         let mut before = BEFORE.lock().unwrap();
-        let old = before.iter().position(|b| b.0 == key).map(|i| before.swap_remove(i).1).filter(|&c| c != 0);
+        let old = before.iter().position(|b| (b.0, b.1) == (pid, born)).map(|i| before.swap_remove(i).2).filter(|&c| c != 0);
         let class = if on {
-            before.push((key, old.unwrap_or_else(|| GetPriorityClass(h))));
+            before.push((pid, born, old.unwrap_or_else(|| GetPriorityClass(h))));
             IDLE_PRIORITY_CLASS
         } else {
             old.unwrap_or(NORMAL_PRIORITY_CLASS)
