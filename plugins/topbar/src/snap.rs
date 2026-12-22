@@ -3,7 +3,7 @@
 use super::*;
 
 /// A window dropped with the pointer on the screen edge snaps (Windows 11 style): left / right edge = that half of the monitor's
-/// work area, top edge = maximized. Only resizable windows; without Explorer nothing else does this.
+/// work area, a corner = that quarter, top edge = maximized. Only resizable windows; without Explorer nothing else does this.
 pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK, ev: u32, w: HWND, id: i32, _: i32, _: u32, _: u32) {
     if id != 0 || w.is_null() {
         return;
@@ -48,12 +48,13 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
     }
 }
 
-/// The screen edge the pointer is on.
+/// The screen edge or corner the pointer is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Edge {
     Top,
     Left,
     Right,
+    Corner(crate::winkeys::Slot),
 }
 
 /// Where a window dropped now goes: the monitor's work area (the top edge: maximized) or a half of it, device pixels.
@@ -66,15 +67,28 @@ pub(crate) struct Target {
     pub dpi: u32,
 }
 
-/// The edge of monitor `mon` the pointer `pt` is on and what a drop there fills of the work area `work` (all left, top, right,
-/// bottom): the top edge the whole of it, the left and right edges that half. In a corner the top wins.
+/// The edge or corner of monitor `mon` the pointer `pt` is on and what a drop there fills of the work area `work` (all left,
+/// top, right, bottom): a corner that quarter, as Windows 11 and the Win+arrow keys do (upstream #1129), else the top edge the
+/// whole of it and the left and right edges that half.
 pub(crate) fn edge_target(pt: (i32, i32), mon: [i32; 4], work: [i32; 4]) -> Option<(Edge, [i32; 4])> {
+    use crate::winkeys::{Slot, slot_rect};
     let half = (work[2] - work[0]) / 2;
-    if pt.1 <= mon[1] + 1 {
+    let (left, right) = (pt.0 <= mon[0] + 1, pt.0 >= mon[2] - 2);
+    let (top, bottom) = (pt.1 <= mon[1] + 1, pt.1 >= mon[3] - 2);
+    let corner = match (left, right, top, bottom) {
+        (true, _, true, _) => Some(Slot::TopLeft),
+        (_, true, true, _) => Some(Slot::TopRight),
+        (true, _, _, true) => Some(Slot::BottomLeft),
+        (_, true, _, true) => Some(Slot::BottomRight),
+        _ => None,
+    };
+    if let Some(slot) = corner {
+        Some((Edge::Corner(slot), slot_rect(slot, work)))
+    } else if top {
         Some((Edge::Top, work))
-    } else if pt.0 <= mon[0] + 1 {
+    } else if left {
         Some((Edge::Left, [work[0], work[1], work[0] + half, work[3]]))
-    } else if pt.0 >= mon[2] - 2 {
+    } else if right {
         Some((Edge::Right, [work[0] + half, work[1], work[0] + 2 * half, work[3]]))
     } else {
         None
@@ -429,6 +443,7 @@ mod tests {
     #[test]
     fn the_edge_under_the_pointer_gives_the_whole_work_area_or_a_half() {
         use super::{Edge::*, edge_target as t};
+        use crate::winkeys::Slot;
         let (mon, work) = ([0, 0, 1920, 1080], [0, 0, 1920, 1040]);
         assert_eq!(t((0, 500), mon, work), Some((Left, [0, 0, 960, 1040])));
         assert_eq!(t((1, 500), mon, work), Some((Left, [0, 0, 960, 1040])));
@@ -436,11 +451,17 @@ mod tests {
         assert_eq!(t((1918, 500), mon, work), Some((Right, [960, 0, 1920, 1040])));
         assert_eq!(t((1917, 500), mon, work), None);
         assert_eq!(t((700, 1), mon, work), Some((Top, work)), "the top edge maximizes: the whole work area, not the bar's strip");
-        assert_eq!(t((0, 0), mon, work), Some((Top, work)), "in a corner the top wins");
-        assert_eq!(t((1919, 1), mon, work), Some((Top, work)));
+        // a corner: that quarter of the work area, on all four
+        assert_eq!(t((0, 0), mon, work), Some((Corner(Slot::TopLeft), [0, 0, 960, 520])));
+        assert_eq!(t((1919, 1), mon, work), Some((Corner(Slot::TopRight), [960, 0, 1920, 520])));
+        assert_eq!(t((1, 1079), mon, work), Some((Corner(Slot::BottomLeft), [0, 520, 960, 1040])));
+        assert_eq!(t((1918, 1078), mon, work), Some((Corner(Slot::BottomRight), [960, 520, 1920, 1040])));
+        assert_eq!(t((700, 1079), mon, work), None, "the bottom edge alone does nothing");
+        assert_eq!(t((0, 2), mon, work), Some((Left, [0, 0, 960, 1040])), "beside the corner: the half");
         assert_eq!(t((700, 500), mon, work), None);
         // a portrait monitor to the left, at negative coordinates, with a bar on its left side and an odd width
         let (mon, work) = ([-1080, -400, 0, 1520], [-1026, -400, 0, 1520]);
+        assert_eq!(t((-1080, -400), mon, work), Some((Corner(Slot::TopLeft), [-1026, -400, -513, 560])));
         assert_eq!(t((-1080, 0), mon, work), Some((Left, [-1026, -400, -513, 1520])));
         assert_eq!(t((-2, 0), mon, work), Some((Right, [-513, -400, 0, 1520])));
         assert_eq!(t((-500, -399), mon, work), Some((Top, work)));
