@@ -155,7 +155,9 @@ fn bin_menu(h: HWND) {
     let mut extra: Vec<(u32, &str)> = vec![(MENU_OPEN, t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开"))];
     // an empty bin says so, greyed
     extra.push(if recycle::state() == 2 { (EMPTY, t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站")) } else { (0, t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空")) });
+    extra.push((MENU_PROPS, t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")));
     match sh::own_menu(h, &extra) {
+        Some(MENU_PROPS) => properties(Path::new(recycle::NAME)),
         Some(MENU_OPEN) => open_bin(),
         Some(EMPTY) => { recycle::empty_with_ui(h); bin_changed(h); }
         _ => {}
