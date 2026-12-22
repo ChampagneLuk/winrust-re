@@ -7,6 +7,8 @@ use windows_sys::{
 };
 
 static HIDDEN: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+/// The primary-monitor press has a list of its own: neither brings back what the other put away.
+static HIDDEN_PRIMARY: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 /// What one press does, from what is on screen now and what the last press put away (a pure function, so it can be tested).
 #[derive(Debug, PartialEq, Eq)]
@@ -39,9 +41,34 @@ fn visible_windows() -> Vec<isize> {
     v
 }
 
+/// Every monitor's windows: the bar's Show desktop button, its menu, and Win+D unless it is set to the primary monitor.
 pub fn toggle() {
-    let mut hid = HIDDEN.lock().unwrap();
-    match plan(&visible_windows(), &hid, is_minimized) {
+    press(&HIDDEN, visible_windows());
+}
+
+/// Win+D: [`toggle`], or with the choice made (#1327) the same for the primary monitor's windows only; the windows of the
+/// others are never touched. The choice is read at every press.
+pub fn toggle_shortcut() {
+    if crate::style::DESKTOP_PRIMARY.get() {
+        press(&HIDDEN_PRIMARY, visible_windows().into_iter().filter(|&h| on_primary(h as HWND)).collect());
+    } else {
+        toggle();
+    }
+}
+
+fn on_primary(h: HWND) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow};
+    // SAFETY: plain queries into a local.
+    unsafe {
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONULL), &mut mi) != 0 && mi.dwFlags & 1 != 0 // MONITORINFOF_PRIMARY
+    }
+}
+
+fn press(list: &Mutex<Vec<isize>>, visible: Vec<isize>) {
+    let mut hid = list.lock().unwrap();
+    match plan(&visible, &hid, is_minimized) {
         // ShowWindowAsync: ShowWindow on another process's window waits for its message loop, and one hung app would freeze the caller
         Plan::Away(v) => {
             v.iter().for_each(|&h| unsafe { ShowWindowAsync(h as HWND, SW_MINIMIZE); });

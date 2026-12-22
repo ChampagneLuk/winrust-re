@@ -93,7 +93,7 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
         assert!(on(Page::Layout).contains(&id), "{id}");
     }
     // the displays page: all displays, apps on, other bars, then the other monitors' tray (and a switch per display, see below)
-    assert_eq!(on(Page::Displays), [SHOW_ALL, APPS_ON, OTHER_BARS, BEHAVIOR + 11]);
+    assert_eq!(on(Page::Displays), [SHOW_ALL, APPS_ON, OTHER_BARS, WIN_D, BEHAVIOR + 11]);
     // auto-hide is a choice of three now (Off, Under windows, Always) in place of the switch
     let mut g = gfx();
     let mut p = panel(Page::Layout, 0);

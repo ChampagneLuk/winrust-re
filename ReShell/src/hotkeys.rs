@@ -64,7 +64,7 @@ fn open_settings() {
 fn win_action(vk: u32, file_manager: impl FnOnce() -> bool) -> Option<fn()> {
     match vk {
         0x45 => file_manager().then_some(open_files as fn()), // E
-        0x44 => Some(winrust_common::desktop::toggle),   // D
+        0x44 => Some(winrust_common::desktop::toggle_shortcut), // D
         0x49 => Some(open_settings),                     // I
         _ => None,
     }

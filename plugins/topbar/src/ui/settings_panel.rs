@@ -169,6 +169,7 @@ const ALT_SPACE: i32 = 840;
 const MIDDLE_NEW: i32 = 1500;
 const HIBERNATE: i32 = 1501;
 const WIN_I: i32 = 1502; // + 0 WinRust Settings, 1 Windows Settings
+const WIN_D: i32 = 1504; // + 0 every monitor, 1 the primary one
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1035,6 +1036,12 @@ impl SettingsPanel {
                             label: t!("Остальные панели", "Other bars", ja: "ほかのバー", pt: "Outras barras", zh: "其他任务栏"),
                             opts: vec![t!("Как в Windows 11", "Like Windows 11", ja: "Windows 11 と同じ", pt: "Como no Windows 11", zh: "如 Windows 11"), t!("Как главная", "Same as main", ja: "メインと同じ", pt: "Como a principal", zh: "与主任务栏相同")],
                             cur: style::other_bars() as usize,
+                        },
+                        R::Seg {
+                            base: WIN_D,
+                            label: t!("Win+D сворачивает окна", "Win+D minimizes windows", ja: "Win+D で最小化するウィンドウ", pt: "Win+D minimiza janelas", zh: "Win+D 最小化窗口"),
+                            opts: vec![t!("Всех мониторов", "On every monitor", ja: "すべてのモニター", pt: "Em todos os monitores", zh: "所有显示器"), t!("Только основного", "On the primary one", ja: "メインのみ", pt: "Só no principal", zh: "仅主显示器")],
+                            cur: usize::from(style::DESKTOP_PRIMARY.get()),
                         },
                     ],
                 },
@@ -2076,6 +2083,10 @@ impl Content for SettingsPanel {
                 style::set_mark(style::Mark::ALL[(i - MARK) as usize]);
                 self.relook(cx);
             }
+            i if (WIN_D..WIN_D + 2).contains(&i) => {
+                style::DESKTOP_PRIMARY.set(i > WIN_D);
+                self.relook(cx);
+            }
             i if (WIN_I..WIN_I + 2).contains(&i) => {
                 style::WIN_I_WINDOWS.set(i > WIN_I);
                 self.relook(cx);
@@ -2176,9 +2187,10 @@ impl Content for SettingsPanel {
 
 impl SettingsPanel {
     /// The page is longer than the panel may be: what is under its head (Back and the title, `shot_page::FIXED` items down to
-    /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page; the glass, calendars and widgets pages like it.
+    /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page; the glass, calendars, widgets and
+    /// displays pages like it.
     fn scrolls(&self) -> bool {
-        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets)
+        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets | Page::Displays)
     }
 
     /// Keeps a new layout and returns the panel's height for it. The Screenshots page is taller than its view: what is under
