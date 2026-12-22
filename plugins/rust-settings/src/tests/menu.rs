@@ -8,9 +8,9 @@ use crate::{
 };
 
 fn card(s: &Settings) -> &MenuCard {
-    match &s.pg.groups[0].extra {
+    match &s.pg.groups[1].extra {
         Extra::Menu(m) => m,
-        _ => panic!("the page starts with its card"),
+        _ => panic!("the card stands under the choice of the menu"),
     }
 }
 
@@ -108,9 +108,9 @@ fn the_switch_of_the_picture_changes_only_the_picture() {
 #[test]
 fn while_reading_and_with_nothing_to_show_there_is_only_the_card() {
     let (s, _d) = win("menu-loading");
-    assert!(card(&s).loading && !card(&s).tabs && s.pg.groups.len() == 1);
+    assert!(card(&s).loading && !card(&s).tabs && s.pg.groups.len() == 2);
     let (s, _d) = win("menu-empty");
-    assert!(!card(&s).loading && !card(&s).tabs && !card(&s).none.is_empty() && s.pg.groups.len() == 1);
+    assert!(!card(&s).loading && !card(&s).tabs && !card(&s).none.is_empty() && s.pg.groups.len() == 2);
 }
 
 #[test]

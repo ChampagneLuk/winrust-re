@@ -475,6 +475,21 @@ impl Os for Demo {
         self.with(|s| s.menu.iter_mut().flatten().find(|e| e.clsid == clsid && e.lock == menu::Lock::Free && e.on != on).map(|e| e.on = on).is_some())
     }
 
+    fn bar_menu(&self) -> winrust_common::barmenu::Menu {
+        self.with(|s| s.bar.clone())
+    }
+    fn bar_menu_save(&self, m: &winrust_common::barmenu::Menu) -> bool {
+        self.note(format!("bar_menu_save {}", m.text().trim_end().replace("\r\n", " ")));
+        self.with(|s| {
+            if s.keys_ok {
+                s.bar = m.clone();
+            }
+            s.keys_ok
+        })
+    }
+    fn bar_has(&self, i: winrust_common::barmenu::Item) -> bool {
+        self.with(|s| !s.bar_without.contains(&i))
+    }
     fn keys_text(&self) -> String {
         self.with(|s| s.keys.clone())
     }

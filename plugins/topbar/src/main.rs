@@ -80,6 +80,8 @@ mod fullscreen;
 mod drag_hover;
 mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod snap;
+mod snap_group; // windows snapped beside each other, brought back as one
+mod arrange; // cascade, stack, side by side, and the way back
 mod gesture; // three-finger touchpad gestures: the rule (pure) and the touchpad's Raw Input
 mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
@@ -582,12 +584,18 @@ static LAST_BRING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// game get the foreground, lose it to the previous window and get it again; it then gave up on fullscreen (stayed black) (#197).
 /// Another program's window is switched to off the bar's thread: a busy program must not freeze the bar.
 pub(crate) unsafe fn bring(w: HWND) {
-    let request = new_request(w);
-    LAST_BRING.store(request, Relaxed);
+    let request = bring_request(w);
     busy::off_bar(w, move |w, answers| unsafe { switch_to(w, request, answers) });
 }
 
-unsafe fn switch_to(w: HWND, request: u64, answers: bool) {
+/// A `bring` of `w` that is about to be asked for: what [`switch_to`] checks it by.
+pub(crate) fn bring_request(w: HWND) -> u64 {
+    let request = new_request(w);
+    LAST_BRING.store(request, Relaxed);
+    request
+}
+
+pub(crate) unsafe fn switch_to(w: HWND, request: u64, answers: bool) {
     let key = w as isize;
     if LAST_BRING.load(Relaxed) != request || !is_current_request(key, request) {
         return; // another window was asked for, or this one minimized, while this one did not answer

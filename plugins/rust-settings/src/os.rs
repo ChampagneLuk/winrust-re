@@ -198,6 +198,13 @@ pub trait Os {
     /// Shows (true) or hides an extension for this user; false when nothing was changed (it is not ours to change).
     fn menu_set(&self, clsid: &str, on: bool) -> bool;
 
+    /// The bar's own menu, as the person arranged it (`%APPDATA%\WinRust\bar-menu.txt`).
+    fn bar_menu(&self) -> winrust_common::barmenu::Menu;
+    /// Writes it; the bar reads it when its menu opens. False when it could not be written.
+    fn bar_menu_save(&self, m: &winrust_common::barmenu::Menu) -> bool;
+    /// The program behind an item is installed: without it the bar leaves the item out.
+    fn bar_has(&self, i: winrust_common::barmenu::Item) -> bool;
+
     // ---- the Search page (excl.rs)
     /// The text of `%APPDATA%\WinRust\search-exclude.txt` (empty when there is none).
     fn excl_text(&self) -> String;
@@ -697,6 +704,15 @@ impl Os for Live {
         menu::set(clsid, on)
     }
 
+    fn bar_menu(&self) -> winrust_common::barmenu::Menu {
+        winrust_common::barmenu::Menu::read()
+    }
+    fn bar_menu_save(&self, m: &winrust_common::barmenu::Menu) -> bool {
+        winrust_common::barmenu::save(&m.text()).is_ok()
+    }
+    fn bar_has(&self, i: winrust_common::barmenu::Item) -> bool {
+        i.here()
+    }
     fn keys_text(&self) -> String {
         winrust_common::keys::text()
     }

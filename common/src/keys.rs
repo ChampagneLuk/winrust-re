@@ -436,12 +436,22 @@ fn read_text(r: impl Read) -> String {
 /// The file's text; empty without one, and for one that is no text or too long.
 #[must_use]
 pub fn text() -> String {
-    file().and_then(|f| crate::trust::plain(&f, OpenOptions::new().read(true)).ok()).map_or_else(String::new, read_text)
+    text_of(file())
+}
+
+/// The text of a file of ours in the user's own folder (`%APPDATA%\WinRust`); empty as [`text`] says.
+pub(crate) fn text_of(file: Option<PathBuf>) -> String {
+    file.and_then(|f| crate::trust::plain(&f, OpenOptions::new().read(true)).ok()).map_or_else(String::new, read_text)
 }
 
 /// Writes the file whole. The bar does it too, elevated, in a folder of the user's: a link there is not followed.
 pub fn save(text: &str) -> io::Result<()> {
-    let f = file().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no APPDATA"))?;
+    save_as(file(), text)
+}
+
+/// [`save`] for another file of the same folder.
+pub(crate) fn save_as(file: Option<PathBuf>, text: &str) -> io::Result<()> {
+    let f = file.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no APPDATA"))?;
     std::fs::create_dir_all(f.parent().unwrap_or(&f))?;
     let mut f = match crate::trust::plain(&f, OpenOptions::new().write(true)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => OpenOptions::new().write(true).create_new(true).open(&f)?,

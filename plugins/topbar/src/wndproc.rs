@@ -514,10 +514,12 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let Some(bar) = bars::of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
             let h = hit(&bar, (lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
             // a tray icon is held: moved past a few pixels it takes the place of the icon the pointer is over
+            // (on a locked bar nothing is dragged: a press that wanders off its button is no click, as before)
+            let locked = i18n::style::BAR_LOCK.get();
             let held = TRAY_DRAG.with_borrow_mut(|d| {
                 let d = d.as_mut()?;
                 let (px, py) = ((lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
-                if (px - d.start.0).abs() >= bar.dp(4.0) || (py - d.start.1).abs() >= bar.dp(4.0) {
+                if !locked && ((px - d.start.0).abs() >= bar.dp(4.0) || (py - d.start.1).abs() >= bar.dp(4.0)) {
                     d.moved = true;
                 }
                 Some((d.key.clone(), d.moved))
@@ -533,7 +535,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let dragging = BUTTON_DRAG.with_borrow_mut(|d| {
                 let d = d.as_mut()?;
                 let (px, py) = ((lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
-                if (px - d.start.0).abs() >= bar.dp(4.0) || (py - d.start.1).abs() >= bar.dp(4.0) {
+                if !locked && ((px - d.start.0).abs() >= bar.dp(4.0) || (py - d.start.1).abs() >= bar.dp(4.0)) {
                     d.moved = true;
                 }
                 d.at = (px, py);

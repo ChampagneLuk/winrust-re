@@ -4,109 +4,123 @@
 use super::*;
 use std::rc::Rc;
 use ui::gfx::Rgba;
-use ui::menu::{Item, MenuPanel};
+use ui::menu::{Hint, Item, MenuPanel};
+use winrust_common::barmenu;
 use ui::winx::{Glyph, Pick, Row, Tile, WinxPanel};
 use ui::panel::{self, Id};
 
 const GEAR: &str = ui::icons::GEAR;
-const PALETTE: &str = "M12 3a9 9 0 1 0 0 18c1.1 0 1.5-.8 1.2-1.7-.4-1 .3-1.8 1.3-1.8H17a4 4 0 0 0 4-4c0-5-4-10.5-9-10.5zM7.5 11h.01M10 7.5h.01M14 7.5h.01";
 const CHART: &str = "M4 20V4M4 20h16M8 16l3-4 3 2 5-7";
-const BROOM: &str = "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6";
 const CALENDAR: &str = "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4";
 const BELL: &str = "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4";
 pub(crate) const LOCK: &str = "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3";
 pub(crate) const MOON: &str = "M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z";
-const CLOSE_BAR: &str = "M7 7l10 10M17 7L7 17";
-const SHOT: &str = "M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z";
-const REC: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 15.4a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8z";
+const UNDO: &str = "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3";
 const REC_STOP: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5h5v5h-5z";
-const TERMINAL: &str = "M4 5h16v14H4zM7.5 9.5l3 2.5-3 2.5M12.5 15h4";
-const DISK_MAP: &str = "M4 4h16v16H4zM12 4v16M12 11h8M4 14h8";
-const CONTRAST: &str = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 3v18M12 8h7.7M12 12h9M12 16h7.7";
 
 /// The bar's opacities, as the Colors page of its settings offers them.
-const OPACITY_STEPS: [u8; 5] = [100, 85, 70, 55, 40];
+const OPACITY_STEPS: [u8; 6] = [100, 85, 70, 55, 40, 0];
 
 /// The opacity a click on the menu's row goes to: the next of the list, and after the last the first again.
-fn next_opacity(cur: u8) -> u8 {
+pub(crate) fn next_opacity(cur: u8) -> u8 {
     OPACITY_STEPS[OPACITY_STEPS.iter().position(|&v| v == cur).map_or(0, |i| (i + 1) % OPACITY_STEPS.len())]
-}
-
-fn opacity_label(op: u8) -> String {
-    tf!("Непрозрачность панели: {op} %", "Bar opacity: {op} %", ja: "バーの不透明度: {op} %", pt: "Opacidade da barra: {op} %", zh: "任务栏不透明度：{op} %")
 }
 
 /// What a row of the bar's own menu (a right click on an empty spot of the bar) does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Act {
-    BarSettings,
-    Settings,
-    Personalize,
-    Opacity,
-    TaskManager,
-    Terminal,
-    Disk,
-    Cleaner,
-    Shot,
-    Record,
-    Purge,
-    CloseBar,
+    Undo,
+    Item(barmenu::Item),
 }
 
-/// The rows of the bar's own menu with what each does. Rows for programs that are not installed (WinRust's terminal, WinRust
-/// Disk, purge) are left out, so the action goes with its row instead of being found again by position.
-fn ctx_rows() -> Vec<(Item, Act)> {
-    let mut rows = vec![
-        (Item::new(GEAR, t!("Настройки панели", "Bar settings", ja: "バーの設定", pt: "Configurações da barra", zh: "任务栏设置")), Act::BarSettings),
-        (Item::new(GEAR, t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Configurações do Windows", zh: "Windows 设置")).keys(&["Win", "I"]), Act::Settings),
-        (Item::new(PALETTE, t!("Персонализация", "Personalization", ja: "個人用設定", pt: "Personalização", zh: "个性化")), Act::Personalize),
-        // one click steps the bar to its next opacity, with no need to open the settings (after upstream #421)
-        (Item::new(CONTRAST, opacity_label(i18n::style::bar_opacity())), Act::Opacity),
-        (Item::new(CHART, t!("Диспетчер задач", "Task Manager", ja: "タスク マネージャー", pt: "Gerenciador de Tarefas", zh: "任务管理器")).keys(&["Ctrl", "Shift", "Esc"]).rule(), Act::TaskManager),
-    ];
-    if terminal_exe().is_some() {
-        rows.push((Item::new(TERMINAL, t!("Терминал", "Terminal", ja: "ターミナル", pt: "Terminal", zh: "终端")).keys(&["Ctrl", "Alt", "T"]), Act::Terminal));
+/// What the menu shows besides the person's own arrangement of it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Now {
+    /// The arrangement of windows that can be undone.
+    pub undo: Option<barmenu::Item>,
+    pub locked: bool,
+    pub recording: bool,
+    pub opacity: u8,
+}
+
+/// The rows of the bar's own menu with what each does: `menu` as the person arranged it, without what `here` says is not on
+/// this PC. "Undo" stands first after windows were arranged, and a locked bar says so even when the row is not in the menu.
+fn own_rows(menu: &barmenu::Menu, here: impl Fn(barmenu::Item) -> bool, now: Now, keys: &winrust_common::keys::Keys) -> Vec<(Item, Act)> {
+    use barmenu::Item as B;
+    let mut shown = menu.shown(here);
+    if now.locked && !shown.iter().any(|r| r.item == B::Lock) {
+        // under the section of "Bar settings", which is always there
+        let own = shown.iter().position(|r| r.item == B::BarSettings).map_or(0, |i| i + 1);
+        let end = shown[own..].iter().position(|r| r.rule).map_or(shown.len(), |n| own + n);
+        shown.insert(end, barmenu::Row { item: B::Lock, rule: false });
     }
-    if disk_exe().is_some() {
-        rows.push((Item::new(DISK_MAP, "WinRust Disk"), Act::Disk));
+    // two or more of the window arrangements side by side are a strip of tiles; one alone is a row like the others
+    let tiles = |i: usize| {
+        let of = |i: usize| shown.get(i).and_then(|r| r.item.tile());
+        of(i).filter(|_| (i > 0 && !shown[i].rule && of(i - 1).is_some()) || (shown.get(i + 1).is_some_and(|n| !n.rule) && of(i + 1).is_some()))
+    };
+    let mut rows = Vec::new();
+    if let Some(k) = now.undo {
+        let k = k.label();
+        rows.push((Item::new(UNDO, tf!("Отменить «{}»", "Undo {}", ja: "元に戻す: {}", pt: "Desfazer {}", zh: "撤消 {}", k)), Act::Undo));
     }
-    rows.push((Item::new(BROOM, t!("Чистильщик диска", "Disk Cleaner", ja: "ディスク クリーナー", pt: "Limpador de Disco", zh: "磁盘清理")), Act::Cleaner));
-    rows.push((Item::new(SHOT, t!("Скриншот", "Screenshot", ja: "スクリーンショット", pt: "Captura de tela", zh: "截图")).keys(&["Win", "Shift", "S"]).rule(), Act::Shot));
-    rows.push(if snip::recording() {
-        (Item::new(REC_STOP, t!("Остановить запись", "Stop recording", ja: "録画を停止", pt: "Parar gravação", zh: "停止录制")).keys(&["Win", "Shift", "R"]).danger(), Act::Record)
-    } else {
-        (Item::new(REC, t!("Запись экрана", "Record screen", ja: "画面を録画", pt: "Gravar a tela", zh: "录制屏幕")).keys(&["Win", "Shift", "R"]), Act::Record)
-    });
-    if purge_installed() {
-        rows.push((Item::new(BROOM, t!("Удалить мусор Windows (необратимо)", "Remove Windows junk (irreversible)", ja: "Windows の不要なものを削除 (元に戻せません)", pt: "Remover lixo do Windows (irreversível)", zh: "删除 Windows 垃圾文件（不可恢复）")).danger(), Act::Purge));
+    for (i, r) in shown.iter().enumerate() {
+        let b = r.item;
+        let mut it = Item::new(if b == B::BarSettings { GEAR } else { b.icon() }, b.label());
+        it.tile = tiles(i);
+        it.rule = r.rule || (i == 0 && now.undo.is_some());
+        it.hint = match b {
+            B::Opacity => Hint::Opacity(now.opacity),
+            B::Lock => Hint::On(now.locked),
+            _ if menu.keys => Hint::Combo(b.combo(keys)),
+            _ => Hint::None,
+        };
+        it.danger = b == B::CloseBar;
+        if b == B::Record && now.recording {
+            (it.icon, it.danger) = (REC_STOP, true);
+            it.label = t!("Остановить запись", "Stop recording", ja: "録画を停止", pt: "Parar gravação", zh: "停止录制").into();
+        }
+        rows.push((it, Act::Item(b)));
     }
-    rows.push((Item::new(CLOSE_BAR, t!("Закрыть панель", "Close the bar", ja: "バーを閉じる", pt: "Fechar a barra", zh: "关闭任务栏")).danger().rule(), Act::CloseBar));
     rows
 }
 
-/// The rows of a bar menu (`ctx`: an empty spot of the bar, `clock`) and its width in DIPs.
-pub(crate) fn bar_menu_items(kind: &str) -> (Vec<Item>, f32) {
-    match kind {
-        "clock" => (
-            vec![
-                Item::new(CALENDAR, t!("Настройка даты и времени", "Adjust date and time", ja: "日付と時刻を調整する", pt: "Ajustar data e hora", zh: "调整日期和时间")),
-                Item::new(BELL, t!("Параметры уведомлений", "Notification settings", ja: "通知の設定", pt: "Configurações de notificação", zh: "通知设置")),
-                // the row says what a click does, as the opacity row does (#822)
-                Item::new(
-                    ui::icons::TIMER,
-                    if i18n::style::CLOCK_SECONDS.get() {
-                        t!("Скрыть секунды", "Hide seconds", ja: "秒を隠す", pt: "Ocultar segundos", zh: "隐藏秒")
-                    } else {
-                        t!("Показывать секунды", "Show seconds", ja: "秒を表示", pt: "Mostrar segundos", zh: "显示秒")
-                    },
-                ),
-            ],
-            272.0,
-        ),
-        _ => (ctx_rows().into_iter().map(|(item, _)| item).collect(), if purge_installed() { 340.0 } else { 288.0 }),
-    }
+/// The bar's own menu for a picture (`--render-panel menu kind=ctx`): the board's states, with every program installed.
+pub(crate) fn own_demo(state: &str) -> Vec<Item> {
+    use barmenu::{Item as B, Menu, Row};
+    let row = |item, rule| Row { item, rule };
+    // everything turned on, in the order of the board: the tiles over the menu as it is, Lock and "Safely remove" in their sections
+    let all = [B::Cascade, B::Stack, B::SideBySide, B::Desktop, B::BarSettings, B::WindowsSettings, B::Personalize, B::Opacity, B::Lock, B::TaskManager, B::Terminal, B::Disk, B::Cleaner, B::Eject, B::Shot, B::Record, B::Purge, B::CloseBar];
+    let rows = match state {
+        "all" | "locked" => all.map(|i| row(i, matches!(i, B::BarSettings | B::TaskManager | B::Shot | B::CloseBar))).to_vec(),
+        "win10" => Menu::windows10(),
+        "one" => vec![row(B::Cascade, false), row(B::BarSettings, true), row(B::CloseBar, true)],
+        _ => Menu::default().rows,
+    };
+    let undo = match state {
+        "undo" => Some(B::Cascade),
+        "locked" => Some(B::SideBySide),
+        _ => None,
+    };
+    let menu = Menu { rows, keys: state != "nokeys" };
+    let now = Now { undo, locked: matches!(state, "locked" | "locked-hidden"), recording: state == "recording", opacity: 85 };
+    own_rows(&menu, |_| true, now, &winrust_common::keys::Keys::parse("")).into_iter().map(|r| r.0).collect()
 }
-
+/// The rows of the clock's menu and its width in DIPs.
+pub(crate) fn clock_items() -> (Vec<Item>, f32) {
+    // the row says what a click does (#822)
+    let seconds = if i18n::style::CLOCK_SECONDS.get() {
+        t!("Скрыть секунды", "Hide seconds", ja: "秒を隠す", pt: "Ocultar segundos", zh: "隐藏秒")
+    } else {
+        t!("Показывать секунды", "Show seconds", ja: "秒を表示", pt: "Mostrar segundos", zh: "显示秒")
+    };
+    let items = vec![
+        Item::new(CALENDAR, t!("Настройка даты и времени", "Adjust date and time", ja: "日付と時刻を調整する", pt: "Ajustar data e hora", zh: "调整日期和时间")),
+        Item::new(BELL, t!("Параметры уведомлений", "Notification settings", ja: "通知の設定", pt: "Configurações de notificação", zh: "通知设置")),
+        Item::new(ui::icons::TIMER, seconds),
+    ];
+    (items, 272.0)
+}
 /// What a row of the clock's menu does.
 unsafe fn pick_clock(i: usize) {
     if i == 0 {
@@ -122,28 +136,37 @@ unsafe fn pick_clock(i: usize) {
 }
 
 /// What a row of the bar's own menu does.
-unsafe fn ctx_act(a: Act) {
-    match a {
-        Act::BarSettings => settings_toggle(),
-        Act::Settings => open(&wide("ms-settings:")),
-        Act::Personalize => open(&wide("ms-settings:personalization")),
-        Act::Opacity => {
+unsafe fn own_act(a: Act) {
+    use barmenu::Item as B;
+    let item = match a {
+        Act::Undo => return arrange::undo(),
+        Act::Item(i) => i,
+    };
+    match item {
+        B::Cascade | B::Stack | B::SideBySide => arrange::arrange(item),
+        B::Desktop => show_desktop(),
+        B::BarSettings => settings_toggle(),
+        B::WindowsSettings => open(&wide("ms-settings:")),
+        B::Personalize => open(&wide("ms-settings:personalization")),
+        B::Opacity => {
             // what a segment of the Colors page does
             i18n::style::set_bar_opacity(next_opacity(i18n::style::bar_opacity()));
             relook();
         }
+        B::Lock => i18n::style::BAR_LOCK.set(!i18n::style::BAR_LOCK.get()),
         // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH
-        Act::TaskManager => open(&wide(&winrust_common::system::tool_path("taskmgr").to_string_lossy())),
-        Act::Terminal => open_terminal(None),
-        Act::Disk => open_disk(),
-        Act::Cleaner => open_cleaner(),
-        Act::Shot => snip::open(ui::snip::Kind::Shot),
-        Act::Record => snip::toggle_rec(),
-        Act::Purge => open_purge(),
-        Act::CloseBar => close_bar(),
+        B::TaskManager => open(&wide(&winrust_common::system::tool_path("taskmgr").to_string_lossy())),
+        B::Terminal => open_terminal(None),
+        B::Disk => open_disk(),
+        B::Cleaner => open_cleaner(),
+        // Windows' own list of what can be pulled out, with the user's rights and not with the bar's
+        B::Eject => _ = winrust_common::proc::spawn_as_user(&winrust_common::system::tool_path("rundll32"), &["shell32.dll,Control_RunDLL".to_string(), "hotplug.dll".to_string()]),
+        B::Shot => snip::open(ui::snip::Kind::Shot),
+        B::Record => snip::toggle_rec(),
+        B::Purge => open_purge(),
+        B::CloseBar => close_bar(),
     }
 }
-
 /// The program of a command line and what follows it: `"C:\x y\a.exe" --b` gives (`C:\x y\a.exe`, `--b`).
 fn split_cmdline(c: &str) -> (&str, &str) {
     let c = c.trim();
@@ -250,24 +273,35 @@ pub(crate) unsafe fn trash_menu(a: panel::Anchor) {
     OPEN.set("trash");
 }
 
+/// The bar's own menu stands with its edge 20 px left of the click, beside a side bar 60 px above it.
+pub(crate) fn own_anchor(mut a: panel::Anchor, scale: f32) -> panel::Anchor {
+    let px = |v: f32| (v * scale).round() as i32;
+    match a.side {
+        Side::Bottom => a.button.0 -= px(20.0),
+        _ => a.button.1 -= px(60.0),
+    }
+    a
+}
+
 /// Opens the menu `kind` on the bar anchored at `a`; the same menu again closes it.
 pub(crate) unsafe fn bar_menu(kind: &'static str, a: panel::Anchor) {
     if panel::is_open(Id::Menu) && OPEN.get() == kind {
         return panel::close();
     }
     if kind == "clock" {
-        let (items, w) = bar_menu_items(kind);
+        let (items, w) = clock_items();
         menu_at(items, w, a, move |i| unsafe { pick_clock(i) });
     } else {
+        let now = Now { undo: arrange::undoable(), locked: i18n::style::BAR_LOCK.get(), recording: snip::recording(), opacity: i18n::style::bar_opacity() };
         // the actions are taken with the rows, so what was shown is what a click does
-        let (items, acts): (Vec<Item>, Vec<Act>) = ctx_rows().into_iter().unzip();
-        let w = if purge_installed() { 340.0 } else { 288.0 };
-        menu_at(items, w, a, move |i| {
+        let (items, acts): (Vec<Item>, Vec<Act>) = own_rows(&barmenu::Menu::read(), barmenu::Item::here, now, &winrust_common::keys::Keys::read()).into_iter().unzip();
+        let panel = MenuPanel::bar(items, menu_room(&a), a.side, move |i| {
             if let Some(&a) = acts.get(i) {
                 // SAFETY: on the bar's thread, from its menu.
-                unsafe { ctx_act(a) }
+                unsafe { own_act(a) }
             }
         });
+        panel::open(Box::new(panel), own_anchor(a, SCALE.get()));
     }
     OPEN.set(kind);
 }
@@ -756,12 +790,51 @@ mod file_tests {
     #[test]
     fn the_opacity_row_steps_through_the_colors_pages_list_and_says_the_value() {
         let mut seen = vec![100u8];
-        for _ in 0..5 {
+        for _ in 0..6 {
             seen.push(next_opacity(*seen.last().unwrap()));
         }
-        assert_eq!(seen, [100, 85, 70, 55, 40, 100]);
+        assert_eq!(seen, [100, 85, 70, 55, 40, 0, 100]);
         assert_eq!(next_opacity(60), 100, "a value that is not of the list starts it over");
-        assert_eq!(opacity_label(70), "Непрозрачность панели: 70 %"); // tests speak Russian
+    }
+
+    fn own(menu: &barmenu::Menu, here: impl Fn(barmenu::Item) -> bool, now: Now) -> Vec<(Item, Act)> {
+        own_rows(menu, here, now, &winrust_common::keys::Keys::parse("term = none\ndisk = Ctrl+Alt+D\n"))
+    }
+
+    #[test]
+    fn undo_stands_first_and_a_locked_bar_can_always_be_unlocked() {
+        use barmenu::Item as B;
+        let menu = barmenu::Menu::default();
+        let acts = |now| own(&menu, |_| true, now).into_iter().map(|r| r.1).collect::<Vec<_>>();
+        let plain = acts(Now::default());
+        assert_eq!(plain, menu.rows.iter().map(|r| Act::Item(r.item)).collect::<Vec<_>>());
+        let rows = own(&menu, |_| true, Now { undo: Some(B::Cascade), locked: true, ..Now::default() });
+        assert!(rows[0].1 == Act::Undo && rows[0].0.label.contains(B::Cascade.label()));
+        assert!(rows[1].0.rule && rows[1].1 == Act::Item(B::BarSettings));
+        assert!(matches!(rows[5], (Item { hint: Hint::On(true), rule: false, .. }, Act::Item(B::Lock))), "in the section of Bar settings");
+        assert!(rows[6].0.rule);
+        // the recording that runs is stopped from here
+        let rec = own(&menu, |_| true, Now { recording: true, ..Now::default() }).into_iter().find(|r| r.1 == Act::Item(B::Record)).unwrap().0;
+        assert!(rec.danger && rec.label == "Остановить запись");
+    }
+
+    #[test]
+    fn window_arrangements_that_stand_together_are_tiles_and_a_lone_one_is_a_row() {
+        let tiles = |text: &str| own(&barmenu::Menu::parse(text), |_| true, Now::default()).iter().map(|r| r.0.tile.is_some()).collect::<Vec<_>>();
+        assert_eq!(tiles("cascade\nstacked\ndesktop\n-\nbar-settings\n"), [true, true, true, false]);
+        assert_eq!(tiles("cascade\nbar-settings\n-\nstacked\n-\ndesktop\nside-by-side\n"), [false, false, false, true, true]);
+    }
+
+    #[test]
+    fn the_rows_say_the_keys_the_person_chose_or_none() {
+        use barmenu::{Item as B, Menu};
+        let combo = |menu: &Menu, item| match own(menu, |_| true, Now::default()).into_iter().find(|r| r.1 == Act::Item(item)).unwrap().0.hint {
+            Hint::Combo(c) => winrust_common::keys::caps(c).join(" "),
+            _ => "-".into(),
+        };
+        let menu = Menu::default();
+        assert_eq!([B::Shot, B::Terminal, B::Disk, B::Personalize].map(|i| combo(&menu, i)), ["Win Shift S", "", "Ctrl Alt D", ""]);
+        assert_eq!(combo(&Menu { keys: false, ..menu }, B::Shot), "-");
     }
 
     fn req(paths: &[std::path::PathBuf], flags: u32) -> Request {

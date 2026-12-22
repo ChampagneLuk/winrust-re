@@ -29,12 +29,14 @@ use crate::{
     APPS_PAGE, BT_PAGE, CONFIRM_SECS, NET_PAGE, PAGES, PERSONALIZE, POWER_PAGE, SEARCH_PAGE,
 };
 
+mod barmenu; // the bar's menu being arranged: a row dragged, its buttons
 mod exclude; // the Search page's lines: the folder chooser, a drive, a name, a rule removed
 mod fields; // the text fields of the lines that unfold, the pointer in a field or on a slider
 mod keys; // the Shortcuts page: a line that waits for a combination
 mod host; // the `App` impl: the frame, the pointer, the keys, the messages; the timer
 mod pairing; // the Bluetooth pairing dialog's state
 mod states; // what the demo does to reach a state of the design
+pub use barmenu::*;
 pub use fields::*;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -71,6 +73,8 @@ pub const ID_LIVE_OFF: Id = 513;
 pub const ID_GACT: Id = 520; // + the group
 pub const ID_WALL: Id = 540; // + the picture; the last one is "Choose..."
 pub const ID_MENU_TAB: Id = 640; // + what the Right-click menu page's picture is of (File, Folder, Background, Drive)
+pub const ID_BAR: Id = 800; // + 8 per row of the bar's menu, + the part (its buttons: B_RULE..)
+pub const ID_BAR_OUT: Id = 960; // + the item that is not in it
 pub const ID_ROW: Id = 1000; // + 32 per line, + the part
 pub const ID_HIT: Id = 100_000; // + the hit of a search
 
@@ -257,6 +261,12 @@ pub struct Settings {
     /// The Shortcuts page: the action whose line waits for a combination, and until when; and the one that says why it was not taken.
     pub rec: Option<(winrust_common::keys::Act, u64)>,
     pub rec_err: Option<(winrust_common::keys::Act, String)>,
+    /// The bar's menu: the row that is held, where the rows of the last frame are, how many lines the items beside it took, and
+    /// that the last press was the pointer's (the keyboard's takes the focus along).
+    pub bar_drag: Option<BarDrag>,
+    pub bar_spots: Vec<Rect>,
+    pub bar_lines: usize,
+    bar_mouse: bool,
 }
 
 const REFRESH_MS: u64 = 4000;
@@ -329,6 +339,10 @@ impl Settings {
             menu_new: None,
             rec: None,
             rec_err: None,
+            bar_drag: None,
+            bar_spots: Vec::new(),
+            bar_lines: 1,
+            bar_mouse: false,
         };
         s.read_page();
         s
@@ -462,7 +476,7 @@ impl Settings {
 
     /// The page is read again (a worker finished, a setting changed): a frame is asked for when something on it moved.
     pub fn refresh(&mut self, cx: &mut Cx) {
-        if self.pick.is_some() || self.hold.is_some() || self.arr.is_some() || self.confirm.is_some() {
+        if self.pick.is_some() || self.hold.is_some() || self.arr.is_some() || self.bar_drag.is_some() || self.confirm.is_some() {
             return; // not while a list is open or something is being dragged
         }
         let before = std::mem::take(&mut self.sig);
@@ -621,6 +635,7 @@ impl Settings {
                     self.say(denied(), cx);
                 }
             }
+            Op::BarKeys => self.bar_keys(cx),
             Op::Night => self.pick_value(Op::Night, if o.night_kelvin() == 0 { 1 } else { 0 }, cx),
             _ => {}
         }
@@ -790,6 +805,7 @@ impl Settings {
                         let m = if o.live_open_engine() { t!("Открываем Wallpaper Engine…", "Opening Wallpaper Engine…", ja: "Wallpaper Engine を開いています…", pt: "Abrindo o Wallpaper Engine…", zh: "正在打开 Wallpaper Engine…").to_string() } else { crate::live::silent() };
                         self.say(m, cx);
                     }
+                    Cmd::BarWin10 => self.bar_win10(cx),
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
                     Cmd::BtConnect(id) => o.bt_connect(id, ping(), ping()),
@@ -1096,6 +1112,7 @@ impl Settings {
                 self.say(m, cx);
             }
             GAct::KeysReset => self.keys_reset(cx),
+            GAct::BarReset => self.bar_reset(cx),
             GAct::Cmd(c) => self.run_cmd("", "", c, cx),
             GAct::Copy => {
                 // every fact of the page: the name (its line holds the button), the values, the build
@@ -1406,6 +1423,9 @@ pub fn page_sig(pg: &Page) -> String {
             }
             crate::Extra::Live(c) => {
                 let _ = write!(s, "|{}{}{}{}{}{:?}{}", c.title, c.sub, c.pause, c.off, c.adding, c.pic, c.still.as_ref().is_some_and(|w| w.1.is_some()));
+            }
+            crate::Extra::BarMenu(rows) => {
+                let _ = write!(s, "|{rows:?}");
             }
             crate::Extra::Menu(m) => {
                 let _ = write!(s, "|{}{:?}{}", m.title, m.tab, m.items.iter().map(|i| format!("{}{}", i.label, i.on)).collect::<String>());

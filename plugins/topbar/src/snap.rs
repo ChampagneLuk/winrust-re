@@ -17,7 +17,8 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
     }
     crate::ui::snap_hint::drag_ended(); // gone at once, before the window lands
     // a window dropped on the other monitor takes its button to that monitor's bar (with "only that monitor's windows")
-    if i18n::style::apps_on() == i18n::style::AppsOn::Here && !WIN_DIRTY.replace(true) {
+    // and one that was snapped or pulled out changes the groups (`snap_group`)
+    if !WIN_DIRTY.replace(true) {
         SetTimer(BAR.load(Relaxed) as HWND, 8, 30, None);
     }
     if IsWindowVisible(w) == 0 || IsZoomed(w) != 0 {
@@ -182,7 +183,7 @@ pub(crate) fn set_drag_snap(on: bool) {
 }
 
 /// The window's visible frame (without the invisible resize borders Windows 10/11 add around it).
-unsafe fn frame(w: HWND) -> RECT {
+pub(crate) unsafe fn frame(w: HWND) -> RECT {
     let mut r: RECT = zeroed();
     if DwmGetWindowAttribute(w, 9, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32) != 0 {
         GetWindowRect(w, &mut r); // DWMWA_EXTENDED_FRAME_BOUNDS failed
@@ -239,12 +240,12 @@ thread_local! {
     static MINIMIZED_OTHERS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) }; // what Win+Home minimized (its second press)
 }
 
-fn arr(r: RECT) -> [i32; 4] {
+pub(crate) fn arr(r: RECT) -> [i32; 4] {
     [r.left, r.top, r.right, r.bottom]
 }
 
 /// The windows that have a button on the bars (the bars' own filter), front first; never the desktop.
-unsafe fn app_windows() -> Vec<HWND> {
+pub(crate) unsafe fn app_windows() -> Vec<HWND> {
     let mut v: Vec<HWND> = Vec::new();
     EnumWindows(Some(collect), &mut v as *mut _ as LPARAM);
     v.retain(|&w| {
@@ -277,7 +278,7 @@ unsafe fn work_areas_of(w: HWND) -> Option<([i32; 4], Vec<[i32; 4]>)> {
 
 /// Puts the visible frame of `w` at `target`. Twice: a move onto a monitor with another DPI makes the app resize itself
 /// (WM_DPICHANGED) and changes its invisible border, the second pass corrects for both.
-unsafe fn place_frame(w: HWND, target: [i32; 4]) {
+pub(crate) unsafe fn place_frame(w: HWND, target: [i32; 4]) {
     if IsZoomed(w) != 0 || IsIconic(w) != 0 {
         ShowWindow(w, SW_RESTORE);
     }

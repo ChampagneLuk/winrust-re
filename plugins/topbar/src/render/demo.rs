@@ -420,18 +420,44 @@ pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, tas
     Box::new(JumpPanel::new(d, side, |_| {}))
 }
 
-/// `media`: the player's strip on the second window (`state=playing` or `paused`).
-pub(super) fn demo_preview(n_wins: usize, icon: &dyn Fn(&str) -> Hi, at: i32, media: Option<bool>) -> Box<dyn ui::panel::Content> {
-    use ui::preview::{Card, CardMedia, PreviewPanel};
-    let titles = ["Lemxy/WinRust \u{b7} GitHub", "heydamir/unslop \u{b7} GitHub", "New Tab"];
-    let cards: Vec<Card> = (0..n_wins.min(3)).map(|i| Card { hwnd: i as isize + 1, title: titles[i].into(), src: (1280, 720 + 80 * i as i32), minimized: false, current: i == 0, media: None }).collect();
+/// `state=playing` or `paused`: the player's strip on the second window; `groups=half,three,quad,col,twin,rows,min`: the board's
+/// groups of snapped windows before the windows.
+pub(super) fn demo_preview(n_wins: usize, icon: &dyn Fn(&str) -> Hi, at: i32, state: &str, groups: &str, avail: f32) -> Box<dyn ui::panel::Content> {
+    use ui::preview::{Card, CardMedia, GroupCard, PaneCard, PreviewPanel, fit};
+    let media = match state {
+        "playing" => Some(true),
+        "paused" => Some(false),
+        _ => None,
+    };
+    let (left, right) = ([0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 1.0, 1.0]);
+    let groups: Vec<GroupCard> = groups
+        .split(',')
+        .filter(|g| !g.is_empty())
+        .map(|k| {
+            // the names, the app buttons of the picture (0..) the panes belong to, where they are, and the shape of the screen
+            let (names, apps, places, aspect): (&str, &[usize], Vec<[f32; 4]>, f32) = match k {
+                "three" | "min" => ("Edge, Telegram, Spotify", &[2, 7, 3], vec![left, [0.5, 0.0, 1.0, 0.5], [0.5, 0.5, 1.0, 1.0]], 1.6),
+                "quad" => ("Edge (2), Files, Discord", &[2, 2, 1, 6], vec![[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5], [0.0, 0.5, 0.5, 1.0], [0.5, 0.5, 1.0, 1.0]], 1.6),
+                "col" => ("Claude, Edge, Telegram", &[0, 2, 7], vec![[0.0, 0.0, 0.333, 1.0], [0.333, 0.0, 0.667, 1.0], [0.667, 0.0, 1.0, 1.0]], 2.37),
+                "twin" => ("Edge (2)", &[2, 2], vec![left, right], 1.6),
+                "rows" => ("Edge, Files", &[2, 1], vec![[0.0, 0.0, 1.0, 0.5], [0.0, 0.5, 1.0, 1.0]], 0.5625),
+                _ => ("Edge, Files", &[2, 1], vec![left, right], 1.6),
+            };
+            let n = apps.len();
+            let panes = apps.iter().zip(places).enumerate().map(|(i, (&a, at))| PaneCard { at, icon: icon(super::demo_app(a).3), color: ui::gfx::Rgba::hex(APPS[a % 8].1), minimized: k == "min" && i + 1 == n }).collect();
+            GroupCard { names: names.into(), aspect, panes }
+        })
+        .collect();
+    let (_, shown, more) = fit(avail, groups.len(), n_wins);
+    let titles = ["Lemxy/WinRust \u{b7} GitHub", "heydamir/unslop \u{b7} GitHub", "New Tab", "WinRust \u{b7} Pull requests", "Rust docs \u{b7} std::time", "Figma \u{b7} Obsidian"];
+    let cards: Vec<Card> = (0..shown.min(6)).map(|i| Card { hwnd: i as isize + 1, title: titles[i].into(), src: (1280, 720 + 80 * i as i32), minimized: false, current: i == 0, media: None }).collect();
     let mut cards = cards;
     if let Some(playing) = media {
         let i = 1.min(cards.len().saturating_sub(1));
         cards[i].media = Some(CardMedia { title: "Blinding Lights".into(), artist: "The Weeknd".into(), playing, progress: 0.38 });
     }
     let color = APPS[(at.max(1) as usize - 1) % 8].1;
-    Box::new(PreviewPanel::new(cards, demo_icon(icon, 0), ui::gfx::Rgba::hex(color), false, |_| {}))
+    Box::new(PreviewPanel::new(cards, demo_icon(icon, 0), ui::gfx::Rgba::hex(color), false, |_| {}).grouped(groups, more))
 }
 
 pub(crate) fn demo_taskview(scale: f32, screen: (i32, i32), n_wins: usize, n_desks: usize, icon: &dyn Fn(&str) -> Hi) -> Box<dyn ui::panel::Content> {
@@ -504,12 +530,15 @@ fn demo_snapshot() -> Option<Hi> {
     }
 }
 
-pub(super) fn demo_menu(kind: &str, side: Side, max_h: f32, sub_left: bool) -> Box<dyn ui::panel::Content> {
+pub(super) fn demo_menu(kind: &str, state: &str, side: Side, max_h: f32, sub_left: bool) -> Box<dyn ui::panel::Content> {
     if kind == "winx" {
         // SAFETY: reads the machine's icons for the tiles, on the renderer's thread.
         return unsafe { menus::winx_content(side, max_h, sub_left) };
     }
-    let (items, w) = menus::bar_menu_items(kind);
+    if kind == "ctx" {
+        return Box::new(ui::menu::MenuPanel::bar(menus::own_demo(state), max_h, side, |_| {}));
+    }
+    let (items, w) = menus::clock_items();
     Box::new(ui::menu::MenuPanel::new(items, w, max_h, side, |_| {}))
 }
 

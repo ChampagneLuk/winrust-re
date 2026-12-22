@@ -79,11 +79,11 @@ fn the_source_files_of_the_window_never_call_the_system_but_through_os() {
 // through the host's core, drawn for real
 
 pub(super) struct Rig {
-    core: Core,
+    pub(super) core: Core,
     gfx: Gfx,
     surf: Surface,
     pub(super) demo: Rc<Demo>,
-    t: u64,
+    pub(super) t: u64,
 }
 
 impl Rig {

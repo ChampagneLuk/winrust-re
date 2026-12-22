@@ -152,6 +152,13 @@ fn line(e: &Entry) -> Line {
 
 /// The page, with `q` in its search box.
 pub(crate) fn menu_rows(q: &str) -> Vec<Group> {
+    let mut gs = vec![crate::barpage::pick()];
+    gs.extend(if crate::barpage::shown() { crate::barpage::bar_rows() } else { file_rows(q) });
+    gs
+}
+
+/// The menu of files and folders.
+fn file_rows(q: &str) -> Vec<Group> {
     let Some(all) = os().menu_exts() else {
         let card = MenuCard {
             loading: true,

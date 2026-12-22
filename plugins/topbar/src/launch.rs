@@ -352,10 +352,6 @@ fn explorer_arg(target: &str) -> String {
 pub(crate) use winrust_common::from_wide as wstr_of;
 
 /// The junk remover (purge, installed on request): lists what it would delete and asks for YES in its own elevated console.
-pub(crate) fn purge_installed() -> bool {
-    winrust_common::installed(r"purge\purge.exe").is_some()
-}
-
 pub(crate) unsafe fn open_purge() {
     let exe = winrust_common::system::program_files().join(r"purge\purge.exe");
     ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);

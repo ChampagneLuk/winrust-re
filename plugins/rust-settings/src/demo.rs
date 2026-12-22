@@ -22,12 +22,12 @@ use crate::{
     pair::{Dialog, Fail, Left},
 };
 use windows_sys::core::GUID;
-use winrust_common::{keys::{self, Act}, live_wallpaper::Now};
+use winrust_common::{barmenu::{Item as BarItem, Menu as BarMenu, Row as BarRow}, keys::{self, Act}, live_wallpaper::Now};
 
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 142] = [
+pub const STATES: [&str; 149] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -36,6 +36,7 @@ pub const STATES: [&str; 142] = [
     "bt-pair-compare", "bt-pair-compare-late", "bt-pair-display", "bt-pair-pin", "bt-pair-pin-wrong", "bt-pair-connecting", "bt-pair-connected",
     "bt-pair-failed", "bt-pair-timeout", "bt-pair-other", "bt-pair-long-name", "bt-pair-cancelled", "bt-pair-unsupported", "bt-pair-row-failed",
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
+    "barmenu", "barmenu-drag", "barmenu-all", "barmenu-missing", "barmenu-only", "barmenu-nokeys", "barmenu-win10",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
     "keys", "keys-rows", "keys-rows-end", "keys-record", "keys-refused", "keys-taken", "keys-reset-all", "keys-reset-taken", "keys-win-i", "keys-search", "keys-none",
@@ -178,6 +179,9 @@ struct State {
     pc_pending: Option<String>,
     /// The default app of each group of types (by `demo_assoc`'s group name): the index in its list.
     assoc: std::collections::HashMap<&'static str, usize>,
+    /// The bar's menu, and what this bar does not have of it.
+    bar: BarMenu,
+    bar_without: Vec<BarItem>,
     /// The extensions of the right-click menu; None: still being read.
     menu: Option<Vec<menu::Entry>>,
     /// The text of search-exclude.txt, and whether the search service is an old one.
@@ -465,6 +469,8 @@ impl Demo {
             accent: 0,
             pc_pending: None,
             assoc: std::collections::HashMap::new(),
+            bar: BarMenu::default(),
+            bar_without: Vec::new(),
             menu: Some(demo_menu()),
             keys: String::new(),
             keys_ok: true,
@@ -715,6 +721,17 @@ impl Demo {
                 s.lw = demo_live(&MINE, [None, None]);
                 s.lw.adding = true;
             }
+            "barmenu-all" => {
+                let rules = [BarItem::BarSettings, BarItem::TaskManager, BarItem::Shot, BarItem::CloseBar];
+                s.bar.rows = winrust_common::barmenu::ALL.iter().map(|&item| BarRow { item, rule: rules.contains(&item) }).collect();
+            }
+            "barmenu-missing" => {
+                s.bar = BarMenu::parse("bar-settings\ntask-manager\neject\n-\nclose");
+                s.bar_without = vec![BarItem::Eject];
+            }
+            "barmenu-only" => s.bar = BarMenu::parse("bar-settings"),
+            "barmenu-nokeys" => s.bar.keys = false,
+            "barmenu-win10" => s.bar.rows = BarMenu::windows10(),
             "menu-loading" => s.menu = None,            "menu-empty" => s.menu = Some(Vec::new()),
             // "After hiding one" of the design: Dropbox is hidden too
             "menu-saved" => s.menu.iter_mut().flatten().filter(|e| e.name == "Dropbox").for_each(|e| e.on = false),
@@ -747,6 +764,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
     crate::wupage::reset();
     crate::more::set_pv_tab(Cap::Mic); // and the Privacy page's tab is the design's first one
     crate::menupage::set_tab(menu::Target::File); // as is the Right-click menu page's
+    crate::barpage::show(name.starts_with("barmenu"));
     crate::live::pick(match name { "live-second" => 1, "live-we-all" => 2, _ => 0 }); // the live wallpapers' group acts on the first display
     let page = match name {
         "sound" | "sound-muted" => 1,
@@ -757,6 +775,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" | "wu-license" => crate::WU_PAGE,
         "excl" | "excl-dup" | "excl-old" | "excl-none" | "excl-many" | "excl-empty-name" => crate::SEARCH_PAGE,
         "menu" | "menu-saved" | "menu-search" | "menu-loading" | "menu-empty" => crate::MENU_PAGE,
+        n if n.starts_with("barmenu") => crate::MENU_PAGE,
         "defaults" | "defaults-lookup" | "defaults-none" => crate::DEFAULTS_PAGE,
         "notify" | "notify-open" | "notify-off" => crate::NOTIFY_PAGE,
         "personal" | "appearance-dark" | "appearance-light" | "personal-light" => crate::PERSONAL_PAGE,
@@ -848,6 +867,8 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "defaults-none" => s.demo_app_search(".xyz"),
         "excl-dup" => s.demo_excl_name("node_modules"), // the line is there already: the error stands under the field
         "excl-empty-name" => s.demo_excl_name(""),
+        // the board's Dragging: the terminal's row picked up, on its way to over the recording
+        "barmenu-drag" => s.bar_drag = Some(crate::app::BarDrag { from: 5, grab: 20.0, start: (0.0, 0.0), at: (400.0, 560.0), moved: true }),
         "menu-saved" => s.menu_dirty = true,
         "menu-search" => {
             crate::menupage::set_tab(menu::Target::Folder);

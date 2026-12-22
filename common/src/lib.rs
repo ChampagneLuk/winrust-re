@@ -10,6 +10,7 @@ use std::{
 };
 
 pub mod bar_displays;
+pub mod barmenu;
 pub mod content;
 pub mod crash;
 pub mod deskmenu;

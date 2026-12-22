@@ -108,6 +108,7 @@ fn claim(claimed: &mut Vec<(usize, String)>, pin: usize, pin_has_id: bool, id: &
 pub(crate) fn refresh_buttons() {
     let mut wins: Vec<HWND> = Vec::new();
     unsafe { EnumWindows(Some(collect), &mut wins as *mut _ as LPARAM) };
+    unsafe { snap_group::observe(&wins) };
     appid::forget_gone(&wins);
     let mut btns = vec![Btn { pin: None, wins: vec![], icon: null_mut(), app: 0 }];
     PINS.with_borrow(|pins| btns.extend((0..pins.len()).map(|i| Btn { pin: Some(i), wins: vec![], icon: null_mut(), app: 0 })));

@@ -40,6 +40,19 @@ fn taskkill_args(pid: u32, exe: &str, shell: u32) -> String {
     format!("/F {}/PID {pid}", if tree { "/T " } else { "" })
 }
 
+/// The name of an app: of its pin, or of the app its window stands for (Steam for a window of steamwebhelper.exe).
+pub(crate) unsafe fn app_label(pin: Option<usize>, win: Option<HWND>) -> String {
+    let (lnk, manager) = pin.and_then(|p| PINS.with_borrow(|p2| p2.get(p).map(|x| (wstr_of(&x.lnk), x.file_manager)))).unwrap_or_default();
+    if manager {
+        return file_manager::NAME.into(); // Explorer's pin and rust-explorer's are one button, named for what opens
+    }
+    if lnk.is_empty() {
+        return win.map_or_else(String::new, |w| appid::of(w, &win_meta(w).0).name.clone());
+    }
+    let stem = std::path::Path::new(&lnk).file_stem().unwrap_or_default().to_string_lossy().to_string();
+    stem.chars().take(1).flat_map(char::to_uppercase).chain(stem.chars().skip(1)).collect()
+}
+
 /// Right click on an app button: its jump list (`ui::jump`). The app on top, its windows, its recent files when Windows keeps
 /// a list for it, then open / pin / move / Start, and below close and end process in red.
 pub(crate) unsafe fn jump_list(h: i32) {
@@ -68,13 +81,7 @@ pub(crate) unsafe fn jump_list(h: i32) {
         (Some(a), true) => a.open_target(),
         (None, true) => exe.clone(),
     };
-    let stem = std::path::Path::new(&lnk).file_stem().unwrap_or_default().to_string_lossy().to_string();
-    let name: String = match (&app, lnk.is_empty()) {
-        _ if manager => file_manager::NAME.into(), // Explorer's pin and rust-explorer's are one button, named for what opens
-        (Some(a), true) => a.name.clone(),
-        (None, true) => appid::stem_title(&exe),
-        _ => stem.chars().take(1).flat_map(char::to_uppercase).chain(stem.chars().skip(1)).collect(),
-    };
+    let name = app_label(pin, wins.first().copied());
     let meta = match (wins.len(), pin.is_some()) {
         (0, _) => t!("Закреплено · не запущено", "Pinned · not running", ja: "固定済み · 未起動", pt: "Fixado · não está em execução", zh: "已固定 · 未运行").to_string(),
         (n, true) => tf!("Закреплено · {}", "Pinned · {}", ja: "固定済み · {}", pt: "Fixado · {}", zh: "已固定 · {}", windows_ru(n)),
