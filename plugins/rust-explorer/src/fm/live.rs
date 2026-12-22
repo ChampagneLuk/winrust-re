@@ -360,6 +360,13 @@ pub fn run(owner: isize, d: Do) {
             crate::paste(hw(owner), &dir);
             post(owner, MSG_RELOAD);
         }),
+        Do::Shortcuts { dir, of } => defer(move || {
+            let of = if of.is_empty() { crate::sh::clip_get().map(|c| c.0).unwrap_or_default() } else { of };
+            if let Err(e) = crate::make_shortcuts(&dir, &of) {
+                post_boxed(owner, MSG_SAY, e);
+            }
+            post(owner, MSG_RELOAD);
+        }),
         Do::Delete { paths, .. } => defer(move || {
             // the shell's own confirmation and undo
             let _ = crate::undo::recycle(hw(owner), &paths);

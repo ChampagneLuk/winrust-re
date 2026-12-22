@@ -189,6 +189,8 @@ pub struct Fake {
     pub single: AtomicBool,
     /// Searches and the bin are not answered at once, as a test or a state sets it: the answer is the test's to bring.
     pub slow: AtomicBool,
+    /// Alt is held over a drag, as a test sets it.
+    pub alt: AtomicBool,
     /// The clipboard holds nothing Paste can take, as a test sets it.
     pub clip_empty: AtomicBool,
     /// What the window kept for next time (never a file: a test must not touch the real settings).
@@ -199,7 +201,7 @@ pub struct Fake {
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), alt: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
     }
 }
 
@@ -394,6 +396,10 @@ impl Backend for Fake {
 
     fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
         (!self.slow.load(Relaxed)).then(|| self.bin.lock().unwrap().clone())
+    }
+
+    fn link_keys(&self) -> bool {
+        self.alt.load(Relaxed)
     }
 
     fn program(&self, name: &str) -> Option<PathBuf> {

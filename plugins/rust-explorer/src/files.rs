@@ -184,6 +184,38 @@ pub(crate) fn new_entry_named(dir: &Path, base: &str, folder: bool) -> Option<St
     path.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
+/// A shortcut to each of `targets` in the folder `dir`, named as Explorer names them ("a - Shortcut.lnk"), over nothing. The first
+/// failure is told after the others have been made.
+pub(crate) fn make_shortcuts(dir: &Path, targets: &[PathBuf]) -> Result<(), String> {
+    use windows::{
+        Win32::{System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile}, UI::Shell::{IShellLinkW, ShellLink}},
+        core::{Interface, PCWSTR},
+    };
+    let mut failed = None;
+    for target in targets {
+        let name = target.file_name().unwrap_or(target.as_os_str()).to_string_lossy();
+        // a drive has no name of its own: its letter
+        let name = name.trim_end_matches(['\\', ':']);
+        let file = jobs::free_name(dir, &tf!("{} — ярлык.lnk", "{} - Shortcut.lnk", ja: "{} - ショートカット.lnk", pt: "{} - Atalho.lnk", zh: "{} - 快捷方式.lnk", name), false);
+        let (path, start, link_file) = (w(&target.to_string_lossy()), target.parent().map(|p| w(&p.to_string_lossy())), w(&file.to_string_lossy()));
+        // SAFETY: a shell link object of this thread, filled with NUL-terminated paths that outlive the calls, and saved.
+        let made = unsafe {
+            CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER).and_then(|l| {
+                l.SetPath(PCWSTR(path.as_ptr()))?;
+                if let Some(d) = &start {
+                    l.SetWorkingDirectory(PCWSTR(d.as_ptr()))?;
+                }
+                l.cast::<IPersistFile>()?.Save(PCWSTR(link_file.as_ptr()), true)
+            })
+        };
+        match made {
+            Ok(()) => undo::record_made(&file, false),
+            Err(e) => _ = failed.get_or_insert_with(|| e.message()),
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
 /// Pastes what is on the system clipboard (files copied or cut here or in any other file manager, or items with no file path that
 /// Explorer copied out of a .zip or a phone).
 /// Copies and moves to another drive run in our own copier (jobs.rs: parallel on SSDs, unbuffered for big files); moves on the
@@ -490,6 +522,34 @@ mod tests {
         assert_eq!(program_in("doc", &dirs), None);
         assert_eq!(program_in(&d.join("tool").to_string_lossy(), &dirs), None, "a path is no name");
         assert_eq!(program_in("tool", &[PathBuf::from(".")]), None, "a relative folder of the PATH is not looked in");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_shortcut_is_made_beside_others_and_points_at_its_target() {
+        use windows::{
+            Win32::{System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ}, UI::Shell::{IShellLinkW, ShellLink}},
+            core::{Interface, PCWSTR},
+        };
+        crate::sh::init();
+        let d = std::env::temp_dir().join(format!("rx-shortcut-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("to")).unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        make_shortcuts(&d.join("to"), &[d.join("a.txt")]).unwrap();
+        make_shortcuts(&d.join("to"), &[d.join("a.txt")]).unwrap();
+        let mut made: Vec<PathBuf> = std::fs::read_dir(d.join("to")).unwrap().flatten().map(|e| e.path()).collect();
+        made.sort();
+        assert_eq!(made.len(), 2, "the second takes no other's name: {made:?}");
+        let target = unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            let f = w(&made[0].to_string_lossy());
+            l.cast::<IPersistFile>().unwrap().Load(PCWSTR(f.as_ptr()), STGM_READ).unwrap();
+            let mut buf = [0u16; 520];
+            l.GetPath(&mut buf, std::ptr::null_mut(), 0).unwrap();
+            PathBuf::from(wstr(buf.as_ptr()))
+        };
+        assert_eq!(std::fs::canonicalize(target).unwrap(), std::fs::canonicalize(d.join("a.txt")).unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
 

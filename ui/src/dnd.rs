@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, POINT, POINTL};
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
-use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, OleInitialize, ReleaseStgMedium, RegisterDragDrop, RevokeDragDrop};
+use windows::Win32::System::Ole::{CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, OleInitialize, ReleaseStgMedium, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::core::{Ref, Result, implement};
@@ -56,7 +56,7 @@ fn has_virtual(o: &IDataObject) -> bool {
 /// does not offer becomes a copy (a copy-only source, like an archive or a mail, never deletes anything); a copy it does not offer is refused.
 fn answer(allowed: DROPEFFECT, ok: bool, fx: DropFx) -> DROPEFFECT {
     let has = |e: DROPEFFECT| allowed.0 & e.0 != 0;
-    if !ok || fx == DropFx::Handled { DROPEFFECT_NONE } else if fx == DropFx::Move && has(DROPEFFECT_MOVE) { DROPEFFECT_MOVE } else if has(DROPEFFECT_COPY) { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
+    if !ok || fx == DropFx::Handled { DROPEFFECT_NONE } else if fx == DropFx::Link { if has(DROPEFFECT_LINK) { DROPEFFECT_LINK } else { DROPEFFECT_NONE } } else if fx == DropFx::Move && has(DROPEFFECT_MOVE) { DROPEFFECT_MOVE } else if has(DROPEFFECT_COPY) { DROPEFFECT_COPY } else { DROPEFFECT_NONE }
 }
 
 #[implement(IDropTarget)]
@@ -190,6 +190,8 @@ mod tests {
         assert_eq!(answer(DROPEFFECT_COPY, true, DropFx::Move), DROPEFFECT_COPY, "a copy-only source is never told about a move");
         assert_eq!(answer(DROPEFFECT_MOVE, true, DropFx::Copy), DROPEFFECT_NONE, "a copy it does not offer is refused");
         assert_eq!(answer(DROPEFFECT(4), true, DropFx::Move), DROPEFFECT_NONE, "link only");
+        assert_eq!(answer(DROPEFFECT(4), true, DropFx::Link), DROPEFFECT_LINK);
+        assert_eq!(answer(both, true, DropFx::Link), DROPEFFECT_NONE, "a source that offers no link gets none");
         assert_eq!(answer(both, false, DropFx::Copy), DROPEFFECT_NONE);
         assert_eq!(answer(both, true, DropFx::Handled), DROPEFFECT_NONE, "done by the app itself: the source takes nothing away");
     }

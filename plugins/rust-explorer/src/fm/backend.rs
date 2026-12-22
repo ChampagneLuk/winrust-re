@@ -123,6 +123,8 @@ pub enum Do {
     OpenFiles { exe: PathBuf, files: Vec<PathBuf> },
     Clip { paths: Vec<PathBuf>, cut: bool },
     Paste(PathBuf),
+    /// Shortcuts in `dir`: to what is on the clipboard (`of` empty), or to `of` (dragged with Alt).
+    Shortcuts { dir: PathBuf, of: Vec<PathBuf> },
     Delete { paths: Vec<PathBuf>, dir: PathBuf },
     /// Shift+Del, after the window's question was answered: deleted for good, past the Recycle Bin.
     Purge { paths: Vec<PathBuf>, dir: PathBuf },
@@ -239,6 +241,10 @@ pub trait Backend: Send + Sync {
     /// window yet: `owner` 0); the made-up machine answers at once.
     fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
         Some(Vec::new())
+    }
+    /// Alt, or Ctrl and Shift together, are held: a drag makes shortcuts.
+    fn link_keys(&self) -> bool {
+        false
     }
     /// The program a command of the address box stands for (Windows' folders and the PATH), if there is one.
     fn program(&self, _name: &str) -> Option<PathBuf> {
@@ -422,6 +428,13 @@ impl Backend for Real {
 
     fn program(&self, name: &str) -> Option<PathBuf> {
         crate::program_on_path(name)
+    }
+
+    fn link_keys(&self) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+        // SAFETY: plain queries of keys.
+        let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
+        down(VK_MENU) || (down(VK_CONTROL) && down(VK_SHIFT))
     }
 
     fn run(&self, owner: isize, d: Do) {

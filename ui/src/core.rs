@@ -126,6 +126,8 @@ pub trait App {
 pub enum DropFx {
     Copy,
     Move,
+    /// A shortcut to what is dragged is made (when the source allows it).
+    Link,
     /// Only as the answer of a drop: the app takes it from here, the source is told "nothing" and must take nothing away.
     Handled,
 }

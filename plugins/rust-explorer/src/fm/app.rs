@@ -924,6 +924,14 @@ impl App for Fm {
             self.drop_hl = at.filter(|_| ok);
             return ok;
         }
+        // with Alt a shortcut is made, also of what lies there already
+        let link = self.be.link_keys() && at.is_some();
+        self.fx_link.set(link);
+        if link {
+            let ok = at.as_ref().map(|d| self.drop_path(d)).is_some_and(|to| to != pc_dir() && to != bin_dir());
+            self.drop_hl = at.filter(|d| ok && !matches!(d, DropAt::Here));
+            return ok;
+        }
         // what is in the folder under the pointer already stays where it is; a drag of nothing but such things is no drop
         let to = at.as_ref().map(|d| self.drop_path(d));
         let goes = to.as_deref().and_then(|to| paths.iter().find(|p| !is_in(std::path::Path::new(p), to)));
@@ -948,6 +956,9 @@ impl App for Fm {
         self.fx_shift.set(shift);
         if self.fx_run.get() {
             return DropFx::Copy;
+        }
+        if self.fx_link.get() {
+            return DropFx::Link;
         }
         // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move (Ctrl wins)
         if ctrl || !(self.fx_move.get() || shift) { DropFx::Copy } else { DropFx::Move }
@@ -990,6 +1001,12 @@ impl App for Fm {
             return;
         }
         let mut paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        if self.fx_link.get() && !matches!(at, DropAt::Program(..)) {
+            if !paths.is_empty() && to != pc_dir() && to != bin_dir() {
+                self.be.run(self.hwnd, Do::Shortcuts { dir: to, of: paths });
+            }
+            return;
+        }
         if let DropAt::Program(_, exe) = at {
             if !paths.is_empty() && !paths.contains(&exe) {
                 self.be.run(self.hwnd, Do::OpenFiles { exe, files: paths });

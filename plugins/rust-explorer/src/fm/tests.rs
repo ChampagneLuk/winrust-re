@@ -1138,6 +1138,34 @@ fn properties_of_several_items_is_one_window_for_all_of_them() {
 }
 
 #[test]
+fn a_drag_with_alt_makes_shortcuts_and_the_folder_menu_pastes_one() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
+    t.fake.alt.store(true, Relaxed);
+    let from = vec![r"C:\config.toml".to_string()];
+    let mut cx = Cx::default();
+    assert!(t.fm.drag_over(&from, 500.0, 300.0), "into its own folder too: a shortcut beside it");
+    assert_eq!(t.fm.drag_effect(&from, false, false), DropFx::Link);
+    t.fm.drop(from.clone(), 500.0, 300.0, &mut cx);
+    assert_eq!(t.calls(), [r#"Shortcuts { dir: "C:\\", of: ["C:\\config.toml"] }"#]);
+    t.fake.alt.store(false, Relaxed);
+    assert!(!t.fm.drag_over(&from, 500.0, 300.0));
+    // the menu: greyed with no files on the clipboard
+    let link = |t: &T| t.menu.as_ref().unwrap().1.iter().find(|m| format!("{m:?}").contains(&format!("{}", F_PASTE_LINK))).map(|m| format!("{m:?}"));
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    t.settle(std::mem::take(&mut cx));
+    let greyed = link(&t).unwrap();
+    *t.fake.clip.lock().unwrap() = Some((vec![PathBuf::from(r"C:\Temp\a")], false));
+    t.fm.clip_refresh();
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    t.settle(std::mem::take(&mut cx));
+    assert_ne!(link(&t).unwrap(), greyed);
+    t.fm.folder_command(F_PASTE_LINK, &mut cx);
+    assert_eq!(t.calls(), [r#"Shortcuts { dir: "C:\\", of: [] }"#]);
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];

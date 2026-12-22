@@ -37,6 +37,11 @@ fn copies(k: MODIFIERKEYS_FLAGS, from: Option<&PathBuf>, to: &std::path::Path) -
     k.0 & 8 != 0 || (k.0 & 4 == 0 && from.and_then(|p| p.components().next()) != to.components().next()) // 8 = MK_CONTROL, 4 = MK_SHIFT
 }
 
+/// Alt, or Ctrl and Shift together: shortcuts are made (MK_ALT, MK_CONTROL, MK_SHIFT).
+fn links(k: MODIFIERKEYS_FLAGS) -> bool {
+    k.0 & 0x20 != 0 || k.0 & 0x0C == 0x0C
+}
+
 /// What a drop onto `to` really has to do: nothing for a folder onto itself, or a move into the folder it is in.
 pub(super) fn to_do(paths: Vec<PathBuf>, to: &std::path::Path, copy: bool) -> Vec<PathBuf> {
     paths.into_iter().filter(|p| p != to && (copy || p.parent() != Some(to))).collect()
@@ -100,6 +105,10 @@ impl DropT {
 
     unsafe fn offer(&self, k: MODIFIERKEYS_FLAGS, pt: &POINTL, e: *mut DROPEFFECT) {
         let to = self.target(pt);
+        if links(k) && !self.virt.get() && !self.from_bin.get() && to.as_deref().is_some_and(|t| !crate::recycle::is_bin(t)) {
+            unsafe { *e = DROPEFFECT((*e).0 & DROPEFFECT_LINK.0) };
+            return;
+        }
         if self.virt.get() {
             // a mail attachment and the like: written into a folder, never moved and never into the bin
             unsafe { *e = if to.is_some_and(|t| !crate::recycle::is_bin(&t)) { DROPEFFECT((*e).0 & DROPEFFECT_COPY.0) } else { DROPEFFECT_NONE } };
@@ -181,6 +190,14 @@ impl IDropTarget_Impl for DropT_Impl {
             }
             return Ok(());
         }
+        if links(k) && !crate::recycle::is_bin(&to) {
+            unsafe { *e = DROPEFFECT((*e).0 & DROPEFFECT_LINK.0) };
+            self.dropped(&o, pt, unsafe { *e });
+            if super::desk() { super::desk::want_near((pt.x, pt.y)); }
+            if let Err(err) = crate::make_shortcuts(&to, &paths) { crate::warn(self.main as *mut c_void, &err); }
+            unsafe { let _ = PostMessageW(Some(HWND(self.main as *mut c_void)), WM_APP, WPARAM(0), LPARAM(0)); }
+            return Ok(());
+        }
         if crate::recycle::is_bin(&to) {
             // the shell's own confirmation and undo; the source is told it was a move only when the files did go to the bin (it
             // removes its originals on a move: a cancelled or failed delete must not cost it them)
@@ -247,6 +264,8 @@ mod drop_tests {
         assert!(copies(8, &PathBuf::from(r"C:\b")), "Ctrl");
         assert!(!copies(4, &d), "Shift");
         assert!(copies(12, &d), "Ctrl wins over Shift");
+        let links = |keys| super::links(MODIFIERKEYS_FLAGS(keys));
+        assert!(links(0x20) && links(0x0C) && !links(8) && !links(4) && !links(0));
     }
 
     #[test]

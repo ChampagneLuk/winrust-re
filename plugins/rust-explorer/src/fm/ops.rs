@@ -18,6 +18,7 @@ use super::{
 // the choices of the folder's menu
 pub const F_VIEW_LIST: usize = 1;
 pub const F_VIEW_ICONS: usize = 2;
+pub const F_PASTE_LINK: usize = 38;
 pub const F_SIZE: usize = 50; // 50..54: small, medium, large and extra large icons (`zoom::SCALE`)
 pub const F_SORT: usize = 10; // 10..14: name, date, type, size
 pub const F_ASC: usize = 20;
@@ -459,6 +460,7 @@ impl Fm {
                 MenuItem::new(t!("Текстовый документ", "Text document", ja: "テキスト ドキュメント", pt: "Documento de texto", zh: "文本文档")).value(F_NEW_TEXT),
             ]));
             v.push(MenuItem::new(t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴")).icon(ic::PASTE).kbd("Ctrl+V").disabled(self.in_zip() || self.searching() || !self.be.can_paste()).value(F_PASTE));
+            v.push(MenuItem::new(t!("Вставить ярлык", "Paste shortcut", ja: "ショートカットの貼り付け", pt: "Colar atalho", zh: "粘贴快捷方式")).disabled(self.in_zip() || self.searching() || self.clip.is_empty()).value(F_PASTE_LINK));
         } else {
             v.push(MenuItem::sep());
         }
@@ -495,6 +497,7 @@ impl Fm {
             F_NEW_FOLDER => self.new_entry(true, cx),
             F_NEW_TEXT => self.new_entry(false, cx),
             F_PASTE => self.paste(),
+            F_PASTE_LINK => self.be.run(self.hwnd, Do::Shortcuts { dir: self.dir.clone(), of: Vec::new() }),
             F_REFRESH => self.reload(cx),
             F_TERMINAL => self.be.run(self.hwnd, Do::Terminal(self.dir.clone())),
             F_DISK => self.be.run(self.hwnd, Do::DiskUsage(self.dir.clone())),
