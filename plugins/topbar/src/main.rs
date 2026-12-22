@@ -477,8 +477,9 @@ unsafe fn power_click(key: i32) {
 
 /// What the dialog's action does: the same command whether the user confirmed or the countdown ran out.
 fn power_run(kind: ui::power_popup::Kind) {
-    let arg = if kind == ui::power_popup::Kind::Restart { "/r" } else { "/s" };
-    let _ = Command::new("shutdown.exe").args([arg, "/t", "0"]).creation_flags(NO_WINDOW).spawn();
+    use winrust_common::power::Action;
+    // the shared command: a shut down with Fast Startup on is a hybrid one
+    let _ = if kind == ui::power_popup::Kind::Restart { Action::Restart } else { Action::ShutDown }.run();
 }
 
 /// The bar element under a client point of the bar window (device pixels), straight from the frame's layout table.
