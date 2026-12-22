@@ -774,6 +774,10 @@ impl Settings {
                     v.push(RItem::Val(l.val.clone()));
                     v.push(RItem::Chev(false));
                 }
+                Cmd::SecStop => {
+                    v.push(RItem::Spin(14.0));
+                    v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: l.dis }]));
+                }
                 Cmd::Sec(_) if l.busy => v.push(RItem::Spin(14.0)),
                 Cmd::Sec(_) => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: l.dis }])),
                 Cmd::SecRestore(..) => {

@@ -279,6 +279,8 @@ pub trait Os {
     fn sec_log(&self, done: Ping);
     /// Starts a scan or an update of the definitions (one at a time), off the window's thread; `done` gets what to say.
     fn sec_run(&self, what: Run, done: Note);
+    /// Stops the quick or full scan that runs; `done` gets what to say only when it could not be stopped.
+    fn sec_stop(&self, done: Note);
     /// Puts the quarantined file of detection `id` back to `path`: Windows asks for administrator rights.
     fn sec_restore(&self, id: String, path: String, done: Note);
     fn layouts(&self) -> Vec<Layout>;
@@ -816,6 +818,9 @@ impl Os for Live {
     }
     fn sec_run(&self, what: Run, done: Note) {
         security::live::run(what, done);
+    }
+    fn sec_stop(&self, done: Note) {
+        security::live::stop(done);
     }
     fn sec_restore(&self, id: String, path: String, done: Note) {
         security::live::restore(id, path, done);

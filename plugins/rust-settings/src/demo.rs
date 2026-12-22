@@ -440,6 +440,12 @@ impl Demo {
         self.with(|s| s.deny_admin = true);
     }
 
+    /// Defender is at work on `what`.
+    #[cfg(test)]
+    pub fn busy(&self, what: crate::security::Run) {
+        self.with(|s| s.sec.busy = Some(what));
+    }
+
     /// From now on no connection to a Wi-Fi network is taken.
     #[cfg(test)]
     pub fn refuse_wifi(&self) {

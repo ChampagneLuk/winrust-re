@@ -670,6 +670,7 @@ impl Settings {
                         }
                     }
                     Cmd::SecSettings => _ = self.follow_link("windowsdefender://threatsettings", cx),
+                    Cmd::SecStop => o.sec_stop(note()),
                     Cmd::SecReload => {
                         o.sec_read(ping());
                         o.sec_log(ping());
@@ -1149,7 +1150,7 @@ impl Settings {
             (Row::Item(_, _, Cmd::Rename), P_ACT) => Do::RenameSave,
             (Row::Item(_, _, Cmd::SetClock), P_ACT) => Do::ClockSave,
             (Row::Item(_, _, Cmd::Rename | Cmd::SetClock), p) if p == P_ACT + 1 => Do::RenameCancel,
-            (Row::Item(_, _, cmd), P_CTL) if !line.busy && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
+            (Row::Item(_, _, cmd), P_CTL) if (!line.busy || matches!(cmd, Cmd::SecStop)) && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
             (Row::Adapter(a, _), P_BODY) => Do::Adapter(a.name.clone()),
             (Row::Wifi(..), P_BODY) => Do::Toggle,

@@ -194,6 +194,8 @@ pub enum Cmd {
     /// A line of the Privacy page's "Right now": opens its tab of App access.
     PrivGo(more::Cap),
     OpenSecurity,
+    /// Stops the quick or full scan that runs.
+    SecStop,
     /// The Security page: a scan or an update of the definitions by Defender's own tool.
     Sec(security::Run),
     /// Puts the quarantined file of a detection back (its id and the path the log has); a second click confirms, Windows asks.

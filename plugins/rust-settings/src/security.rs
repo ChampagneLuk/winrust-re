@@ -1,6 +1,6 @@
 //! The Security page: what Windows Security Center and the registry say, Defender's scans, the threat history and putting a
-//! quarantined file back. Read only, except for what Defender's own command line tool does with fixed arguments: a scan, an update
-//! of the definitions, `-Restore` of one file of the history (through the system's UAC prompt, after a second click). Nothing here
+//! quarantined file back. Read only, except for what Defender's own command line tool does with fixed arguments: a scan (and
+//! its cancel), an update of the definitions, `-Restore` of one file of the history (through the system's UAC prompt, after a second click). Nothing here
 //! turns protection off, adds an exclusion or writes a policy: Tamper Protection leaves that to Windows' own window, which a line opens.
 //!
 //! The window never reads any of it on its own thread: [`live`] keeps the last reading, worker threads renew it and wake the window.
@@ -87,6 +87,8 @@ pub struct Sec {
     /// "2.0", "1.2"; None: no TPM.
     pub tpm: Option<&'static str>,
     pub busy: Option<Run>,
+    /// The running scan was asked to stop.
+    pub stopping: bool,
     pub log: Log,
     /// The detection whose file is being put back (Windows is asking, or Defender works).
     pub restoring: Option<String>,
@@ -240,6 +242,18 @@ pub fn result_text(what: &Run, ok: bool, before: &Log, after: &Log) -> String {
     }
 }
 
+/// The toast of a scan that was stopped: what it had found by then, else only that it was stopped.
+#[must_use]
+pub fn stopped_text(what: &Run, before: &Log, after: &Log) -> String {
+    match found(before, after) {
+        Some((_, n)) if n > 0 => result_text(what, true, before, after),
+        _ => t!("Проверка остановлена", "Scan stopped", ja: "スキャンを停止しました", pt: "Verificação interrompida", zh: "扫描已停止").into(),
+    }
+}
+
+/// The tool's own cancel: a quick or a full scan (its help names no other).
+pub const STOP_ARGS: [&str; 2] = ["-Scan", "-Cancel"];
+
 #[must_use]
 pub fn restore_text(ok: bool) -> String {
     if ok {
@@ -297,13 +311,19 @@ fn badged(mut l: Line, text: impl Into<String>, tone: Tone) -> Line {
 
 fn action(s: &Sec, key: &str, label: &str, sub: &str, btn: &str, glyph: &'static str, what: Run) -> Line {
     let busy = s.busy.as_ref().is_some_and(|b| std::mem::discriminant(b) == std::mem::discriminant(&what));
-    let mut l = Line::new(Row::Item(label.into(), btn.into(), Cmd::Sec(what))).key(key);
+    let stop = busy && matches!(what, Run::Quick | Run::Full);
+    let mut l = if stop {
+        let text = if s.stopping { t!("Останавливаю…", "Stopping…", ja: "停止しています…", pt: "Parando…", zh: "正在停止…") } else { t!("Остановить", "Stop", ja: "停止", pt: "Parar", zh: "停止") };
+        Line::new(Row::Item(label.into(), text.into(), Cmd::SecStop)).key(key)
+    } else {
+        Line::new(Row::Item(label.into(), btn.into(), Cmd::Sec(what))).key(key)
+    };
     if busy {
         l = l.subtitle(t!("выполняется…", "working…", ja: "実行中…", pt: "em andamento…", zh: "正在进行…")).tile(Tile::Lit(glyph)).busy(true);
     } else {
         l = l.subtitle(sub).tile(Tile::Quiet(glyph));
     }
-    l.dis = s.no_scans() || s.busy.is_some();
+    l.dis = if stop { s.stopping } else { s.no_scans() || s.busy.is_some() };
     l
 }
 
@@ -533,7 +553,7 @@ pub fn parse(xml: &str) -> (Vec<Threat>, usize) {
 
 pub mod live {
     //! The real system. The last reading is kept here; a worker thread renews it and says when.
-    use super::{Health, Log, Run, Sec, other_product, parse, restore_ok, restore_params, restore_text, result_text, run_args};
+    use super::{Health, Log, Run, STOP_ARGS, Sec, other_product, parse, restore_ok, restore_params, restore_text, result_text, run_args, stopped_text};
     use crate::{
         os::{Note, Ping},
         sys, sysx,
@@ -668,7 +688,7 @@ pub mod live {
 
     fn store_state() {
         let st = read_state();
-        with(|s| *s = Sec { busy: s.busy.take(), log: std::mem::take(&mut s.log), restoring: s.restoring.take(), restored: std::mem::take(&mut s.restored), ..st });
+        with(|s| *s = Sec { busy: s.busy.take(), stopping: s.stopping, log: std::mem::take(&mut s.log), restoring: s.restoring.take(), restored: std::mem::take(&mut s.restored), ..st });
     }
 
     /// The history as the Defender log holds it now.
@@ -724,11 +744,32 @@ pub mod live {
         std::thread::spawn(move || {
             // the history before the scan: what is new in it afterwards was found by it
             let before = if what == Run::Update { Log::Error } else { read_threats() };
-            let ok = Command::new(mpcmdrun()).args(run_args(&what)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
-            with(|s| s.busy = None);
+            let ok = tool(&run_args(&what));
+            let stopped = with(|s| {
+                s.busy = None;
+                std::mem::take(&mut s.stopping)
+            });
             store_state();
             let after = store_log();
-            done(result_text(&what, ok, &before, &after));
+            done(if stopped { stopped_text(&what, &before, &after) } else { result_text(&what, ok, &before, &after) });
+        });
+    }
+
+    /// Runs Defender's tool with `args` and waits; true when it says it did what was asked.
+    fn tool<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> bool {
+        Command::new(mpcmdrun()).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success())
+    }
+
+    /// Asks Defender to cancel the scan that runs: the thread of `run` then says it was stopped.
+    pub fn stop(done: Note) {
+        if !with(|s| matches!(s.busy, Some(Run::Quick | Run::Full)) && !std::mem::replace(&mut s.stopping, true)) {
+            return;
+        }
+        std::thread::spawn(move || {
+            if !tool(&STOP_ARGS) {
+                with(|s| s.stopping = false);
+                done(t!("Не удалось остановить проверку: это можно сделать в Безопасности Windows", "Could not stop the scan: Windows Security can", ja: "スキャンを停止できませんでした。Windows セキュリティから停止できます", pt: "Não foi possível parar a verificação: use a Segurança do Windows", zh: "无法停止扫描：请在 Windows 安全中心停止").into());
+            }
         });
     }
 
@@ -867,6 +908,19 @@ mod tests {
         // more new detections than the page shows are all counted
         let t = said(true, &Log::List(vec![old.clone()], 1), &Log::List(vec![new.clone()], 8));
         assert!(t.contains('7'), "{t}");
+    }
+
+    #[test]
+    fn a_stopped_scan_never_reads_as_clean() {
+        let new = Threat { id: "n".into(), act: QUARANTINE, ..Threat::default() };
+        let none = Log::List(Vec::new(), 0);
+        for after in [&none, &Log::Error] {
+            assert_eq!(stopped_text(&Run::Full, &none, after), "Проверка остановлена");
+        }
+        // what it found before the stop is still said
+        let t = stopped_text(&Run::Full, &none, &Log::List(vec![new], 1));
+        assert!(t.contains("1") && t.contains("в карантине"), "{t}");
+        assert_eq!(STOP_ARGS, ["-Scan", "-Cancel"]);
     }
 
     #[test]

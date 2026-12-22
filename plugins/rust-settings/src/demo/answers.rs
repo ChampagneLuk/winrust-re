@@ -695,6 +695,10 @@ impl Os for Demo {
         let log = self.sec().log;
         done(crate::security::result_text(&what, true, &log, &log));
     }
+    fn sec_stop(&self, _done: Note) {
+        self.note("sec_stop");
+        self.with(|s| s.sec.stopping = true);
+    }
     fn sec_restore(&self, id: String, path: String, done: Note) {
         self.note(format!("sec_restore {id} {path}"));
         // a declined UAC prompt puts nothing back
