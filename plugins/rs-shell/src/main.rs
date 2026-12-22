@@ -46,6 +46,13 @@ fn parse_disabled(vals: &Values) -> std::collections::HashSet<String> {
 
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 
+/// The command of the night light's Run entry (WinRust Settings' colour filter), when the filter is on (the value is emptied
+/// when it is off) and the entry is not turned off in Task Manager.
+fn night_light_cmd(run: &Values, approved: &Values) -> Option<String> {
+    let off = parse_disabled(approved);
+    parse_run_named(run).into_iter().find(|(n, _)| n.eq_ignore_ascii_case("WinRustNightLight") && !off.contains(&n.to_lowercase())).map(|(_, c)| c)
+}
+
 /// A Run command line as (exe, the rest of the line), %VARS% expanded in both; None when it is not an .exe we can tell apart
 /// (scripts, URIs).
 fn split_command(cmd: &str) -> Option<(String, String)> {
@@ -598,6 +605,9 @@ fn overlay() {
     }
     if replace { watch_stray_windows(); } // Explorer is ended below: keep its dialogs on screen (#191)
     let wp = thread::spawn(wallpaper_bmp); // the BMP the desktop window paints; the system wallpaper stays Explorer's
+    // the colour filter came up some 30 s after sign-in with the rest of the Run keys (or never, when Explorer went first):
+    // started here at once. The helper allows one copy a session, so the Run key's later start quits.
+    if let Some(c) = night_light_cmd(&reg::values(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"), &reg::values(&format!(r"HKCU\{APPROVED}\Run"))) { launch(&c); }
     if !bar_up() { start_bar(); }
     // Win+I / Win+E / Win+D live in reshell: its Run entry may be missing (another account's HKCU), and without it Explorer's own Win+I
     // fails once the shell is gone. A second copy exits at once (one hook per session).
@@ -877,6 +887,15 @@ mod tests {
         let named = super::parse_run_named(&vals);
         assert_eq!(named.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["foo.exe --x", "%APPDATA%\\bar.exe"]);
         assert_eq!(super::parse_run_named(&[sz("Steam Client", 1, "\"C:\\s\\steam.exe\" -silent")]), [("Steam Client".to_string(), "\"C:\\s\\steam.exe\" -silent".to_string())]);
+    }
+    #[test]
+    fn the_night_light_starts_only_when_on_and_not_disabled() {
+        let sz = |n: &str, s: &str| (n.to_string(), 1u32, s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+        let cmd = r#""C:\Program Files\rust-settings\rust-settings.exe" --nightlight"#;
+        let run = [sz("Steam", "x.exe"), sz("WinRustNightLight", cmd)];
+        assert_eq!(super::night_light_cmd(&run, &[]).as_deref(), Some(cmd));
+        assert_eq!(super::night_light_cmd(&run, &[("WinRustNightLight".to_string(), 3, vec![3, 0, 0, 0])]), None, "off in Task Manager");
+        assert_eq!(super::night_light_cmd(&[sz("WinRustNightLight", "")], &[]), None, "the filter is off");
     }
     #[test]
     fn reads_task_managers_disabled_entries() {
