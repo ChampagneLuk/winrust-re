@@ -996,6 +996,29 @@ fn the_bin_is_on_screen_at_once_and_filled_when_it_has_been_read() {
 }
 
 #[test]
+fn a_tab_is_come_back_to_where_it_was_left() {
+    let mut t = T::new("many");
+    let mut cx = Cx::default();
+    let (first, cursor) = (t.fm.row_path(40), 40);
+    let name = first.file_name().unwrap().to_string_lossy().into_owned();
+    t.fm.list.click(cursor, false, false);
+    t.fm.list.scroll.set_extent(400_000.0, 600.0);
+    t.fm.list.scroll.scroll_to(1234.0, 0);
+    t.fm.tab_new(&mut cx);
+    t.fm.go(PathBuf::from(r"C:\Windows"), &mut cx);
+    assert_eq!(t.fm.list.scroll.target(), 0.0);
+    t.fm.tab_select(0, &mut cx);
+    assert_eq!((t.fm.list.scroll.target(), t.one()), (1234.0, Some(name.clone())));
+    assert_eq!(t.fm.list.shown, t.fm.list.cursor, "the pick does not pull the list to itself");
+    // the other tab keeps its own, and closing a tab before it does not shift what it remembers
+    t.fm.tab_select(2, &mut cx);
+    assert_eq!(t.dir(), r"C:\Windows");
+    t.fm.tab_close(0, &mut cx);
+    assert_eq!(t.fm.tabs.len(), 2);
+    assert_eq!((t.dir().as_str(), t.fm.list.scroll.target()), (r"C:\Windows", 0.0));
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];
@@ -1537,13 +1560,13 @@ fn a_folder_that_cannot_be_read_leaves_the_window_as_it_was() {
 }
 
 #[test]
-fn a_new_tab_remembers_only_the_folder_like_before() {
+fn a_new_tab_opens_on_the_same_folder_and_the_old_one_keeps_its_pick() {
     let mut t = T::new("folder");
     t.select("Windows");
     t.ctrl(T_);
-    t.fm.tab_select(0, &mut Cx::default());
     assert_eq!(t.fm.tabs[2], PathBuf::from(r"C:\"));
-    assert!(t.fm.list.sel.is_empty(), "no selection or scroll is kept per tab");
+    t.fm.tab_select(0, &mut Cx::default());
+    assert_eq!(t.one().as_deref(), Some("Windows"));
 }
 
 /// Scrolls the list of `t` to `y` at once, as a user's wheel and a few frames would leave it.

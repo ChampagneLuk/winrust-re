@@ -145,6 +145,15 @@ pub struct Thumb {
     pub pic: Option<Picture>,
 }
 
+/// Where a tab was when it was left: the folder, how far down, what was picked.
+#[derive(Clone)]
+pub struct TabMem {
+    pub dir: PathBuf,
+    pub scroll: Scroll,
+    pub sel: Vec<String>,
+    pub cursor: Option<String>,
+}
+
 /// What the last frame knew of where things are: what a drop or a key needs.
 #[derive(Default)]
 pub struct Geo {
@@ -208,6 +217,10 @@ pub struct Fm {
     pub dir: PathBuf,
     pub tabs: Vec<PathBuf>,
     pub active: usize,
+    /// What each tab looked like when it was left, one to a tab (short when nothing was left yet).
+    pub tab_mem: Vec<Option<TabMem>>,
+    /// A tab of the Recycle Bin shown before the bin was read: its place, put back when the items come.
+    pub restore: Option<TabMem>,
     pub hist: Hist,
     // the listing
     pub rows: Vec<Row>,
@@ -330,6 +343,8 @@ impl Fm {
             dir: dir.clone(),
             tabs: vec![dir],
             active: 0,
+            tab_mem: Vec::new(),
+            restore: None,
             hist: Hist::default(),
             rows: Vec::new(),
             heads: Vec::new(),
@@ -707,6 +722,7 @@ impl Fm {
             }
         }
         self.query = None;
+        self.restore = None;
         self.search_info.clear();
         if std::mem::take(&mut self.search_wait) {
             self.be.run(self.hwnd, Do::SearchStop);
@@ -855,6 +871,7 @@ impl Fm {
         if self.tabs.len() >= MAX_TABS {
             return;
         }
+        self.tab_remember();
         let d = self.dir.clone();
         self.tabs.push(d);
         self.active = self.tabs.len() - 1;
@@ -874,9 +891,42 @@ impl Fm {
         if i >= self.tabs.len() || i == self.active {
             return;
         }
+        self.tab_remember();
         self.active = i;
         let d = self.tabs[i].clone();
         self.load(d, true, false, cx);
+        self.tab_recall();
+    }
+
+    /// What the shown tab looks like, for when it is come back to (search results are not its folder: they are left).
+    fn tab_remember(&mut self) {
+        if self.searching() {
+            return;
+        }
+        let cursor = self.list.cursor.and_then(|i| self.rows.get(i)).map(|r| r.name.clone());
+        let mem = TabMem { dir: self.dir.clone(), scroll: self.list.scroll.clone(), sel: self.sel_names(), cursor };
+        self.tab_mem.resize_with(self.tabs.len(), || None);
+        self.tab_mem[self.active] = Some(mem);
+    }
+
+    /// The shown tab is put back as it was left, when it still shows the folder it did.
+    fn tab_recall(&mut self) {
+        let Some(mem) = self.tab_mem.get(self.active).cloned().flatten().filter(|m| m.dir == self.dir) else { return };
+        if self.at_bin() && self.bin_wait {
+            self.restore = Some(mem);
+        } else {
+            self.apply(&mem);
+        }
+    }
+
+    /// Picks what `mem` had picked and scrolls to where it was (the cursor row is not brought into view on top of that).
+    pub(super) fn apply(&mut self, mem: &TabMem) {
+        self.select_names(&mem.sel);
+        if let Some(c) = mem.cursor.as_ref().and_then(|n| self.rows.iter().position(|r| r.name == *n)) {
+            self.list.cursor = Some(c);
+        }
+        self.list.scroll = mem.scroll.clone();
+        self.list.shown = self.list.cursor;
     }
 
     /// Closes tab `i` (the last one stays). The listing changes only when the tab was the active one.
@@ -884,12 +934,15 @@ impl Fm {
         if self.tabs.len() < 2 || i >= self.tabs.len() {
             return;
         }
+        self.tab_mem.resize_with(self.tabs.len(), || None);
+        self.tab_mem.remove(i);
         self.tabs.remove(i);
         let before = self.active;
         self.active = if i < before { before - 1 } else { before.min(self.tabs.len() - 1) };
         if i == before {
             let d = self.tabs[self.active].clone();
             self.load(d, true, false, cx);
+            self.tab_recall();
         } else {
             cx.invalidate();
         }

@@ -227,6 +227,8 @@ impl Fm {
         let target = self.geo.tabs.iter().position(|r| x >= r.x && x < r.x + r.w);
         if let Some(j) = target.filter(|&j| j != i) {
             self.tabs.swap(i, j);
+            self.tab_mem.resize_with(self.tabs.len(), || None);
+            self.tab_mem.swap(i, j);
             if self.active == i {
                 self.active = j;
             } else if self.active == j {

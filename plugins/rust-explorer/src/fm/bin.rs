@@ -84,7 +84,9 @@ impl Fm {
         let at = self.current().or_else(|| self.list.sel.iter().next().copied()).filter(|_| !self.list.sel.is_empty());
         self.clock = self.be.clock();
         self.resort(cx);
-        if let Some(at) = at
+        if let Some(mem) = self.restore.take() {
+            self.apply(&mem);
+        } else if let Some(at) = at
             && self.list.sel.is_empty()
             && !self.rows.is_empty()
         {
