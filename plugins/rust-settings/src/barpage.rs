@@ -70,8 +70,10 @@ pub(crate) fn bar_rows() -> Vec<Group> {
         })
         .collect();
     let out = menu.out();
+    // only "Bar settings" may be left: English and Portuguese have a word of their own for one
+    let count = if rows.len() == 1 { t!("Пунктов: 1", "1 item", ja: "1 項目", pt: "1 item", zh: "1 项").into() } else { tf!("Пунктов: {}", "{} items", ja: "{} 項目", pt: "{} itens", zh: "{} 项", rows.len()) };
     let mut list = Group::new(t!("Меню панели", "Bar menu", ja: "バーのメニュー", pt: "Menu da barra", zh: "任务栏菜单"))
-        .note(tf!("Пунктов: {}", "{} items", ja: "{} 項目", pt: "{} itens", zh: "{} 项", rows.len()))
+        .note(count)
         .extra(Extra::BarMenu(rows));
     if menu.rows != Menu::default().rows {
         list = list.act(t!("Сбросить", "Reset", ja: "リセット", pt: "Redefinir", zh: "重置"), false, GAct::BarReset);

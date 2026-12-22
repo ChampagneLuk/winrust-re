@@ -94,6 +94,12 @@ fn a_row_is_dragged_to_another_place_and_esc_lets_it_go() {
     r.core.up(Button::Left, x - 200.0, to - 5.0, r.t);
     assert!(r.demo.log().is_empty(), "Esc: it stays where it was");
     r.frame();
+    // the release went to another window (Win+L in the middle of the drag): the row goes back
+    carry(&mut r);
+    r.core.cancel_press(r.t);
+    r.core.up(Button::Left, x - 200.0, to - 5.0, r.t);
+    assert!(r.demo.log().is_empty(), "nothing was dropped");
+    r.frame();
     carry(&mut r);
     r.core.up(Button::Left, x - 200.0, to - 5.0, r.t);
     r.frame();

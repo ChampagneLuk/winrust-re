@@ -169,6 +169,11 @@ impl App for Settings {
         cx.invalidate();
     }
 
+    fn cancel(&mut self, id: Id, cx: &mut Cx) {
+        (self.bar_drag, self.arr) = (None, None); // the carried row and the carried display go back to their places
+        self.release(id, cx);
+    }
+
     fn click(&mut self, id: Id, b: Button, _x: f32, _y: f32, cx: &mut Cx) {
         // the pairing dialog is modal: its own buttons, and nothing under the scrim
         if self.pair_shown() {
