@@ -1085,6 +1085,24 @@ fn a_shortcut_is_shown_and_renamed_without_its_lnk() {
 }
 
 #[test]
+fn a_backtick_opens_a_terminal_in_the_folder_shown_and_is_typed_into_a_box_as_usual() {
+    let mut t = T::new("folder");
+    t.text("`");
+    assert_eq!(t.calls(), [r#"Terminal("C:\\")"#]);
+    t.focus = Some(ID_SEARCH);
+    t.text("`");
+    assert_eq!(t.fm.srch.text, "`");
+    t.focus = None;
+    t.repeat = true;
+    t.text("`");
+    t.repeat = false;
+    t.fm.go(pc_dir(), &mut Cx::default());
+    t.calls();
+    t.text("`");
+    assert!(t.calls().is_empty(), "held down, or on This PC: nothing");
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];

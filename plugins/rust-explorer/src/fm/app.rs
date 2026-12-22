@@ -200,6 +200,12 @@ impl Fm {
                     field::text(&mut r.field, s, now);
                 }
             }
+            // ` opens a terminal in the folder shown (the character, so it is this key in any layout that has it)
+            _ if s == "`" => {
+                if !cx.repeat && !self.virtual_dir() && !self.in_zip() {
+                    self.be.run(self.hwnd, Do::Terminal(self.dir.clone()));
+                }
+            }
             _ => {
                 if self.skip_space && s == " " {
                     self.skip_space = false;
