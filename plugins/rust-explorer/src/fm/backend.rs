@@ -230,6 +230,14 @@ pub trait Backend: Send + Sync {
     fn job(&self) -> Option<JobView>;
     /// A copy, packing or unpacking runs (only one at a time).
     fn busy(&self) -> bool;
+    /// How many pastes wait for the running job.
+    fn waiting(&self) -> usize {
+        0
+    }
+    /// The running job is asked to stop and the waiting pastes are dropped; true when the job now ends by itself (`WM_JOB` follows).
+    fn stop_jobs(&self) -> bool {
+        false
+    }
     /// An app of ours is installed ("photoview", "winrust-disk").
     fn tool(&self, name: &str) -> bool;
     /// The listing counter: a new listing makes what workers were asked for before stale.
@@ -251,10 +259,6 @@ pub trait Backend: Send + Sync {
     /// window yet: `owner` 0); the made-up machine answers at once.
     fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
         Some(Vec::new())
-    }
-    /// Alt, or Ctrl and Shift together, are held: a drag makes shortcuts.
-    fn link_keys(&self) -> bool {
-        false
     }
     /// The program a command of the address box stands for (Windows' folders and the PATH), if there is one.
     fn program(&self, _name: &str) -> Option<PathBuf> {
@@ -413,6 +417,14 @@ impl Backend for Real {
         crate::jobs::busy()
     }
 
+    fn waiting(&self) -> usize {
+        crate::waiting()
+    }
+
+    fn stop_jobs(&self) -> bool {
+        crate::jobs::cancel()
+    }
+
     fn tool(&self, name: &str) -> bool {
         crate::tool(name).is_some()
     }
@@ -438,13 +450,6 @@ impl Backend for Real {
 
     fn program(&self, name: &str) -> Option<PathBuf> {
         crate::program_on_path(name)
-    }
-
-    fn link_keys(&self) -> bool {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
-        // SAFETY: plain queries of keys.
-        let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
-        down(VK_MENU) || (down(VK_CONTROL) && down(VK_SHIFT))
     }
 
     fn run(&self, owner: isize, d: Do) {

@@ -15,6 +15,8 @@ use std::process::Command;
 
 /// CreateProcessW flag: no console window for the helper.
 const NO_WINDOW: u32 = 0x0800_0000;
+/// CreateProcessW flag: below normal priority.
+const BELOW_NORMAL: u32 = 0x0000_4000;
 
 /// The extensions Explorer, not being the shell, opens as a folder instead of starting the program.
 const PROGRAM_EXTS: [&str; 7] = ["exe", "com", "scr", "bat", "cmd", "msc", "cpl"];
@@ -173,13 +175,22 @@ fn elevated() -> bool {
 /// missing): the token a program started from the desktop gets. Needs an elevated caller (CreateProcessWithTokenW wants
 /// SeImpersonatePrivilege). None when nothing was started.
 fn as_session_user(cmdline: &str) -> Option<crate::proc::Started> {
+    // SAFETY: a plain C struct, zeroes are its defaults.
+    let mut si: windows_sys::Win32::System::Threading::STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = size_of_val(&si) as u32;
+    // the helper cmd.exe of a `start` line must not flash a console; a program with a console of its own makes one
+    session_start(cmdline, &si, if cmdline.contains("/c start") { NO_WINDOW } else { 0 })
+}
+
+/// [`as_session_user`] with the start-up info and the creation flags of the caller (std handles in it are duplicated into the child).
+fn session_start(cmdline: &str, si: &windows_sys::Win32::System::Threading::STARTUPINFOW, extra: u32) -> Option<crate::proc::Started> {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE},
         Security::{DuplicateTokenEx, SecurityImpersonation, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary},
         System::{
             Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
             RemoteDesktop::ProcessIdToSessionId,
-            Threading::{CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessWithTokenW, OpenProcess, OpenProcessToken, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW},
+            Threading::{CREATE_UNICODE_ENVIRONMENT, CreateProcessWithTokenW, OpenProcess, OpenProcessToken, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION},
         },
     };
     const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
@@ -231,13 +242,10 @@ fn as_session_user(cmdline: &str) -> Option<crate::proc::Started> {
             if !dup {
                 continue;
             }
-            let mut si: STARTUPINFOW = std::mem::zeroed();
-            si.cb = size_of::<STARTUPINFOW>() as u32;
             let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
             let mut cmd = wide(cmdline);
-            // the helper cmd.exe of a `start` line must not flash a console; a program with a console of its own makes one
-            let flags = CREATE_UNICODE_ENVIRONMENT | if cmdline.contains("/c start") { CREATE_NO_WINDOW } else { 0 };
-            let ok = CreateProcessWithTokenW(prim, 0, std::ptr::null(), cmd.as_mut_ptr(), flags, std::ptr::null(), dir.as_ptr(), &si, &mut pi) != 0;
+            let flags = CREATE_UNICODE_ENVIRONMENT | extra;
+            let ok = CreateProcessWithTokenW(prim, 0, std::ptr::null(), cmd.as_mut_ptr(), flags, std::ptr::null(), dir.as_ptr(), si, &mut pi) != 0;
             CloseHandle(prim);
             if ok {
                 CloseHandle(pi.hThread);
@@ -246,6 +254,47 @@ fn as_session_user(cmdline: &str) -> Option<crate::proc::Started> {
         }
         None
     }
+}
+
+/// Starts `exe args` with no window and below normal priority, and gives what it prints: a plain start when this process is not
+/// elevated, else with the desktop user's token (what it reads and parses is not to be read as administrator). None: it could not be
+/// started that way; never with the elevated token.
+pub fn reading(exe: &std::path::Path, args: &[&str]) -> Option<(crate::proc::Started, std::fs::File)> {
+    if !elevated() {
+        use std::os::windows::{io::{IntoRawHandle, OwnedHandle}, process::CommandExt};
+        let mut c = Command::new(exe);
+        c.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).creation_flags(NO_WINDOW | BELOW_NORMAL);
+        let mut child = c.spawn().ok()?;
+        let out = std::fs::File::from(OwnedHandle::from(child.stdout.take()?));
+        return Some((crate::proc::Started::own(child.into_raw_handle()), out));
+    }
+    reading_with(exe, args, |line, si| session_start(line, si, NO_WINDOW | BELOW_NORMAL))
+}
+
+/// The elevated half of [`reading`]: a pipe for the output, NUL for the rest, and `start` to make the process with them.
+fn reading_with(exe: &std::path::Path, args: &[&str], start: impl FnOnce(&str, &windows_sys::Win32::System::Threading::STARTUPINFOW) -> Option<crate::proc::Started>) -> Option<(crate::proc::Started, std::fs::File)> {
+    use std::os::windows::io::{AsRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
+        System::Threading::{STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW},
+    };
+    let (read, write) = std::io::pipe().ok()?;
+    let nul = std::fs::OpenOptions::new().read(true).write(true).open("NUL").ok()?;
+    // ponytail: inheritable for the moment of the start only; a process started by another thread in that moment holds the pipe open
+    // SAFETY: two handles of our own.
+    let inherit = |h: *mut core::ffi::c_void| unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) != 0 };
+    if !inherit(write.as_raw_handle()) || !inherit(nul.as_raw_handle()) {
+        return None;
+    }
+    // SAFETY: a plain C struct.
+    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = size_of::<STARTUPINFOW>() as u32;
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; // wShowWindow 0: hidden
+    (si.hStdInput, si.hStdOutput, si.hStdError) = (nul.as_raw_handle(), write.as_raw_handle(), nul.as_raw_handle());
+    let line = std::iter::once(exe.to_string_lossy().as_ref()).chain(args.iter().copied()).map(quoted_arg).collect::<Vec<_>>().join(" ");
+    let child = start(&line, &si)?;
+    drop(write); // ours: the output ends when the child's does
+    Some((child, std::fs::File::from(OwnedHandle::from(read))))
 }
 
 /// `arg` as one argument of a command line: in quotes, a backslash run before a quote (or the closing one) doubled.
@@ -344,6 +393,35 @@ fn shell_execute(target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{file_command_lines, is_program, line_params, quoted_arg, shortcut_line};
+
+    /// What a child prints comes back through the pipe, also when something other than std starts it, as the token start does
+    /// (here CreateProcessW with inherited handles stands for the secondary logon service, which needs an elevated caller).
+    #[test]
+    fn the_output_of_a_process_started_with_our_pipe_is_read() {
+        use std::io::Read;
+        use windows_sys::Win32::System::Threading::{CreateProcessW, PROCESS_INFORMATION};
+        let where_exe = crate::system::system32().join("where.exe");
+        let started = super::reading_with(&where_exe, &["cmd.exe"], |line, si| {
+            let mut line = crate::wide(line);
+            // SAFETY: NUL-terminated buffers and structs of ours; the thread handle is closed, the process one is owned by Started.
+            unsafe {
+                let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+                if CreateProcessW(std::ptr::null(), line.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 1, super::NO_WINDOW, std::ptr::null(), std::ptr::null(), si, &mut pi) == 0 {
+                    return None;
+                }
+                windows_sys::Win32::Foundation::CloseHandle(pi.hThread);
+                Some(crate::proc::Started::own(pi.hProcess))
+            }
+        });
+        for started in [started, super::reading(&where_exe, &["cmd.exe"])] {
+            let (child, mut out) = started.expect("started");
+            let mut text = String::new();
+            out.read_to_string(&mut text).unwrap();
+            child.wait();
+            assert!(text.to_lowercase().contains(r"\cmd.exe"), "{text}");
+            assert_eq!(child.exit_code(), 0);
+        }
+    }
 
     #[test]
     fn a_bare_program_name_is_the_one_in_system32() {

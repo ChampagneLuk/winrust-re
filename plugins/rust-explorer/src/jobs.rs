@@ -22,11 +22,12 @@ pub struct Progress {
     cancel: AtomicBool, // Esc: packing and unpacking stop at the next step
     done: AtomicBool, // this job's own end: its ticker stops on it, not on RUNNING (a job that starts next sets that again)
     started: Instant,
+    shell: bool, // the shell's own copy: our cancel does not reach it (it has its own box and Cancel button)
 }
 
 impl Progress {
-    fn new(what: String) -> Arc<Progress> {
-        Arc::new(Progress { what, files: 0.into(), total_files: 0.into(), bytes: 0.into(), total_bytes: 0.into(), cancel: false.into(), done: false.into(), started: Instant::now() })
+    fn new(what: String, shell: bool) -> Arc<Progress> {
+        Arc::new(Progress { what, files: 0.into(), total_files: 0.into(), bytes: 0.into(), total_bytes: 0.into(), cancel: false.into(), done: false.into(), started: Instant::now(), shell })
     }
 
     fn cancelled(&self) -> bool {
@@ -59,11 +60,41 @@ pub fn busy() -> bool {
 }
 
 /// Asks the running job to stop: a copy stops inside the file it is on (what was copied before stays, a move deletes nothing), a pack
-/// or unpack removes its half-made archive or folder.
-pub fn cancel() {
-    if let Some(p) = JOB.lock().unwrap().as_ref() {
+/// or unpack removes its half-made archive or folder. The pastes that wait their turn are dropped (their files stay as they are, a cut
+/// stays on the clipboard). True when the job that runs ends by itself now (the shell's own copy does not).
+pub fn cancel() -> bool {
+    crate::files::drop_waiting();
+    JOB.lock().unwrap().as_ref().is_some_and(|p| {
         p.cancel.store(true, Relaxed);
+        !p.shell
+    })
+}
+
+/// The session ends: the job is asked to stop and given `wait` to do it, never longer. Nothing is lost whichever way it ends: a move
+/// deletes a source only after every file has arrived.
+pub fn stop_and_wait(wait: std::time::Duration) {
+    if cancel() {
+        let t = Instant::now();
+        while busy() && t.elapsed() < wait {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
+}
+
+/// Tests that use the process's one job (and the pastes that wait for it) take turns.
+#[cfg(test)]
+pub(crate) static TURN: Mutex<()> = Mutex::new(());
+
+/// A job that runs until it is cancelled or the sender is dropped.
+#[cfg(test)]
+pub(crate) fn hold(shell: bool) -> std::sync::mpsc::Sender<()> {
+    use std::sync::mpsc::RecvTimeoutError::Timeout;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    assert!(spawn(0, "held".into(), shell, move |p| {
+        while !p.cancelled() && rx.recv_timeout(std::time::Duration::from_millis(10)) == Err(Timeout) {}
+        Ok(())
+    }));
+    tx
 }
 
 /// Puts a job's thread into background mode: lowest disk priority, lower CPU and memory priority, so that a long copy does not starve
@@ -75,11 +106,11 @@ fn background_io() {
 }
 
 /// Runs `f` on a worker thread; its error (or None) is posted to `h` as WM_JOB (wp = Box<Option<String>>).
-fn spawn(h: isize, what: String, f: impl FnOnce(&Progress) -> Result<(), String> + Send + 'static) -> bool {
+fn spawn(h: isize, what: String, shell: bool, f: impl FnOnce(&Progress) -> Result<(), String> + Send + 'static) -> bool {
     if RUNNING.swap(true, Relaxed) {
         return false;
     }
-    let p = Progress::new(what);
+    let p = Progress::new(what, shell);
     *JOB.lock().unwrap() = Some(p.clone());
     let ticker = std::thread::spawn({
         let p = p.clone();
@@ -388,7 +419,7 @@ fn with_cache_if_refused(dst: &Path, raw: bool, p: &Progress, mut copy: impl FnM
 pub fn shell_transfer(h: isize, from: Vec<PathBuf>, to: PathBuf, cut: bool) -> bool {
     use windows::Win32::{Foundation::E_ABORT, System::Ole::{OleInitialize, OleUninitialize}};
     let what = if cut { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制") }.to_string();
-    spawn(h, what, move |_| {
+    spawn(h, what, true, move |_| {
         unsafe { OleInitialize(None) }.map_err(|e| e.message())?; // the shell's boxes want a COM apartment of their own
         let r = crate::sh::fileop(h as _, if cut { crate::sh::Op::Move } else { crate::sh::Op::Copy }, &from, &to);
         crate::undo::record_unsupported(); // it merges folders: file by file, with the shell's own answers; no way back from here
@@ -401,7 +432,7 @@ pub fn shell_transfer(h: isize, from: Vec<PathBuf>, to: PathBuf, cut: bool) -> b
 /// only when every file arrived.
 pub fn copy(h: isize, from: Vec<PathBuf>, to: PathBuf, then_delete: bool) -> bool {
     let what = if then_delete { t!("Перемещение", "Moving", ja: "移動中", pt: "Movendo", zh: "正在移动") } else { t!("Копирование", "Copying", ja: "コピー中", pt: "Copiando", zh: "正在复制") }.to_string();
-    spawn(h, what, move |p| match copy_placed(&from, &to, then_delete, p) {
+    spawn(h, what, false, move |p| match copy_placed(&from, &to, then_delete, p) {
         // what it made is remembered for Ctrl+Z; one that failed or was cancelled may have left half of it: no undo past that
         Ok(placed) => {
             if then_delete { crate::undo::record_moved(placed) } else { crate::undo::record_copied(placed) }
@@ -555,7 +586,7 @@ const PAR_MAX: u64 = 64 << 20;
 
 pub fn zip(h: isize, from: Vec<PathBuf>, dest: PathBuf) -> bool {
     let what = tf!("Упаковка {}", "Packing {}", ja: "{} を圧縮中", pt: "Compactando {}", zh: "正在压缩 {}", dest.file_name().unwrap_or_default().to_string_lossy());
-    spawn(h, what, move |p| { crate::undo::record_unsupported(); zip_now(&from, &dest, p).or_else(|e| if p.cancelled() { Ok(()) } else { Err(e) }) })
+    spawn(h, what, false, move |p| { crate::undo::record_unsupported(); zip_now(&from, &dest, p).or_else(|e| if p.cancelled() { Ok(()) } else { Err(e) }) })
 }
 
 /// Archive name of an entry: forward slashes, as ZIP wants.
@@ -637,7 +668,7 @@ pub fn is_archive(p: &Path) -> bool {
 /// Unpacks each archive into a new folder named after it, next to it.
 pub fn extract(h: isize, archives: Vec<PathBuf>, dir: PathBuf) -> bool {
     let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", archives.iter().map(|a| a.file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>().join(", "));
-    spawn(h, what, move |p| { crate::undo::record_unsupported(); extract_now(&archives, &dir, p) })
+    spawn(h, what, false, move |p| { crate::undo::record_unsupported(); extract_now(&archives, &dir, p) })
 }
 
 fn extract_now(archives: &[PathBuf], dir: &Path, p: &Progress) -> Result<(), String> {
@@ -661,7 +692,7 @@ fn extract_now(archives: &[PathBuf], dir: &Path, p: &Progress) -> Result<(), Str
 /// its end, with any error, reaches the window like any other job's.
 pub fn extract_selected(h: isize, archive: PathBuf, names: Vec<String>, want: PathBuf) -> bool {
     let what = tf!("Распаковка {}", "Extracting {}", ja: "{} を展開中", pt: "Extraindo {}", zh: "正在解压 {}", archive.file_name().unwrap_or_default().to_string_lossy());
-    spawn(h, what, move |_| { crate::undo::record_unsupported(); extract_selected_now(&archive, &names, &want) })
+    spawn(h, what, false, move |_| { crate::undo::record_unsupported(); extract_selected_now(&archive, &names, &want) })
 }
 
 fn extract_selected_now(archive: &Path, names: &[String], want: &Path) -> Result<(), String> {
@@ -687,7 +718,7 @@ impl std::io::Read for Stoppable<'_> {
 /// Entry names that would land outside `out` are refused (zip-slip).
 #[cfg(test)]
 fn extract_one(archive: &Path, out: &Path) -> Result<(), String> {
-    extract_with(archive, out, &Progress::new(String::new()))
+    extract_with(archive, out, &Progress::new(String::new(), false))
 }
 
 fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> {
@@ -776,7 +807,7 @@ mod tests {
         fs::create_dir(d.join("sub")).unwrap();
         let from = vec![d.join("a.txt"), d.join("sub")];
         assert!(!clashes(&from, &d));
-        copy_now(&from, &d, false, &Progress::new(String::new())).unwrap();
+        copy_now(&from, &d, false, &Progress::new(String::new(), false)).unwrap();
         assert_eq!(fs::read_to_string(d.join("a (2).txt")).unwrap(), "x");
         assert!(d.join("sub (2)").is_dir());
         let _ = fs::remove_dir_all(&d);
@@ -794,7 +825,7 @@ mod tests {
         fs::write(d.join("x/sub/one.txt"), "one").unwrap();
         fs::write(d.join("y/sub/two.txt"), "two").unwrap();
         let from: Vec<PathBuf> = ["x/a.txt", "y/a.txt", "x/Photo.jpg", "y/photo.jpg", "x/sub", "y/sub"].iter().map(|p| d.join(p)).collect();
-        let placed = copy_placed(&from, &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+        let placed = copy_placed(&from, &d.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
         let read = |p: &str| fs::read_to_string(d.join("dst").join(p)).unwrap();
         assert_eq!((read("a.txt"), read("a (2).txt")), ("first".into(), "second".into()));
         assert_eq!((read("Photo.jpg"), read("photo (2).jpg")), ("big".into(), "small".into()));
@@ -802,7 +833,7 @@ mod tests {
         let targets: std::collections::HashSet<String> = placed.iter().map(|p| p.1.to_string_lossy().to_lowercase()).collect();
         assert_eq!(targets.len(), from.len(), "the undo journal gets one place for each source");
         // and in an archive they are two entries, not one name twice
-        zip_now(&from, &d.join("out.zip"), &Progress::new(String::new())).unwrap();
+        zip_now(&from, &d.join("out.zip"), &Progress::new(String::new(), false)).unwrap();
         extract_one(&d.join("out.zip"), &d.join("back")).unwrap();
         assert_eq!(fs::read_to_string(d.join("back/a (2).txt")).unwrap(), "second");
         assert!(d.join("back/sub (2)/two.txt").is_file());
@@ -824,7 +855,7 @@ mod tests {
         assert!(!can_fast_copy(std::slice::from_ref(&alias), &sub), "the source is the junction");
         assert!(can_fast_copy(from, &d.join("other")) && can_fast_copy(&[src.join("keep.txt")], &sub), "no folder into itself here");
         // the copier and the shell's operation refuse on their own, before anything is touched
-        assert!(copy_now(from, &alias.join("sub"), true, &Progress::new(String::new())).is_err());
+        assert!(copy_now(from, &alias.join("sub"), true, &Progress::new(String::new(), false)).is_err());
         assert!(crate::sh::fileop(std::ptr::null_mut(), crate::sh::Op::Move, from, &alias.join("sub")).is_err());
         assert_eq!(fs::read_to_string(src.join("keep.txt")).unwrap(), "safe");
         assert_eq!(fs::read_dir(&sub).unwrap().count(), 0);
@@ -843,7 +874,7 @@ mod tests {
         attrib("+h", d.join("src/a"));
         attrib("+r", d.join("src/a/b"));
         attrib("+s", d.join("src/a/b"));
-        copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new())).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new(), false)).unwrap();
         assert!(!d.join("src").exists(), "nothing is left behind");
         let marks = |p: &str| fs::metadata(d.join("dst").join(p)).unwrap().file_attributes() & 0x7;
         assert_eq!((marks("src/one.txt"), marks("src/a"), marks("src/a/b"), marks("src")), (0x1, 0x2, 0x5, 0));
@@ -859,7 +890,7 @@ mod tests {
         let d = tmp("copy");
         tree(&d);
         fs::create_dir(d.join("dst")).unwrap();
-        let p = Progress::new(String::new());
+        let p = Progress::new(String::new(), false);
         copy_now(&[d.join("src")], &d.join("dst"), false, &p).unwrap();
         assert_eq!(fs::read_to_string(d.join("dst/src/one.txt")).unwrap(), "hello");
         assert_eq!(fs::read(d.join("dst/src/a/two.bin")).unwrap().len(), 300_000);
@@ -867,7 +898,7 @@ mod tests {
         assert_eq!((p.files.load(Relaxed), p.total_files.load(Relaxed)), (3, 3));
         assert_eq!(p.bytes.load(Relaxed), p.total_bytes.load(Relaxed));
         // again: the existing name gets " (2)", and as a move the source goes away
-        copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new())).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new(), false)).unwrap();
         assert!(d.join("dst/src (2)/a/two.bin").is_file() && !d.join("src").exists());
         assert!(!can_fast_copy(&[d.join("dst")], &d.join("dst/src")), "into itself");
         let _ = fs::remove_dir_all(&d);
@@ -884,7 +915,7 @@ mod tests {
         let f = fs::File::create(&src).unwrap();
         f.set_len(size).unwrap();
         drop(f);
-        let p = Progress::new(String::new());
+        let p = Progress::new(String::new(), false);
         copy_file(&src, &d.join("copy.bin"), size, true, &p).unwrap();
         assert_eq!(fs::metadata(d.join("copy.bin")).unwrap().len(), size);
         let _ = fs::remove_dir_all(&d);
@@ -894,7 +925,7 @@ mod tests {
     fn a_refused_unbuffered_copy_is_made_through_the_cache_and_never_removes_what_was_there() {
         let d = tmp("refused");
         let dst = d.join("big.bin");
-        let p = Progress::new(String::new());
+        let p = Progress::new(String::new(), false);
         // the card: no unbuffered I/O, and it leaves a half file behind
         let card = |raw: bool| {
             if raw {
@@ -923,7 +954,7 @@ mod tests {
         tree(&d);
         fs::create_dir(d.join("dst")).unwrap();
         // cancelled before it starts: nothing is copied, nothing deleted, the answer is an error (so a cut stays on the clipboard)
-        let p = Progress::new(String::new());
+        let p = Progress::new(String::new(), false);
         p.cancel.store(true, Relaxed);
         let r = copy_now(&[d.join("src")], &d.join("dst"), true, &p);
         assert_eq!(r, Err("Отменено".to_string()), "tests run in Russian");
@@ -935,7 +966,7 @@ mod tests {
         assert!(copy_file(&src, &dst, 8 << 20, false, &p).is_err());
         assert!(!dst.exists(), "Windows deletes the half-written file");
         // not cancelled: the same call works
-        assert!(copy_file(&src, &dst, 8 << 20, false, &Progress::new(String::new())).is_ok());
+        assert!(copy_file(&src, &dst, 8 << 20, false, &Progress::new(String::new(), false)).is_ok());
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -951,7 +982,7 @@ mod tests {
         fs::write(deep.join("file.txt"), "deep hello").unwrap();
         assert!(deep.join("file.txt").as_os_str().len() > 300, "the test needs a path past MAX_PATH");
         fs::create_dir(d.join("dst")).unwrap();
-        let p = Progress::new(String::new());
+        let p = Progress::new(String::new(), false);
         copy_now(&[d.join("src")], &d.join("dst"), true, &p).unwrap(); // a move across drives: copy, then delete the source
         let back = deep.strip_prefix(&d).unwrap().to_path_buf();
         assert_eq!(fs::read_to_string(d.join("dst").join(back).join("file.txt")).unwrap(), "deep hello");
@@ -968,18 +999,18 @@ mod tests {
         tree(&d);
         fs::write(d.join("out.zip"), "theirs").unwrap();
         // a pack that fails (the source is gone): its own half-made archive is removed, theirs stays
-        assert!(zip_now(&[d.join("missing")], &d.join("out.zip"), &Progress::new(String::new())).is_err());
+        assert!(zip_now(&[d.join("missing")], &d.join("out.zip"), &Progress::new(String::new(), false)).is_err());
         assert_eq!(fs::read_to_string(d.join("out.zip")).unwrap(), "theirs");
         assert!(!d.join("out (2).zip").exists(), "the failed pack's file is gone");
         // a pack that works goes to the next name
-        zip_now(&[d.join("src")], &d.join("out.zip"), &Progress::new(String::new())).unwrap();
+        zip_now(&[d.join("src")], &d.join("out.zip"), &Progress::new(String::new(), false)).unwrap();
         assert_eq!(fs::read_to_string(d.join("out.zip")).unwrap(), "theirs");
         assert!(fs::metadata(d.join("out (2).zip")).unwrap().len() > 100);
         // a cancelled unpack removes the folder it made, not the folder that took its name meanwhile
         fs::copy(d.join("out (2).zip"), d.join("pack.zip")).unwrap();
         fs::create_dir_all(d.join("pack")).unwrap();
         fs::write(d.join("pack/keep.txt"), "theirs").unwrap();
-        let p = Progress::new(String::new());
+        let p = Progress::new(String::new(), false);
         p.cancel.store(true, Relaxed);
         extract_now(&[d.join("pack.zip")], &d, &p).unwrap(); // a cancel is not an error
         assert_eq!(fs::read_to_string(d.join("pack/keep.txt")).unwrap(), "theirs");
@@ -995,7 +1026,7 @@ mod tests {
         let mut entries = vec![];
         walk(&d.join("src"), PathBuf::from("src"), &mut entries).unwrap();
         fs::create_dir(d.join("dst")).unwrap();
-        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
         fs::write(d.join("src/a/late.txt"), "made after the scan").unwrap();
         fs::write(d.join("src/one.txt"), "hello, and more than it was").unwrap(); // grew after the scan
         let stayed = remove_moved(&entries, &d.join("dst"));
@@ -1010,7 +1041,7 @@ mod tests {
         let mut e2 = vec![];
         walk(&d2.join("src"), PathBuf::from("src"), &mut e2).unwrap();
         fs::create_dir(d2.join("dst")).unwrap();
-        copy_now(&[d2.join("src")], &d2.join("dst"), false, &Progress::new(String::new())).unwrap();
+        copy_now(&[d2.join("src")], &d2.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
         assert!(remove_moved(&e2, &d2.join("dst")).is_empty() && !d2.join("src").exists());
         let _ = fs::remove_dir_all(&d);
         let _ = fs::remove_dir_all(&d2);
@@ -1023,7 +1054,7 @@ mod tests {
         fs::create_dir(d.join("dst")).unwrap();
         let mut entries = vec![];
         walk(&d.join("src"), PathBuf::from("src"), &mut entries).unwrap();
-        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+        copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
         fs::write(d.join("src/one.txt"), "HELLO").unwrap(); // the same five bytes, new content
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         fs::File::options().write(true).open(d.join("src/one.txt")).unwrap().set_modified(later).unwrap();
@@ -1042,7 +1073,7 @@ mod tests {
         let d = tmp("some");
         tree(&d);
         let z = d.join("t.zip");
-        zip_now(&[d.join("src")], &z, &Progress::new(String::new())).unwrap();
+        zip_now(&[d.join("src")], &z, &Progress::new(String::new(), false)).unwrap();
         extract_selected_now(&z, &["src/one.txt".to_string()], &d.join("t")).unwrap();
         assert_eq!(fs::read_to_string(d.join("t/one.txt")).unwrap(), "hello");
         // a damaged archive: an error comes back, and the folder that was made is not left empty
@@ -1086,7 +1117,7 @@ mod tests {
             let to = dst.join(round.to_string());
             fs::create_dir(&to).unwrap();
             let t = Instant::now();
-            copy_now(std::slice::from_ref(&src), &to, false, &Progress::new(String::new())).unwrap();
+            copy_now(std::slice::from_ref(&src), &to, false, &Progress::new(String::new(), false)).unwrap();
             let mut made = vec![];
             walk(&to, PathBuf::new(), &mut made).unwrap();
             for f in made.iter().filter(|e| e.2.is_some()) {
@@ -1105,7 +1136,7 @@ mod tests {
         let d = tmp("zip");
         tree(&d);
         let z = d.join("out.zip");
-        zip_now(&[d.join("src")], &z, &Progress::new(String::new())).unwrap();
+        zip_now(&[d.join("src")], &z, &Progress::new(String::new(), false)).unwrap();
         extract_one(&z, &d.join("back")).unwrap();
         assert_eq!(fs::read_to_string(d.join("back/src/one.txt")).unwrap(), "hello");
         assert_eq!(fs::read(d.join("back/src/a/two.bin")).unwrap(), vec![7u8; 300_000]);
@@ -1121,7 +1152,7 @@ mod tests {
         let d = tmp("xzip");
         tree(&d);
         let z = d.join("ours.zip");
-        zip_now(&[d.join("src")], &z, &Progress::new(String::new())).unwrap();
+        zip_now(&[d.join("src")], &z, &Progress::new(String::new(), false)).unwrap();
         let mut a = zip::ZipArchive::new(fs::File::open(&z).unwrap()).unwrap();
         let mut two = vec![];
         a.by_name("src/a/two.bin").unwrap().read_to_end(&mut two).unwrap(); // the crate checks the CRC itself
@@ -1169,7 +1200,7 @@ mod tests {
             extract_one(&d.join(a), &out).unwrap();
             let read = |n: &str| fs::read_to_string(out.join("dir").join(n)).unwrap();
             assert_eq!((read("a.txt"), read("A (2).txt")), ("first".into(), "second".into()), "{a}");
-            let p = Progress::new(String::new());
+            let p = Progress::new(String::new(), false);
             p.cancel.store(true, Relaxed);
             extract_now(&[d.join(a)], &d, &p).unwrap(); // a cancel is not an error
             assert!(!d.join("t").exists(), "{a}: nothing is left of a cancelled unpack");
@@ -1204,7 +1235,7 @@ mod tests {
         let d = tmp("live");
         let z = d.join("live.zip");
         let t = Instant::now();
-        zip_now(std::slice::from_ref(&src), &z, &Progress::new(String::new())).unwrap();
+        zip_now(std::slice::from_ref(&src), &z, &Progress::new(String::new(), false)).unwrap();
         let mut files = vec![];
         walk(&src, PathBuf::new(), &mut files).unwrap();
         let raw: u64 = files.iter().filter_map(|e| e.2).sum();
@@ -1263,10 +1294,10 @@ mod tests {
         fs::create_dir(d.join("dst")).unwrap();
         let made = winrust_common::system::tool("cmd").arg("/c").arg("mklink").arg("/J").arg(d.join("src/jn")).arg(d.join("dst")).output().is_ok_and(|o| o.status.success());
         if made {
-            let e = copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new())).unwrap_err();
+            let e = copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new(), false)).unwrap_err();
             assert!(e.contains("jn") && d.join("src/one.txt").is_file() && !d.join("dst/src").exists(), "{e}");
             // a plain copy still goes on, without the link
-            copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new())).unwrap();
+            copy_now(&[d.join("src")], &d.join("dst"), false, &Progress::new(String::new(), false)).unwrap();
             assert!(d.join("dst/src/one.txt").is_file() && !d.join("dst/src/jn").exists());
             let _ = fs::remove_dir(d.join("src/jn")); // the junction itself, not what it points at
         }

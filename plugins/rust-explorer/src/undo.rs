@@ -1,10 +1,12 @@
 //! Ctrl+Z / Ctrl+Y for the file operations this program does (file manager and desktop): rename, move, copy, a new folder or file,
 //! delete to the Recycle Bin. The history is in memory, one for the process.
 //!
-//! The rule is that an undo never loses data. Before it touches anything it looks at every item: what is gone is dropped from the
-//! history with a note, what changed since (size or time of the item the operation made) or what stands in the way is refused with a
-//! message and stays in the history. A move is never made over something, a copy is sent to the Recycle Bin (the shell's delete,
-//! never past it), a made folder or file is removed only when still empty, a deleted item is restored only to a free place.
+//! The rule is that an undo never loses data. Before it touches anything it looks at every item: what can never be undone any more
+//! (gone, or changed since: size or time of the item the operation made) is told once and dropped from the history, so that it does
+//! not stand before the older ones for ever; what only stands in the way (a taken name, a file in use) is refused with a message and
+//! stays. A move is never made over something, a copy is sent to the Recycle Bin (the shell's delete, never past it), so is a made
+//! file that has something in it and is as it was made (a shortcut, a file from a template); an empty made folder or file is
+//! removed; a deleted item is restored only to a free place.
 //!
 //! Every action has its inverse (a move's is the move back, a copy's is the copy made again), so a redo is the undo of what an undo
 //! left, and the same code does both. What cannot be reversed (a merge of folders, a delete for good, an unpack) clears the history and
@@ -53,8 +55,9 @@ pub struct Pair {
 pub enum Action {
     /// Undo: `to` goes back to `from`. Its inverse is the same with the two swapped.
     Move(Vec<Pair>),
-    /// A new folder or file. Undo removes it (only when empty), the inverse makes it again.
-    Made { path: PathBuf, dir: bool },
+    /// A new folder or file. Undo removes an empty one (the inverse makes it again); a file with something in it goes to the Recycle
+    /// Bin, when it is still as `seen` (the inverse restores it).
+    Made { path: PathBuf, dir: bool, seen: Option<Seen> },
     Gone { path: PathBuf, dir: bool },
     /// Undo: the copies go to the Recycle Bin. The inverse copies them again.
     Copied(Vec<Pair>),
@@ -145,9 +148,9 @@ pub fn record_rename(from: &Path, to: &Path) {
     }
 }
 
-/// A new, empty folder or file.
+/// A new folder or file: empty, or a shortcut or a file from a template (recorded once it is written and closed).
 pub fn record_made(path: &Path, dir: bool) {
-    history().record(Action::Made { path: path.to_path_buf(), dir });
+    history().record(Action::Made { path: path.to_path_buf(), dir, seen: Seen::of(path) });
 }
 
 /// Something that cannot be undone was done: the history before it is dropped.
@@ -342,7 +345,7 @@ fn move_back(h: *mut c_void, p: &Pair) -> Step<Pair> {
     let (cur, want) = (&p.to, &p.from);
     let Some(now) = Seen::of(cur) else { return Step::Stale(missing_text(cur)) };
     if p.seen.as_ref().is_some_and(|s| *s != now) {
-        return Step::Refused(changed_text(cur));
+        return Step::Stale(changed_text(cur));
     }
     let case_only = lower(cur) == lower(want); // Foo -> foo may be the same file under another spelling: NTFS decides (move_new)
     if !case_only && exists(want) {
@@ -373,10 +376,10 @@ fn uncopy(h: *mut c_void, p: &Pair) -> Step<Pair> {
     let dst = &p.to;
     let Some(now) = Seen::of(dst) else { return Step::Stale(missing_text(dst)) };
     if p.seen.as_ref().is_some_and(|s| *s != now) {
-        return Step::Refused(changed_text(dst));
+        return Step::Stale(changed_text(dst));
     }
     if recycle::bin_folder_of(dst).is_none() {
-        return Step::Refused(no_bin_text(dst));
+        return Step::Stale(no_bin_text(dst));
     }
     match sh::fileop(h, sh::Op::Delete, std::slice::from_ref(dst), &PathBuf::new()) {
         Ok(()) if !exists(dst) => Step::Done(p.clone()),
@@ -402,16 +405,17 @@ fn copy_again(h: *mut c_void, p: &Pair) -> Step<Pair> {
     }
 }
 
-/// Removes a folder or file that "New folder" / "New text document" made: never one that has been filled in or turned into a link
-/// since, and one that is gone already needs nothing.
-fn remove_made(path: &Path) -> Step<()> {
+/// Removes an empty folder or file that was made here: never one that has been filled in or turned into a link since, and one that is
+/// gone already needs nothing. `Done(true)`: a file with something in it that is still as it was made, to be sent to the Recycle Bin
+/// (nothing has been done to it).
+fn remove_made(path: &Path, seen: Option<&Seen>) -> Step<bool> {
     let md = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Step::Stale(missing_text(path)),
         Err(e) => return Step::Refused(failed_text(path, &e)),
     };
     let kind = md.file_type();
-    let keep = |why: String| Step::Refused(format!("{}: {why}", path.display()));
+    let keep = |why: String| Step::Stale(format!("{}: {why}", path.display()));
     if kind.is_symlink() {
         return keep(t!("теперь это ссылка", "it is a link now").into());
     }
@@ -423,10 +427,12 @@ fn remove_made(path: &Path) -> Step<()> {
         }
     } else if kind.is_file() && md.len() == 0 {
         fs::remove_file(path)
+    } else if kind.is_file() && seen.is_some_and(|s| Seen::of(path).as_ref() == Some(s)) {
+        return if recycle::bin_folder_of(path).is_some() { Step::Done(true) } else { Step::Stale(no_bin_text(path)) };
     } else {
         return keep(t!("файл уже изменён", "the file has been changed").into());
     };
-    r.map_or_else(|e| Step::Refused(failed_text(path, &e)), Step::Done)
+    r.map_or_else(|e| Step::Refused(failed_text(path, &e)), |()| Step::Done(false))
 }
 
 fn make_again(path: &Path, dir: bool) -> Step<()> {
@@ -468,14 +474,21 @@ fn reverse(h: *mut c_void, a: Action) -> Reversed {
             let (d, l, n) = each(&pairs, |p| copy_again(h, p));
             (r.done, r.left, r.notes) = (some(d).map(Action::Copied), some(l).map(Action::Uncopied), n);
         }
-        Action::Made { path, dir } => match remove_made(&path) {
-            Step::Done(()) => r.done = Some(Action::Gone { path, dir }),
+        Action::Made { path, dir, seen } => match remove_made(&path, seen.as_ref()) {
+            Step::Done(false) => r.done = Some(Action::Gone { path, dir }),
+            Step::Done(true) => {
+                // the same as deleting again what an undone delete brought back: the redo restores it from the bin
+                r = reverse(h, Action::Unbinned(vec![path.clone()]));
+                if r.left.is_some() {
+                    r.left = Some(Action::Made { path, dir, seen });
+                }
+            }
             Step::Stale(n) => r.notes.push(n),
-            Step::Refused(n) => (r.left, r.notes) = (Some(Action::Made { path, dir }), vec![n]),
-            Step::Cancel => r.left = Some(Action::Made { path, dir }),
+            Step::Refused(n) => (r.left, r.notes) = (Some(Action::Made { path, dir, seen }), vec![n]),
+            Step::Cancel => r.left = Some(Action::Made { path, dir, seen }),
         },
         Action::Gone { path, dir } => match make_again(&path, dir) {
-            Step::Done(()) => r.done = Some(Action::Made { path, dir }),
+            Step::Done(()) => r.done = Some(Action::Made { seen: Seen::of(&path), path, dir }),
             Step::Stale(n) => r.notes.push(n),
             Step::Refused(n) => (r.left, r.notes) = (Some(Action::Gone { path, dir }), vec![n]),
             Step::Cancel => r.left = Some(Action::Gone { path, dir }),
@@ -493,7 +506,6 @@ fn reverse(h: *mut c_void, a: Action) -> Reversed {
                     notes.push(missing_text(&p));
                 } else if recycle::bin_folder_of(&p).is_none() {
                     notes.push(no_bin_text(&p));
-                    stay.push(p);
                 } else {
                     live.push(p);
                 }
@@ -520,6 +532,10 @@ fn reverse(h: *mut c_void, a: Action) -> Reversed {
 }
 
 fn step(h: *mut c_void, undo: bool) -> Result<String, String> {
+    // a copy is in the history only when it has ended: Ctrl+Z now would undo something older than what runs
+    if jobs::busy() || crate::waiting() > 0 {
+        return Err(t!("Дождитесь конца операции с файлами", "Wait for the file operation to finish", ja: "ファイル操作が終わるまでお待ちください", pt: "Aguarde a operação de arquivos terminar", zh: "请等待文件操作完成").into());
+    }
     if BUSY.swap(true, Relaxed) {
         return Err(t!("Подождите: предыдущая отмена ещё идёт", "Wait: the last undo is still running").into());
     }
@@ -601,7 +617,7 @@ mod tests {
     #[test]
     fn a_new_operation_ends_the_redo_and_the_history_is_capped() {
         let mut h = History::new();
-        let a = || Action::Made { path: PathBuf::from("x"), dir: true };
+        let a = || Action::Made { path: PathBuf::from("x"), dir: true, seen: None };
         h.record(a());
         h.keep_redo(a());
         assert_eq!(h.redo.len(), 1);
@@ -616,11 +632,11 @@ mod tests {
     #[test]
     fn what_cannot_be_undone_drops_the_history_and_is_told_once() {
         let mut h = History::new();
-        h.record(Action::Made { path: PathBuf::from("x"), dir: false });
+        h.record(Action::Made { path: PathBuf::from("x"), dir: false, seen: None });
         h.unsupported();
         assert!(h.undo.is_empty() && h.redo.is_empty() && h.blocked);
         // a new one after it is undone, and then the way back stops: the next Ctrl+Z says why instead of undoing something older
-        h.record(Action::Made { path: PathBuf::from("y"), dir: false });
+        h.record(Action::Made { path: PathBuf::from("y"), dir: false, seen: None });
         assert_eq!(h.undo.len(), 1);
         assert!(h.blocked);
     }
@@ -644,6 +660,53 @@ mod tests {
         assert!(step_in(&h, NO_WINDOW, true).is_err(), "the unsupported one: told, and nothing older is touched");
         assert!(d.join("b.txt").is_file());
         assert!(step_in(&h, NO_WINDOW, true).is_ok(), "told once");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ctrl_z_and_ctrl_y_refuse_while_a_job_runs_and_touch_nothing() {
+        let _turn = jobs::TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let d = tmp("busy");
+        let p = d.join("New folder");
+        fs::create_dir(&p).unwrap();
+        record_made(&p, true);
+        let held = jobs::hold(false);
+        assert!(undo(NO_WINDOW).is_err(), "Ctrl+Z must not undo an older operation while this one runs");
+        assert!(redo(NO_WINDOW).is_err());
+        assert!(p.is_dir(), "nothing was touched");
+        drop(held);
+        while jobs::busy() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_cannot_be_undone_any_more_is_told_once_and_the_older_ones_are_reached() {
+        let d = tmp("unblock");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        let h = Mutex::new(History::new());
+        let older = moved(&d.join("a.txt"), &d.join("b.txt"));
+        locked(&h).record(older);
+        fs::write(d.join("New thing.txt"), "typed since").unwrap();
+        locked(&h).record(Action::Made { path: d.join("New thing.txt"), dir: false, seen: None });
+        assert!(step_in(&h, NO_WINDOW, true).is_err(), "told");
+        assert!(step_in(&h, NO_WINDOW, true).is_ok() && d.join("a.txt").is_file(), "the older one is not blocked for ever");
+        assert!(d.join("New thing.txt").is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_shortcut_or_a_templates_file_that_is_as_made_goes_to_the_bin_and_a_changed_one_stays() {
+        let d = tmp("madefull");
+        let p = d.join("a - Shortcut.lnk");
+        fs::write(&p, "made with something in it").unwrap();
+        let seen = Seen::of(&p);
+        assert!(matches!(remove_made(&p, seen.as_ref()), Step::Done(true)), "not refused: it is the file that was made");
+        assert!(p.is_file(), "nothing is deleted past the Recycle Bin");
+        fs::write(&p, "worked on since").unwrap();
+        assert!(matches!(remove_made(&p, seen.as_ref()), Step::Stale(_)));
+        assert!(p.is_file());
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -716,8 +779,8 @@ mod tests {
         fs::write(d.join("a.txt"), "12345").unwrap();
         let act = moved(&d.join("a.txt"), &d.join("to").join("a.txt"));
         fs::write(d.join("to").join("a.txt"), "12345678 edited since").unwrap();
-        let r = reverse(NO_WINDOW, act.clone());
-        assert!(r.done.is_none() && r.left == Some(act) && r.notes.len() == 1);
+        let r = reverse(NO_WINDOW, act);
+        assert!(r.done.is_none() && r.left.is_none() && r.notes.len() == 1, "it can never be undone: told once, dropped");
         assert!(d.join("to").join("a.txt").is_file() && !d.join("a.txt").exists());
         let _ = fs::remove_dir_all(&d);
     }
@@ -764,14 +827,13 @@ mod tests {
         let d = tmp("made");
         let p = d.join("New folder");
         fs::create_dir(&p).unwrap();
-        let r = reverse(NO_WINDOW, Action::Made { path: p.clone(), dir: true });
+        let r = reverse(NO_WINDOW, Action::Made { path: p.clone(), dir: true, seen: None });
         assert!(r.notes.is_empty() && !p.exists());
         let r = reverse(NO_WINDOW, r.done.unwrap());
         assert!(r.notes.is_empty() && p.is_dir(), "the redo makes it again");
         fs::write(p.join("x.txt"), "x").unwrap();
-        let act = r.done.unwrap();
-        let r = reverse(NO_WINDOW, act.clone());
-        assert!(r.left == Some(act) && p.join("x.txt").is_file(), "a folder with something in it is not removed");
+        let r = reverse(NO_WINDOW, r.done.unwrap());
+        assert!(r.left.is_none() && r.notes.len() == 1 && p.join("x.txt").is_file(), "a folder with something in it is not removed");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -780,11 +842,13 @@ mod tests {
         let d = tmp("madefile");
         let p = d.join("New text document.txt");
         fs::write(&p, "").unwrap();
-        let r = reverse(NO_WINDOW, Action::Made { path: p.clone(), dir: false });
+        let made = || Action::Made { path: p.clone(), dir: false, seen: Seen::of(&p) };
+        let empty = made();
+        let r = reverse(NO_WINDOW, empty.clone());
         assert!(r.notes.is_empty() && !p.exists());
         fs::write(&p, "typed since").unwrap();
-        let r = reverse(NO_WINDOW, Action::Made { path: p.clone(), dir: false });
-        assert!(r.left.is_some() && p.is_file(), "a file that has text in it stays");
+        let r = reverse(NO_WINDOW, empty);
+        assert!(r.left.is_none() && r.notes.len() == 1 && p.is_file(), "a file that has text in it stays");
         // redo of a removal never replaces a file that took the place
         let r = reverse(NO_WINDOW, Action::Gone { path: p.clone(), dir: false });
         assert!(r.left.is_some());
@@ -799,8 +863,8 @@ mod tests {
         fs::write(d.join("a (2).txt"), "orig").unwrap();
         let act = Action::Copied(pairs_of(vec![(d.join("a.txt"), d.join("a (2).txt"))]));
         fs::write(d.join("a (2).txt"), "orig and more").unwrap();
-        let r = reverse(NO_WINDOW, act.clone());
-        assert!(r.done.is_none() && r.left == Some(act) && r.notes.len() == 1);
+        let r = reverse(NO_WINDOW, act);
+        assert!(r.done.is_none() && r.left.is_none() && r.notes.len() == 1);
         assert_eq!(fs::read_to_string(d.join("a (2).txt")).unwrap(), "orig and more");
         // the redo of an undone copy: the copy is there again (taken) or the source is gone: no shell is asked
         let again = Action::Uncopied(pairs_of(vec![(d.join("a.txt"), d.join("a (2).txt"))]));

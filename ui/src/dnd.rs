@@ -83,9 +83,11 @@ impl Target {
         let mut ok = false;
         let mut fx = DropFx::Copy;
         if !paths.is_empty() {
+            let (ctrl, shift, alt) = (k.0 & 8 != 0, k.0 & 4 != 0, k.0 & 0x20 != 0); // MK_CONTROL, MK_SHIFT, MK_ALT
             event(self.hwnd as _, |h| {
+                h.core.app.drag_keys(ctrl, shift, alt);
                 ok = h.core.drag_over(&paths, x, y);
-                fx = h.core.app.drag_effect(&paths, k.0 & 8 != 0, k.0 & 4 != 0); // MK_CONTROL, MK_SHIFT
+                fx = h.core.app.drag_effect(&paths, ctrl, shift);
                 None
             });
         }

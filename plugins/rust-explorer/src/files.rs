@@ -275,6 +275,16 @@ struct Queued { h: isize, paths: Vec<PathBuf>, dir: PathBuf, cut: bool }
 
 static QUEUE: std::sync::Mutex<Vec<Queued>> = std::sync::Mutex::new(Vec::new());
 
+/// How many pastes wait for the running job.
+pub(crate) fn waiting() -> usize {
+    QUEUE.lock().unwrap().len()
+}
+
+/// Forgets the pastes that wait (Cancel, the window closing). Nothing of theirs was touched yet.
+pub(crate) fn drop_waiting() {
+    QUEUE.lock().unwrap().clear();
+}
+
 /// A cut of exactly these is being moved, or waits for its turn.
 fn on_its_way(paths: &[PathBuf]) -> bool {
     *PENDING_CUT.lock().unwrap() == paths || QUEUE.lock().unwrap().iter().any(|q| q.cut && q.paths == paths)
@@ -566,6 +576,43 @@ mod tests {
         assert!(!super::clears_cut(&pending, true, None));
     }
 
+    #[test]
+    fn cancel_drops_the_pastes_that_wait_and_nothing_starts_after_it() {
+        let _turn = jobs::TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let d = env::temp_dir().join(format!("rx-cancelq-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("dst")).unwrap();
+        fs::write(d.join("a.txt"), "a").unwrap();
+        let held = jobs::hold(false);
+        QUEUE.lock().unwrap().push(Queued { h: 0, paths: vec![d.join("a.txt")], dir: d.join("dst"), cut: true });
+        assert_eq!(waiting(), 1);
+        assert!(jobs::cancel(), "our own job stops by itself");
+        assert_eq!(waiting(), 0);
+        let t = std::time::Instant::now();
+        while jobs::busy() && t.elapsed().as_secs() < 10 { std::thread::sleep(std::time::Duration::from_millis(20)); }
+        cut_finished(false);
+        assert!(!jobs::busy() && d.join("a.txt").is_file() && !d.join("dst/a.txt").exists(), "nothing of the dropped paste happened");
+        drop(held);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_end_of_the_session_stops_our_job_and_never_waits_long_for_the_shells() {
+        let _turn = jobs::TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = jobs::hold(false);
+        let t = std::time::Instant::now();
+        jobs::stop_and_wait(std::time::Duration::from_secs(10));
+        assert!(!jobs::busy() && t.elapsed().as_secs() < 5, "stopped, and not waited for longer than it took");
+        drop(held);
+        // the shell's copy cannot be stopped from here: it is not waited for at all
+        let held = jobs::hold(true);
+        let t = std::time::Instant::now();
+        jobs::stop_and_wait(std::time::Duration::from_secs(10));
+        assert!(t.elapsed().as_secs() < 5 && jobs::busy());
+        drop(held);
+        while jobs::busy() { std::thread::sleep(std::time::Duration::from_millis(20)); }
+    }
+
     /// Copies only: the clipboard is not touched.
     #[test]
     fn a_paste_made_while_a_job_runs_waits_and_starts_when_it_ends() {
@@ -574,6 +621,7 @@ mod tests {
         fs::create_dir_all(d.join("dst")).unwrap();
         fs::write(d.join("a.txt"), "a").unwrap();
         let cut = vec![d.join("never-moved")];
+        let _turn = jobs::TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         QUEUE.lock().unwrap().push(Queued { h: 0, paths: cut.clone(), dir: d.join("dst"), cut: true });
         assert!(on_its_way(&cut) && !on_its_way(&[d.join("a.txt")]), "the queued cut is not pasted twice");
         QUEUE.lock().unwrap().clear();

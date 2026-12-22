@@ -18,7 +18,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, ClientToScreen, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::{ChangeWindowMessageFilterEx, IsIconic, IsWindow, KillTimer, MSGFLT_ALLOW, PostMessageW, SW_RESTORE, SendMessageW, SetTimer, ShowWindow, WM_APP, WM_APPCOMMAND, WM_COPYDATA, WM_DEVICECHANGE, WM_LBUTTONUP, WM_NCDESTROY, WM_TIMER},
+        WindowsAndMessaging::{ChangeWindowMessageFilterEx, IsIconic, IsWindow, KillTimer, MSGFLT_ALLOW, PostMessageW, SW_RESTORE, SendMessageW, SetTimer, ShowWindow, WM_APP, WM_APPCOMMAND, WM_COPYDATA, WM_DEVICECHANGE, WM_ENDSESSION, WM_LBUTTONUP, WM_NCDESTROY, WM_TIMER},
     },
 };
 use winrust_common::{deskmenu, filemenu, t, tf};
@@ -243,6 +243,10 @@ unsafe extern "system" fn subclass(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
         }
         return 0;
     }
+    // signing out or shutting down: a copy stops cleanly, and is never waited for long
+    if m == WM_ENDSESSION && wp != 0 {
+        crate::jobs::stop_and_wait(std::time::Duration::from_secs(3));
+    }
     if m == WM_CLIPBOARDUPDATE {
         // SAFETY: a message to our own window; the clipboard is read in the window's own handling of it, not inside the host's.
         unsafe { PostMessageW(h, MSG_CLIPCUE, 0, 0) };
@@ -466,7 +470,7 @@ pub fn run(owner: isize, d: Do) {
             let _ = thumbs_tx(owner).send(ThumbReq { era: crate::GEN.load(std::sync::atomic::Ordering::Relaxed), path, icon, size });
         }
         Do::Eject(_) => {}
-        Do::JobCancel => crate::jobs::cancel(),
+        Do::JobCancel => _ = crate::jobs::cancel(),
         Do::Apps(file) => crate::openwith::gather(owner, file),
         Do::OpenWith { app, file } => crate::openwith::start_app(app, file),
         Do::BrowseApp(file) => crate::openwith::browse(file),

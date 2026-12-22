@@ -93,6 +93,8 @@ pub const TAG_BIN_PURGE: u32 = 4;
 pub const TAG_BIN_EMPTY: u32 = 5;
 /// The same "Delete permanently?" for files of a folder (Shift+Del).
 pub const TAG_PURGE: u32 = 6;
+/// "Stop and close?" while a job runs or pastes wait (the button 1 does it).
+pub const TAG_CLOSE: u32 = 7;
 
 /// "This PC": the folder that lists the drives. It is no path on disk.
 #[must_use]
@@ -223,6 +225,8 @@ pub enum Hook {
     PlaceMenu,
     /// The toast of an app that "Choose an app" could not start.
     StartFailed,
+    /// The question of closing the window while a copy runs.
+    CloseAsk,
 }
 
 pub struct Fm {
@@ -289,6 +293,8 @@ pub struct Fm {
     // the preview
     pub facts: Option<(PathBuf, Facts)>,
     pub job: Option<JobView>,
+    /// "Stop and close" was chosen: the window goes once the job has stopped.
+    pub closing: bool,
     pub geo: Geo,
     pub title: String,
     pub title_sent: String,
@@ -304,6 +310,8 @@ pub struct Fm {
     pub fx_run: std::cell::Cell<bool>,
     /// The last drag makes shortcuts (Alt).
     pub fx_link: std::cell::Cell<bool>,
+    /// Alt, or Ctrl and Shift together, are held over the drag (`App::drag_keys`).
+    pub link_keys: bool,
     /// F11: the window is full screen.
     pub full: bool,
     /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
@@ -409,6 +417,7 @@ impl Fm {
             asked: HashSet::new(),
             facts: None,
             job: None,
+            closing: false,
             geo: Geo::default(),
             title: String::new(),
             title_sent: String::new(),
@@ -420,6 +429,7 @@ impl Fm {
             fx_move: std::cell::Cell::new(false),
             fx_run: std::cell::Cell::new(false),
             fx_link: std::cell::Cell::new(false),
+            link_keys: false,
             full: false,
             tile: super::zoom::DEFAULT,
             zoom_rest: 0.0,

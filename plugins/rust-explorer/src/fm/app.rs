@@ -2,7 +2,7 @@
 //! what the model does. Nothing here knows of an `HWND`; the keys that are listed at the top of `main.rs` are all here.
 use std::path::PathBuf;
 
-use winrust_common::tf;
+use winrust_common::{t, tf};
 use winrust_ui::{
     anim::now_ms,
     core::{App, DropFx},
@@ -10,6 +10,7 @@ use winrust_ui::{
     gfx::{Canvas, Rect},
     widgets::{
         field,
+        overlay::Dialog,
         field_model::Ev,
         list::{ColItem, col_of, grid_key_grouped, list_key, row_of},
         overlay::TOAST_UNDO,
@@ -23,6 +24,8 @@ use super::{
     model::*,
 };
 
+/// The warning sign of the question about closing.
+const STOP_IC: &str = "M12 4.5 21 20H3zM12 10v4.5M12 17.3v.4";
 const VK_BACK: u32 = 0x08;
 const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
@@ -543,6 +546,7 @@ impl App for Fm {
                 Hook::PurgeAsk => self.delete_or_purge(true, cx),
                 Hook::PlaceMenu => self.place_menu(3, (150.0, 300.0), cx),
                 Hook::StartFailed => cx.toast(crate::openwith::could_not_start("Sublime Text"), None),
+                Hook::CloseAsk => _ = self.close(cx),
                 Hook::None => {}
             },
             ID_BACK => self.back(cx),
@@ -775,6 +779,13 @@ impl App for Fm {
             TAG_ITEM => self.item_command(choice, cx),
             TAG_PLACE => self.place_command(choice, cx),
             TAG_BIN_PURGE | TAG_BIN_EMPTY | TAG_PURGE => self.bin_dialog(tag, choice),
+            TAG_CLOSE if choice == 1 => {
+                self.closing = true;
+                // what stops by itself is waited for (WM_JOB), so that no half-written file stays; else the window goes at once
+                if !self.be.stop_jobs() {
+                    cx.close_window();
+                }
+            }
             _ => {}
         }
         if choice == TOAST_UNDO as usize {
@@ -833,6 +844,9 @@ impl App for Fm {
                 let err = unsafe { *Box::from_raw(wp as *mut Option<String>) };
                 self.job = None;
                 crate::cut_finished(err.is_none());
+                if self.closing {
+                    cx.close_window();
+                }
                 self.reload(cx);
                 if let Some(e) = err {
                     cx.toast(e, None);
@@ -926,6 +940,10 @@ impl App for Fm {
         }
     }
 
+    fn drag_keys(&mut self, ctrl: bool, shift: bool, alt: bool) {
+        self.link_keys = alt || (ctrl && shift);
+    }
+
     fn drag_over(&mut self, paths: &[String], x: f32, y: f32) -> bool {
         // a stay over another tab shows it, so that what is dragged can go into one of its folders
         if let Some(i) = self.tab_dwell_due(x, y, now_ms()) {
@@ -952,7 +970,7 @@ impl App for Fm {
             return ok;
         }
         // with Alt a shortcut is made, also of what lies there already
-        let link = self.be.link_keys() && at.is_some();
+        let link = self.link_keys && at.is_some();
         self.fx_link.set(link);
         if link {
             let ok = at.as_ref().map(|d| self.drop_path(d)).is_some_and(|to| to != pc_dir() && to != bin_dir());
@@ -1054,8 +1072,24 @@ impl App for Fm {
         cx.invalidate();
     }
 
-    fn close(&mut self, _cx: &mut Cx) -> bool {
-        true
+    fn close(&mut self, cx: &mut Cx) -> bool {
+        let waiting = self.be.waiting();
+        // asked once: a second press of the close button while a stopped job still hangs on closes anyway
+        if self.closing || (!self.be.busy() && waiting == 0) {
+            return true;
+        }
+        let mut text = self.be.job().map_or_else(String::new, |j| j.label);
+        if waiting > 0 {
+            text += "\n";
+            text += &tf!("Ждут очереди: {}", "Waiting in line: {}", ja: "順番待ち: {}", pt: "Na fila: {}", zh: "排队等待: {}", waiting);
+        }
+        let title = t!("Операция ещё не закончена", "Not finished yet", ja: "処理が終わっていません", pt: "Ainda não terminou", zh: "操作尚未完成");
+        let buttons = [t!("Продолжить копирование", "Keep copying", ja: "コピーを続ける", pt: "Continuar copiando", zh: "继续复制"), t!("Остановить и закрыть", "Stop and close", ja: "中止して閉じる", pt: "Parar e fechar", zh: "停止并关闭")];
+        // red on "Stop", so Enter and Esc both keep copying
+        let mut ask = Dialog::new(title, text, &buttons).icon(STOP_IC, true);
+        ask.width = 450.0; // the two long buttons of Russian
+        cx.dialog(TAG_CLOSE, ask);
+        false
     }
 }
 

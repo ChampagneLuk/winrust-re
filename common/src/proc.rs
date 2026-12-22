@@ -94,6 +94,34 @@ pub fn pids(name: &str) -> Vec<u32> {
     list().into_iter().filter(|(_, n)| n.eq_ignore_ascii_case(name)).map(|p| p.0).collect()
 }
 
+/// The exit code the updater ends the bar with: the watchdog brings a bar that ended so back, unlike one the user ended.
+pub const ENDED_FOR_UPDATE: u32 = 0x5752_5550;
+
+/// Pids of the processes that run `exe`: its name, in its folder, also when an update has moved the file aside since
+/// (`x.exe.old...`).
+#[must_use]
+pub fn running(exe: &std::path::Path) -> Vec<u32> {
+    let low = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
+    let Some(name) = exe.file_name().map(|n| n.to_string_lossy().into_owned()) else { return Vec::new() };
+    let want = low(exe);
+    pids(&name).into_iter().filter(|&p| exe_path(p).is_some_and(|e| e.to_lowercase() == want || e.to_lowercase().starts_with(&format!("{want}.old")))).collect()
+}
+
+/// Ends process `pid` with the exit code `code` and waits up to `ms` for it to be gone: false when it may not be ended (an
+/// elevated one, for a caller that is not) or is still there.
+pub fn end(pid: u32, code: u32, ms: u32) -> bool {
+    // SAFETY: a handle of our own, closed once. PROCESS_TERMINATE | SYNCHRONIZE.
+    unsafe {
+        let h = OpenProcess(0x0010_0001, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let ended = TerminateProcess(h, code) != 0 && windows_sys::Win32::System::Threading::WaitForSingleObject(h, ms) == 0;
+        CloseHandle(h);
+        ended
+    }
+}
+
 /// The command line of a process of the same user, read from its PEB. None when it cannot be opened.
 pub fn cmdline(pid: u32) -> Option<String> {
     unsafe {
@@ -227,6 +255,9 @@ fn normal_parent() -> Option<u32> {
 
 /// A process started by [`spawn_as_user`]: wait for it, or let it go (the handle is closed on drop).
 pub struct Started(*mut c_void);
+
+// SAFETY: a process handle may be used and closed by any thread.
+unsafe impl Send for Started {}
 
 impl Started {
     /// Takes over the process handle `h`.
@@ -459,6 +490,26 @@ mod tests {
             assert_eq!(super::process_elevated(p.pid()), Some(false), "the child of an elevated caller has the user's normal token");
         }
         p.wait();
+    }
+
+    /// A copy of ping.exe in a temp folder, as the bar is for an update: found by its path also after its file was moved aside,
+    /// and ended with the code that says who ended it.
+    #[test]
+    fn a_process_is_found_by_its_path_after_its_file_was_moved_aside_and_ends_with_the_code_given() {
+        let id = std::process::id();
+        let dir = std::env::temp_dir().join(format!("winrust-end-{id}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(format!("wr-end-{id}.exe"));
+        std::fs::copy(crate::system::system32().join("PING.EXE"), &exe).unwrap();
+        let mut child = std::process::Command::new(&exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert_eq!(super::running(&exe), [child.id()]);
+        assert!(super::running(&dir.join("other").join(exe.file_name().unwrap())).is_empty(), "the same name in another folder");
+        std::fs::rename(&exe, dir.join(format!("wr-end-{id}.exe.old-1"))).unwrap();
+        assert_eq!(super::running(&exe), [child.id()], "moved aside by an update");
+        assert!(super::end(child.id(), super::ENDED_FOR_UPDATE, 5000));
+        assert_eq!(child.wait().unwrap().code(), Some(super::ENDED_FOR_UPDATE as i32));
+        assert!(super::running(&exe).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Ended by path: a copy of ping.exe in a temp folder is ended by its own path, and the same name from another folder is not.

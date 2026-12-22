@@ -65,6 +65,9 @@ pub trait App {
     /// non-client), or left it (`None`): what an app needs to hide its controls while the pointer rests. A press that brings the pointer
     /// to a new place is told as a move first; the items under the pointer are for `click` and `drag`.
     fn pointer(&mut self, _at: Option<(f32, f32)>, _cx: &mut Cx) {}
+    /// The modifier keys of the drag, as OLE says them, before every [`App::drag_over`]. The thread's own key state is not to be
+    /// asked during a drag: it is stale when the keys changed while the window was not the active one (Alt+Tab).
+    fn drag_keys(&mut self, _ctrl: bool, _shift: bool, _alt: bool) {}
     fn drag_over(&mut self, _paths: &[String], _x: f32, _y: f32) -> bool {
         false
     }

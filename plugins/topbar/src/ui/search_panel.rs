@@ -141,17 +141,17 @@ pub(super) fn ask_files(q: &str) {
 /// The content search (`text:phrase *.rs C:\folder`, see `winrust_common::content`) runs as `rs.exe` of the search plugin, never in
 /// this process: it reads and parses the user's files, and a parser that panics must not take the bar down (the bar aborts on a
 /// panic). Its answer stands in `FILES` under the query plus a tag, `\u{1}`, the state (`r` reading, `d` done, `x` the service did not
-/// answer) and the number of hits, so a growing list counts as a new answer.
-static TEXT_CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
+/// answer, `n` only names could be searched) and the number of hits, so a growing list counts as a new answer.
+static TEXT_CHILD: Mutex<Option<winrust_common::proc::Started>> = Mutex::new(None);
 /// A content search is cut off after this long, with what it has found.
 const TEXT_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Ends the content search that runs, if one does.
 fn stop_text() {
     let child = TEXT_CHILD.lock().unwrap().take();
-    if let Some(mut c) = child {
-        let _ = c.kill();
-        let _ = c.wait();
+    if let Some(c) = child {
+        c.kill();
+        c.wait();
     }
 }
 
@@ -172,7 +172,7 @@ pub(super) fn text_status(q: &str) -> Option<char> {
 }
 
 fn ask_text(q: String, gen_: u32) {
-    use std::{io::BufRead, os::windows::process::CommandExt, process::{Command, Stdio}, sync::atomic::Ordering::Relaxed, time::{Duration, Instant}};
+    use std::{io::BufRead, sync::atomic::Ordering::Relaxed, time::{Duration, Instant}};
     std::thread::spawn(move || {
         // reading files is dear: typing on must not start one search per letter
         std::thread::sleep(Duration::from_millis(400));
@@ -187,11 +187,16 @@ fn ask_text(q: String, gen_: u32) {
             }
         };
         let rs = winrust_common::system::program_files().join(r"rs-search\rs.exe");
-        let mut cmd = Command::new(&rs);
-        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: the user keeps working while it reads
-        cmd.arg(&q).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000 | 0x0000_4000);
-        let Some(mut child) = rs.is_file().then(|| cmd.spawn().ok()).flatten() else { return put('x', &[]) };
-        let Some(out) = child.stdout.take() else { return put('x', &[]) };
+        if !rs.is_file() {
+            return put('x', &[]);
+        }
+        // never with the bar's own admin rights: it parses files other people made. When the user's token cannot be had, only the
+        // names are searched
+        let Some((child, out)) = winrust_common::launch::reading(&rs, &[&q]) else {
+            let phrase = winrust_common::content::parse(&q).map_or_else(String::new, |x| x.phrase);
+            let names = winrust_common::search::ask_all(&phrase).into_iter().take(FILES_KEPT).map(|path| FileHit { dir: std::path::Path::new(&path).is_dir(), path, gone: false });
+            return put('n', &names.collect::<Vec<_>>());
+        };
         *TEXT_CHILD.lock().unwrap() = Some(child);
         put('r', &[]);
         std::thread::spawn(move || {
@@ -217,7 +222,10 @@ fn ask_text(q: String, gen_: u32) {
             return;
         }
         let child = TEXT_CHILD.lock().unwrap().take();
-        let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
+        let code = child.map(|c| {
+            c.wait();
+            c.exit_code()
+        });
         // exit code 1 and nothing found: the service of the drive is not running (or is too old to list files)
         put(if code == Some(1) && hits.is_empty() { 'x' } else { 'd' }, &hits);
     });
@@ -254,9 +262,15 @@ fn text_rows_of(q: &str, stored: &str, hits: Vec<FileHit>) -> Vec<Row> {
         ('x', true) => rows.push(hint(t!("Служба поиска не отвечает", "The search service does not answer", ja: "検索サービスが応答しません", pt: "O serviço de busca não responde", zh: "搜索服务无响应"), "")),
         ('d', true) => rows.push(hint(t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容"), how)),
         ('r', _) => rows.push(hint(t!("Читаю файлы…", "Reading files…", ja: "ファイルを読み取り中…", pt: "Lendo arquivos…", zh: "正在读取文件…"), "")),
+        ('n', _) => rows.push(hint(names_only(), "")),
         _ => {}
     }
     rows
+}
+
+/// Said when `rs.exe` could not be started without admin rights.
+fn names_only() -> &'static str {
+    t!("Внутри файлов искать не вышло: только имена", "Could not search inside files: names only", ja: "ファイル内は検索できません。名前のみです", pt: "Não foi possível pesquisar dentro dos arquivos: só nomes", zh: "无法搜索文件内容，仅按名称搜索")
 }
 
 /// The title and the line under it that a panel shows in place of "nothing found" for a content search that is reading, found
@@ -272,6 +286,7 @@ pub(super) fn text_note(q: &str) -> Option<(&'static str, &'static str)> {
     Some(match text_status(q) {
         Some('x') => (t!("Служба поиска не отвечает", "The search service does not answer", ja: "検索サービスが応答しません", pt: "O serviço de busca não responde", zh: "搜索服务无响应"), ""),
         Some('d') => (t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容"), how),
+        Some('n') => (names_only(), ""),
         _ => (t!("Читаю файлы…", "Reading files…", ja: "ファイルを読み取り中…", pt: "Lendo arquivos…", zh: "正在读取文件…"), ""),
     })
 }
@@ -1263,6 +1278,9 @@ mod tests {
         assert_eq!(on("text:needle\u{1}d1", vec![hit(r"C:\a\x.txt")]).len(), 1);
         assert!(matches!(&on("text:needle\u{1}d0", vec![])[..], [r] if matches!(&r.run, Run::Cmd(_))));
         assert!(matches!(&on("text:needle\u{1}x0", vec![])[..], [r] if r.sub.is_empty()), "no service: no hint of how to type it");
+        // rs.exe could not be started without admin rights: the names found, and a line that says so
+        let rows = on("text:needle\u{1}n1", vec![hit(r"C:\a\needle.txt")]);
+        assert!(rows.len() == 2 && rows[1].name == names_only());
         // no phrase yet: how to type one, in the box and in Start
         assert!(winrust_common::content::parse("text:").is_none());
         assert_eq!(text_rows("text:").len(), 1);
