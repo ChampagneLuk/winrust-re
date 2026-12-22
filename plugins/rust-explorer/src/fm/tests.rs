@@ -1019,6 +1019,29 @@ fn a_tab_is_come_back_to_where_it_was_left() {
 }
 
 #[test]
+fn files_dropped_on_a_program_start_it_and_a_document_takes_no_drop() {
+    let mut t = T::new("folder");
+    t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
+    let dll = t.row("appverifUI.dll");
+    t.fm.rows[dll].name = "tool.EXE".into();
+    let (exe, doc) = (t.row("tool.EXE"), t.row("install.log"));
+    t.fm.geo.rows = vec![(Rect::new(224.0, 400.0, 680.0, 36.0), exe), (Rect::new(224.0, 440.0, 680.0, 36.0), doc)];
+    let from = vec![r"C:\a b\one.txt".to_string(), r"C:\config.toml".to_string()];
+    let mut cx = Cx::default();
+    assert!(t.fm.drag_over(&from, 400.0, 410.0));
+    assert!(matches!(t.fm.drop_hl, Some(DropAt::Program(i, _)) if i == exe));
+    for (ctrl, shift) in [(false, false), (false, true)] {
+        assert_eq!(t.fm.drag_effect(&from, ctrl, shift), DropFx::Copy, "nothing is moved by starting a program");
+    }
+    t.fm.drop(from.clone(), 400.0, 410.0, &mut cx);
+    assert_eq!(t.calls(), [r#"OpenFiles { exe: "C:\\tool.EXE", files: ["C:\\a b\\one.txt", "C:\\config.toml"] }"#]);
+    assert!(!t.fm.drag_over(&[r"C:\tool.EXE".to_string()], 400.0, 410.0), "not on itself");
+    // a document is no program: its row is just the folder under the pointer, where these lie already
+    assert!(!t.fm.drag_over(&[r"C:\config.toml".to_string()], 400.0, 450.0));
+    assert_eq!(t.fm.drag_effect(&from, false, true), DropFx::Move, "and the keys rule again");
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];

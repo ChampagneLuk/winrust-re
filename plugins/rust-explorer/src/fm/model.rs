@@ -185,6 +185,8 @@ pub enum DropAt {
     Place(PathBuf),
     /// A folder row.
     Row(usize, PathBuf),
+    /// A program's row (or a shortcut's): it is started with what is dropped.
+    Program(usize, PathBuf),
     /// A tab: the folder it holds.
     Tab(usize, PathBuf),
     /// The folder shown.
@@ -280,6 +282,8 @@ pub struct Fm {
     /// Shift was held over the last drag: it moves, whatever drive the files are going to (Ctrl wins).
     pub fx_shift: std::cell::Cell<bool>,
     pub fx_move: std::cell::Cell<bool>,
+    /// The last drag is over a program: it takes a copy, whatever the keys say (nothing is moved by starting it).
+    pub fx_run: std::cell::Cell<bool>,
     /// F11: the window is full screen.
     pub full: bool,
     /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
@@ -389,6 +393,7 @@ impl Fm {
             fx_ctrl: std::cell::Cell::new(false),
             fx_shift: std::cell::Cell::new(false),
             fx_move: std::cell::Cell::new(false),
+            fx_run: std::cell::Cell::new(false),
             full: false,
             tile: super::zoom::DEFAULT,
             zoom_rest: 0.0,

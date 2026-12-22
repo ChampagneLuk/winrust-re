@@ -319,6 +319,16 @@ pub fn run(owner: isize, d: Do) {
     match d {
         Do::Open(p) => crate::open_file(h, p, MSG_OPENED),
         Do::RunAs(p) => crate::run_as(h, &p),
+        Do::OpenFiles { exe, files } => {
+            std::thread::spawn(move || {
+                let files: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                // never with more rights than the desktop's: an elevated window hands the start to the session's own token
+                if !winrust_common::launch::open_files_with(&exe.to_string_lossy(), "", &files) {
+                    let name = exe.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                    post_boxed(owner, MSG_SAY, tf!("Не удаётся открыть «{}»", "Can\u{2019}t open \u{201C}{}\u{201D}", ja: "「{}」を開けません", pt: "Não foi possível abrir \u{201C}{}\u{201D}", zh: "无法打开「{}」", name));
+                }
+            });
+        }
         Do::TabHop(i) => winrust_ui::window::post(owner, MSG_TAB_HOP, i, 0),
         Do::NetConnect(p) => {
             std::thread::spawn(move || {

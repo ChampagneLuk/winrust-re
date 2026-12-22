@@ -642,7 +642,7 @@ impl Fm {
         let hits = self.searching();
         let single = list.sel.len() == 1;
         let hl_row = match &self.drop_hl {
-            Some(DropAt::Row(i, _)) => Some(*i),
+            Some(DropAt::Row(i, _) | DropAt::Program(i, _)) => Some(*i),
             _ => None,
         };
         let clock = self.clock;
@@ -790,7 +790,7 @@ impl Fm {
         let hits = self.searching();
         let dir = self.dir.clone();
         let hl_row = match &self.drop_hl {
-            Some(DropAt::Row(i, _)) => Some(*i),
+            Some(DropAt::Row(i, _) | DropAt::Program(i, _)) => Some(*i),
             _ => None,
         };
         let mut want: Vec<usize> = Vec::new();

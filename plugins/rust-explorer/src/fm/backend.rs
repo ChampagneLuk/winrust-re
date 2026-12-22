@@ -117,6 +117,8 @@ pub enum Do {
     MapDrive,
     /// "Run as administrator".
     RunAs(PathBuf),
+    /// Files were dropped on a program: it is started with them on its command line.
+    OpenFiles { exe: PathBuf, files: Vec<PathBuf> },
     Clip { paths: Vec<PathBuf>, cut: bool },
     Paste(PathBuf),
     Delete { paths: Vec<PathBuf>, dir: PathBuf },

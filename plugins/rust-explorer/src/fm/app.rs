@@ -258,6 +258,12 @@ impl Fm {
         if let Some((_, i)) = self.geo.rows.iter().find(|(r, i)| r.contains(x, y) && !self.at_bin() && self.rows.get(*i).is_some_and(|r| r.dir)) {
             return Some(DropAt::Row(*i, self.row_path(*i)));
         }
+        if !self.virtual_dir()
+            && !self.in_zip()
+            && let Some((_, i)) = self.geo.rows.iter().find(|(r, i)| r.contains(x, y) && self.rows.get(*i).is_some_and(|r| is_program(&r.name)))
+        {
+            return Some(DropAt::Program(*i, self.row_path(*i)));
+        }
         if self.geo.content.contains(x, y) && !self.virtual_dir() && !self.in_zip() && !self.searching() {
             return Some(DropAt::Here);
         }
@@ -266,7 +272,7 @@ impl Fm {
 
     fn drop_path(&self, d: &DropAt) -> PathBuf {
         match d {
-            DropAt::Place(p) | DropAt::Row(_, p) | DropAt::Tab(_, p) => p.clone(),
+            DropAt::Place(p) | DropAt::Row(_, p) | DropAt::Program(_, p) | DropAt::Tab(_, p) => p.clone(),
             DropAt::Here => self.dir.clone(),
         }
     }
@@ -890,9 +896,15 @@ impl App for Fm {
         let at = self.drop_at(x, y);
         if from_bin(paths) {
             // items out of the bin go into a folder on disk, always as a move; onto the bin itself (or its list) nothing happens
-            let ok = at.as_ref().is_some_and(|d| bin_target(paths, &self.drop_path(d)));
+            let ok = at.as_ref().is_some_and(|d| !matches!(d, DropAt::Program(..)) && bin_target(paths, &self.drop_path(d)));
             self.fx_move.set(true);
             self.drop_hl = if ok { at.filter(|d| !matches!(d, DropAt::Here)) } else { None };
+            return ok;
+        }
+        self.fx_run.set(matches!(at, Some(DropAt::Program(..))));
+        if let Some(DropAt::Program(_, exe)) = &at {
+            let ok = !paths.iter().any(|p| std::path::Path::new(p) == exe);
+            self.drop_hl = at.filter(|_| ok);
             return ok;
         }
         // what is in the folder under the pointer already stays where it is; a drag of nothing but such things is no drop
@@ -917,6 +929,9 @@ impl App for Fm {
         }
         self.fx_ctrl.set(ctrl);
         self.fx_shift.set(shift);
+        if self.fx_run.get() {
+            return DropFx::Copy;
+        }
         // like Explorer: the same drive moves, another one copies, Ctrl forces a copy and Shift a move (Ctrl wins)
         if ctrl || !(self.fx_move.get() || shift) { DropFx::Copy } else { DropFx::Move }
     }
@@ -939,6 +954,12 @@ impl App for Fm {
             return;
         }
         let mut paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        if let DropAt::Program(_, exe) = at {
+            if !paths.is_empty() && !paths.contains(&exe) {
+                self.be.run(self.hwnd, Do::OpenFiles { exe, files: paths });
+            }
+            return;
+        }
         if paths.iter().any(|p| *p == to || to.starts_with(p)) {
             return;
         }
@@ -956,6 +977,11 @@ impl App for Fm {
     fn close(&mut self, _cx: &mut Cx) -> bool {
         true
     }
+}
+
+/// Files dropped on a row of this name start it with them, as in Explorer (a document takes no drop).
+fn is_program(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| ["exe", "com", "bat", "cmd", "lnk"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// Whether `p` lies in the folder `dir` itself.
