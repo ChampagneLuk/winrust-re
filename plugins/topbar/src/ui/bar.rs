@@ -815,10 +815,6 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
         } else {
             lay.lines.push(Line { rect: Rect::new(p3 - 8.0, (thick - 44.0) / 2.0, 1.0, 44.0), vertical: true, alpha: 0.12, edge: 0.0, group: true });
         }
-    } else if v.glass.is_some() && !vert {
-        // on glass the right group of the other bars is lit on its near side too (`.bar.gl > div:last-child`): its box is the
-        // grid's last column, which starts where the centre group ends, and is as high as the bar
-        lay.lines.push(Line { rect: Rect::new(p2 + l2, 0.0, 1.0, thick), vertical: true, alpha: 0.12, edge: 0.0, group: true });
     }
     lay.bar = if vert { Rect::new(0.0, 0.0, thick, len) } else { Rect::new(0.0, 0.0, len, thick) };
     lay.natural = 2.0 * pad + l1 + l2 + l3 + 2.0 * FIT_GAP;

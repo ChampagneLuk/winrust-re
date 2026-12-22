@@ -26,6 +26,8 @@ impl Palette {
             if g.light() {
                 p.text = Rgba::new(21.0 / 255.0, 23.0 / 255.0, 29.0 / 255.0, 1.0);
                 p.dim = p.text.alpha(0.68);
+            } else if !g.solid {
+                p.dim = p.text.alpha(0.78); // the theme's grey is made for a dark bar and is lost over a blurred picture
             }
         }
         p
@@ -129,7 +131,7 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
         Item { rect: if vert { it.rect.shift(0.0, d) } else { it.rect.shift(d, 0.0) }, ..*it }
     };
     let rest = |c: &mut Canvas<'_>| {
-        capsule(c, lay);
+        capsule(c, lay, v.glass);
         for it in lay.items.iter().filter(|it| !is_carried(it)) {
             match it.kind {
                 Kind::Mon => {
@@ -168,12 +170,15 @@ pub(super) fn paint(c: &mut Canvas<'_>, lay: &Layout, v: &View, live: &Live, m: 
 }
 
 /// The load capsule (`.monwrap`) around its segments: 2 px of padding, radius 13, the ink from 8 % down to 4 %, a 7 % ring inside
-/// and a lit top edge.
-fn capsule(c: &mut Canvas<'_>, lay: &Layout) {
+/// and a lit top edge. On dark glass it stands on a dark plate of its own: its small print has to be read over any picture.
+fn capsule(c: &mut Canvas<'_>, lay: &Layout, glass: Option<Glass>) {
     let mut segs = lay.items.iter().filter(|it| it.kind == Kind::Mon).map(|it| it.rect);
     let Some(first) = segs.next() else { return };
     let last = segs.last().unwrap_or(first);
     let r = Rect::new(first.x - 2.0, first.y - 2.0, last.x + last.w - first.x + 4.0, last.y + last.h - first.y + 4.0);
+    if glass.is_some_and(|g| !g.light() && !g.solid) {
+        c.fill(r, 13.0, Rgba::css(10, 12, 18, 0.42));
+    }
     c.gradient(r, 13.0, Rgba::white(0.08), Rgba::white(0.04));
     c.ring(r, 13.0, 1.0, Rgba::white(0.07));
     c.inset_edge(r, 13.0, 1.0, Rgba::white(0.05));
@@ -251,14 +256,15 @@ fn mon(c: &mut Canvas<'_>, it: &Item, seg: &MonSeg, v: &View, m: &Motion, now: u
             c.circle(px, py, dot, Rgba::pure_white(1.0));
         }
     }
+    let small = if v.glass.is_some() { pal.dim } else { T3 };
     let (num, sign, label) = (Font::new(d.num, 600).tabular().tracking(0.005), Font::new(d.num * 0.84, 500), Font::new(d.label, 600).tracking(0.08));
     let (nh, lh) = (d.num * 1.1, d.label * 1.1);
     let text = seg.pct.clamp(0, 100).to_string();
     let w = c.measure(&text, num);
     c.text(&text, Rect::new(tx, top, d.text, nh), num, if hot { HOT } else { pal.text }, Align::Start);
     // the sign is smaller and sits on the number's baseline
-    c.text("%", Rect::new(tx + w + 1.0, top + d.num * 0.06, d.text, nh), sign, if hot { HOT.fade(0.75) } else { T3 }, Align::Start);
-    c.text(match seg.key { MON_CPU => "CPU", MON_GPU => "GPU", _ => "RAM" }, Rect::new(tx, top + nh + 1.0, d.text + 8.0, lh), label, T3, Align::Start);
+    c.text("%", Rect::new(tx + w + 1.0, top + d.num * 0.06, d.text, nh), sign, if hot { HOT.fade(0.75) } else { small }, Align::Start);
+    c.text(match seg.key { MON_CPU => "CPU", MON_GPU => "GPU", _ => "RAM" }, Rect::new(tx, top + nh + 1.0, d.text + 8.0, lh), label, small, Align::Start);
 }
 
 /// A tray icon on a lighter bar (`.ti`): 19 px (one more than the tray's size, `px`). A blinking one flickers with a period of a second (whole, 35 % for the middle
@@ -423,6 +429,7 @@ fn alarm_pill(c: &mut Canvas<'_>, r: Rect, v: &View, (hover, open): (f32, bool),
     let ink = match p.state {
         PillState::Run | PillState::Ring => pal.accent.accent_text(),
         PillState::Next => pal.text,
+        _ if v.glass.is_some() => pal.dim,
         _ => T3,
     };
     c.faded(k, |c| {

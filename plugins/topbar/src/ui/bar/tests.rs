@@ -939,7 +939,7 @@ fn the_plate_under_the_buttons_is_the_bars_colour_without_glass_and_the_tint_wit
 }
 
 #[test]
-fn on_glass_the_right_group_of_every_horizontal_bar_is_lit_on_its_near_side() {
+fn only_the_dock_has_a_rule_before_its_right_group_glass_or_not() {
     use style::{GlassDensity::Regular, GlassTint::Bar};
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
     // SAFETY: COM for WIC on the test thread.
@@ -949,19 +949,15 @@ fn on_glass_the_right_group_of_every_horizontal_bar_is_lit_on_its_near_side() {
         let v = View { style, side, glass: on.then(|| glass(Regular, Bar, false)), ..view(4) };
         let sh = shape(style, side, 1);
         let l = layout(&mut g, &v, &sh, sh.thick, (!sh.dock).then_some(if sh.vert { 900.0 } else { 1440.0 }), 0.0);
-        let last = l.rect_of(4).unwrap();
-        (l.lines.iter().filter(|x| x.group).map(|x| (x.rect.x - (last.x + last.w), x.rect.h)).collect::<Vec<_>>(), sh.thick)
+        l.lines.iter().filter(|x| x.group).count()
     };
-    // the plain bars: only the dock has the rule
-    assert!(rules(Style::Classic, Side::Bottom, false).0.is_empty() && rules(Style::Floating, Side::Bottom, false).0.is_empty());
-    assert_eq!(rules(Style::Dock, Side::Bottom, false).0.len(), 1);
-    // glass: the flat and the floating bar have it where the centre group ends, as high as the bar; the dock keeps its own
-    for style in [Style::Classic, Style::Floating] {
-        let (lines, thick) = rules(style, Side::Bottom, true);
-        assert_eq!(lines, [(0.0, thick)]);
-        assert!(rules(style, Side::Left, true).0.is_empty(), "a bar at the side has none in the design");
+    // (the design's glass drew it on the flat and the floating bar as well; the owner found it cuts the bar in two)
+    for on in [false, true] {
+        for side in [Side::Bottom, Side::Left] {
+            assert_eq!([Style::Classic, Style::Floating].map(|s| rules(s, side, on)), [0, 0]);
+        }
+        assert_eq!(rules(Style::Dock, Side::Bottom, on), 1);
     }
-    assert_eq!(rules(Style::Dock, Side::Bottom, true).0.len(), 1);
 }
 
 /// The design's caps do not depend on what stands in the right group: a load capsule, a battery, tray icons or a long clock
