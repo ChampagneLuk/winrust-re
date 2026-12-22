@@ -65,7 +65,7 @@ impl App for Settings {
         true
     }
 
-    fn down(&mut self, id: Id, _b: Button, x: f32, y: f32, cx: &mut Cx) {
+    fn down(&mut self, id: Id, b: Button, x: f32, y: f32, cx: &mut Cx) {
         let now = anim::now_ms();
         match id {
             ID_PAIR_PIN => self.fields.pin.mouse_down(x, cx.mods.shift, now),
@@ -87,6 +87,7 @@ impl App for Settings {
                     self.arr = Some(ArrDrag { idx, grab: (px - m.x, py - m.y), cur: (m.x, m.y), moved: false });
                 }
             }
+            i if (ID_BAR..ID_BAR_OUT).contains(&i) => self.bar_down(i, b, x, y),
             i if (ID_ROW..ID_HIT).contains(&i) => {
                 let (flat, part) = ((i - ID_ROW) / 32, (i - ID_ROW) % 32);
                 self.down_line(flat as usize, part, x, cx);
@@ -119,6 +120,7 @@ impl App for Settings {
                     }
                 }
             }
+            i if (ID_BAR..ID_BAR_OUT).contains(&i) => self.bar_move(x, y),
             i if (ID_ROW..ID_HIT).contains(&i) => {
                 let (flat, part) = ((i - ID_ROW) / 32, (i - ID_ROW) % 32);
                 if part == P_CTL {
@@ -145,6 +147,7 @@ impl App for Settings {
             _ => {}
         }
         self.hold = None;
+        self.bar_drop(cx);
         for f in [Fid::User, Fid::Pass, Fid::Ssid, Fid::Pass2, Fid::Proxy, Fid::Pac, Fid::Try, Fid::Pin, Fid::Excl, Fid::Date, Fid::Time] {
             self.fields.get(f).mouse_up();
         }
@@ -227,6 +230,8 @@ impl App for Settings {
             }
             ID_LIVE_ADD => os().live_add(self.hwnd, crate::live::target(&os().live_state()), ping(), note(), ping()),
             ID_LIVE_OFF => self.live_play(None, cx),
+            i if (ID_BAR..ID_BAR_OUT).contains(&i) => self.bar_click((i - ID_BAR) as usize / 8, (i - ID_BAR) % 8, cx),
+            i if (ID_BAR_OUT..ID_BAR_OUT + 32).contains(&i) => self.bar_back((i - ID_BAR_OUT) as usize, cx),
             i if (ID_GACT..ID_GACT + 16).contains(&i) => self.group_act((i - ID_GACT) as usize, cx),
             i if (ID_MENU_TAB..ID_MENU_TAB + 4).contains(&i) => {
                 // only the picture changes: the list below is always whole
@@ -414,6 +419,10 @@ impl App for Settings {
                 self.q.set_text("");
                 self.run_search();
                 self.goto(to, true);
+                true
+            }
+            ESC if self.bar_drag.is_some() => {
+                self.bar_drag = None; // the row that is carried goes back to its place
                 true
             }
             ESC if self.armed.is_some() => {

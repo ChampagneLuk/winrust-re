@@ -25,6 +25,7 @@ use crate::{
     PAGES,
 };
 
+mod barmenu; // the bar's menu as a list to arrange
 mod keys; // a line of the Shortcuts page: its caps, its buttons, waiting for a key
 mod live; // the live wallpapers' card and a line of their list
 mod menu; // the Right-click menu page's card
@@ -137,8 +138,8 @@ pub struct Lay {
     pub h: f32,
 }
 
-/// The height of the extra of a group, in a column `vw` wide.
-fn extra_height(e: &Extra, vw: f32) -> f32 {
+/// The height of the extra of a group, in a column `vw` wide; `out_lines`: how many lines the items outside the bar's menu took.
+fn extra_height(e: &Extra, vw: f32, out_lines: usize) -> f32 {
     match e {
         Extra::None => 0.0,
         Extra::Arrange => 228.0,
@@ -150,6 +151,8 @@ fn extra_height(e: &Extra, vw: f32) -> f32 {
         Extra::WuCard(w) => wu_card_height(w),
         Extra::Live(_) => live::CARD_H,
         Extra::Menu(m) => menu_card_height(m, vw),
+        Extra::BarMenu(rows) => barmenu::bar_height(rows),
+        Extra::BarOut(_) => barmenu::out_height(out_lines),
     }
 }
 
@@ -295,7 +298,7 @@ impl Settings {
             let top = y;
             let mut at = if head { 22.0 + 8.0 } else { 0.0 };
             let card_y = top + at;
-            let extra_h = extra_height(&g.extra, vw);
+            let extra_h = extra_height(&g.extra, vw, self.bar_lines);
             let mut rows = Vec::new();
             let mut cy = extra_h;
             for (ri, l) in g.rows.iter().enumerate() {
@@ -567,6 +570,14 @@ impl Settings {
                         let m = m.clone();
                         me.paint_menu_card(c, f, ex, &m);
                     }
+                    Extra::BarMenu(rows) => {
+                        let rows = rows.clone();
+                        me.paint_bar_menu(c, f, ex, &rows);
+                    }
+                    Extra::BarOut(out) => {
+                        let out = out.clone();
+                        me.paint_bar_out(c, f, ex, &out);
+                    }
                 }
                 for ri in 0..me.pg.groups[gi].rows.len() {
                     me.paint_line(c, f, view, gi, ri, card, lay);
@@ -817,7 +828,7 @@ impl Settings {
                     let label = if armed { t!("Всё равно вернуть", "Restore anyway", ja: "それでも復元", pt: "Restaurar assim mesmo", zh: "仍要还原").into() } else { l.val.clone() };
                     v.push(RItem::Btns(vec![RBtn { label, kind: if armed { BKind::Danger } else { BKind::Quiet }, busy: false, dis: l.dis }]));
                 }
-                Cmd::Rename | Cmd::SetClock | Cmd::LiveEngine => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
+                Cmd::Rename | Cmd::SetClock | Cmd::LiveEngine | Cmd::BarWin10 => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
                 Cmd::SyncTime => v.push(RItem::Btns(vec![RBtn { label: if self.syncing { t!("Синхронизация", "Syncing").into() } else { l.val.clone() }, kind: BKind::Quiet, busy: self.syncing, dis: self.syncing }])),
                 Cmd::NotifyMode(..) => {}
                 Cmd::CleanTemp => {

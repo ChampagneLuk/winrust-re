@@ -4,7 +4,7 @@
 // device, volume, mute, volume per app), Power & storage (battery, power plan, drives, disk cleanup), Network (adapters, Wi-Fi on every adapter:
 // radio, connect with a password or 802.1X user name/password, hidden networks, disconnect/forget; VPN; proxy), Bluetooth (radio,
 // airplane mode, paired and nearby devices), Apps (installed programs, uninstall), Search (what the search leaves out: folders, drives, names; excl.rs), Right-click menu (the extensions programs add to it: a
-// switch hides one for this user), Notifications (the master switch, Do not disturb, how long a
+// switch hides one for this user; and the bar's own menu, arranged row by row: barpage.rs), Notifications (the master switch, Do not disturb, how long a
 // pop-up stays, a sound, how each app notifies), Windows Update (check, install), Personalization, Privacy (who uses the camera,
 // microphone and location, what each app may use), Security (what Windows Security Center says, Defender's scans and update of the
 // definitions, the threat history, a quarantined file put back; security.rs), Keyboard & mouse (layouts, the key that switches
@@ -21,7 +21,7 @@
 // Wi-Fi profiles through the WLAN API (a password typed here goes only into the profile Windows stores), the night-light setting; for the
 // Search page: the lines of %APPDATA%\WinRust\search-exclude.txt (the other lines stay); for the Shortcuts page: the lines of
 // %APPDATA%\WinRust\shortcuts.txt (while a line there waits for a combination, and only then, this window reads the keyboard with a hook); for the
-// Right-click menu page: values of `HKCU\...\Shell Extensions\Blocked` with the data "WinRust" (menu.rs); for the
+// Right-click menu page: values of `HKCU\...\Shell Extensions\Blocked` with the data "WinRust" (menu.rs) and %APPDATA%\WinRust\bar-menu.txt; for the
 // new pages (sysx.rs): the notification and consent-store values of `HKCU`, the keyboard, mouse and international values, the bar's own
 // dnd.txt, and with administrator rights the time service's type and the PC-wide permission; `tzutil /s`, `w32tm /resync`, `wevtutil qe` (Defender's
 // log) and Defender's `MpCmdRun` (`-Scan -ScanType 1|2|3 [-File <chosen folder>]`, `-SignatureUpdate`, and after a second click and
@@ -43,6 +43,7 @@ extern crate winrust_common;
 mod app;
 mod appicon;
 mod audio;
+mod barpage;
 mod brightness;
 mod bt;
 mod demo;
@@ -179,6 +180,9 @@ pub enum Op {
     /// The live wallpapers: a value picked from a list, and the switch of the pause.
     Live(live::Set),
     LivePause,
+    /// The Right-click menu page: which menu it shows, and whether the bar's says its shortcuts.
+    MenuOf,
+    BarKeys,
 }
 
 /// The languages the drop-down offers, in the order it shows them.
@@ -238,6 +242,8 @@ pub enum Cmd {
     ExRemove(String),
     /// The live wallpapers: Wallpaper Engine's own window.
     LiveEngine,
+    /// The bar's menu in the order of Windows 10.
+    BarWin10,
 }
 
 pub const CONFIRM_SECS: u32 = 15;
@@ -422,6 +428,9 @@ pub enum Extra {
     Live(Box<live::Card>),
     /// The Right-click menu page's card: what the page says and the picture of a menu.
     Menu(Box<menupage::MenuCard>),
+    /// The bar's menu as a list to arrange, and the items that are not in it.
+    BarMenu(Vec<barpage::BarRow>),
+    BarOut(Vec<winrust_common::barmenu::Item>),
 }
 
 /// A big status card (the Network page).
@@ -489,6 +498,8 @@ pub enum GAct {
     MenuShowAll,
     /// The Shortcuts page: every key back to its default (a second click confirms).
     KeysReset,
+    /// The bar's menu as it was at first.
+    BarReset,
 }
 
 pub struct Group {
@@ -680,7 +691,7 @@ pub fn def_assoc(op: Op) -> Option<more::Assoc> {
 
 /// Rows drawn as a segmented control whenever they have a list (a click on a segment picks it).
 pub fn is_seg(op: Op) -> bool {
-    matches!(op, Op::Topology | Op::Plan | Op::PvTab | Op::Accent | Op::WinI | Op::Live(live::Set::Fit)) || matches!(op, Op::Opt(o) if o.segmented())
+    matches!(op, Op::Topology | Op::Plan | Op::PvTab | Op::Accent | Op::WinI | Op::MenuOf | Op::Live(live::Set::Fit)) || matches!(op, Op::Opt(o) if o.segmented())
 }
 
 /// The values a list offers and the index of the current one. None when there is nothing to choose.
@@ -698,6 +709,7 @@ pub fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
             let r = display::rates_at(&modes, c);
             (r.iter().map(|h| format!("{h} Hz")).collect(), r.iter().position(|&h| h == c.hz))
         }
+        Op::MenuOf => (barpage::whose().map(String::from).to_vec(), Some(usize::from(barpage::shown()))),
         Op::Orient => (orient_names().iter().map(|s| s.to_string()).collect(), o.display_orientation().map(|x| x as usize)),
         Op::Scale => {
             let (v, i) = o.display_scales()?;
@@ -820,6 +832,7 @@ pub fn choose(op: Op, i: usize) -> Done {
                 done = Done::Denied;
             }
         }
+        (Op::MenuOf, _) => barpage::show(i == 1),
         (Op::Plan, _) => o.power_set_plan(i),
         (Op::Screen, _) => o.power_set_timeout(power::Timeout::Screen, i),
         (Op::Sleep, _) => o.power_set_timeout(power::Timeout::Sleep, i),
