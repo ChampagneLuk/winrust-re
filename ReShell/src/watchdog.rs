@@ -4,8 +4,9 @@
 //! user ended (Task Manager, taskkill, Stop-Process) stays closed: they get the taskbar back and nothing more. A bar that
 //! keeps dying is given up after `MAX_RESTARTS` tries in a row, so a bar that crashes on start cannot loop forever; but the
 //! taskbar is still brought back (once per broken spell) when the budget is spent: a given-up bar must never leave a hidden
-//! taskbar behind. A bar that is there but hung counts as down. The tries start over after a stable minute. What each try did
-//! goes to `%LOCALAPPDATA%\reshell\log.txt`.
+//! taskbar behind. A bar that is there but hung counts as down and is ended before a new one is started (a new one gives way to
+//! it, and its task does not start a second one). A bar the updater ended comes back. The tries start over after a stable
+//! minute. What each try did goes to `%LOCALAPPDATA%\reshell\log.txt`.
 use std::{io, os::windows::process::CommandExt, path::Path, process::Command, thread, time::Duration};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, STILL_ACTIVE},
@@ -31,6 +32,8 @@ enum End {
     Crashed(u32),
     /// Ended on purpose: Task Manager and `taskkill /f` give 1, Stop-Process 0xFFFFFFFF (no NTSTATUS), its own exit 0.
     Stopped(u32),
+    /// Ended by the updater, to start it on its new exe.
+    Updated,
     /// Still running (hung), never seen, or its exit code could not be read: handled like a crash.
     Unknown,
 }
@@ -39,6 +42,7 @@ fn end_of(code: Option<u32>) -> End {
     match code {
         None => End::Unknown,
         Some(c) if c == STILL_ACTIVE as u32 => End::Unknown,
+        Some(winrust_common::proc::ENDED_FOR_UPDATE) => End::Updated,
         Some(c) if c >= 0x8000_0000 && c != u32::MAX => End::Crashed(c),
         Some(c) => End::Stopped(c),
     }
@@ -114,32 +118,67 @@ fn restore_args(act: &Act) -> &'static [&'static str] {
 }
 
 /// The bar is started by its logon task (`topbar`, made by the installer): elevated, as at sign-in. A start from here would
-/// give it this process's normal rights, so the exe itself is only the fallback (a Run-key install, user mode). For the log.
-fn start_bar(task: impl FnOnce() -> bool, exe: impl FnOnce() -> io::Result<()>) -> String {
+/// give it this process's normal rights, so the exe itself is only the fallback (a Run-key install, user mode). `up`: a new bar
+/// process has appeared (the Task Scheduler answers success also when it drops the start: an instance it counts as running).
+/// For the log.
+fn start_bar(task: impl FnOnce() -> bool, exe: impl FnOnce() -> io::Result<()>, up: impl FnOnce() -> bool) -> String {
     if task() {
-        return "bar started by its task".into();
+        return if up() { "bar started by its task" } else { "its task was asked and started no bar" }.into();
     }
     format!("no task, bar started from the exe: {}", exe().map_or_else(|e| e.to_string(), |()| "yes".into()))
 }
 
+/// The bar that is there and does not answer, to be ended: our `topbar.exe` by its path, and only one that fails the hang test now.
+fn hung_bar(window_pid: Option<u32>, answers: impl FnOnce() -> bool, ours: &[u32]) -> Option<u32> {
+    window_pid.filter(|p| ours.contains(p) && !answers())
+}
+
+/// Ends the hung bar: directly, or through its task (an elevated bar does not let this process end it). For the log.
+fn end_hung(topbar: &Path, pid: u32) -> String {
+    use winrust_common::proc;
+    if proc::end(pid, 1, 5000) {
+        return format!("hung bar (pid {pid}) ended");
+    }
+    let _ = Command::new("schtasks").args(["/end", "/tn", "topbar"]).creation_flags(NO_WINDOW).status();
+    if wait_until(|| !proc::running(topbar).contains(&pid)) {
+        format!("hung bar (pid {pid}) ended through its task")
+    } else {
+        format!("hung bar (pid {pid}) could not be ended")
+    }
+}
+
+/// Asks `done` twice a second for ten seconds at most.
+fn wait_until(mut done: impl FnMut() -> bool) -> bool {
+    (0..20).any(|_| {
+        thread::sleep(Duration::from_millis(500));
+        done()
+    })
+}
+
 /// One try: the taskbar back, then, for `Recover`, the bar. Returns what happened, for the log.
-fn recover(topbar: &Path, end: End, act: &Act) -> String {
+fn recover(topbar: &Path, end: End, act: &Act, hung: Option<u32>) -> String {
     let restore = Command::new(topbar).args(restore_args(act)).creation_flags(NO_WINDOW).status();
     let how = match end {
         End::Crashed(c) => format!("crashed, exit code {c:#X}"),
         End::Stopped(c) => format!("ended, exit code {c:#X}"),
+        End::Updated => "ended by the update".into(),
         End::Unknown => "exit code unknown".into(),
     };
     let restore = restore.map_or_else(|e| e.to_string(), |s| s.to_string());
     let next = if *act == Act::Recover {
-        start_bar(
+        let ended = hung.map_or_else(String::new, |pid| format!("{}, ", end_hung(topbar, pid)));
+        let before = winrust_common::proc::running(topbar);
+        let started = start_bar(
             || Command::new("schtasks").args(["/run", "/tn", "topbar"]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success()),
             || Command::new(topbar).creation_flags(NO_WINDOW).spawn().map(|_| ()), // detached: the bar outlives this call
-        )
+            || wait_until(|| winrust_common::proc::running(topbar).iter().any(|p| !before.contains(p))),
+        );
+        ended + &started
     } else {
         "bar left closed".into()
     };
-    format!("topbar gone ({how}), taskbar hidden: --restore {restore}, {next}")
+    let gone = if hung.is_some() { "does not answer" } else { "gone" };
+    format!("topbar {gone} ({how}), taskbar hidden: --restore {restore}, {next}")
 }
 
 fn log(line: &str) {
@@ -167,11 +206,14 @@ pub fn run() {
         let end = if broke { end_of(seen.as_ref().and_then(BarProcess::exit_code)) } else { End::Unknown };
         let act = g.step(up, broke, matches!(end, End::Stopped(_)));
         if act != Act::Nothing {
+            let window_pid = (!bar.is_null() && act == Act::Recover).then(|| seen.as_ref().map(|p| p.pid)).flatten();
             // a bar started now is a new process. If --restore fails after an end by hand, the next looks have no exit code, so
             // the bar is handled like a crashed one and comes back: better than no taskbar at all
             seen = None;
             if let Ok(exe) = std::env::current_exe() {
-                log(&recover(&exe.with_file_name("topbar.exe"), end, &act));
+                let topbar = exe.with_file_name("topbar.exe");
+                let hung = hung_bar(window_pid, winrust_common::proc::bar_responsive, &winrust_common::proc::running(&topbar));
+                log(&recover(&topbar, end, &act, hung));
             }
         }
     }
@@ -228,6 +270,7 @@ mod tests {
         assert_eq!(end_of(Some(0)), End::Stopped(0));
         assert_eq!(end_of(Some(259)), End::Unknown); // STILL_ACTIVE: hung
         assert_eq!(end_of(None), End::Unknown); // never seen, or its exit code could not be read
+        assert_eq!(end_of(Some(winrust_common::proc::ENDED_FOR_UPDATE)), End::Updated, "the update's end is not the user's");
     }
 
     #[test]
@@ -243,10 +286,23 @@ mod tests {
     #[test]
     fn the_bar_comes_back_through_its_task_and_the_exe_is_only_the_fallback() {
         let mut spawned = false;
-        start_bar(|| true, || { spawned = true; Ok(()) });
+        assert_eq!(start_bar(|| true, || { spawned = true; Ok(()) }, || true), "bar started by its task");
         assert!(!spawned, "the task started it (elevated): no second start with our normal rights");
-        start_bar(|| false, || { spawned = true; Ok(()) });
+        start_bar(|| false, || { spawned = true; Ok(()) }, || false);
         assert!(spawned);
+    }
+
+    #[test]
+    fn a_start_the_scheduler_dropped_is_not_logged_as_a_start() {
+        assert!(!start_bar(|| true, || Ok(()), || false).contains("started by its task"));
+    }
+
+    #[test]
+    fn only_our_own_bar_that_does_not_answer_is_ended() {
+        assert_eq!(hung_bar(Some(7), || false, &[7]), Some(7));
+        assert_eq!(hung_bar(Some(7), || true, &[7]), None, "it answers");
+        assert_eq!(hung_bar(Some(8), || false, &[7]), None, "a window of the class by another program");
+        assert_eq!(hung_bar(None, || false, &[7]), None, "no window: nothing that hangs");
     }
 
     #[test]
