@@ -70,6 +70,8 @@ pub(crate) struct Event {
     /// Minutes it lasts (whole days for an all-day one).
     len: i64,
     zone: Zone,
+    /// The end as written, when its zone is not the start's (a flight): `len` is then between the two moments, see [`Event::len`].
+    far_end: Option<Stamp>,
     rule: Option<Rule>,
     ex: Vec<Stamp>,
     /// This one stands in place of the occurrence of its series that started then.
@@ -83,6 +85,16 @@ pub(crate) trait Zones {
     fn utc(&self, tzid: &str, wall: i64) -> i64;
     /// UTC as the viewer's wall time.
     fn local(&self, utc: i64) -> i64;
+}
+
+impl Event {
+    /// Minutes it lasts, in real time where its end is written in a zone of its own.
+    fn len(&self, z: &dyn Zones) -> i64 {
+        match &self.far_end {
+            Some((end, zone)) => (instant(z, zone, *end) - instant(z, &self.zone, self.start)).clamp(0, 366 * DAY),
+            None => self.len,
+        }
+    }
 }
 
 /// One number for one moment, whatever zone it was written in (a floating time stands for itself).
@@ -286,9 +298,10 @@ impl Raw {
     /// The event, if it says when it starts.
     fn done(self) -> Option<Event> {
         let ((start, zone), all_day) = self.start?;
-        let len = self.end.map(|(end, _)| end - start).or(self.dur).unwrap_or(if all_day { DAY } else { 0 });
+        let len = self.end.as_ref().map(|(end, _)| end - start).or(self.dur).unwrap_or(if all_day { DAY } else { 0 });
         let len = if all_day { len.max(DAY) } else { len.max(0) }.min(366 * DAY);
-        Some(Event { uid: self.uid, text: self.text, all_day, start, len, zone, rule: self.rule.flatten(), ex: self.ex, rid: self.rid, cancelled: self.cancelled })
+        let far_end = self.end.filter(|(_, z)| !all_day && *z != zone);
+        Some(Event { uid: self.uid, text: self.text, all_day, start, len, zone, far_end, rule: self.rule.flatten(), ex: self.ex, rid: self.rid, cancelled: self.cancelled })
     }
 }
 
@@ -451,7 +464,7 @@ fn lay(e: &Event, w: i64, from: i64, to: i64, z: &dyn Zones, out: &mut Vec<Shown
         return;
     }
     let s = shown(z, &e.zone, w, 0);
-    let end = shown(z, &e.zone, w, e.len).max(s);
+    let end = shown(z, &e.zone, w, e.len(z)).max(s);
     // an event that ends at midnight does not reach into the next day
     let (ds, de) = (s.div_euclid(DAY), if end > s { (end - 1).div_euclid(DAY) } else { s.div_euclid(DAY) });
     for d in ds.max(from)..=de.min(to) {
@@ -483,7 +496,7 @@ pub(crate) fn expand(events: &[Event], from: i64, to: i64, z: &dyn Zones, budget
             continue;
         }
         // (the viewer may be a day away from the event's own calendar)
-        let walls = starts(e, (from - 2) * DAY - e.len, (to + 3) * DAY, z, budget);
+        let walls = starts(e, (from - 2) * DAY - e.len(z), (to + 3) * DAY, z, budget);
         let ex: Vec<i64> = e.ex.iter().map(|(w, zone)| instant(z, zone, *w)).collect();
         let moved = gone.get(e.uid.as_str());
         for w in walls {
@@ -706,6 +719,16 @@ mod tests {
     fn birthdays_that_began_before_1970_come_every_year() {
         let c = cal(&ev("DTSTART;VALUE=DATE:19650312\nRRULE:FREQ=YEARLY\nSUMMARY:born"));
         assert_eq!(rows(&c, day(2026, 3, 1), day(2026, 3, 31)), [(12, "all".to_string(), "born".to_string())]);
+    }
+
+    /// A flight's start and end are written in the zones of its two airports.
+    #[test]
+    fn a_length_between_two_zones_is_the_real_one() {
+        // 18:00 in New York to 06:00 the next day in London, January: seven hours in the air
+        let c = cal(&ev("DTSTART;TZID=Eastern Standard Time:20260105T180000\nDTEND;TZID=GMT Standard Time:20260106T060000\nRRULE:FREQ=WEEKLY;COUNT=2\nSUMMARY:flight"));
+        let night = |a: i64, b: i64| [(a, "23:00-24:00".to_string(), "flight".to_string()), (b, "00:00-06:00".into(), "flight".into())];
+        assert_eq!(rows(&c, day(2026, 1, 5), day(2026, 1, 6)), night(5, 6));
+        assert_eq!(rows(&c, day(2026, 1, 12), day(2026, 1, 13)), night(12, 13), "and every one after it");
     }
 
     #[test]
