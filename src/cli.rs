@@ -158,6 +158,7 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             Some(i) => uninstall_plugin(i),
         },
         ["autoupdate"] => autoupdate(),
+        ["autoupdate", "apply"] => autoupdate_apply(), // for the updater itself, after it has swapped WinRust.exe
         ["autoupdate", "on"] => set_autoupdate(true),
         ["autoupdate", "off"] => set_autoupdate(false),
         ["rollback"] if yes => rollback(),

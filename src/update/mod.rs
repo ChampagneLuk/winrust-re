@@ -125,7 +125,9 @@ pub(crate) fn autoupdate() -> Result<String, String> {
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let r = check(&work);
-    let own = from_self(&work);
+    // A new WinRust.exe was swapped in: it brings its own plugins now, not at the next daily run. It runs while we wait and hold
+    // the lock, so its result lands in this answer and nothing else swaps files meanwhile.
+    let own = if r.as_ref().is_ok_and(|m| m.contains("WinRust.exe")) { run_self_apply() } else { from_self(&work) };
     let _ = fs::remove_dir_all(&work);
     let term = term_refresh(); // its own release, in its own repository (install/terminal.rs)
     for r in [&r, &own, &term] {
@@ -144,12 +146,32 @@ pub(crate) fn autoupdate() -> Result<String, String> {
             log(&format!("autoupdate: {name} was restarted on its new exe"));
         }
     }
-    drop(one); // the respawned copy below takes it
-    // a new WinRust.exe was swapped in: it brings its plugins now (from_self), not at the next daily run
-    if r.as_ref().is_ok_and(|m| m.contains("WinRust.exe")) {
-        let _ = std::process::Command::new(self_exe()).arg("autoupdate").spawn();
-    }
-    r.and(own)
+    drop(one);
+    combine_outcomes(r, own)
+}
+
+/// Stage 1 (the release) and stage 2 (the new copy's own plugins) in one answer: `Result::and` lost the other one's message.
+fn combine_outcomes(first: Result<String, String>, second: Result<String, String>) -> Result<String, String> {
+    let failed = first.is_err() || second.is_err();
+    let text = [first, second].into_iter().map(|r| r.unwrap_or_else(|e| e)).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ");
+    if failed { Err(text) } else { Ok(text) }
+}
+
+/// Stage 2 in the copy that was just swapped in.
+fn run_self_apply() -> Result<String, String> {
+    let o = Command::new(self_exe()).args(["autoupdate", "apply"]).creation_flags(0x0800_0000).output().map_err(|e| format!("autoupdate apply: {e}"))?;
+    let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    if o.status.success() { Ok(text) } else { Err(if text.is_empty() { format!("autoupdate apply: {}", o.status) } else { text }) }
+}
+
+/// `autoupdate apply`: stage 2 alone, for the updater that waits for it under its lock (so it takes none itself).
+pub(crate) fn autoupdate_apply() -> Result<String, String> {
+    let work = home().join("update-apply");
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let r = from_self(&work);
+    let _ = fs::remove_dir_all(&work);
+    r
 }
 
 /// A release may ship WinRust.exe alone (the plugins ride inside it). Once the auto-updater has put such a release in
@@ -284,7 +306,8 @@ fn check(work: &Path) -> Result<String, String> {
     }
     let msg = if done.is_empty() { tf!("{}: всё актуально", "{}: up to date", ja: "{}: 最新です", pt: "{}: atualizado", zh: "{}：已是最新", m.version) } else { tf!("{}: обновлено {}", "{}: updated {}", ja: "{}: {} を更新しました", pt: "{}: atualizado {}", zh: "{}：已更新 {}", m.version, done.join(", ")) };
     if errs.is_empty() {
-        let _ = fs::write(&vfile, &m.version); // failed files are retried: the version is recorded only when all went through
+        // failed files are retried: the version is recorded only when all went through
+        fs::write(&vfile, &m.version).map_err(|e| format!("{msg}; version.txt: {e}"))?;
         Ok(msg)
     } else { Err(format!("{msg}; {}", errs.join("; "))) }
 }
@@ -361,6 +384,16 @@ mod tests {
         for (name, _) in PAYLOAD {
             assert!(!targets(name).is_empty(), "{name} is in payload.txt but the updater would never replace an installed copy");
         }
+    }
+
+    #[test]
+    fn neither_stage_loses_the_other_ones_message() {
+        let (ok, err) = (|s: &str| Ok::<_, String>(s.to_string()), |s: &str| Err::<String, _>(s.to_string()));
+        assert_eq!(combine_outcomes(ok("a"), ok("b")), ok("a; b"));
+        assert_eq!(combine_outcomes(ok("a"), ok("")), ok("a"));
+        assert_eq!(combine_outcomes(ok("a"), err("b")), err("a; b"));
+        assert_eq!(combine_outcomes(err("a"), ok("b")), err("a; b"), "what the second stage did is not dropped");
+        assert_eq!(combine_outcomes(err("a"), err("b")), err("a; b"));
     }
 
     #[test]
