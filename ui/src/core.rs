@@ -41,6 +41,12 @@ pub trait App {
     /// The pointer moved with the button held that went down on `id`.
     fn drag(&mut self, _id: Id, _x: f32, _y: f32, _cx: &mut Cx) {}
     fn release(&mut self, _id: Id, _cx: &mut Cx) {}
+    /// The press on `id` was called off: the button is up but its release went elsewhere (Win+L in the middle of a drag). The app
+    /// lets go of what it holds; nothing is clicked, and nothing that is carried is dropped. An app whose `release` drops
+    /// something puts it back first.
+    fn cancel(&mut self, id: Id, cx: &mut Cx) {
+        self.release(id, cx);
+    }
     /// The wheel, in notches (a notch is 1.0; a touchpad gives fractions); `id` is the item under the pointer.
     fn wheel(&mut self, _id: Option<Id>, _dx: f32, _dy: f32, _mods: Mods, _cx: &mut Cx) {}
     /// A key went down; true when the app used it (Tab, Enter and Space on a focused item are done by the window otherwise).
@@ -414,6 +420,16 @@ impl Core {
         // after the app: where it sends the focus on a press gets no ring either, the ring is the keyboard's
         self.mo.hits.focus_visible = false;
         self.ov.set_tip(None, now);
+    }
+
+    /// The pointer moves with no button held while an item of the app's is still pressed: the press is over, without a click.
+    pub fn cancel_press(&mut self, now: u64) {
+        let Some((id, _)) = self.press.filter(|p| p.0 >= 0) else { return };
+        self.press = None;
+        let mut cx = self.cx();
+        self.app.cancel(id, &mut cx);
+        self.finish(cx, now);
+        self.redraw = true;
     }
 
     /// The button went up; the window action a click on one of the window's own buttons asks for.

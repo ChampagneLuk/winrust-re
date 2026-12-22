@@ -152,6 +152,19 @@ fn a_click_needs_the_button_to_go_down_and_up_on_the_same_item() {
 }
 
 #[test]
+fn a_press_whose_release_went_elsewhere_ends_without_a_click() {
+    let mut r = Rig::new();
+    let (x, y) = r.centre(10);
+    r.core.down(Button::Left, x, y, r.t);
+    r.core.cancel_press(r.t);
+    assert_eq!(r.core.pressed(), None);
+    r.core.pointer_move(x + 1.0, y, r.t);
+    assert!(r.log.borrow().drags.is_empty(), "nothing is dragged any more");
+    assert_eq!(r.core.up(Button::Left, x, y, r.t), None);
+    assert!(r.log.borrow().clicks.is_empty());
+}
+
+#[test]
 fn the_window_buttons_ask_for_their_actions() {
     let mut r = Rig::new();
     assert_eq!(r.click(WIN_CLOSE), Some(Act::Close));

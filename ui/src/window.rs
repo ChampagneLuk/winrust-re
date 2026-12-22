@@ -803,6 +803,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             event(hwnd, |h| {
                 let s = h.core.scale;
+                // no button is down, yet an item is held: its release went to another window (Win+L while dragging)
+                if wp & 0x13 == 0 {
+                    // none of MK_LBUTTON, MK_RBUTTON, MK_MBUTTON
+                    h.core.cancel_press(now);
+                }
                 if h.core.pointer_move(x as f32 / s, y as f32 / s, now) {
                     h.core.ask_redraw();
                 }
