@@ -105,10 +105,19 @@ pub fn bump(name: &str) {
     let n = c.counts.entry(name).or_insert(0);
     *n = n.saturating_add(1);
     prune(&mut c.counts);
-    let (path, tmp) = (file(), file().with_extension("txt.new"));
-    if std::fs::write(&tmp, format(&c.counts)).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+    if write_at(&file(), &c.counts) {
         c.modified = Cache::modified();
     }
+}
+
+/// The side file is this process's own: two programs counting at once wrote into one and moved half a file into place.
+fn write_at(path: &std::path::Path, counts: &HashMap<String, u32>) -> bool {
+    let tmp = path.with_extension(std::format!("txt.{}.tmp", std::process::id()));
+    let ok = std::fs::write(&tmp, format(counts)).is_ok() && std::fs::rename(&tmp, path).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    ok
 }
 
 #[cfg(test)]
@@ -122,6 +131,23 @@ mod tests {
         assert_eq!(m["visual studio code"], 12);
         assert_eq!(format(&m), "outlook\t3\nvisual studio code\t12\n");
         assert_eq!(parse(&format(&m)), m);
+    }
+
+    #[test]
+    fn writing_leaves_no_side_file_and_none_of_another_program_is_touched() {
+        let dir = std::env::temp_dir().join(std::format!("winrust-usage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("topbar-usage.txt");
+        std::fs::write(dir.join("topbar-usage.txt.new"), "another program's, half written").unwrap();
+        let counts = HashMap::from([("app".to_string(), 3)]);
+        assert!(write_at(&path, &counts));
+        assert_eq!(parse(&std::fs::read_to_string(&path).unwrap()), counts);
+        assert!(dir.join("topbar-usage.txt.new").exists());
+        std::fs::create_dir(dir.join("taken")).unwrap(); // the rename fails: nothing stays behind
+        assert!(!write_at(&dir.join("taken"), &counts));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
