@@ -80,6 +80,14 @@ pub trait Os {
     fn audio_set_volume(&self, src: audio::Src, v: f32);
     fn audio_muted(&self, mic: bool) -> Option<bool>;
     fn audio_set_mute(&self, mic: bool, m: bool);
+    /// Whether an app is muted; None: it plays nothing now.
+    fn audio_app_muted(&self, pid: u32) -> Option<bool>;
+    fn audio_app_set_mute(&self, pid: u32, m: bool);
+    /// Starts reading the levels of the output and the apps until `meter_stop`; `changed` runs when a bar would look
+    /// different. Nothing is read while the window `hwnd` is minimized or hidden.
+    fn meter_start(&self, hwnd: isize, changed: Box<dyn Fn() + Send>);
+    fn meter_stop(&self);
+    fn meter_levels(&self) -> Vec<(audio::Src, f32)>;
 
     // ---- Bluetooth
     fn bt_state(&self) -> bt::State;
@@ -400,6 +408,23 @@ impl Os for Live {
     }
     fn audio_set_mute(&self, mic: bool, m: bool) {
         audio::set_mute(mic, m);
+    }
+    fn audio_app_muted(&self, pid: u32) -> Option<bool> {
+        audio::app_muted(pid)
+    }
+    fn audio_app_set_mute(&self, pid: u32, m: bool) {
+        audio::set_app_mute(pid, m);
+    }
+    fn meter_start(&self, hwnd: isize, changed: Box<dyn Fn() + Send>) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+        // SAFETY: plain queries of a window of this process; a handle that is gone answers "not visible".
+        audio::meter_start(move || unsafe { IsIconic(hwnd as HWND) != 0 || IsWindowVisible(hwnd as HWND) == 0 }, changed);
+    }
+    fn meter_stop(&self) {
+        audio::meter_stop();
+    }
+    fn meter_levels(&self) -> Vec<(audio::Src, f32)> {
+        audio::levels()
     }
 
     fn bt_state(&self) -> bt::State {

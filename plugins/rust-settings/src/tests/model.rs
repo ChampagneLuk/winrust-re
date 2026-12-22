@@ -135,3 +135,43 @@ fn the_built_in_screen_has_a_brightness_slider_and_a_monitor_has_none() {
     s.reread();
     assert!(!has(&s), "the second display is a monitor on a cable");
 }
+
+#[test]
+fn the_level_meter_runs_only_on_the_sound_page_and_repaints_only_on_a_change() {
+    let (mut s, d) = win("display");
+    s.goto(SOUND_PAGE, true);
+    assert_eq!(d.log(), vec!["meter_start"]);
+    s.number_lines();
+    let level = |s: &Settings, src| s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| matches!(l.row, Row::Slider(_, x) if x == src)).and_then(|l| l.level);
+    assert_eq!(level(&s, audio::Src::App(101)), Some(0.66));
+    assert_eq!(level(&s, audio::Src::Mic), None, "no bar for the microphone");
+    let meter = |s: &mut Settings| {
+        let mut cx = Cx::default();
+        s.message(app::MSG_METER, 0, 0, &mut cx);
+        invalidated(&cx)
+    };
+    assert!(!meter(&mut s), "the same levels: no frame");
+    d.set_levels(vec![(audio::Src::App(101), 0.2)]);
+    assert!(meter(&mut s), "another level: a frame");
+    assert_eq!(level(&s, audio::Src::App(101)), Some(0.2));
+    s.goto(0, true);
+    s.goto(SOUND_PAGE, true);
+    s.close(&mut Cx::default());
+    assert_eq!(d.log(), vec!["meter_start", "meter_stop", "meter_start", "meter_stop"]);
+}
+
+#[test]
+fn an_app_is_muted_by_the_button_of_its_line_and_dragging_its_slider_lets_it_be_heard() {
+    let app = |l: &Line| l.key == "app:101";
+    let (mut s, d) = win("sound");
+    press(&mut s, app, P_MUTE);
+    assert_eq!(d.log(), vec!["audio_app_set_mute 101 true"]);
+    s.number_lines();
+    assert_eq!(s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| app(l)).unwrap().mute.map(|m| m.1), Some(true));
+    let flat = s.flat_of(app).unwrap();
+    s.set_slider(flat, 50.0, 0.0, 100.0, &mut Cx::default());
+    assert_eq!(os().audio_app_muted(101), Some(false));
+    press(&mut s, app, P_MUTE);
+    press(&mut s, app, P_MUTE);
+    assert_eq!(d.log().last().map(String::as_str), Some("audio_app_set_mute 101 false"));
+}

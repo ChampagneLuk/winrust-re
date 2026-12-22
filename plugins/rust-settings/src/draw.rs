@@ -731,7 +731,7 @@ impl Settings {
                 }
                 v.push(RItem::Switch(l.on, l.dis));
             }
-            Row::Gauge(_, g) => v.push(RItem::Slider { w: if *g == crate::more::Gauge::Brightness { 300.0 } else { 260.0 }, v: l.vol, mute: None }),
+            Row::Gauge(_, g) => v.push(RItem::Slider { w: if *g == crate::more::Gauge::Brightness { 300.0 } else { 260.0 }, v: l.vol, mute: None, level: None }),
             Row::Cycle(_, _, Op::Try | Op::ExName) => {}
             Row::Cycle(_, _, Op::Accent) => v.push(RItem::Swatches(l.opts.len(), l.cur.unwrap_or(usize::MAX))),
             Row::Cycle(_, _, op) if is_seg(*op) && !l.opts.is_empty() && !matches!(op, Op::Topology | Op::Plan) => v.push(RItem::Seg(l.opts.clone(), l.cur.unwrap_or(usize::MAX))),
@@ -756,7 +756,7 @@ impl Settings {
             Row::Cycle(_, _, _) => v.push(RItem::Select(l.val.clone())),
             Row::Slider(_, src) => {
                 let w = if matches!(src, crate::audio::Src::App(_)) { 300.0 } else { 320.0 };
-                v.push(RItem::Slider { w, v: l.vol, mute: l.mute });
+                v.push(RItem::Slider { w, v: l.vol, mute: l.mute, level: l.level });
             }
             Row::Item(_, _, cmd) => match cmd {
                 Cmd::BtUnpair(_) | Cmd::NotifyApp(_) => v.push(RItem::Chev(self.open.as_deref() == Some(l.key.as_str()))),
@@ -880,7 +880,7 @@ impl Settings {
                     bx += bw + 6.0;
                 }
             }
-            RItem::Slider { w: sw, v, mute } => {
+            RItem::Slider { w: sw, v, mute, level } => {
                 let mut sx = x;
                 if let Some((op, muted)) = mute {
                     let b = Rect::new(sx, r.cy() - 13.0, 26.0, 26.0);
@@ -899,6 +899,12 @@ impl Settings {
                 let track = Rect::new(sx, r.cy() - 10.0, *sw - (sx - x) - 44.0, 20.0);
                 let val = if mute.is_some_and(|m| m.1) { 0.0 } else { v.unwrap_or(0.0) };
                 self.slider(c, f, id(P_CTL), track, val, v.is_some(), flat, mute.is_some_and(|m| m.1));
+                // the level under the track: how loud the source is now, within its volume
+                if let Some(level) = level {
+                    let m = Rect::new(track.x, r.cy() + 11.0, track.w, 3.0);
+                    c.fill(m, 1.5, ink(0.08));
+                    c.fill(Rect::new(m.x, m.y, m.w * (val * level).clamp(0.0, 1.0), 3.0), 1.5, acc().fade(0.85));
+                }
                 let pct = format!("{}", (val * 100.0).round() as u32);
                 c.text(&pct, Rect::new(x + *sw - 34.0, r.y, 34.0, r.h), BODY.tabular(), T2, Align::End);
             }

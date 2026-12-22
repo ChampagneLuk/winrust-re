@@ -48,7 +48,7 @@ pub(super) enum RItem {
     Select(String),
     Seg(Vec<String>, usize),
     Btns(Vec<RBtn>),
-    Slider { w: f32, v: Option<f32>, mute: Option<(Op, bool)> },
+    Slider { w: f32, v: Option<f32>, mute: Option<(Op, bool)>, level: Option<f32> },
     Steps(usize, String),
     /// The accent swatches: how many, which is chosen.
     Swatches(usize, usize),

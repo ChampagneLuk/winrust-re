@@ -121,6 +121,8 @@ pub enum Op {
     Hz,
     Mute,
     MicMute,
+    /// The mute button of one app's slider.
+    AppMute(u32),
     Orient,
     Scale,
     Hdr,
@@ -266,6 +268,8 @@ pub struct Line {
     pub vol: Option<f32>,
     /// The mute button beside a slider: what it does and whether it is muted now.
     pub mute: Option<(Op, bool)>,
+    /// How loud the slider's source is right now, 0..=1 (the Sound page's level bars).
+    pub level: Option<f32>,
     /// The values of a segmented row (`Topology`, `Plan`) and the current one.
     pub opts: Vec<String>,
     pub cur: Option<usize>,
@@ -297,6 +301,7 @@ impl Line {
             on: None,
             vol: None,
             mute: None,
+            level: None,
             opts: Vec::new(),
             cur: None,
             dis: false,
@@ -871,6 +876,7 @@ pub const TIME_PAGE: usize = 14;
 pub const WU_PAGE: usize = 15;
 pub const ABOUT_PAGE: usize = 16;
 pub const POWER_PAGE: usize = 2;
+pub const SOUND_PAGE: usize = 1;
 
 /// The titles of the pages, in the order of the sidebar.
 #[must_use]

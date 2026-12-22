@@ -26,6 +26,7 @@ impl App for Settings {
         MAIN.store(hwnd, Relaxed);
         os().start(hwnd);
         self.enter(self.page); // the page the window opens on needs the same as one that is gone to
+        self.set_metering(self.page == crate::SOUND_PAGE);
         if hwnd != 0 {
             post(hwnd, MSG_KICK, 0, 0);
         }
@@ -40,6 +41,7 @@ impl App for Settings {
     fn close(&mut self, cx: &mut Cx) -> bool {
         self.end_confirm(false, cx);
         self.pair_abort();
+        self.set_metering(false);
         true
     }
 
@@ -467,6 +469,7 @@ impl App for Settings {
                 cx.invalidate();
             }
             MSG_PAIR => self.pair_read(cx),
+            MSG_METER => return self.read_levels(cx), // many a second: no timer is asked for again
             MSG_REFRESH => {
                 self.cleaning = false;
                 if let Some(m) = os().bt_take_note() {

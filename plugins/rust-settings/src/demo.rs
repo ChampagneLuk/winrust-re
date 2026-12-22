@@ -85,6 +85,9 @@ struct State {
     vol: [f32; 2],
     mute: [bool; 2],
     apps: Vec<(u32, String, f32)>,
+    muted_apps: Vec<u32>,
+    /// What the level bars show.
+    levels: Vec<(audio::Src, f32)>,
     bt: bt::State,
     battery: Option<Battery>,
     plans: Vec<String>,
@@ -333,6 +336,9 @@ impl Demo {
             vol: [0.62, 0.70],
             mute: [false, false],
             apps: vec![(101, "Spotify".into(), 0.70), (102, "Discord".into(), 0.55), (103, "Microsoft Edge".into(), 0.40), (104, "System sounds".into(), 0.80)],
+            muted_apps: Vec::new(),
+            // the mockup's: the output, Spotify and Discord move
+            levels: vec![(audio::Src::Out, 0.72), (audio::Src::App(101), 0.66), (audio::Src::App(102), 0.34), (audio::Src::App(103), 0.0), (audio::Src::App(104), 0.0)],
             bt: bt::State {
                 bt: Some(true),
                 air: Some(false),
@@ -409,6 +415,12 @@ impl Demo {
     #[must_use]
     pub fn log(&self) -> Vec<String> {
         self.log.borrow().clone()
+    }
+
+    /// The level bars now read `levels`.
+    #[cfg(test)]
+    pub fn set_levels(&self, levels: Vec<(audio::Src, f32)>) {
+        self.with(|s| s.levels = levels);
     }
 
     /// From now on the changes that need administrator rights are refused.

@@ -2,15 +2,22 @@
 //! default one, and the volume of every app that plays sound. Every call asks for the default device again, so a device change
 //! in Windows is followed. All calls come from the UI thread, which initializes COM in `init`.
 #![allow(non_snake_case)] // the method names of the COM interface below
-use std::{ffi::c_void, ptr::null};
+use std::{
+    ffi::c_void,
+    ptr::null,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering::Relaxed},
+    },
+};
 use windows::{
     Win32::{
         Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
         Media::Audio::{
-            DEVICE_STATE_ACTIVE, EDataFlow, Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
+            DEVICE_STATE_ACTIVE, EDataFlow, Endpoints::{IAudioEndpointVolume, IAudioMeterInformation}, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
             MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
         },
-        System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ},
+        System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ},
     },
     core::{GUID, HRESULT, Interface, PCWSTR},
 };
@@ -177,6 +184,7 @@ pub fn volume(src: Src) -> Option<f32> {
     }
 }
 
+/// A level set by hand is meant to be heard: it takes the mute off as well.
 pub fn set_volume(src: Src, v: f32) {
     let v = v.clamp(0.0, 1.0);
     unsafe {
@@ -184,11 +192,112 @@ pub fn set_volume(src: Src, v: f32) {
             Src::Out | Src::Mic => {
                 if let Some(e) = endpoint(src == Src::Mic) {
                     let _ = e.SetMasterVolumeLevelScalar(v, null());
+                    let _ = e.SetMute(false, null());
                 }
             }
-            Src::App(pid) => app_volumes(pid).iter().for_each(|a| drop(a.SetMasterVolume(v, null()))),
+            Src::App(pid) => app_volumes(pid).iter().for_each(|a| {
+                let _ = a.SetMasterVolume(v, null());
+                let _ = a.SetMute(false, null());
+            }),
         }
     }
+}
+
+/// Whether every sound of the app is muted; None: it has none now.
+pub fn app_muted(pid: u32) -> Option<bool> {
+    let all = app_volumes(pid);
+    // SAFETY: live COM objects of this thread.
+    (!all.is_empty()).then(|| all.iter().all(|a| unsafe { a.GetMute() }.is_ok_and(|m| m.as_bool())))
+}
+
+pub fn set_app_mute(pid: u32, m: bool) {
+    // SAFETY: live COM objects of this thread.
+    app_volumes(pid).iter().for_each(|a| drop(unsafe { a.SetMute(m, null()) }));
+}
+
+// ---- levels ----
+
+/// The steps of a level bar: a change smaller than one is not seen, and asks for no repaint.
+const STEPS: f32 = 50.0;
+/// How often the levels are read, and how often the list of apps is.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(66);
+const LIST_EVERY: u32 = 15;
+
+/// A peak (0..=1, linear) as a step of the bar: quiet sounds are still seen.
+pub fn step(peak: f32) -> u8 {
+    (peak.clamp(0.0, 1.0).sqrt() * STEPS).round() as u8
+}
+
+/// Only the newest meter thread runs: starting or stopping retires the one before.
+static METER: AtomicU32 = AtomicU32::new(0);
+static LEVELS: Mutex<Vec<(Src, u8)>> = Mutex::new(Vec::new());
+
+/// The last levels read, 0..=1.
+pub fn levels() -> Vec<(Src, f32)> {
+    LEVELS.lock().map(|l| l.iter().map(|&(s, v)| (s, f32::from(v) / STEPS)).collect()).unwrap_or_default()
+}
+
+pub fn meter_stop() {
+    METER.fetch_add(1, Relaxed);
+}
+
+/// Reads how loud the default output and each app are, on a thread of its own, until `meter_stop`; `changed` runs when a
+/// bar would look different. Nothing is read while `hidden` says the window cannot be seen.
+pub fn meter_start(hidden: impl Fn() -> bool + Send + 'static, changed: impl Fn() + Send + 'static) {
+    let mine = METER.fetch_add(1, Relaxed) + 1;
+    std::thread::spawn(move || {
+        // SAFETY: COM on this thread, which only reads meters.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let mut meters: Vec<(Src, IAudioMeterInformation)> = Vec::new();
+        for turn in 0u32.. {
+            if METER.load(Relaxed) != mine {
+                return;
+            }
+            if hidden() {
+                std::thread::sleep(LOOK * 4);
+                continue;
+            }
+            if turn % LIST_EVERY == 0 || meters.is_empty() {
+                meters = all_meters();
+            }
+            let mut now: Vec<(Src, u8)> = Vec::new();
+            for (src, m) in &meters {
+                // SAFETY: a live meter.
+                let v = step(unsafe { m.GetPeakValue() }.unwrap_or(0.0));
+                match now.iter_mut().find(|n| n.0 == *src) {
+                    Some(n) => n.1 = n.1.max(v), // an app with several sounds
+                    None => now.push((*src, v)),
+                }
+            }
+            let differs = LEVELS.lock().is_ok_and(|mut l| {
+                let differs = *l != now;
+                *l = now;
+                differs
+            });
+            if differs && METER.load(Relaxed) == mine {
+                changed();
+            }
+            std::thread::sleep(LOOK);
+        }
+    });
+}
+
+/// The meter of the default output and of every app's session on it.
+fn all_meters() -> Vec<(Src, IAudioMeterInformation)> {
+    let mut v = Vec::new();
+    // SAFETY: COM objects made and used on the caller's thread.
+    unsafe {
+        if let Some(m) = default_device(false).and_then(|d| d.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None).ok()) {
+            v.push((Src::Out, m));
+        }
+        for s in sessions() {
+            let pid = if s.IsSystemSoundsSession().0 == 0 { 0 } else { s.GetProcessId().unwrap_or(0) };
+            if let Ok(m) = s.cast::<IAudioMeterInformation>() {
+                v.push((Src::App(pid), m));
+            }
+        }
+    }
+    v
 }
 
 pub fn muted(mic: bool) -> Option<bool> {
@@ -198,5 +307,16 @@ pub fn muted(mic: bool) -> Option<bool> {
 pub fn set_mute(mic: bool, m: bool) {
     if let Some(e) = endpoint(mic) {
         let _ = unsafe { e.SetMute(m, null()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_moves_the_bar_in_steps_and_noise_below_one_asks_for_nothing() {
+        assert_eq!((step(0.0), step(1.0), step(2.0), step(0.25)), (0, 50, 50, 25));
+        assert_eq!(step(0.00001), step(0.0), "the floor of a quiet line is not a change");
     }
 }

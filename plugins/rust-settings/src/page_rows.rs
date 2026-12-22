@@ -230,12 +230,19 @@ pub(crate) fn display_rows() -> Vec<Group> {
     gs
 }
 
+/// `l` with the level its source has now.
+fn leveled(mut l: Line, levels: &[(audio::Src, f32)], src: audio::Src) -> Line {
+    l.level = levels.iter().find(|v| v.0 == src).map(|v| v.1);
+    l
+}
+
 pub(crate) fn sound_rows() -> Vec<Group> {
     let o = os();
+    let levels = o.meter_levels();
     let mut gs = vec![
         Group::new(t!("Вывод", "Output", ja: "出力", pt: "Saída", zh: "输出")).rows(vec![
             Line::new(Row::Cycle(t!("Устройство вывода", "Output device", ja: "出力デバイス", pt: "Dispositivo de saída", zh: "输出设备").into(), out_dev_text, Op::OutDev)),
-            Line::new(Row::Slider(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量").into(), audio::Src::Out)).mute(Op::Mute, sound_muted().unwrap_or(false)),
+            leveled(Line::new(Row::Slider(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量").into(), audio::Src::Out)).mute(Op::Mute, sound_muted().unwrap_or(false)), &levels, audio::Src::Out),
         ]),
         Group::new(t!("Ввод", "Input", ja: "入力", pt: "Entrada", zh: "输入")).rows(vec![
             Line::new(Row::Cycle(t!("Устройство ввода", "Input device", ja: "入力デバイス", pt: "Dispositivo de entrada", zh: "输入设备").into(), in_dev_text, Op::InDev)),
@@ -251,7 +258,14 @@ pub(crate) fn sound_rows() -> Vec<Group> {
     if apps.is_empty() {
         g = g.empty(t!("Приложений со звуком сейчас нет", "No apps are playing sound right now"));
     }
-    g = g.rows(apps.into_iter().map(|(pid, name)| Line::new(Row::Slider(name, audio::Src::App(pid))).key(format!("app:{pid}")).tile(Tile::Quiet(look::SPEAKER))).collect());
+    g = g.rows(
+        apps.into_iter()
+            .map(|(pid, name)| {
+                let l = Line::new(Row::Slider(name, audio::Src::App(pid))).key(format!("app:{pid}")).tile(Tile::Quiet(look::SPEAKER)).mute(Op::AppMute(pid), o.audio_app_muted(pid).unwrap_or(false));
+                leveled(l, &levels, audio::Src::App(pid))
+            })
+            .collect(),
+    );
     gs.push(g);
     gs
 }

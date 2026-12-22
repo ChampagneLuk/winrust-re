@@ -92,6 +92,8 @@ pub const MSG_REFRESH: u32 = 0x8000 + 4;
 pub const MSG_KICK: u32 = 0x8000 + 5;
 /// The pairing thread has something to say: Windows asks the person for something, or the pairing is over.
 pub const MSG_PAIR: u32 = 0x8000 + 6;
+/// The level meter has other levels to show.
+pub const MSG_METER: u32 = 0x8000 + 7;
 
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 
@@ -200,6 +202,8 @@ pub struct Settings {
     pub cleaning: bool,
     /// "Sync now" is waiting for the time service.
     pub syncing: bool,
+    /// The level meter runs (only while the Sound page is up).
+    metering: bool,
     pub confirm: Option<Confirm>,
     pub arr: Option<ArrDrag>,
     pub mons: Vec<display::Mon>,
@@ -282,6 +286,7 @@ impl Settings {
             pair_seen: 0,
             cleaning: false,
             syncing: false,
+            metering: false,
             confirm: None,
             arr: None,
             mons: Vec::new(),
@@ -367,7 +372,47 @@ impl Settings {
             forget_programs(); // the programs are read again
         }
         self.enter(i);
+        self.set_metering(i == crate::SOUND_PAGE);
         self.read_page();
+    }
+
+    /// Starts or stops the level meter; asking for what already is does nothing.
+    fn set_metering(&mut self, on: bool) {
+        if on == self.metering {
+            return;
+        }
+        self.metering = on;
+        if on {
+            os().meter_start(
+                self.hwnd,
+                Box::new(|| {
+                    let h = MAIN.load(Relaxed);
+                    if h != 0 {
+                        post(h, MSG_METER, 0, 0);
+                    }
+                }),
+            );
+        } else {
+            os().meter_stop();
+        }
+    }
+
+    /// The meter has read other levels: a frame is asked for only when a bar on the page changes.
+    fn read_levels(&mut self, cx: &mut Cx) {
+        let levels = os().meter_levels();
+        let mut changed = false;
+        for l in self.pg.groups.iter_mut().flat_map(|g| &mut g.rows) {
+            if let Row::Slider(_, src) = l.row {
+                let v = levels.iter().find(|v| v.0 == src).map(|v| v.1);
+                if l.level.is_some() || v.is_some_and(|v| v > 0.0) {
+                    changed |= l.level != v && src != audio::Src::Mic;
+                    l.level = v;
+                }
+            }
+        }
+        if changed {
+            cx.invalidate();
+        }
     }
 
     /// What a page needs started when it opens: a Wi-Fi scan, the Bluetooth lists, the size of the temporary files.
@@ -529,6 +574,7 @@ impl Settings {
         let o = os();
         match op {
             Op::Mute => o.audio_set_mute(false, !o.audio_muted(false).unwrap_or(false)),
+            Op::AppMute(pid) => o.audio_app_set_mute(pid, !o.audio_app_muted(pid).unwrap_or(false)),
             Op::MicMute => o.audio_set_mute(true, !o.audio_muted(true).unwrap_or(false)),
             Op::Primary => drop(o.display_make_primary()),
             Op::Hdr => {

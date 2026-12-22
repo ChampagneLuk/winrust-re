@@ -164,6 +164,7 @@ impl Os for Demo {
             audio::Src::App(pid) => {
                 if let Some(a) = s.apps.iter_mut().find(|a| a.0 == pid) {
                     a.2 = v;
+                    s.muted_apps.retain(|&p| p != pid);
                 }
             }
         });
@@ -174,6 +175,28 @@ impl Os for Demo {
     fn audio_set_mute(&self, mic: bool, m: bool) {
         self.note(format!("audio_set_mute mic={mic} {m}"));
         self.with(|s| s.mute[usize::from(mic)] = m);
+    }
+
+    fn audio_app_muted(&self, pid: u32) -> Option<bool> {
+        self.with(|s| s.apps.iter().any(|a| a.0 == pid).then(|| s.muted_apps.contains(&pid)))
+    }
+    fn audio_app_set_mute(&self, pid: u32, m: bool) {
+        self.note(format!("audio_app_set_mute {pid} {m}"));
+        self.with(|s| {
+            s.muted_apps.retain(|&p| p != pid);
+            if m {
+                s.muted_apps.push(pid);
+            }
+        });
+    }
+    fn meter_start(&self, _hwnd: isize, _changed: Box<dyn Fn() + Send>) {
+        self.note("meter_start");
+    }
+    fn meter_stop(&self) {
+        self.note("meter_stop");
+    }
+    fn meter_levels(&self) -> Vec<(audio::Src, f32)> {
+        self.with(|s| s.levels.clone())
     }
 
     fn bt_state(&self) -> bt::State {
