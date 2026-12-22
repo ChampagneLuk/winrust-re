@@ -1172,7 +1172,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 auto: || Some(true),
                 act: |_| {},
                 wallpaper: || r"C:\Windows\Web\Wallpaper\Windows\img19.jpg".into(),
-                system: || System { shell: false, tray: None, search_key: true, taskmgr_key: true, clipboard: true, wsearch_off: Some(true), taskbar_hidden: true, hibernate: true },
+                system: || System { shell: false, tray: None, search_key: true, taskmgr_key: true, clipboard: true, wsearch_off: Some(true), taskbar_hidden: true, hibernate: true, ..System::default() },
                 displays: if args.iter().any(|a| a == "onemon") { || vec![ui::settings_panel::Display { key: "main".into(), name: "1".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true }] } else { || vec![
                     ui::settings_panel::Display { key: "main".into(), name: "1 · DELL U2723QE · 2560×1440".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true },
                     ui::settings_panel::Display { key: "second".into(), name: "2 · Generic PnP Monitor · 1920×1080".into(), main: false, primary: false, number: 2, size: (1920, 1080), on: true },
@@ -1220,6 +1220,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 panel = panel.with_shot(text, (fm_state != "off", fm_state != "nowebp", fm_state == "sending"), rec, warn).scrolled(scroll);
             } else if let Some(px) = args.iter().find_map(|a| a.strip_prefix("scroll=")).and_then(|v| v.parse().ok()) {
                 panel = panel.scrolled(px); // the other long pages (`settings:glass scroll=9999`: its end)
+            }
+            if let Some(k) = args.iter().find_map(|a| a.strip_prefix("keys=")) {
+                panel = panel.with_keys(&k.replace(';', "\n")); // `settings:keys keys=search=Win+Q;clip=none`: the file of the settings' Shortcuts page
             }
             if let Some(name) = args.iter().find_map(|a| a.strip_prefix("ren=")) {
                 panel = panel.renaming(1, name); // `settings:templates tpl=3 ren=Evening`: the second template's name being typed

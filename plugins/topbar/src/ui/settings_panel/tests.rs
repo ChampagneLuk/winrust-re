@@ -188,6 +188,27 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     }
 }
 
+/// The shortcuts page prints the combinations of the settings' Shortcuts page, and an action without one is off.
+#[test]
+fn the_shortcuts_page_shows_the_keys_as_they_are_now() {
+    let rows = |p: &mut SettingsPanel| -> Vec<(String, bool)> {
+        p.size(&mut gfx());
+        p.items.iter().filter_map(|it| if let K::Switch { kbd, on, .. } = &it.k { Some((kbd.join("+"), *on)) } else { None }).collect()
+    };
+    let caps = |r: &[(String, bool)]| r.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+    let mut p = panel(Page::Keys, 0);
+    assert_eq!(caps(&rows(&mut p)), ["Alt+Space", "Ctrl+Shift+Esc", "Win+V", "Win+.", "PrtSc"]);
+    let mut p = panel(Page::Keys, 0).with_keys("search=Win+Q\nclip=Ctrl+Alt+V\nemoji=none\nscreen=none");
+    let r = rows(&mut p);
+    assert_eq!(caps(&r), ["Win+Q", "Ctrl+Shift+Esc", "Ctrl+Alt+V", "\u{2014}", "\u{2014}"]);
+    assert_eq!((r[0].1, r[3].1), (true, false));
+    // the search is switched off, and on again with the combination the bar gives it
+    p.click(ALT_SPACE, Button::Left, &mut Cx::default());
+    assert_eq!(rows(&mut p)[0], ("Alt+Space".into(), false));
+    p.click(ALT_SPACE, Button::Left, &mut Cx::default());
+    assert_eq!(rows(&mut p)[0], ("Alt+Space".into(), true));
+}
+
 fn two() -> Vec<Display> {
     vec![
         Display { key: "a".into(), name: "1 · Main".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true },
@@ -490,7 +511,7 @@ fn every_row_of_every_page_changes_only_its_own_setting() {
         version: "0.5.9".into(),
         auto: || Some(true),
         act: |_| {},
-        system: || System { shell: true, tray: Some(true), search_key: true, taskmgr_key: true, clipboard: true, hibernate: true, wsearch_off: Some(false), taskbar_hidden: false },
+        system: || System { shell: true, tray: Some(true), search_key: true, taskmgr_key: true, clipboard: true, hibernate: true, wsearch_off: Some(false), taskbar_hidden: false, ..System::default() },
         wallpaper: String::new,
         displays: || vec![Display { key: "a".into(), name: "1".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true }, Display { key: "b".into(), name: "2".into(), main: false, primary: false, number: 2, size: (1920, 1080), on: true }],
         glass: || None,

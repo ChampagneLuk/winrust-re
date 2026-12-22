@@ -307,6 +307,12 @@ pub enum Hit {
     Default,
 }
 
+impl Default for Keys {
+    fn default() -> Self {
+        Keys::DEFAULT
+    }
+}
+
 impl Keys {
     pub const DEFAULT: Keys = Keys { set: [UNSET; ACTIONS.len()], win_i_windows: None };
 
@@ -341,6 +347,13 @@ impl Keys {
         if self.set[act as usize] == UNSET {
             self.set[act as usize] = combo;
         }
+        self
+    }
+
+    /// The same keys with nothing said about `act`.
+    #[must_use]
+    pub fn without(mut self, act: Act) -> Keys {
+        self.set[act as usize] = UNSET;
         self
     }
 

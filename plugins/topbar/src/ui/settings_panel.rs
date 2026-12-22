@@ -14,7 +14,7 @@
 //! and the painting. Every number is the mockup's own, measured from its DOM.
 
 use winrust_common::style::{self, Accent, Anim, ModePref, Side, Style, Theme, pal};
-use winrust_common::{Lang, lang};
+use winrust_common::{Lang, keys, lang};
 use winrust_ui::widgets::look;
 
 use super::anim::{self, EASE, SNAP, SPRING};
@@ -351,10 +351,23 @@ pub struct System {
     pub search_key: bool,
     pub taskmgr_key: bool,
     pub clipboard: bool,
+    /// The combinations as the settings' Shortcuts page has them, and the capture key (`shotcfg`).
+    pub keys: keys::Keys,
+    pub capture: u32,
     /// The PC can hibernate (the Hibernate button's switch is greyed where it can not).
     pub hibernate: bool,
     pub wsearch_off: Option<bool>,
     pub taskbar_hidden: bool,
+}
+
+impl System {
+    /// Some combination opens the search: another than Alt+Space, given on the settings' Shortcuts page, or Alt+Space itself.
+    fn search_on(&self) -> bool {
+        match self.keys.said(keys::Act::Search) {
+            Some(c) if self.keys.moved(keys::Act::Search) => c != keys::NONE,
+            _ => self.search_key,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -449,7 +462,7 @@ enum K {
     /// An option of a segmented control (hit area only).
     Hit,
     /// A switch of a group: the label and the line under it as they wrap, the keys of a shortcut before the switch.
-    Switch { label: Vec<String>, sub: Vec<String>, kbd: &'static [&'static str], on: bool, off: bool },
+    Switch { label: Vec<String>, sub: Vec<String>, kbd: Vec<String>, on: bool, off: bool },
     /// The search field of the main page and what is typed in it.
     Search(String),
     /// A tile of the main page: a page's name and what it holds now (`dots`: the three colours of the bar instead).
@@ -491,7 +504,7 @@ enum K {
 #[derive(Clone)]
 enum R {
     /// `id` 0: not something the bar can change, shown as the machine has it and greyed out.
-    Sw { id: i32, label: &'static str, sub: &'static str, kbd: &'static [&'static str], on: bool },
+    Sw { id: i32, label: &'static str, sub: &'static str, kbd: Vec<String>, on: bool },
     Seg { base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize },
     /// The same, greyed out: it shows what is chosen and can not be changed now.
     SegOff { base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize },
@@ -529,7 +542,7 @@ fn glass_note(why: crate::glass::Why) -> Option<&'static str> {
 
 /// A switch without a shortcut.
 fn sw(id: i32, label: &'static str, sub: &'static str, on: bool) -> R {
-    R::Sw { id, label, sub, kbd: &[], on }
+    R::Sw { id, label, sub, kbd: Vec::new(), on }
 }
 
 struct Grp {
@@ -738,6 +751,17 @@ impl SettingsPanel {
     #[must_use]
     pub fn typed(mut self, q: &str) -> Self {
         self.query = q.to_string();
+        self
+    }
+
+    /// For the renderer and the tests: the keys the Shortcuts page of the settings gave (its file's text), and the capture key.
+    #[must_use]
+    pub fn with_keys(mut self, text: &str) -> Self {
+        self.sys.keys = keys::Keys::parse(text);
+        self.sys.capture = match self.sys.keys.said(keys::Act::Screen) {
+            Some(keys::NONE) => crate::shotcfg::NO_KEY,
+            k => k.unwrap_or(0),
+        };
         self
     }
 
@@ -1328,7 +1352,12 @@ impl SettingsPanel {
         };
         // what the installer set up is shown as the machine has it (`id` 0); Alt+Space and PrtSc are the bar's own
         let prt = PRTSC_REGION.get();
-        let on = [s.search_key, s.taskmgr_key, s.clipboard, true, prt].into_iter().filter(|&on| on).count();
+        // the combinations as they are now; an action without one is off (the search shows the one its switch brings back)
+        let has = |a| s.keys.of(a) != keys::NONE;
+        let caps = |a| if has(a) { keys::caps(s.keys.of(a)) } else { vec!["\u{2014}".to_string()] };
+        let (search, clip, emoji) = (s.search_on(), s.clipboard && has(keys::Act::Clipboard), has(keys::Act::Emoji));
+        let search_caps = keys::caps(if has(keys::Act::Search) { s.keys.of(keys::Act::Search) } else { keys::Act::Search.action().key });
+        let on = [search, s.taskmgr_key, clip, emoji, prt].into_iter().filter(|&on| on).count();
         let keys = Cat {
             page: Page::Keys,
             go: GO_KEYS,
@@ -1340,18 +1369,18 @@ impl SettingsPanel {
             groups: vec![Grp {
                 title: "",
                 rows: vec![
-                    R::Sw { id: ALT_SPACE, label: t!("Поиск WinRust:RE", "WinRust:RE search", ja: "WinRust:RE 検索", pt: "Pesquisa do WinRust:RE", zh: "WinRust:RE 搜索"), sub: "", kbd: &["Alt", "Space"], on: s.search_key },
-                    R::Sw { id: 0, label: t!("Диспетчер задач WinRust:RE", "WinRust:RE Task Manager", ja: "WinRust:RE タスク マネージャー", pt: "Gerenciador de Tarefas do WinRust:RE", zh: "WinRust:RE 任务管理器"), sub: "", kbd: &["Ctrl", "Shift", "Esc"], on: s.taskmgr_key },
+                    R::Sw { id: ALT_SPACE, label: t!("Поиск WinRust:RE", "WinRust:RE search", ja: "WinRust:RE 検索", pt: "Pesquisa do WinRust:RE", zh: "WinRust:RE 搜索"), sub: "", kbd: search_caps, on: search },
+                    R::Sw { id: 0, label: t!("Диспетчер задач WinRust:RE", "WinRust:RE Task Manager", ja: "WinRust:RE タスク マネージャー", pt: "Gerenciador de Tarefas do WinRust:RE", zh: "WinRust:RE 任务管理器"), sub: "", kbd: caps(keys::Act::TaskManager), on: s.taskmgr_key },
                     R::Sw {
                         id: 0,
                         label: t!("История буфера обмена", "Clipboard history", ja: "クリップボードの履歴", pt: "Histórico da área de transferência", zh: "剪贴板历史记录"),
                         sub: t!("Текст и изображения, хранятся в памяти. Когда Проводник не оболочка", "Text and images, kept in memory. When Explorer is not the shell", ja: "テキストと画像をメモリに保持。エクスプローラーがシェルでないとき", pt: "Texto e imagens, mantidos na memória. Quando o Explorer não é o shell", zh: "文本和图片，保存在内存中。资源管理器不是外壳时"),
-                        kbd: &["Win", "V"],
-                        on: s.clipboard,
+                        kbd: caps(keys::Act::Clipboard),
+                        on: clip,
                     },
                     // the bar's own emoji picker (#581): always there while Explorer is not the shell, as upstream's cannot be turned off
-                    R::Sw { id: 0, label: t!("Эмодзи и символы", "Emoji and symbols", ja: "絵文字と記号", pt: "Emoji e símbolos", zh: "表情符号和符号"), sub: t!("Окно у курсора, рядом история буфера", "Opens at the cursor, next to clipboard history", ja: "カーソル位置に表示、クリップボード履歴と一緒に", pt: "Abre no cursor, junto ao histórico", zh: "在光标处打开，旁边是剪贴板历史"), kbd: &["Win", "."], on: true },
-                    R::Sw { id: BEHAVIOR + 7, label: t!("Снимок выделенной области", "Capture a region", ja: "範囲を選択してキャプチャ", pt: "Capturar uma região", zh: "截取所选区域"), sub: t!("Вместо снимка всего экрана", "Instead of the whole screen", ja: "全画面の代わりに", pt: "Em vez da tela inteira", zh: "代替全屏截图"), kbd: &["PrtSc"], on: prt },
+                    R::Sw { id: 0, label: t!("Эмодзи и символы", "Emoji and symbols", ja: "絵文字と記号", pt: "Emoji e símbolos", zh: "表情符号和符号"), sub: t!("Окно у курсора, рядом история буфера", "Opens at the cursor, next to clipboard history", ja: "カーソル位置に表示、クリップボード履歴と一緒に", pt: "Abre no cursor, junto ao histórico", zh: "在光标处打开，旁边是剪贴板历史"), kbd: caps(keys::Act::Emoji), on: emoji },
+                    R::Sw { id: BEHAVIOR + 7, label: t!("Снимок выделенной области", "Capture a region", ja: "範囲を選択してキャプチャ", pt: "Capturar uma região", zh: "截取所选区域"), sub: t!("Вместо снимка всего экрана", "Instead of the whole screen", ja: "全画面の代わりに", pt: "Em vez da tela inteira", zh: "代替全屏截图"), kbd: crate::shotcfg::key_caps(s.capture), on: prt },
                 ],
             },
             // the capture key, the folder, the format and the upload have a page of their own
@@ -1570,7 +1599,7 @@ impl SettingsPanel {
                 } else {
                     ""
                 },
-                kbd: &[],
+                kbd: Vec::new(),
                 on: d.main || d.on,
             })
             .collect()
@@ -1633,7 +1662,7 @@ impl SettingsPanel {
                         let label = wrap(m, label, BODY, tw);
                         let sub = if sub.is_empty() { vec![] } else { wrap(m, sub, SMALL, tw) };
                         let h = (14.0 + 17.55 * label.len() as f32 + if sub.is_empty() { 0.0 } else { 2.0 + 16.2 * sub.len() as f32 }).max(42.0);
-                        b.put(*id, Rect::new(x, ry, w, h), K::Switch { label, sub, kbd, on: *on, off: *id == 0 });
+                        b.put(*id, Rect::new(x, ry, w, h), K::Switch { label, sub, kbd: kbd.clone(), on: *on, off: *id == 0 });
                         h
                     }
                     R::Seg { base, label, opts, cur } => {
@@ -2414,8 +2443,8 @@ impl Content for SettingsPanel {
             }
             i if (ANIM..ANIM + 3).contains(&i) => style::set_anim(Anim::ALL[(i - ANIM) as usize]),
             ALT_SPACE => {
-                self.sys.search_key = !self.sys.search_key;
-                let on = self.sys.search_key;
+                let on = !self.sys.search_on();
+                (self.sys.search_key, self.sys.keys) = (on, self.sys.keys.without(keys::Act::Search)); // as `set_alt_space` leaves them
                 cx.run(move || act(Act::AltSpace(on)));
             }
             OPEN_LOG => cx.run(move || act(Act::OpenLog)),
