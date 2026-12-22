@@ -9,6 +9,7 @@ pub(crate) struct View {
     text: Vec<u16>,
     rows: Vec<(String, String, isize)>, // title, subtitle, icon
     total: usize,
+    more: bool, // the services have names past these
     sel_f: f32,
     caret: bool,
     all: bool,
@@ -192,6 +193,7 @@ pub(crate) unsafe fn paint(h: HWND) {
             (a, b, s.icons.get(p).copied().unwrap_or(0))
         }).collect(),
         total: s.results.len(),
+        more: !s.more.is_empty(),
         sel_f: s.sel_f,
         caret: s.caret,
         all: s.all,
@@ -324,7 +326,7 @@ pub(crate) unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
         text(dc, v.fonts[F_PATH], c_dim(), RECT { left, top: y0 + p(29), right, bottom: y0 + p(47) }, sub, DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     let foot_y = rows_top + (nrows as f32 * row_h) as i32;
-    let more = if v.total > nrows { format!("   \u{2022}   {}", results_text(v.total)) } else { String::new() };
+    let more = if v.total > nrows { format!("   \u{2022}   {}{}", results_text(v.total), if v.more { " +" } else { "" }) } else { String::new() };
     text(
         dc,
         v.fonts[F_HINT],

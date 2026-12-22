@@ -18,7 +18,7 @@ use std::{
 mod common;
 use common::*;
 use winrust_common::content::{self, LIST};
-use winrust_common::search::{Exclude, REQUEST_MAX, ask_excluding, excludes, is_launchable_ext, parse_excludes, path_tier, strip_app_ext};
+use winrust_common::search::{Exclude, REQUEST_MAX, ask_excluding, excludes, parse_excludes, strip_app_ext};
 use windows_sys::Win32::{
     Foundation::*,
     Security::{Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, SECURITY_ATTRIBUTES},
@@ -480,47 +480,87 @@ fn term_matches(name: &str, t: &str) -> bool {
     }
 }
 
-/// Ranked paths (exact name, then name starts with first term, then the rest; shorter names first) and total hit count.
-/// Paths under `rules` (the user's search-exclude.txt) are not hits at all, so they cannot fill the 100 rows.
-fn query(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> (Vec<String>, usize) {
-    // Launchable entries are candidates first: Start Menu entries are how apps get found, and a plain
-    // name-length cut could drop "Google Chrome.lnk" behind hundreds of chrome_*.pak files.
-    let mut hits: Vec<(u8, u8, usize, u32)> = idx.par_filter_map(|rec, n| {
+/// Where a name stands among the results, best first: (tier, name match, junk, path length); equal ones go by their names from
+/// the file up. All of it can be read off the path alone, so the next page starts after the last path of the one before,
+/// whatever changed in the index meanwhile: nothing listed comes back and nothing that stayed is skipped.
+type Place = (u8, u8, u8, u32);
+
+/// A record's names, the file's own first, up to the root.
+fn up(idx: &Index, rec: u32) -> impl Iterator<Item = &str> {
+    std::iter::successors(idx.get(rec), |&(parent, _)| idx.get(parent)).take(257).map(|(_, name)| name) // the cap of full_path
+}
+
+/// The place of a file or folder by its `names` (as `up` gives them) for the first word typed. No allocation for ASCII names:
+/// a broad query places every name on the disk.
+fn place<'a>(mut names: impl Iterator<Item = &'a str>, first: &str) -> Place {
+    let leaf = names.next().unwrap_or("");
+    let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let (mut len, mut junk, mut menu, mut startup, mut recent) = (3 + leaf.len(), false, false, false, false); // 3: "C:\"
+    let (mut below, mut below2) = ("", ""); // the two folders under `dir`, the file itself not counted
+    for dir in names {
+        len += 1 + dir.len();
+        junk |= is(dir, "winsxs") || is(dir, "windowsapps");
+        if is(dir, "start menu") && is(below, "programs") {
+            menu = true;
+            startup |= is(below2, "startup");
+        }
+        recent |= is(dir, "windows") && is(below, "recent");
+        (below2, below) = (below, dir);
+    }
+    let ends = |e: &str| leaf.len() >= e.len() && leaf.as_bytes()[leaf.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes());
+    // the tiers of `winrust_common::search::path_tier`, from the folders seen on the way up
+    let tier = if ends(".lnk") {
+        if menu && !startup { 0 } else if !recent { 1 } else { 3 }
+    } else if (ends(".url") && !recent) || ends(".exe") || ends(".bat") || ends(".cmd") {
+        2
+    } else {
+        3
+    };
+    let low;
+    let name = if leaf.is_ascii() { leaf } else { low = leaf.to_lowercase(); &low };
+    let rank = if is(strip_app_ext(name), first) || is(name, first) {
+        0
+    } else if name.as_bytes().get(..first.len()).is_some_and(|h| h.eq_ignore_ascii_case(first.as_bytes())) {
+        1
+    } else {
+        2
+    };
+    (tier, rank, junk as u8, len as u32)
+}
+
+/// One page of hits in the order of `Place`, the page after the path `after` (None: the first), and how many hits there are
+/// from its start on. Paths under `rules` (the user's search-exclude.txt) are not hits at all, so they cannot fill the rows.
+fn page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], after: Option<&str>) -> (Vec<String>, usize) {
+    let first = terms[0].as_str();
+    let after: Option<(Place, Vec<&str>)> = after.map(|p| {
+        let names: Vec<&str> = p.split('\\').skip(1).collect();
+        let names: Vec<&str> = names.into_iter().rev().collect();
+        (place(names.iter().copied(), first), names)
+    });
+    let mut hits: Vec<(Place, u32)> = idx.par_filter_map(|rec, n| {
         if !terms.iter().all(|t| term_matches(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
             return None;
         }
-        let n = n.to_lowercase(); // only for the few hits
-        let stem = strip_app_ext(&n);
-        let rank = if stem == terms[0] || n == terms[0] { 0 } else if n.starts_with(&terms[0]) { 1 } else { 2 };
-        Some((!is_launchable_ext(&n) as u8, rank, stem.len(), rec))
+        let at = place(up(idx, rec), first);
+        if let Some((cut, names)) = &after
+            && at.cmp(cut).then_with(|| up(idx, rec).cmp(names.iter().copied())).is_le()
+        {
+            return None; // an earlier page had it
+        }
+        Some((at, rec))
     });
     let total = hits.len();
-    // shortcut: ties beyond the best CAND candidates are cut in arbitrary order; raise CAND if that ever shows.
-    const CAND: usize = 1000;
-    if hits.len() > CAND {
-        hits.select_nth_unstable(CAND - 1);
-        hits.truncate(CAND);
+    let order = |a: &(Place, u32), b: &(Place, u32)| a.0.cmp(&b.0).then_with(|| up(idx, a.1).cmp(up(idx, b.1)));
+    if total > SHOW {
+        hits.select_nth_unstable_by(SHOW - 1, order);
+        hits.truncate(SHOW);
     }
-    // Order: the tiers of `path_tier`; inside a tier by name match rank;
-    // ties: OS component stores (WinSxS, WindowsApps) last, then shorter paths first.
-    let mut paths: Vec<(u8, u8, u8, usize, String)> = hits
-        .into_iter()
-        .map(|(_, rank, _, f)| {
-            let p = full_path(idx, drive, f);
-            let l = p.to_lowercase();
-            let tier = path_tier(&l);
-            let junk = JUNK.iter().any(|j| l.contains(j)) as u8;
-            (tier, rank, junk, p.len(), p)
-        })
-        .collect();
-    paths.sort_unstable();
-    (paths.into_iter().take(SHOW).map(|t| t.4).collect(), total)
+    hits.sort_unstable_by(order);
+    (hits.into_iter().map(|(_, rec)| full_path(idx, drive, rec)).collect(), total)
 }
 
-const JUNK: [&str; 2] = ["\\winsxs\\", "\\windowsapps\\"];
-
-fn render(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> String {
-    let (paths, total) = query(idx, drive, terms, rules);
+fn render(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], after: Option<&str>) -> String {
+    let (paths, total) = page(idx, drive, terms, rules, after);
     let mut out = paths.join("\n");
     if !out.is_empty() {
         out.push('\n');
@@ -529,6 +569,26 @@ fn render(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> Stri
         out += &format!("... {} more\n", total - SHOW);
     }
     out
+}
+
+/// The reply to one request (common/src/search.rs): the typed words, then the client's exclusions, one a line. A first word
+/// `after:` asks for the page after the path on the second line (`>` and the path): no file name holds a `:`, so a service
+/// from before pages answers such a request with nothing. None: nothing to say.
+fn reply(sh: &Mutex<Shared>, drive: char, req: &str) -> Option<String> {
+    let (q, mut rest) = req.split_once('\n').unwrap_or((req, ""));
+    let list = q.strip_prefix(LIST);
+    let mut terms = if list.is_some() { vec![] } else { split_terms(q) };
+    let mut after = None;
+    if terms.first().is_some_and(|t| t == "after:") {
+        terms.remove(0);
+        let (line, more) = rest.split_once('\n').unwrap_or((rest, ""));
+        (after, rest) = (Some(line.strip_prefix('>')?), more);
+    }
+    let rules: Vec<Exclude> = parse_excludes(rest).into_iter().filter(|r| r.drive.is_none_or(|d| d == drive)).collect();
+    match list {
+        Some(l) => Some(list_files(&sh.lock().unwrap().idx, drive, l, &rules)),
+        None => (!terms.is_empty()).then(|| render(&sh.lock().unwrap().idx, drive, &terms, &rules, after)),
+    }
 }
 
 /// The reply to a content search's request `\u{2}folder\u{2}ext,ext`: every file under the folder with one of those
@@ -625,17 +685,7 @@ fn answer(pipe: HANDLE, drive: char, idx: &Mutex<Shared>) -> ! {
             let mut f = ManuallyDrop::new(unsafe { File::from_raw_handle(pipe as _) });
             let mut buf = [0u8; REQUEST_MAX];
             if let Ok(n) = f.read(&mut buf) {
-                // the typed text, then the client's exclusions, one per line (common/src/search.rs, request)
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let (q, rest) = req.split_once('\n').unwrap_or((&req, ""));
-                let list = q.strip_prefix(LIST);
-                let terms = if list.is_some() { vec![] } else { split_terms(q) };
-                let rules: Vec<Exclude> = parse_excludes(rest).into_iter().filter(|r| r.drive.is_none_or(|d| d == drive)).collect();
-                let out = match list {
-                    Some(l) => Some(list_files(&idx.lock().unwrap().idx, drive, l, &rules)),
-                    None => (!terms.is_empty()).then(|| render(&idx.lock().unwrap().idx, drive, &terms, &rules)),
-                };
-                if let Some(out) = out {
+                if let Some(out) = reply(idx, drive, &String::from_utf8_lossy(&buf[..n])) {
                     let _ = f.write_all(out.as_bytes());
                     let _ = f.sync_all(); // FlushFileBuffers: wait until the client has read the reply
                 }
@@ -653,7 +703,7 @@ fn bench(drive: char, args: &[String]) -> Result<(), String> {
     let idx = scan(open_volume(drive)?)?;
     for _ in 0..5 {
         let t = Instant::now();
-        let (_, total) = query(&idx, drive, &terms, &[]);
+        let (_, total) = page(&idx, drive, &terms, &[], None);
         println!("query {:?} -> {total} hits in {:?}", terms, t.elapsed());
     }
     Ok(())
@@ -854,13 +904,18 @@ fn main() {
         });
         eprintln!("no server running; indexed {} entries on {d}: in {:?}", idx.len(), t.elapsed());
         let rules: Vec<Exclude> = rules.iter().filter(|r| r.drive.is_none_or(|x| x == d)).cloned().collect();
-        print!("{}", render(&idx, d, &terms, &rules));
+        print!("{}", render(&idx, d, &terms, &rules, None));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first page and the number of hits.
+    fn query(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> (Vec<String>, usize) {
+        page(idx, drive, terms, rules, None)
+    }
 
     fn sample() -> Index {
         let mut idx = Index::new();
@@ -1010,12 +1065,18 @@ mod tests {
             let mut times: Vec<_> = (0..7)
                 .map(|_| {
                     let t = Instant::now();
-                    std::hint::black_box(render(&idx, 'C', &terms, &[]));
+                    std::hint::black_box(render(&idx, 'C', &terms, &[], None));
                     t.elapsed()
                 })
                 .collect();
             times.sort();
-            eprintln!("{q:?}: {} hits, median {:?}, worst {:?}", query(&idx, 'C', &terms, &[]).1, times[3], times[6]);
+            let (first, hits) = query(&idx, 'C', &terms, &[]);
+            let next = first.last().map(|last| {
+                let t = Instant::now();
+                std::hint::black_box(render(&idx, 'C', &terms, &[], Some(last)));
+                t.elapsed()
+            });
+            eprintln!("{q:?}: {hits} hits, median {:?}, worst {:?}, the next page {next:?}", times[3], times[6]);
         }
     }
 
@@ -1126,6 +1187,136 @@ mod tests {
         assert_eq!(p[..2], [r"C:\Users\Desktop\grammar.cmd", r"C:\Users\Desktop\Grammar Correct.bat"]);
         let (p, _) = query(&idx, 'C', &["marvel".into(), "rivals".into()], &[]);
         assert_eq!(p[0], r"C:\Users\Desktop\Marvel Rivals.url");
+    }
+
+    /// Every page of `q`, through requests as a client sends them; `between` changes the index before each further page.
+    fn pages(sh: &Mutex<Shared>, q: &str, excluded: &str, mut between: impl FnMut(&mut Index, usize)) -> Vec<Vec<String>> {
+        let rules = parse_excludes(excluded);
+        let rules: Vec<&Exclude> = rules.iter().collect();
+        let mut req = winrust_common::search::request(q, &rules);
+        let mut out = vec![];
+        loop {
+            let got = reply(sh, 'C', &req).unwrap_or_default();
+            out.push(got.lines().filter(|l| !l.starts_with("... ")).map(String::from).collect::<Vec<_>>());
+            let Some(last) = winrust_common::search::cursor(&got) else { return out };
+            req = winrust_common::search::request_after(q, last, &rules).unwrap();
+            between(&mut sh.lock().unwrap().idx, out.len());
+        }
+    }
+
+    fn photos(n: u64) -> Mutex<Shared> {
+        let mut idx = sample();
+        idx.insert(40, 0, "Tmp");
+        for i in 0..n {
+            // many equal places: the same name length in the same folders, so pages are cut inside a run of ties
+            idx.insert(1000 + i, if i % 3 == 0 { 40 } else { 6 }, &format!("photo-{i:05}.jpg"));
+        }
+        Mutex::new(Shared { idx, jid: 0, usn: 0, dirty: false })
+    }
+
+    #[test]
+    fn pages_reach_every_match_once_and_in_order() {
+        let sh = photos(3939);
+        let got = pages(&sh, "photo *.jpg", "", |_, _| {});
+        assert_eq!(got.len(), 40);
+        assert!(got.iter().take(39).all(|p| p.len() == SHOW) && got[39].len() == 39);
+        let all: std::collections::HashSet<&String> = got.iter().flatten().collect();
+        assert_eq!(all.len(), 3939, "no duplicate and no gap");
+        // the order is the one the whole list would have
+        let terms = split_terms("photo *.jpg");
+        let mut whole: Vec<(Place, Vec<&str>, u32)> = Vec::new();
+        let g = sh.lock().unwrap();
+        for rec in 1000..1000 + 3939 {
+            whole.push((place(up(&g.idx, rec), &terms[0]), up(&g.idx, rec).collect(), rec));
+        }
+        whole.sort();
+        let whole: Vec<String> = whole.into_iter().map(|(_, _, rec)| full_path(&g.idx, 'C', rec)).collect();
+        assert_eq!(got.concat(), whole);
+        drop(g);
+        // exclusions are applied before the pages are counted
+        let got = pages(&sh, "photo", r"C:\Tmp", |_, _| {});
+        assert_eq!(got.concat().len(), 2626);
+        assert!(got.concat().iter().all(|p| !p.starts_with(r"C:\Tmp")));
+    }
+
+    #[test]
+    fn pages_have_no_duplicates_and_no_gaps_while_the_index_changes() {
+        let sh = photos(1000);
+        let mut gone = std::collections::HashSet::new();
+        let got = pages(&sh, "photo", "", |idx, n| {
+            // before page n+1: files deleted (the cursor's own too), new ones made, the arena compacted
+            for i in (0..1000u64).filter(|i| i % 97 == n as u64) {
+                idx.remove(1000 + i);
+                gone.insert(format!("photo-{i:05}.jpg"));
+            }
+            idx.insert(5000 + n as u64, 6, &format!("photo-new{n}.jpg"));
+            idx.insert(6000 + n as u64, 40, &format!("photo{n}"));
+            idx.compact();
+        });
+        let all: Vec<&String> = got.iter().flatten().collect();
+        let once: std::collections::HashSet<&&String> = all.iter().collect();
+        assert_eq!(once.len(), all.len(), "no path twice");
+        for i in 0..1000 {
+            let name = format!("photo-{i:05}.jpg");
+            assert!(gone.contains(&name) || all.iter().any(|p| p.ends_with(&name)), "{name} stayed and was skipped");
+        }
+        // the page after a deleted last row still goes on from there
+        let sh = photos(150);
+        let first = reply(&sh, 'C', "photo").unwrap();
+        let last = winrust_common::search::cursor(&first).unwrap().to_string();
+        let before = reply(&sh, 'C', &winrust_common::search::request_after("photo", &last, &[]).unwrap()).unwrap();
+        let rec = (1000..1150).find(|&r| full_path(&sh.lock().unwrap().idx, 'C', r) == last).unwrap();
+        sh.lock().unwrap().idx.remove(rec as u64);
+        assert_eq!(reply(&sh, 'C', &winrust_common::search::request_after("photo", &last, &[]).unwrap()).unwrap(), before);
+    }
+
+    /// A client from before pages sends what it always sent and reads what it always read; a request for a page means nothing to
+    /// a service from before pages (no name holds the `:` of `after:`).
+    #[test]
+    fn old_clients_and_old_services_are_not_confused() {
+        let sh = photos(250);
+        let got = reply(&sh, 'C', "photo").unwrap();
+        assert_eq!(got.lines().count(), SHOW + 1);
+        assert_eq!(got.lines().last(), Some("... 150 more"), "no new trailer");
+        let req = winrust_common::search::request_after("photo", r"C:\Tmp\photo-00000.jpg", &parse_excludes("x").iter().collect::<Vec<_>>()).unwrap();
+        // what a service from before pages does with it: the first line is the words, all must be in a name
+        let old_terms = split_terms(req.lines().next().unwrap());
+        assert_eq!(old_terms, ["after:", "photo"]);
+        assert_eq!(query(&sh.lock().unwrap().idx, 'C', &old_terms, &parse_excludes(req.split_once('\n').unwrap().1)).1, 0);
+        for bad in ["after: photo", "after: photo\nC:\\x", "after:", "after:\n>C:\\x"] {
+            assert_eq!(reply(&sh, 'C', bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_hit_and_its_path_have_the_same_place() {
+        let mut idx = Index::new();
+        let dirs = ["ProgramData", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Recent", "WinSxS", "Apps"];
+        for (i, d) in dirs.iter().enumerate() {
+            idx.insert(10 + i as u64, 0, d);
+        }
+        // parents of each kind of folder
+        idx.insert(11, 10, "Microsoft");
+        idx.insert(12, 11, "Windows");
+        idx.insert(13, 12, "Start Menu");
+        idx.insert(14, 13, "Programs");
+        idx.insert(15, 14, "Startup");
+        idx.insert(16, 12, "Recent");
+        idx.insert(17, 0, "WinSxS");
+        let names = ["x.lnk", "x.exe.lnk", "X.URL", "x.exe", "x.bat", "x.cmd", "x.txt", "Äx.lnk", "startup", "recent", "programs"];
+        let mut rec = 100;
+        for parent in [0, 13, 14, 15, 16, 17, 18] {
+            for n in names {
+                idx.insert(rec, parent, n);
+                let path = full_path(&idx, 'C', rec as u32);
+                let parts: Vec<&str> = path.split('\\').skip(1).collect();
+                let at = place(up(&idx, rec as u32), "x");
+                assert_eq!(at, place(parts.into_iter().rev(), "x"), "{path}");
+                assert_eq!(at.0, winrust_common::search::path_tier(&path.to_lowercase()), "{path}");
+                assert_eq!(at.3 as usize, path.len(), "{path}");
+                rec += 1;
+            }
+        }
     }
 
     #[test]

@@ -238,7 +238,17 @@ pub fn hidden(rules: &[Exclude], path: &str) -> bool {
 
 /// The query as sent to a service: the typed text, then one exclusion per line (those that fit in `REQUEST_MAX`).
 pub fn request(q: &str, rules: &[&Exclude]) -> String {
-    let mut out = q.lines().next().unwrap_or("").to_string();
+    with_rules(q.lines().next().unwrap_or("").to_string(), rules)
+}
+
+/// The request for the page of names that follows the path `last`: `after:` before the words, `>` and the path on the next
+/// line. A service from before pages looks for a name with "after:" in it and finds none. None: the path does not fit.
+pub fn request_after(q: &str, last: &str, rules: &[&Exclude]) -> Option<String> {
+    let head = format!("after: {}\n>{last}", q.lines().next().unwrap_or(""));
+    (head.len() <= REQUEST_MAX).then(|| with_rules(head, rules))
+}
+
+fn with_rules(mut out: String, rules: &[&Exclude]) -> String {
     for r in rules {
         let l = r.line();
         if out.len() + 1 + l.len() > REQUEST_MAX {
@@ -266,6 +276,22 @@ pub fn ask_excluding(d: char, q: &str, rules: &[Exclude]) -> Option<io::Result<S
         Ok(s) if s.is_empty() => ask(d, q)?,
         r => r,
     };
+    Some(reply.map(|s| s.lines().filter(|l| !hidden(rules, l)).map(|l| format!("{l}\n")).collect()))
+}
+
+/// The last path of a reply that says there is more: what `ask_next` takes. None: that was all.
+pub fn cursor(reply: &str) -> Option<&str> {
+    reply.lines().any(|l| l.starts_with("... ")).then(|| reply.lines().rfind(|l| !l.is_empty() && !l.starts_with("... "))).flatten()
+}
+
+/// The page of drive `d`'s names after `last`, with the user's exclusions as in `ask_excluding`. None: no service; an empty
+/// reply: nothing more, or a service too old to give pages.
+pub fn ask_next(d: char, q: &str, last: &str, rules: &[Exclude]) -> Option<io::Result<String>> {
+    let mine: Vec<&Exclude> = rules.iter().filter(|r| r.drive.is_none_or(|x| x == d)).collect();
+    if mine.iter().any(|r| r.hides_drive(d)) {
+        return None;
+    }
+    let reply = ask(d, &request_after(q, last, &mine)?)?;
     Some(reply.map(|s| s.lines().filter(|l| !hidden(rules, l)).map(|l| format!("{l}\n")).collect()))
 }
 
@@ -336,20 +362,41 @@ pub fn pin_first(paths: &mut Vec<String>, q: &str, pins: &[String], exists: impl
     n
 }
 
-/// Result paths from every drive's service (the "... N more" line dropped), minus what the user excluded, pinned matches
-/// first. Empty when no service runs and nothing pinned matches.
-pub fn ask_all(q: &str) -> Vec<String> {
-    let rules = excludes();
-    let mut out: Vec<String> = drive_letters()
-        .into_iter()
-        .filter_map(|d| ask_excluding(d, q, &rules)?.ok())
-        .flat_map(|s| s.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from).collect::<Vec<_>>())
-        .collect();
-    sort_paths_used(&mut out, q);
-    pin_first(&mut out, q, &pins(), |p| std::path::Path::new(p).exists());
-    out
+/// The drives that have more to give, each with the last path it gave.
+pub type More = Vec<(char, String)>;
+
+/// The result paths of the drives' replies (the "... N more" lines dropped), and where to go on.
+fn gather(replies: impl Iterator<Item = (char, String)>) -> (Vec<String>, More) {
+    let (mut out, mut more) = (Vec::new(), More::new());
+    for (d, reply) in replies {
+        more.extend(cursor(&reply).map(|last| (d, last.to_string())));
+        out.extend(reply.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from));
+    }
+    (out, more)
 }
 
+/// Result paths from every drive's service, minus what the user excluded, pinned matches first. Empty when no service runs
+/// and nothing pinned matches.
+pub fn ask_all(q: &str) -> Vec<String> {
+    ask_all_paged(q).0
+}
+
+/// `ask_all` that also says which drives have more than their first page.
+pub fn ask_all_paged(q: &str) -> (Vec<String>, More) {
+    let rules = excludes();
+    let (mut out, more) = gather(drive_letters().into_iter().filter_map(|d| Some((d, ask_excluding(d, q, &rules)?.ok()?))));
+    sort_paths_used(&mut out, q);
+    pin_first(&mut out, q, &pins(), |p| std::path::Path::new(p).exists());
+    (out, more)
+}
+
+/// The next page of every drive in `more`, ranked like the first. A pinned path the first page showed may come again.
+pub fn ask_all_next(q: &str, more: &More) -> (Vec<String>, More) {
+    let rules = excludes();
+    let (mut out, more) = gather(more.iter().filter_map(|(d, last)| Some((*d, ask_next(*d, q, last, &rules)?.ok()?))));
+    sort_paths_used(&mut out, q);
+    (out, more)
+}
 #[cfg(test)]
 mod tests {
     /// A pipe open to everyone and owned by `owner` (None: this user, as any standard process's is; an elevated test has to
@@ -555,6 +602,17 @@ mod tests {
         for (name, stem) in [(".url", ".url"), ("GAME.URL", "GAME"), ("steam.exe.lnk", "steam"), (".exe.lnk", ".exe"), ("foo.exe.url", "foo.exe"), ("游戏.URL", "游戏")] {
             assert_eq!(strip_app_ext(name), stem);
         }
+    }
+
+    #[test]
+    fn a_reply_with_more_says_where_to_go_on() {
+        assert_eq!(cursor("C:\\a\nC:\\b\n... 7 more\n"), Some(r"C:\b"));
+        assert_eq!(cursor("C:\\a\nC:\\b\n"), None);
+        assert_eq!(cursor(""), None);
+        let (rows, more) = gather([('C', "C:\\a\n... 1 more\n".to_string()), ('D', "D:\\b\n".to_string())].into_iter());
+        assert_eq!((rows, more), (vec![r"C:\a".to_string(), r"D:\b".to_string()], vec![('C', r"C:\a".to_string())]));
+        assert_eq!(request_after("a b\nc", r"C:\x y", &[]).unwrap(), "after: a b\n>C:\\x y");
+        assert!(request_after("a", &"x".repeat(REQUEST_MAX), &[]).is_none());
     }
 
     #[test]
