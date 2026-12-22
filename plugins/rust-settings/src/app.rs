@@ -618,6 +618,15 @@ impl Settings {
         cx.invalidate();
     }
 
+    /// Opens an address of a page; one that does not open is said, so that no line is silently dead.
+    pub fn follow_link(&mut self, target: &str, cx: &mut Cx) -> bool {
+        let ok = os().open_link(target);
+        if !ok {
+            self.say(t!("Не удалось открыть страницу Windows", "Could not open the Windows page", ja: "Windows のページを開けませんでした", pt: "Não foi possível abrir a página do Windows", zh: "无法打开 Windows 页面"), cx);
+        }
+        ok
+    }
+
     /// A second click confirms what the first armed.
     fn once_more(&mut self, key: &str) -> bool {
         let again = self.armed.as_deref() == Some(key);
@@ -660,7 +669,8 @@ impl Settings {
                             o.sec_run(run, note());
                         }
                     }
-                    Cmd::SecSettings => o.open_link("windowsdefender://threatsettings"),
+                    Cmd::SecSettings => _ = self.follow_link("windowsdefender://threatsettings", cx),
+                    Cmd::SecStop => o.sec_stop(note()),
                     Cmd::SecReload => {
                         o.sec_read(ping());
                         o.sec_log(ping());
@@ -690,7 +700,7 @@ impl Settings {
                     }
                     Cmd::BtPair(id) => {
                         if self.pair_note.as_ref().is_some_and(|(n, l)| *n == id && *l == Left::Unsupported) {
-                            o.open_link("ms-settings:bluetooth"); // a device that wants a password: Windows' own settings ask for it
+                            self.follow_link("ms-settings:bluetooth", cx); // a device that wants a password: Windows' own settings ask for it
                         } else {
                             self.pair_start(id, label.to_string(), cx);
                         }
@@ -702,8 +712,8 @@ impl Settings {
                         self.pair_note = None;
                         o.bt_scan(ping());
                     }
-                    Cmd::WuUninstall => o.open_link("shell:::{d450a8a1-9568-45c7-9c0e-b4f9fb4537bd}"),
-                    Cmd::WuAdvanced => o.open_link("ms-settings:windowsupdate-options"),
+                    Cmd::WuUninstall => _ = self.follow_link("shell:::{d450a8a1-9568-45c7-9c0e-b4f9fb4537bd}", cx),
+                    Cmd::WuAdvanced => _ = self.follow_link("ms-settings:windowsupdate-options", cx),
                     Cmd::NotifyMode(id, mode) => {
                         if !o.notify_set(&id, mode) {
                             self.say(denied(), cx);
@@ -716,7 +726,9 @@ impl Settings {
                     Cmd::OpenSecurity => o.open_security(),
                     Cmd::UseOurs(app) => {
                         // the documented address of one registered app's page (Windows 11); no default is written by us
-                        o.open_link(&format!("ms-settings:defaultapps?registeredAppMachine={}", app.replace(' ', "%20")));
+                        if !self.follow_link(&format!("ms-settings:defaultapps?registeredAppMachine={}", app.replace(' ', "%20")), cx) {
+                            return;
+                        }
                         self.say(tf!("Открылись параметры Windows: нажмите там «Сделать по умолчанию» для {}", "Windows\u{2019} settings are open: press \u{201c}Set default\u{201d} there for {}", ja: "Windows の設定が開きました: {} の「既定値に設定」を押してください", pt: "As configurações do Windows estão abertas: toque em \"Definir padrão\" para {}", zh: "Windows 设置已打开：请在其中为 {} 点击“设为默认值”", app), cx);
                     }
                     Cmd::SetClock => {
@@ -743,8 +755,8 @@ impl Settings {
                     }
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
-                    Cmd::BtConnect(name) => o.bt_connect(name, ping()),
-                    Cmd::BtDisconnect(name) => o.bt_disconnect(name, ping()),
+                    Cmd::BtConnect(id) => o.bt_connect(id, ping(), ping()),
+                    Cmd::BtDisconnect(id) => o.bt_disconnect(id, ping(), ping()),
                     Cmd::NotifyApp(_) | Cmd::Uninstall(_) | Cmd::BtUnpair(_) | Cmd::SecRestore(..) => {}
                 }
             }
@@ -760,11 +772,7 @@ impl Settings {
     pub fn wifi_connect(&mut self, n: &wifi::Net, cx: &mut Cx) {
         let o = os();
         match (&n.profile, n.sec) {
-            (Some(p), _) => {
-                if o.wifi_connect(p, &n.iface) {
-                    self.start_wait(n.ssid.clone(), p.clone(), false, cx);
-                }
-            }
+            (Some(p), _) => _ = self.connect_saved(n.ssid.clone(), p.clone(), &n.iface, cx),
             (None, Some(s)) if !s.needs_key() => drop(self.add_network(n, s, "", false, cx)),
             (None, Some(s)) => {
                 let key = self.fields.pass.text.clone();
@@ -795,6 +803,17 @@ impl Settings {
             (None, None) => self.say(t!("Эта сеть входит сертификатом: такие сети не поддерживаются", "This network signs in with a certificate: not supported", ja: "このネットワークは証明書でサインインします: 非対応です", pt: "Esta rede entra com um certificado: sem suporte", zh: "此网络使用证书登录：不支持"), cx),
         }
         cx.invalidate();
+    }
+
+    /// Connects with what is saved for the network; a connection Windows does not take is said.
+    fn connect_saved(&mut self, ssid: String, profile: String, iface: &windows_sys::core::GUID, cx: &mut Cx) -> bool {
+        let ok = os().wifi_connect(&profile, iface);
+        if ok {
+            self.start_wait(ssid, profile, false, cx);
+        } else {
+            self.say(tf!("Не удалось подключиться к «{}»", "Could not connect to \"{}\"", ja: "「{}」に接続できませんでした", pt: "Não foi possível conectar a \"{}\"", zh: "无法连接到“{}”", ssid), cx);
+        }
+        ok
     }
 
     /// A new network: saves its profile and connects, or says why not.
@@ -828,9 +847,8 @@ impl Settings {
             if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() != Some(s.as_str()) {
                 self.hidden_asked = Some(s);
                 self.field_err.clear();
-            } else if os().wifi_connect(&s, &iface) {
+            } else if self.connect_saved(s.clone(), s, &iface, cx) {
                 self.fields.wipe_wifi();
-                self.start_wait(s.clone(), s, false, cx);
             }
             cx.invalidate();
             return;
@@ -1121,8 +1139,8 @@ impl Settings {
             (Row::Item(_, _, Cmd::NotifyApp(id)), p) if p >= P_ACT => Do::Cmd(Cmd::NotifyMode(id.clone(), (p - P_ACT) as usize)),
             (Row::Item(_, _, cmd @ (Cmd::PrivGo(_) | Cmd::OpenSecurity | Cmd::SecSettings | Cmd::SecPage)), P_BODY) => Do::Cmd(cmd.clone()),
             // an unfolded device: "Connect" or "Disconnect" (when there is one) and then "Remove"
-            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.cur == Some(0) => Do::Cmd(Cmd::BtConnect(label.clone())),
-            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.cur == Some(1) => Do::Cmd(Cmd::BtDisconnect(label.clone())),
+            (Row::Item(_, _, Cmd::BtUnpair(id)), P_ACT) if line.cur == Some(0) => Do::Cmd(Cmd::BtConnect(id.clone())),
+            (Row::Item(_, _, Cmd::BtUnpair(id)), P_ACT) if line.cur == Some(1) => Do::Cmd(Cmd::BtDisconnect(id.clone())),
             (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), p) if p == P_ACT + Id::from(line.cur.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Upd(u), P_BODY) if matches!(u.mode, crate::wupage::UMode::Pick(_)) => Do::WuToggle(u.upd.id.clone(), !crate::wupage::selected(&u.upd)),
             (Row::Upd(u), P_CTL) if !u.upd.kb.is_empty() => Do::WuKb(u.upd.kb.clone()),
@@ -1132,7 +1150,7 @@ impl Settings {
             (Row::Item(_, _, Cmd::Rename), P_ACT) => Do::RenameSave,
             (Row::Item(_, _, Cmd::SetClock), P_ACT) => Do::ClockSave,
             (Row::Item(_, _, Cmd::Rename | Cmd::SetClock), p) if p == P_ACT + 1 => Do::RenameCancel,
-            (Row::Item(_, _, cmd), P_CTL) if !line.busy && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
+            (Row::Item(_, _, cmd), P_CTL) if (!line.busy || matches!(cmd, Cmd::SecStop)) && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
             (Row::Adapter(a, _), P_BODY) => Do::Adapter(a.name.clone()),
             (Row::Wifi(..), P_BODY) => Do::Toggle,
@@ -1198,7 +1216,7 @@ impl Settings {
                 self.read_page();
             }
             Do::ExAdd => self.excl_add_typed(cx),
-            Do::WuKb(kb) => os().open_link(&format!("https://support.microsoft.com/help/{}", kb.trim_start_matches("KB"))),
+            Do::WuKb(kb) => _ = self.follow_link(&format!("https://support.microsoft.com/help/{}", kb.trim_start_matches("KB")), cx),
         }
         cx.invalidate();
     }

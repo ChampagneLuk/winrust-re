@@ -774,11 +774,15 @@ impl Settings {
                     v.push(RItem::Val(l.val.clone()));
                     v.push(RItem::Chev(false));
                 }
+                Cmd::SecStop => {
+                    v.push(RItem::Spin(14.0));
+                    v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: l.dis }]));
+                }
                 Cmd::Sec(_) if l.busy => v.push(RItem::Spin(14.0)),
                 Cmd::Sec(_) => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: l.dis }])),
                 Cmd::SecRestore(..) => {
                     let armed = self.is_armed(l);
-                    let label = if armed { t!("Нажмите ещё раз, чтобы вернуть", "Click again to restore", ja: "もう一度クリックで復元", pt: "Clique de novo para restaurar", zh: "再次点击以还原").into() } else { l.val.clone() };
+                    let label = if armed { t!("Всё равно вернуть", "Restore anyway", ja: "それでも復元", pt: "Restaurar assim mesmo", zh: "仍要还原").into() } else { l.val.clone() };
                     v.push(RItem::Btns(vec![RBtn { label, kind: if armed { BKind::Danger } else { BKind::Quiet }, busy: false, dis: l.dis }]));
                 }
                 Cmd::Rename | Cmd::SetClock => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),

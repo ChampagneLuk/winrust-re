@@ -70,10 +70,32 @@ fn scans_and_the_update_start_one_at_a_time() {
     let (mut s, d) = win("security-scanning");
     d.clear_log();
     assert!(line(&s, "sa:quick").busy && line(&s, "sa:full").dis && line(&s, "sa:upd").dis);
-    for k in ["sa:quick", "sa:full", "sa:folder", "sa:upd"] {
+    for k in ["sa:full", "sa:folder", "sa:upd"] {
         press(&mut s, |l| l.key == k, P_CTL);
     }
     assert!(d.log().is_empty(), "{:?}", d.log());
+}
+
+#[test]
+fn a_running_scan_is_stopped_with_the_button_on_its_line() {
+    let (mut s, d) = win("security-scanning");
+    d.clear_log();
+    assert!(matches!(line(&s, "sa:quick").row, Row::Item(_, _, Cmd::SecStop)) && !line(&s, "sa:quick").dis);
+    press(&mut s, |l| l.key == "sa:quick", P_CTL);
+    assert_eq!(d.log(), vec!["sec_stop"]);
+    // asked once: the button waits for the scan to end
+    s.number_lines();
+    assert!(line(&s, "sa:quick").dis);
+    press(&mut s, |l| l.key == "sa:quick", P_CTL);
+    assert_eq!(d.log(), vec!["sec_stop"]);
+    // Defender's tool cancels a quick or a full scan only: a folder's scan and an update have no button
+    for what in [Run::Folder(r"C:\a".into()), Run::Update] {
+        let (mut s, d) = win("security");
+        d.busy(what.clone());
+        s.reread();
+        let k = if what == Run::Update { "sa:upd" } else { "sa:folder" };
+        assert!(line(&s, k).busy && matches!(line(&s, k).row, Row::Item(_, _, Cmd::Sec(_))), "{k}");
+    }
 }
 
 #[test]
@@ -167,7 +189,7 @@ fn no_click_asks_for_more_than_the_page_may_do() {
         }
         click(&mut s, crate::app::ID_HERO);
         for l in d.log() {
-            assert!(["sec_log", "sec_run ", "sec_restore ", "open_security", "open_link windowsdefender://threatsettings", "excl_pick_folder"].iter().any(|p| l.starts_with(p)), "{state}: {l}");
+            assert!(["sec_log", "sec_run ", "sec_restore ", "sec_stop", "open_security", "open_link windowsdefender://threatsettings", "excl_pick_folder"].iter().any(|p| l.starts_with(p)), "{state}: {l}");
         }
     }
 }

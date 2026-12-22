@@ -224,7 +224,11 @@ pub(crate) fn display_rows() -> Vec<Group> {
     gs.push(Group::new(tf!("Дисплей {}", "Display {}", ja: "ディスプレイ {}", pt: "Tela {}", zh: "显示器 {}", n)).note(name).rows(rows));
     let mut colour = vec![Line::new(Row::Switch(t!("Ночной свет", "Night light", ja: "夜間モード", pt: "Luz noturna", zh: "夜间模式").into(), night_on, Op::Night)).subtitle(t!("Тёплые цвета меньше утомляют глаза вечером", "Warmer colours that are easier on the eyes at night")).tile(Tile::Soft(look::MOON, Tone::Warn))];
     if o.night_kelvin() != 0 {
-        colour.push(Line::new(Row::Cycle(t!("Сила", "Strength").into(), night_text, Op::Night)).key("night-strength"));
+        let mut strength = Line::new(Row::Cycle(t!("Сила", "Strength").into(), night_text, Op::Night)).key("night-strength");
+        if let Some(shown) = o.night_limit() {
+            strength = strength.subtitle(tf!("Windows не даёт {} K: стоит {} K", "Windows caps {} K at {} K", ja: "{} K は不可。実際は {} K", pt: "O Windows limita {} K a {} K", zh: "{} K 被限制为 {} K", o.night_kelvin(), shown)).tone(Tone::Warn);
+        }
+        colour.push(strength);
     }
     gs.push(Group::new(t!("Цвет", "Colour", ja: "色", pt: "Cor", zh: "颜色")).rows(colour));
     gs

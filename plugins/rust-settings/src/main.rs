@@ -194,6 +194,8 @@ pub enum Cmd {
     /// A line of the Privacy page's "Right now": opens its tab of App access.
     PrivGo(more::Cap),
     OpenSecurity,
+    /// Stops the quick or full scan that runs.
+    SecStop,
     /// The Security page: a scan or an update of the definitions by Defender's own tool.
     Sec(security::Run),
     /// Puts the quarantined file of a detection back (its id and the path the log has); a second click confirms, Windows asks.
@@ -319,8 +321,8 @@ impl Line {
         match &l.row {
             Row::Cycle(_, value, op) => {
                 l.val = value();
-                if is_seg(*op) {
-                    (l.opts, l.cur) = choices(*op).unwrap_or_default();
+                if is_seg(*op) || *op == Op::Night {
+                    (l.opts, l.cur) = choices(*op).unwrap_or_default(); // Night: the step its slider stands on
                 } else if matches!(op, Op::Opt(_) | Op::Def(_) | Op::DefExt | Op::AppSort) {
                     l.val = choices(*op).and_then(|(v, c)| c.and_then(|c| v.get(c).cloned())).unwrap_or_else(|| "?".into());
                 }

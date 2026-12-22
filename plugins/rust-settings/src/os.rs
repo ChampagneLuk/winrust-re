@@ -106,9 +106,9 @@ pub trait Os {
     fn bt_pair_cancel(&self, session: u32);
     fn bt_unpair(&self, id: String, done: Ping);
     /// Connects a paired device that is in range; the note (`bt_take_note`) says what came of it.
-    fn bt_connect(&self, name: String, done: Ping);
+    fn bt_connect(&self, id: String, said: Ping, done: Ping);
     /// Lets a connected audio device go; the note says what came of it.
-    fn bt_disconnect(&self, name: String, done: Ping);
+    fn bt_disconnect(&self, id: String, said: Ping, done: Ping);
     fn bt_take_note(&self) -> Option<String>;
 
     // ---- power and storage
@@ -187,8 +187,8 @@ pub trait Os {
     fn wu_admin(&self) -> bool;
     /// The apps with a window open now: what a restart would close.
     fn restart_apps(&self) -> Vec<String>;
-    /// Opens an address (a web page, a shell location, an ms-settings: page) the way the shell does.
-    fn open_link(&self, target: &str);
+    /// Opens an address (a web page, a shell location, a window of Windows) the way the shell does; false: it did not open.
+    fn open_link(&self, target: &str) -> bool;
 
     // ---- the right-click menu
     /// The extensions programs have added to the right-click menu; None while they are still being read.
@@ -215,6 +215,8 @@ pub trait Os {
     // ---- personalization, about
     fn night_kelvin(&self) -> u32;
     fn night_text(&self) -> String;
+    /// The strength on the screens when Windows refused the one asked for.
+    fn night_limit(&self) -> Option<u32>;
     fn night_set(&self, k: u32);
     fn reg_dword(&self, key: &str, name: &str) -> Option<u32>;
     fn reg_set_dword(&self, key: &str, name: &str, v: u32) -> bool;
@@ -277,6 +279,8 @@ pub trait Os {
     fn sec_log(&self, done: Ping);
     /// Starts a scan or an update of the definitions (one at a time), off the window's thread; `done` gets what to say.
     fn sec_run(&self, what: Run, done: Note);
+    /// Stops the quick or full scan that runs; `done` gets what to say only when it could not be stopped.
+    fn sec_stop(&self, done: Note);
     /// Puts the quarantined file of detection `id` back to `path`: Windows asks for administrator rights.
     fn sec_restore(&self, id: String, path: String, done: Note);
     fn layouts(&self) -> Vec<Layout>;
@@ -467,11 +471,11 @@ impl Os for Live {
     fn bt_unpair(&self, id: String, done: Ping) {
         bt::unpair(id, done);
     }
-    fn bt_connect(&self, name: String, done: Ping) {
-        bt::connect(name, true, done);
+    fn bt_connect(&self, id: String, said: Ping, done: Ping) {
+        bt::connect(id, true, said, done);
     }
-    fn bt_disconnect(&self, name: String, done: Ping) {
-        bt::connect(name, false, done);
+    fn bt_disconnect(&self, id: String, said: Ping, done: Ping) {
+        bt::connect(id, false, said, done);
     }
     fn bt_take_note(&self) -> Option<String> {
         bt::take_note()
@@ -642,8 +646,8 @@ impl Os for Live {
     fn restart_apps(&self) -> Vec<String> {
         wu::open_apps()
     }
-    fn open_link(&self, target: &str) {
-        sysx::open_link(target);
+    fn open_link(&self, target: &str) -> bool {
+        sysx::open_link(target)
     }
     fn restart_now(&self) -> bool {
         wu::restart()
@@ -694,6 +698,9 @@ impl Os for Live {
     }
     fn night_text(&self) -> String {
         ext::night_text()
+    }
+    fn night_limit(&self) -> Option<u32> {
+        ext::night_limit()
     }
     fn night_set(&self, k: u32) {
         ext::set_night(k);
@@ -811,6 +818,9 @@ impl Os for Live {
     }
     fn sec_run(&self, what: Run, done: Note) {
         security::live::run(what, done);
+    }
+    fn sec_stop(&self, done: Note) {
+        security::live::stop(done);
     }
     fn sec_restore(&self, id: String, path: String, done: Note) {
         security::live::restore(id, path, done);

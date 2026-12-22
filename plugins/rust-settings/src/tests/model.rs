@@ -184,7 +184,7 @@ fn a_connected_device_shows_its_charge_and_only_an_audio_one_can_be_let_go() {
     assert!(sub(&s, "bt:xm5").ends_with("80%") && sub(&s, "bt:mx").ends_with("55%"));
     assert!(!sub(&s, "bt:k3").contains('%'), "not connected: no charge to show");
     press(&mut s, line("bt:xm5"), P_ACT);
-    assert_eq!(d.log(), vec!["bt_disconnect WH-1000XM5"]);
+    assert_eq!(d.log(), vec!["bt_disconnect xm5"]);
     // a mouse has nothing to let go: its first button is Remove, which asks twice
     let (mut s, d) = win("bt-paired");
     press(&mut s, line("bt:mx"), P_ACT);
@@ -210,6 +210,20 @@ fn the_clock_is_set_by_hand_only_when_windows_does_not_and_only_to_a_moment_that
     press(&mut s, clock, P_ACT);
     assert_eq!(d.log(), vec!["set_clock 2026-12-01T10:30"]);
     assert!(s.open.is_none());
+}
+
+#[test]
+fn the_night_light_strength_shows_what_is_on_the_screen() {
+    let strength = |state: &str| {
+        let (s, _) = win(state);
+        let l = s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == "night-strength").expect("the strength");
+        (l.cur, l.val.clone(), l.sub.clone())
+    };
+    let (cur, val, sub) = strength("display-night-limited");
+    assert_eq!((cur, val.as_str()), (Some(5), "3600 K"), "the slider stands where it was put, the number is the one Windows took");
+    assert!(sub.contains("2500") && sub.contains("3600"), "{sub}");
+    let (cur, val, sub) = strength("appearance-night-light");
+    assert_eq!((cur, val.as_str(), sub.as_str()), (Some(2), "4800 K", ""));
 }
 
 #[test]

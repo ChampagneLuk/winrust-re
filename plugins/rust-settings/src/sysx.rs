@@ -897,18 +897,41 @@ pub fn own_default(k: DefKind) -> String {
     }
 }
 
-/// Opens a page of Windows or Microsoft the way the shell does; anything else is refused (the addresses are built from numbers and fixed words).
-pub fn open_link(target: &str) {
+/// Where an address that a page hands out goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// A window of Windows itself.
+    Windows,
+    /// The shell opens it: a support page, a shell location.
+    Shell,
+    Refused,
+}
+
+/// Only pages of Windows or Microsoft (the addresses are built from numbers and fixed words).
+#[must_use]
+pub fn link_kind(target: &str) -> Link {
+    if target.chars().any(|c| c.is_control() || c == '"' || c == ' ') {
+        Link::Refused
+    } else if target.starts_with("ms-settings:") || target.starts_with("windowsdefender:") {
+        Link::Windows
+    } else if target.starts_with("https://support.microsoft.com/") || target.starts_with("shell:::{") {
+        Link::Shell
+    } else {
+        Link::Refused
+    }
+}
+
+/// Opens the address the way `link_kind` says; false when it was refused or the shell could not open it. A window of Windows is
+/// Windows' own one (`ms-settings:bluetooth` through `settings::open` would be our page again) and opens on a thread of its own.
+pub fn open_link(target: &str) -> bool {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    if target.starts_with("ms-settings:") {
-        return winrust_common::settings::open(target);
+    match link_kind(target) {
+        Link::Windows => winrust_common::settings::open_windows(target),
+        // SAFETY: a documented call with an address that was just checked.
+        Link::Shell => return unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null(), null(), SW_SHOWNORMAL) } as isize > 32,
+        Link::Refused => return false,
     }
-    let ok = target.starts_with("https://support.microsoft.com/") || target.starts_with("shell:::{");
-    if !ok || target.chars().any(|c| c.is_control() || c == '"' || c == ' ') {
-        return;
-    }
-    // SAFETY: a documented call with an address that was just checked.
-    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    true
 }
 
 #[cfg(test)]

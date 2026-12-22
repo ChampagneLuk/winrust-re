@@ -16,9 +16,10 @@ use windows::{
         Enumeration::{DeviceInformation, DevicePairingKinds, DevicePairingRequestedEventArgs, DevicePairingResultStatus, DeviceUnpairingResultStatus},
         Radios::{Radio, RadioKind, RadioState},
     },
-    Foundation::{Deferral, TypedEventHandler},
-    core::HSTRING,
+    Foundation::{Deferral, IPropertyValue, TypedEventHandler},
+    core::{HSTRING, Interface},
 };
+use windows_collections::IIterable;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Dev {
@@ -29,6 +30,8 @@ pub struct Dev {
     pub battery: Option<u8>,
     /// It has sound endpoints, so the audio driver can be asked to let it go (a mouse or a keyboard cannot be).
     pub audio: bool,
+    /// Windows' container of the physical device: its sound endpoints carry the same one.
+    pub container: Option<u128>,
 }
 
 #[derive(Default, Clone)]
@@ -71,10 +74,10 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
         let air = (!rs.is_empty()).then(|| rs.iter().all(|r| r.State().is_ok_and(|s| s != RadioState::On)));
         let mut paired = if bt_on == Some(true) { list(true) } else { vec![] };
         if paired.iter().any(|d| d.connected) {
-            let (levels, ends) = (batteries(), audio_names());
+            let (levels, ends) = (batteries(), audio_containers());
             for d in paired.iter_mut().filter(|d| d.connected) {
                 d.battery = level_of(&levels, &d.name);
-                d.audio = ends.iter().any(|e| names_device(e, &d.name));
+                d.audio = ends.iter().any(|&e| owns(d.container, e));
             }
         }
         with(|s| (s.bt, s.air, s.paired) = (bt_on, air, paired));
@@ -83,15 +86,20 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
     });
 }
 
+/// The property of a paired device that names its container.
+const CONTAINER: &str = "System.Devices.Aep.ContainerId";
+
 fn list(paired: bool) -> Vec<Dev> {
     let Ok(sel) = BluetoothDevice::GetDeviceSelectorFromPairingState(paired) else { return vec![] };
-    let Ok(all) = DeviceInformation::FindAllAsyncAqsFilter(&sel).and_then(|a| a.join()) else { return vec![] };
+    let more = IIterable::<HSTRING>::from(vec![HSTRING::from(CONTAINER)]);
+    let Ok(all) = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&sel, &more).and_then(|a| a.join()) else { return vec![] };
     let mut out: Vec<Dev> = all
         .into_iter()
         .filter_map(|d| {
             let (id, name) = (d.Id().ok()?.to_string(), d.Name().ok()?.to_string());
             let connected = paired && BluetoothDevice::FromIdAsync(&HSTRING::from(&id)).and_then(|a| a.join()).and_then(|b| b.ConnectionStatus()).is_ok_and(|c| c.0 == 1);
-            (!name.trim().is_empty()).then_some(Dev { id, name, connected, ..Dev::default() })
+            let container = d.Properties().and_then(|p| p.Lookup(&HSTRING::from(CONTAINER))).and_then(|v| v.cast::<IPropertyValue>()).and_then(|v| v.GetGuid()).ok().map(|g| g.to_u128());
+            (!name.trim().is_empty()).then_some(Dev { id, name, connected, container, ..Dev::default() })
         })
         .collect();
     out.sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -425,20 +433,38 @@ pub fn pair(id: String, session: u32, notify: Notify) {
     });
 }
 
-/// An audio endpoint's friendly name ("Headphones (WH-1000XM5 Hands-Free)") belongs to the device when it has the device's name in it.
-fn names_device(endpoint: &str, device: &str) -> bool {
-    !device.trim().is_empty() && endpoint.contains(device)
+/// An audio endpoint is the device's when both sit in one container, Windows' own grouping of a physical device. Names cannot
+/// tell: "Buds" is a part of "Buds Pro", and two devices may be called the same.
+fn owns(device: Option<u128>, endpoint: Option<u128>) -> bool {
+    device.is_some() && device == endpoint
 }
 
-/// The friendly names of every audio endpoint ("Headphones (WH-1000XM5 Stereo)").
-fn audio_names() -> Vec<String> {
-    use windows::Win32::{Devices::FunctionDiscovery::PKEY_Device_FriendlyName, Media::Audio::*, System::Com::*};
+/// The container of an audio endpoint.
+///
+/// # Safety
+/// COM is initialized on this thread.
+unsafe fn container_of(end: &windows::Win32::Media::Audio::IMMDevice) -> Option<u128> {
+    use windows::{
+        Win32::{Foundation::PROPERTYKEY, System::Com::STGM_READ},
+        core::GUID,
+    };
+    // PKEY_Device_ContainerId
+    let key = PROPERTYKEY { fmtid: GUID::from_u128(0x8c7ed206_3f8a_4827_b3ab_ae9e1faefc6c), pid: 2 };
+    // SAFETY: a property store of a live endpoint, the key is read.
+    let text = unsafe { end.OpenPropertyStore(STGM_READ).ok()?.GetValue(&key).ok()?.to_string() };
+    let hex: String = text.chars().filter(char::is_ascii_hexdigit).collect();
+    (hex.len() == 32).then(|| u128::from_str_radix(&hex, 16).ok()).flatten()
+}
+
+/// The container of every audio endpoint.
+fn audio_containers() -> Vec<Option<u128>> {
+    use windows::Win32::{Media::Audio::*, System::Com::*};
     // SAFETY: COM objects made and used on this thread.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(all) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return vec![] };
         let Ok(ends) = all.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATEMASK_ALL)) else { return vec![] };
-        (0..ends.GetCount().unwrap_or(0)).filter_map(|i| Some(ends.Item(i).ok()?.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Device_FriendlyName).ok()?.to_string())).collect()
+        (0..ends.GetCount().unwrap_or(0)).filter_map(|i| ends.Item(i).ok()).map(|e| container_of(&e)).collect()
     }
 }
 
@@ -481,12 +507,11 @@ fn level_of(nodes: &[(String, u8)], name: &str) -> Option<u8> {
 }
 
 /// Asks the Bluetooth audio driver to connect or disconnect a paired headset or speaker, as a click in Windows' own list does:
-/// every audio endpoint named after the device leads to a driver filter that takes KSPROPERTY_ONESHOT_RECONNECT or
+/// every audio endpoint of the device leads to a driver filter that takes KSPROPERTY_ONESHOT_RECONNECT or
 /// ..._DISCONNECT. Returns how many accepted; 0 for a device without audio (a mouse, a keyboard: those connect by themselves).
-unsafe fn audio_link(name: &str, connect: bool) -> windows::core::Result<u32> {
+unsafe fn audio_link(device: Option<u128>, connect: bool) -> windows::core::Result<u32> {
     use windows::{
         Win32::{
-            Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
             Media::{Audio::*, KernelStreaming::*},
             System::Com::*,
         },
@@ -501,8 +526,7 @@ unsafe fn audio_link(name: &str, connect: bool) -> windows::core::Result<u32> {
         for i in 0..ends.GetCount()? {
             let one = (|| -> windows::core::Result<()> {
                 let end = ends.Item(i)?;
-                let label = end.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?.to_string();
-                if !names_device(&label, name) {
+                if !owns(device, container_of(&end)) {
                     return Err(windows::core::Error::empty());
                 }
                 let topology: IDeviceTopology = end.Activate(CLSCTX_ALL, None)?;
@@ -527,22 +551,29 @@ unsafe fn audio_link(name: &str, connect: bool) -> windows::core::Result<u32> {
 }
 
 /// Connects a paired device that is in range, or lets a connected one go (a click on it in Windows' own list does the
-/// same); the note says what came of it.
-pub fn connect(name: String, on: bool, done: impl FnOnce() + Send + 'static) {
+/// same); the note says what came of it (`said` runs once it is there, `done` once the list is read again).
+pub fn connect(id: String, on: bool, said: impl FnOnce() + Send + 'static, done: impl FnOnce() + Send + 'static) {
+    let Some(Dev { name, container, .. }) = with(|s| s.paired.iter().find(|d| d.id == id).cloned()).flatten() else { return };
     std::thread::spawn(move || {
         // SAFETY: see `audio_link`.
-        let taken = unsafe { audio_link(&name, on) }.unwrap_or(0) > 0;
+        let taken = unsafe { audio_link(container, on) }.unwrap_or(0) > 0;
         let msg = match (on, taken) {
             (true, true) => tf!("Подключаю «{}»…", "Connecting \"{}\"…", ja: "「{}」に接続しています…", pt: "Conectando \"{}\"…", zh: "正在连接“{}”…", name),
             (true, false) => tf!("«{}» подключается сам, когда включён", "\"{}\" connects by itself when it is on", ja: "「{}」は電源が入っていると自動で接続されます", pt: "\"{}\" conecta sozinho quando está ligado", zh: "“{}”开启后会自行连接", name),
             (false, true) => tf!("Отключаю «{}»…", "Disconnecting \"{}\"…", ja: "「{}」を切断しています…", pt: "Desconectando \"{}\"…", zh: "正在断开“{}”…", name),
             (false, false) => tf!("Не удалось отключить «{}»", "Could not disconnect \"{}\"", ja: "「{}」を切断できませんでした", pt: "Não foi possível desconectar \"{}\"", zh: "无法断开“{}”", name),
         };
-        with(|s| s.note = msg);
-        std::thread::sleep(Duration::from_secs(3)); // the link takes a moment: then the list says what it is now
-        refresh(|| {});
-        done();
+        // the link takes a moment: then the list says what it is now
+        report(msg, said, || std::thread::sleep(Duration::from_secs(3)), |done| refresh(done), done);
     });
+}
+
+/// The line first; the list after Windows had a moment, and `done` when that reading is in (not when it has only begun).
+fn report<D: FnOnce()>(msg: String, said: impl FnOnce(), settle: impl FnOnce(), reread: impl FnOnce(D), done: D) {
+    with(|s| s.note = msg);
+    said();
+    settle();
+    reread(done);
 }
 
 /// Removes a paired device.
@@ -570,11 +601,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_endpoint_belongs_to_a_device_by_its_name_and_a_nameless_device_owns_none() {
-        assert!(names_device("Headphones (WH-1000XM5 Hands-Free)", "WH-1000XM5"));
-        assert!(!names_device("Speakers (Realtek Audio)", "WH-1000XM5"));
-        assert!(!names_device("Speakers (Realtek Audio)", ""), "an empty name is in every text");
-        assert!(!names_device("Speakers (Realtek Audio)", "  "));
+    fn an_endpoint_belongs_to_the_device_of_its_container_whatever_it_is_called() {
+        // "Buds" and "Buds Pro" of one person, each with its own endpoint: a part of a name would give "Buds" both
+        let (buds, pro) = (Some(1), Some(2));
+        let endpoints = [("Headphones (Buds Pro)", pro), ("Headphones (Buds)", buds)];
+        let of = |device| endpoints.iter().filter(|e| owns(device, e.1)).map(|e| e.0).collect::<Vec<_>>();
+        assert_eq!(of(buds), ["Headphones (Buds)"]);
+        assert_eq!(of(pro), ["Headphones (Buds Pro)"]);
+        // a device Windows gives no container owns nothing, not even an endpoint that has none either
+        assert!(!owns(None, None) && !owns(None, buds) && !owns(buds, None));
+    }
+
+    #[test]
+    fn connecting_is_said_at_once_and_the_list_is_announced_when_it_is_read() {
+        let order = std::cell::RefCell::new(Vec::new());
+        let step = |s: &'static str| order.borrow_mut().push(s);
+        let done: Box<dyn FnOnce() + '_> = Box::new(|| step("done"));
+        report(
+            "Connecting".into(),
+            || {
+                assert_eq!(state().note, "Connecting", "the line is there when the window is woken");
+                step("said");
+            },
+            || step("settle"),
+            |done: Box<dyn FnOnce() + '_>| {
+                step("reading");
+                done();
+            },
+            done,
+        );
+        assert_eq!(*order.borrow(), ["said", "settle", "reading", "done"]);
     }
 
     #[test]

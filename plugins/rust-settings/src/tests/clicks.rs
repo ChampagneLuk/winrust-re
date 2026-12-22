@@ -345,7 +345,7 @@ fn a_destructive_row_needs_a_second_click_on_the_same_row() {
     s.number_lines();
     let connect = id(&s, |l| l.row.label() == "Keychron K3", P_ACT);
     click(&mut s, connect);
-    assert_eq!(d.log(), vec!["bt_connect Keychron K3"]);
+    assert_eq!(d.log(), vec!["bt_connect k3"], "the device's id: two may be called the same");
     let (mut s, d) = win("bt-paired");
     let row = id(&s, |l| l.row.label() == "Keychron K3", P_BODY_FOR_TEST);
     click(&mut s, row);
@@ -538,6 +538,29 @@ fn wifi_a_hidden_name_that_is_saved_already_is_never_overwritten_unasked() {
     let (mut s, d) = typed("another-password");
     press(&mut s, other, P_ACT + 1);
     assert_eq!(d.log(), vec!["wifi_add_and_connect Home-5G Wpa2 { tkip: false } key_len=16 hidden=true"], "the second replaces it");
+}
+
+#[test]
+fn a_connection_windows_does_not_take_is_said_for_a_saved_and_a_hidden_network() {
+    let other = |l: &Line| l.key == "wifi:other";
+    // "Other network..." with a name that is saved already
+    let (mut s, d) = win("network");
+    d.refuse_wifi();
+    press(&mut s, other, P_BODY_FOR_TEST);
+    s.number_lines();
+    s.fields.ssid.set_text("Home-5G");
+    let cx = press(&mut s, other, P_ACT);
+    assert_eq!(d.log(), vec!["wifi_connect Home-5G"]);
+    assert!(toasts(&cx).iter().any(|t| t.contains("Home-5G")) && s.connecting.is_none(), "{:?}", toasts(&cx));
+    // the button of a saved network's own line
+    let (mut s, d) = win("network");
+    d.refuse_wifi();
+    let saved = |l: &Line| matches!(&l.row, Row::Wifi(n, _) if n.ssid == "Home-2.4G");
+    press(&mut s, saved, P_BODY_FOR_TEST);
+    s.number_lines();
+    let cx = press(&mut s, saved, P_ACT);
+    assert_eq!(d.log(), vec!["wifi_connect Home-2.4G"]);
+    assert!(toasts(&cx).iter().any(|t| t.contains("Home-2.4G")) && s.connecting.is_none(), "{:?}", toasts(&cx));
 }
 
 #[test]

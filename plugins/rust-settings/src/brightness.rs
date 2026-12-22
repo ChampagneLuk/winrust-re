@@ -3,7 +3,10 @@
 //! administrator rights; both are asked on a worker, and the last answer is kept.
 use std::{
     ptr::{null, null_mut},
-    sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
+    },
 };
 
 use windows_sys::Win32::{
@@ -72,14 +75,51 @@ pub fn level() -> Option<f32> {
     u8::try_from(LEVEL.load(Relaxed)).ok().map(|v| f32::from(v) / 100.0)
 }
 
-/// Sets the panel to `v` (0..=1). Of the writes a drag starts, each writes the level asked for last.
+/// The level still to be written and whether a writer runs: a drag asks for many, one thread writes the latest.
+#[derive(Default)]
+struct Queue {
+    next: Option<u8>,
+    writing: bool,
+}
+
+impl Queue {
+    /// True: no writer runs, the caller starts one.
+    fn push(&mut self, level: u8) -> bool {
+        self.next = Some(level);
+        !std::mem::replace(&mut self.writing, true)
+    }
+}
+
+/// The writer: what was asked for last, until nothing is.
+fn drain(q: &Mutex<Queue>, mut write: impl FnMut(u8)) {
+    loop {
+        let level = {
+            let mut q = q.lock().unwrap_or_else(PoisonError::into_inner);
+            let level = q.next.take();
+            q.writing = level.is_some();
+            level
+        };
+        let Some(level) = level else { return };
+        write(level);
+    }
+}
+
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { next: None, writing: false });
+
+/// Sets the panel to `v` (0..=1).
 pub fn set(v: f32) {
-    LEVEL.store((v.clamp(0.0, 1.0) * 100.0).round() as i32, Relaxed);
+    let level = (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+    LEVEL.store(i32::from(level), Relaxed);
+    if !QUEUE.lock().unwrap_or_else(PoisonError::into_inner).push(level) {
+        return;
+    }
     std::thread::spawn(|| {
-        let b = LEVEL.load(Relaxed).clamp(0, 100) as u8;
-        if lcd(SET, Some([3, b, b])).is_none() {
-            wmi::set(b);
-        }
+        let mut panel = None; // WMI's, connected once for as long as the writer lives
+        drain(&QUEUE, |b| {
+            if lcd(SET, Some([3, b, b])).is_none() && let Some(p) = panel.get_or_insert_with(wmi::Panel::open) {
+                p.set(b);
+            }
+        });
     });
 }
 
@@ -143,23 +183,39 @@ mod wmi {
         }
     }
 
-    pub fn set(level: u8) -> Option<()> {
-        let svc = connect()?;
-        let mut path = get(&first(&svc, "WmiMonitorBrightnessMethods")?, "__PATH")?;
-        // SAFETY: the variant holds the object's path; the string Windows makes of it is freed once.
-        unsafe {
-            let p = VariantToStringAlloc(&path).ok()?;
-            let at = p.to_string().unwrap_or_default();
-            CoTaskMemFree(Some(p.0.cast()));
-            let _ = VariantClear(&mut path);
-            let mut class = None;
-            svc.GetObject(&BSTR::from("WmiMonitorBrightnessMethods"), Default::default(), None, Some(&mut class), None).ok()?;
-            let mut signature = None;
-            class?.GetMethod(&HSTRING::from("WmiSetBrightness"), 0, &mut signature, std::ptr::null_mut()).ok()?;
-            let args = signature?.SpawnInstance(0).ok()?;
-            put(&args, "Timeout", VT_I4, 1)?;
-            put(&args, "Brightness", VT_UI1, i32::from(level))?;
-            svc.ExecMethod(&BSTR::from(at), &BSTR::from("WmiSetBrightness"), Default::default(), None, &args, None, None).ok()
+    /// The panel's `WmiSetBrightness`, found once.
+    pub struct Panel {
+        svc: IWbemServices,
+        at: BSTR,
+        signature: IWbemClassObject,
+    }
+
+    impl Panel {
+        pub fn open() -> Option<Panel> {
+            let svc = connect()?;
+            let mut path = get(&first(&svc, "WmiMonitorBrightnessMethods")?, "__PATH")?;
+            // SAFETY: the variant holds the object's path; the string Windows makes of it is freed once.
+            unsafe {
+                let p = VariantToStringAlloc(&path).ok()?;
+                let at = BSTR::from(p.to_string().unwrap_or_default());
+                CoTaskMemFree(Some(p.0.cast()));
+                let _ = VariantClear(&mut path);
+                let mut class = None;
+                svc.GetObject(&BSTR::from("WmiMonitorBrightnessMethods"), Default::default(), None, Some(&mut class), None).ok()?;
+                let mut signature = None;
+                class?.GetMethod(&HSTRING::from("WmiSetBrightness"), 0, &mut signature, std::ptr::null_mut()).ok()?;
+                Some(Panel { svc, at, signature: signature? })
+            }
+        }
+
+        pub fn set(&self, level: u8) -> Option<()> {
+            // SAFETY: a new set of arguments of the method's own signature.
+            unsafe {
+                let args = self.signature.SpawnInstance(0).ok()?;
+                put(&args, "Timeout", VT_I4, 1)?;
+                put(&args, "Brightness", VT_UI1, i32::from(level))?;
+                self.svc.ExecMethod(&self.at, &BSTR::from("WmiSetBrightness"), Default::default(), None, &args, None, None).ok()
+            }
         }
     }
 }
@@ -167,6 +223,23 @@ mod wmi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_has_one_writer_and_it_writes_the_latest_level() {
+        let q = Mutex::new(Queue::default());
+        let push = |v| q.lock().unwrap().push(v);
+        assert!(push(10), "nobody is writing: start one");
+        let mut written = Vec::new();
+        drain(&q, |v| {
+            written.push(v);
+            if v == 10 {
+                // the drag goes on while the first write is under way
+                assert!(!push(20) && !push(30), "no second writer");
+            }
+        });
+        assert_eq!(written, [10, 30]);
+        assert!(push(40), "the writer is gone: the next level starts one");
+    }
 
     #[test]
     fn the_level_shown_is_that_of_the_current_source() {

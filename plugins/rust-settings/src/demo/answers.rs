@@ -242,13 +242,13 @@ impl Os for Demo {
         self.note(format!("bt_unpair {id}"));
         self.with(|s| s.bt.paired.retain(|d| d.id != id));
     }
-    fn bt_connect(&self, name: String, _done: Ping) {
-        self.note(format!("bt_connect {name}"));
-        self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = true));
+    fn bt_connect(&self, id: String, _said: Ping, _done: Ping) {
+        self.note(format!("bt_connect {id}"));
+        self.with(|s| s.bt.paired.iter_mut().filter(|d| d.id == id).for_each(|d| d.connected = true));
     }
-    fn bt_disconnect(&self, name: String, _done: Ping) {
-        self.note(format!("bt_disconnect {name}"));
-        self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = false));
+    fn bt_disconnect(&self, id: String, _said: Ping, _done: Ping) {
+        self.note(format!("bt_disconnect {id}"));
+        self.with(|s| s.bt.paired.iter_mut().filter(|d| d.id == id).for_each(|d| d.connected = false));
     }
     fn bt_take_note(&self) -> Option<String> {
         None
@@ -340,7 +340,7 @@ impl Os for Demo {
     }
     fn wifi_connect(&self, profile: &str, _iface: &GUID) -> bool {
         self.note(format!("wifi_connect {profile}"));
-        true
+        !self.with(|s| s.refuse_wifi)
     }
     fn wifi_saved(&self, profile: &str) -> Option<GUID> {
         self.with(|s| s.nets.iter().find(|n| n.profile.as_deref() == Some(profile)).map(|n| n.iface))
@@ -442,8 +442,9 @@ impl Os for Demo {
     fn restart_apps(&self) -> Vec<String> {
         ["File manager", "Task Manager", "Telegram", "Discord", "Spotify", "Notepad"].map(String::from).to_vec()
     }
-    fn open_link(&self, target: &str) {
+    fn open_link(&self, target: &str) -> bool {
         self.note(format!("open_link {target}"));
+        crate::sysx::link_kind(target) != crate::sysx::Link::Refused
     }
     fn restart_now(&self) -> bool {
         self.note("restart_now");
@@ -505,8 +506,11 @@ impl Os for Demo {
     fn night_kelvin(&self) -> u32 {
         self.with(|s| s.night)
     }
+    fn night_limit(&self) -> Option<u32> {
+        self.with(|s| s.night_limit)
+    }
     fn night_text(&self) -> String {
-        match self.night_kelvin() {
+        match self.night_limit().unwrap_or_else(|| self.night_kelvin()) {
             0 => "Off".into(),
             k => format!("{k} K"),
         }
@@ -688,7 +692,12 @@ impl Os for Demo {
     fn sec_run(&self, what: crate::security::Run, done: Note) {
         self.note(format!("sec_run {what:?}"));
         // the demo's command is over at once
-        done(crate::security::result_text(&what, true));
+        let log = self.sec().log;
+        done(crate::security::result_text(&what, true, &log, &log));
+    }
+    fn sec_stop(&self, _done: Note) {
+        self.note("sec_stop");
+        self.with(|s| s.sec.stopping = true);
     }
     fn sec_restore(&self, id: String, path: String, done: Note) {
         self.note(format!("sec_restore {id} {path}"));

@@ -1,6 +1,6 @@
 //! The Security page: what Windows Security Center and the registry say, Defender's scans, the threat history and putting a
-//! quarantined file back. Read only, except for what Defender's own command line tool does with fixed arguments: a scan, an update
-//! of the definitions, `-Restore` of one file of the history (through the system's UAC prompt, after a second click). Nothing here
+//! quarantined file back. Read only, except for what Defender's own command line tool does with fixed arguments: a scan (and
+//! its cancel), an update of the definitions, `-Restore` of one file of the history (through the system's UAC prompt, after a second click). Nothing here
 //! turns protection off, adds an exclusion or writes a policy: Tamper Protection leaves that to Windows' own window, which a line opens.
 //!
 //! The window never reads any of it on its own thread: [`live`] keeps the last reading, worker threads renew it and wake the window.
@@ -87,6 +87,8 @@ pub struct Sec {
     /// "2.0", "1.2"; None: no TPM.
     pub tpm: Option<&'static str>,
     pub busy: Option<Run>,
+    /// The running scan was asked to stop.
+    pub stopping: bool,
     pub log: Log,
     /// The detection whose file is being put back (Windows is asking, or Defender works).
     pub restoring: Option<String>,
@@ -196,16 +198,61 @@ fn health_tone(h: Health) -> Tone {
     }
 }
 
-/// What a command says in the toast when it is over.
+/// The detections the history holds after a command that it did not hold before it (a later action on an old one counts), and how
+/// many they are; None when the history could not be read, so nothing is known of what was found.
+fn found<'a>(before: &Log, after: &'a Log) -> Option<(Vec<&'a Threat>, usize)> {
+    let (Log::List(old, old_total), Log::List(new, new_total)) = (before, after) else { return None };
+    let fresh: Vec<&Threat> = new.iter().filter(|t| !old.iter().any(|o| o.id == t.id && o.act == t.act)).collect();
+    let n = fresh.len().max(new_total.saturating_sub(*old_total));
+    Some((fresh, n))
+}
+
+/// What a command says in the toast when it is over. Defender's exit code 0 means "nothing found" and also "found and dealt with":
+/// only the history tells them apart, so it is compared (`before`, `after`), and without it only the end of the scan is said.
 #[must_use]
-pub fn result_text(what: &Run, ok: bool) -> String {
-    match (ok, what) {
-        (true, Run::Folder(p)) => tf!("Готово: в «{}» угроз не найдено", "Done: no threats found in {}", ja: "完了: {} に脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada em {}", zh: "完成：在 {} 中未发现威胁", p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p)),
-        (true, Run::Update) => t!("Вирусные базы обновлены", "Virus definitions updated", ja: "ウイルス定義を更新しました", pt: "Definições de vírus atualizadas", zh: "病毒定义已更新").into(),
-        (true, _) => t!("Готово: угроз не найдено", "Done: no threats found", ja: "完了: 脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada", zh: "完成：未发现威胁").into(),
-        (false, _) => t!("Не получилось или найдены угрозы: откройте окно защиты", "Failed or threats found: open the protection window", ja: "失敗したか脅威が見つかりました: 保護の画面を開いてください", pt: "Falhou ou há ameaças: abra a janela de proteção", zh: "失败或发现威胁：请打开保护窗口").into(),
+pub fn result_text(what: &Run, ok: bool, before: &Log, after: &Log) -> String {
+    let failed = || t!("Не получилось или найдены угрозы: откройте окно защиты", "Failed or threats found: open the protection window", ja: "失敗したか脅威が見つかりました: 保護の画面を開いてください", pt: "Falhou ou há ameaças: abra a janela de proteção", zh: "失败或发现威胁：请打开保护窗口").to_string();
+    if *what == Run::Update {
+        return if ok { t!("Вирусные базы обновлены", "Virus definitions updated", ja: "ウイルス定義を更新しました", pt: "Definições de vírus atualizadas", zh: "病毒定义已更新").into() } else { failed() };
+    }
+    match found(before, after) {
+        Some((fresh, n)) if n > 0 => {
+            if !ok {
+                return tf!("Найдено угроз: {} · устранены не все, откройте Безопасность Windows", "Threats found: {} \u{b7} not all dealt with, open Windows Security", ja: "脅威を検出: {} 件 \u{b7} 未処理があります。Windows セキュリティを開いてください", pt: "Ameaças encontradas: {} \u{b7} nem todas tratadas, abra a Segurança do Windows", zh: "发现威胁: {} \u{b7} 尚未全部处理，请打开 Windows 安全中心", n);
+            }
+            // what was done, as the history words it (9: the event says no action yet)
+            let mut done: Vec<String> = fresh.iter().filter(|t| t.act != 9 && t.act != 0).map(|t| lower_first(&action_text(t))).collect();
+            done.sort();
+            done.dedup();
+            let count = tf!("Найдено угроз: {}", "Threats found: {}", ja: "脅威を検出: {} 件", pt: "Ameaças encontradas: {}", zh: "发现威胁: {}", n);
+            let below = t!("подробности в журнале ниже", "see the history below", ja: "詳しくは下の履歴へ", pt: "veja o histórico abaixo", zh: "详见下方历史记录");
+            let mut parts = vec![count];
+            if !done.is_empty() {
+                parts.push(done.join(", "));
+            }
+            parts.push(below.into());
+            parts.join(" \u{b7} ")
+        }
+        _ if !ok => failed(),
+        None => t!("Проверка завершена", "The scan has finished", ja: "スキャンが終了しました", pt: "A verificação terminou", zh: "扫描已结束").into(),
+        Some(_) => match what {
+            Run::Folder(p) => tf!("Готово: в «{}» угроз не найдено", "Done: no threats found in {}", ja: "完了: {} に脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada em {}", zh: "完成：在 {} 中未发现威胁", p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p)),
+            _ => t!("Готово: угроз не найдено", "Done: no threats found", ja: "完了: 脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada", zh: "完成：未发现威胁").into(),
+        },
     }
 }
+
+/// The toast of a scan that was stopped: what it had found by then, else only that it was stopped.
+#[must_use]
+pub fn stopped_text(what: &Run, before: &Log, after: &Log) -> String {
+    match found(before, after) {
+        Some((_, n)) if n > 0 => result_text(what, true, before, after),
+        _ => t!("Проверка остановлена", "Scan stopped", ja: "スキャンを停止しました", pt: "Verificação interrompida", zh: "扫描已停止").into(),
+    }
+}
+
+/// The tool's own cancel: a quick or a full scan (its help names no other).
+pub const STOP_ARGS: [&str; 2] = ["-Scan", "-Cancel"];
 
 #[must_use]
 pub fn restore_text(ok: bool) -> String {
@@ -227,11 +274,17 @@ fn tail_of(p: &str, keep: usize) -> String {
     if n > keep + 1 { format!("\u{2026}{}", p.chars().skip(n - keep).collect::<String>()) } else { p.to_string() }
 }
 
-/// The line under an armed Restore: where the file goes back to, and the seconds left to confirm.
+/// The line under an armed Restore: that Defender holds the file for dangerous, where it goes back to, and the seconds left to confirm.
 #[must_use]
 pub fn armed_text(path: &str, left: u32) -> String {
     let dir = path.rsplit_once('\\').map_or(path, |x| x.0);
-    tf!("Файл вернётся в {} \u{b7} {} с", "The file goes back to {} \u{b7} {} s", ja: "ファイルは {} に戻ります \u{b7} {} 秒", pt: "O arquivo volta para {} \u{b7} {} s", zh: "文件将还原到 {} \u{b7} {} 秒", tail_of(dir, 22), left)
+    tf!("Defender счёл его опасным \u{b7} вернётся в {} \u{b7} {} с", "Defender found it dangerous \u{b7} back to {} \u{b7} {} s", ja: "Defender が危険と判定 \u{b7} {} に戻ります \u{b7} {} 秒", pt: "Defender: perigoso \u{b7} volta para {} \u{b7} {} s", zh: "Defender 认定其危险 \u{b7} 将还原到 {} \u{b7} {} 秒", tail_of(dir, 16), left)
+}
+
+/// Our restore worked: Defender's tool said so and the file is there. A file that is there proves nothing by itself.
+#[must_use]
+pub fn restore_ok(exit: Option<u32>, there: bool) -> bool {
+    exit == Some(0) && there
 }
 
 /// What the history says a detection's action was.
@@ -258,13 +311,19 @@ fn badged(mut l: Line, text: impl Into<String>, tone: Tone) -> Line {
 
 fn action(s: &Sec, key: &str, label: &str, sub: &str, btn: &str, glyph: &'static str, what: Run) -> Line {
     let busy = s.busy.as_ref().is_some_and(|b| std::mem::discriminant(b) == std::mem::discriminant(&what));
-    let mut l = Line::new(Row::Item(label.into(), btn.into(), Cmd::Sec(what))).key(key);
+    let stop = busy && matches!(what, Run::Quick | Run::Full);
+    let mut l = if stop {
+        let text = if s.stopping { t!("Останавливаю…", "Stopping…", ja: "停止しています…", pt: "Parando…", zh: "正在停止…") } else { t!("Остановить", "Stop", ja: "停止", pt: "Parar", zh: "停止") };
+        Line::new(Row::Item(label.into(), text.into(), Cmd::SecStop)).key(key)
+    } else {
+        Line::new(Row::Item(label.into(), btn.into(), Cmd::Sec(what))).key(key)
+    };
     if busy {
         l = l.subtitle(t!("выполняется…", "working…", ja: "実行中…", pt: "em andamento…", zh: "正在进行…")).tile(Tile::Lit(glyph)).busy(true);
     } else {
         l = l.subtitle(sub).tile(Tile::Quiet(glyph));
     }
-    l.dis = s.no_scans() || s.busy.is_some();
+    l.dis = if stop { s.stopping } else { s.no_scans() || s.busy.is_some() };
     l
 }
 
@@ -494,7 +553,7 @@ pub fn parse(xml: &str) -> (Vec<Threat>, usize) {
 
 pub mod live {
     //! The real system. The last reading is kept here; a worker thread renews it and says when.
-    use super::{Health, Log, QUARANTINE, Run, Sec, other_product, parse, restore_params, restore_text, result_text, run_args};
+    use super::{Health, Log, Run, STOP_ARGS, Sec, other_product, parse, restore_ok, restore_params, restore_text, result_text, run_args, stopped_text};
     use crate::{
         os::{Note, Ping},
         sys, sysx,
@@ -629,24 +688,27 @@ pub mod live {
 
     fn store_state() {
         let st = read_state();
-        with(|s| *s = Sec { busy: s.busy.take(), log: std::mem::take(&mut s.log), restoring: s.restoring.take(), restored: std::mem::take(&mut s.restored), ..st });
+        with(|s| *s = Sec { busy: s.busy.take(), stopping: s.stopping, log: std::mem::take(&mut s.log), restoring: s.restoring.take(), restored: std::mem::take(&mut s.restored), ..st });
     }
 
-    fn store_log() {
+    /// The history as the Defender log holds it now.
+    fn read_threats() -> Log {
         let exe = winrust_common::system::tool_path("wevtutil");
         let args = ["qe", "Microsoft-Windows-Windows Defender/Operational", "/q:*[System[(EventID=1116 or EventID=1117)]]", "/c:100", "/rd:true", "/f:xml", "/uni:true"];
-        let log = match Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).output() {
+        match Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).output() {
             Ok(o) if o.status.success() => {
                 let wide: Vec<u16> = o.stdout.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
                 let (list, total) = parse(&String::from_utf16_lossy(&wide));
-                // a quarantined file that is back at its place was restored (here or in Windows' window)
-                let back: Vec<String> = list.iter().filter(|t| t.act == QUARANTINE && std::path::Path::new(&t.path).is_file()).map(|t| t.id.clone()).collect();
-                with(|s| back.into_iter().for_each(|id| if !s.restored.contains(&id) { s.restored.push(id) }));
                 Log::List(list, total)
             }
             _ => Log::Error,
-        };
-        with(|s| s.log = log);
+        }
+    }
+
+    fn store_log() -> Log {
+        let log = read_threats();
+        with(|s| s.log = log.clone());
+        log
     }
 
     /// Reads the state again, off the caller's thread; `done` says it is in.
@@ -680,11 +742,34 @@ pub mod live {
             return;
         }
         std::thread::spawn(move || {
-            let ok = Command::new(mpcmdrun()).args(run_args(&what)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
-            with(|s| s.busy = None);
+            // the history before the scan: what is new in it afterwards was found by it
+            let before = if what == Run::Update { Log::Error } else { read_threats() };
+            let ok = tool(&run_args(&what));
+            let stopped = with(|s| {
+                s.busy = None;
+                std::mem::take(&mut s.stopping)
+            });
             store_state();
-            store_log();
-            done(result_text(&what, ok));
+            let after = store_log();
+            done(if stopped { stopped_text(&what, &before, &after) } else { result_text(&what, ok, &before, &after) });
+        });
+    }
+
+    /// Runs Defender's tool with `args` and waits; true when it says it did what was asked.
+    fn tool<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> bool {
+        Command::new(mpcmdrun()).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success())
+    }
+
+    /// Asks Defender to cancel the scan that runs: the thread of `run` then says it was stopped.
+    pub fn stop(done: Note) {
+        if !with(|s| matches!(s.busy, Some(Run::Quick | Run::Full)) && !std::mem::replace(&mut s.stopping, true)) {
+            return;
+        }
+        std::thread::spawn(move || {
+            if !tool(&STOP_ARGS) {
+                with(|s| s.stopping = false);
+                done(t!("Не удалось остановить проверку: это можно сделать в Безопасности Windows", "Could not stop the scan: Windows Security can", ja: "スキャンを停止できませんでした。Windows セキュリティから停止できます", pt: "Não foi possível parar a verificação: use a Segurança do Windows", zh: "无法停止扫描：请在 Windows 安全中心停止").into());
+            }
         });
     }
 
@@ -698,11 +783,12 @@ pub mod live {
         std::thread::spawn(move || {
             use windows_sys::Win32::{
                 Foundation::CloseHandle,
-                System::Threading::{INFINITE, WaitForSingleObject},
+                System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
                 UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
             };
             let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
             let (verb, exe, args) = (wide("runas"), wide(&mpcmdrun().to_string_lossy()), wide(&params));
+            let mut exit = None; // none: Windows' prompt was declined, or nothing started
             // SAFETY: a zeroed SHELLEXECUTEINFOW is valid; the strings outlive the call; the process handle is closed here.
             unsafe {
                 let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -712,10 +798,12 @@ pub mod live {
                 (info.lpVerb, info.lpFile, info.lpParameters) = (verb.as_ptr(), exe.as_ptr(), args.as_ptr());
                 if ShellExecuteExW(&mut info) != 0 && !info.hProcess.is_null() {
                     WaitForSingleObject(info.hProcess, INFINITE);
+                    let mut code = 0;
+                    exit = (GetExitCodeProcess(info.hProcess, &mut code) != 0).then_some(code);
                     CloseHandle(info.hProcess);
                 }
             }
-            let ok = std::path::Path::new(&path).is_file();
+            let ok = restore_ok(exit, std::path::Path::new(&path).is_file());
             with(|s| {
                 s.restoring = None;
                 if ok && !s.restored.contains(&id) {
@@ -794,11 +882,64 @@ mod tests {
     }
 
     #[test]
+    fn no_threats_found_is_said_only_when_the_history_shows_it() {
+        let threat = |id: &str, act: u32| Threat { id: id.into(), name: format!("Trojan:{id}"), act, ..Threat::default() };
+        let log = |v: &[Threat]| Log::List(v.to_vec(), v.len());
+        let (old, new) = (threat("old", 3), threat("new", QUARANTINE));
+        let said = |ok, before: &Log, after: &Log| result_text(&Run::Quick, ok, before, after);
+        let clean = |t: &str| t.contains("угроз не найдено");
+        // the history is the same as before the scan: nothing was found
+        assert!(clean(&said(true, &log(&[]), &log(&[]))));
+        assert!(clean(&said(true, &log(std::slice::from_ref(&old)), &log(std::slice::from_ref(&old)))));
+        // exit code 0 also means "found and dealt with": the history says so
+        let t = said(true, &log(std::slice::from_ref(&old)), &log(&[new.clone(), old.clone()]));
+        assert!(!clean(&t) && t.contains("1") && t.contains("в карантине") && t.contains("журнал"), "{t}");
+        // the same detection with a later action counts too
+        assert!(!clean(&said(true, &log(&[threat("new", 9)]), &log(std::slice::from_ref(&new)))));
+        // not dealt with: Windows' own window is asked for
+        let t = said(false, &log(&[]), &log(std::slice::from_ref(&new)));
+        assert!(t.contains("1") && t.contains("Безопасность Windows"), "{t}");
+        // the history cannot be read: only that the scan is over
+        for (b, a) in [(Log::Error, log(&[])), (log(&[]), Log::Error), (Log::Loading, Log::Loading)] {
+            assert_eq!(said(true, &b, &a), "Проверка завершена");
+            assert!(!clean(&result_text(&Run::Folder(r"C:\a\b".into()), true, &b, &a)));
+        }
+        assert!(!clean(&result_text(&Run::Folder(r"C:\a\b".into()), true, &log(&[]), &log(std::slice::from_ref(&new)))));
+        // more new detections than the page shows are all counted
+        let t = said(true, &Log::List(vec![old.clone()], 1), &Log::List(vec![new.clone()], 8));
+        assert!(t.contains('7'), "{t}");
+    }
+
+    #[test]
+    fn a_stopped_scan_never_reads_as_clean() {
+        let new = Threat { id: "n".into(), act: QUARANTINE, ..Threat::default() };
+        let none = Log::List(Vec::new(), 0);
+        for after in [&none, &Log::Error] {
+            assert_eq!(stopped_text(&Run::Full, &none, after), "Проверка остановлена");
+        }
+        // what it found before the stop is still said
+        let t = stopped_text(&Run::Full, &none, &Log::List(vec![new], 1));
+        assert!(t.contains("1") && t.contains("в карантине"), "{t}");
+        assert_eq!(STOP_ARGS, ["-Scan", "-Cancel"]);
+    }
+
+    #[test]
+    fn going_back_is_warned_of_and_only_our_own_restore_marks_it() {
+        assert!(armed_text(r"C:\Users\Lime\Downloads\x.exe", 15).starts_with("Defender счёл его опасным"), "before the second click");
+        assert!(restore_ok(Some(0), true));
+        // Windows' prompt declined or Defender failed, with a new clean file at the same path meanwhile
+        assert!(!restore_ok(None, true) && !restore_ok(Some(2), true));
+        assert!(!restore_ok(Some(0), false));
+        // nothing else marks a detection as restored (reading the history used to, for any file at the path)
+        assert_eq!(include_str!("security.rs").matches(concat!("restored", ".push(")).count(), 1);
+    }
+
+    #[test]
     fn a_long_path_keeps_its_end() {
         assert_eq!(tail(r"C:\x.exe"), r"C:\x.exe");
         let p = format!(r"C:\{}\setup_helper.exe", "a".repeat(80));
         let t = tail(&p);
         assert!(t.starts_with('\u{2026}') && t.ends_with("setup_helper.exe") && t.chars().count() == 52, "{t}");
-        assert!(armed_text(r"C:\Users\Lime\Downloads\x.exe", 15).contains(r"C:\Users\Lime\Downloads"));
+        assert!(armed_text(r"C:\Users\Lime\Downloads\x.exe", 15).contains(r"Lime\Downloads"));
     }
 }
