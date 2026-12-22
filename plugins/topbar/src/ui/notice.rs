@@ -648,6 +648,12 @@ impl Centre {
         }
     }
 
+    /// There is a notification in the card (as of its last layout).
+    #[must_use]
+    pub fn any(&self) -> bool {
+        self.lay.any
+    }
+
     /// The calendar under it has grown or shrunk: the card gives way to it.
     pub fn set_room(&mut self, room: f32) {
         self.room = room.max(HEAD_H);
