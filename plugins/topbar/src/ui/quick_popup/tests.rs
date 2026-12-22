@@ -77,6 +77,9 @@ struct Log {
     scans: usize,
     mixers: usize,
     corners: Vec<usize>,
+    picks: Vec<String>,
+    reads: usize,
+    power: Vec<bool>,
 }
 
 struct Fake {
@@ -128,6 +131,25 @@ impl Host for Fake {
     fn wifi_join(&mut self, _ssid: &str, _password: &str) {}
     fn wifi_leave(&mut self) {}
     fn wifi_forget(&mut self, _ssid: &str) {}
+    fn bt_open(&mut self) {
+        self.log.borrow_mut().reads += 1;
+    }
+    fn bt(&mut self) -> Bt {
+        Bt { on: true, loaded: true, paired: bt_devs(), ..Bt::default() }
+    }
+    fn bt_power(&mut self, on: bool) {
+        self.log.borrow_mut().power.push(on);
+    }
+    fn bt_pick(&mut self, key: &str) {
+        self.log.borrow_mut().picks.push(key.into());
+    }
+}
+
+/// A headset and a mouse that are connected, a speaker and a keyboard that are not.
+fn bt_devs() -> Vec<crate::ui::devs::Dev> {
+    use crate::ui::devs::{Dev, Kind};
+    let d = |name: &str, kind, connected, audio| Dev { key: name.into(), name: name.into(), kind, connected, audio, charge: None };
+    vec![d("headset", Kind::Headphones, true, true), d("mouse", Kind::Mouse, true, false), d("speaker", Kind::Speaker, false, true), d("keyboard", Kind::Keyboard, false, false)]
 }
 
 fn panel(order: Order, hidden: &[usize]) -> (QuickPanel, Rc<std::cell::RefCell<Log>>) {
@@ -392,4 +414,40 @@ fn the_refresh_button_scans_once_and_is_deaf_while_it_searches() {
     assert_eq!(p.nav(Some(BACK), Dir::Right), Some(SWITCH));
     p.click(RESCAN, Button::Left, &mut cx);
     assert_eq!(log.borrow().scans, 2);
+}
+
+#[test]
+fn the_bluetooth_page_is_as_tall_as_its_list_and_only_what_can_answer_is_clicked() {
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).unwrap();
+    let (p, log) = panel(qs_order::DEFAULT, &[]);
+    let (mut p, mut cx) = (p.at_bt(), Cx::default());
+    assert!(shown_page() == Page::Bt && log.borrow().reads == 1);
+    // 12, the head 40, two cards of 60, the label 21, a card of two rows, the link 40, 12; 8 between them
+    assert_eq!(p.size(&mut g).1, 12.0 + 40.0 + 8.0 + 2.0 * 68.0 + 29.0 + 96.0 + 8.0 + 40.0 + 12.0);
+    let row = |y: f32| p.hit(100.0, y);
+    assert_eq!([80.0, 150.0, 240.0, 290.0].map(row), [Some(BT_DEV), None, Some(BT_DEV + 2), Some(BT_DEV + 3)], "a connected mouse has nothing to click");
+    assert_eq!(p.bt_order(), [BACK, RESCAN, SWITCH, BT_DEV, BT_DEV + 2, BT_DEV + 3, BT_SET]);
+    p.click(BT_DEV + 2, Button::Left, &mut cx);
+    p.click(SWITCH, Button::Left, &mut cx);
+    p.click(RESCAN, Button::Left, &mut cx);
+    assert!(p.bt_loading() && p.animating(0));
+    p.click(RESCAN, Button::Left, &mut cx); // it is looking already
+    assert_eq!((log.borrow().picks.clone(), log.borrow().power.clone(), log.borrow().reads), (vec!["speaker".to_string()], vec![false], 2));
+    // off: the words alone, no refresh, and the devices on a cable are still there
+    (p.scan, p.bt) = (None, Bt { other: bt_devs(), ..Bt::default() });
+    p.size(&mut g);
+    assert_eq!(p.bt_order(), [BACK, SWITCH, BT_SET]);
+    assert!(p.bt_height() > 12.0 + 40.0 + 8.0 + 150.0 + 8.0 + 29.0 + 192.0);
+    // a long list scrolls in 456, and the arrows bring a row into sight
+    p.bt = Bt { on: true, loaded: true, paired: (0..12).flat_map(|_| bt_devs().split_off(2)).collect(), ..Bt::default() };
+    assert_eq!(p.size(&mut g).1, 12.0 + 40.0 + 8.0 + 456.0 + 8.0 + 40.0 + 12.0);
+    assert_eq!(p.nav(Some(BT_DEV + 22), Dir::Down), Some(BT_DEV + 23));
+    assert_eq!(p.bt_scroll.get(), 29.0 + 24.0 * 48.0 - 456.0, "the last row is seen");
+    assert_eq!(p.hit(100.0, 60.0 + 456.0 - 10.0), Some(BT_DEV + 23));
+    p.wheel(0.0, 0.0, false);
+    assert_eq!(p.bt_scroll.get(), 29.0 + 24.0 * 48.0 - 456.0, "no further than its end");
+    p.click(BACK, Button::Left, &mut cx);
+    assert!(shown_page() == Page::Main && p.size(&mut g).1 == 508.0);
 }

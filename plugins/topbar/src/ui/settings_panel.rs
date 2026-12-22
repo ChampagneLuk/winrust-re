@@ -184,6 +184,7 @@ const TRAY_DOT: i32 = 1509;
 const ISLAND_DELAY: i32 = 1510; // + the place in `style::IslandDelay::ALL`
 const ISLAND_FULL: i32 = 1513;
 const ISLAND_PC: i32 = 1514; // the processor, the memory and the network in the island
+const DEV_BATTERY: i32 = 1515; // + the place in `style::DeviceBattery::ALL`
 const BAR_OVER: i32 = 1520;
 const BAR_HOST: i32 = 1530; // + 0 the primary display, 1.. the others in the order of `SettingsPanel::displays`
 const OPEN_LOG: i32 = 830;
@@ -560,7 +561,7 @@ impl B {
 type Measure<'a> = &'a mut dyn FnMut(&str, Font) -> f32;
 
 /// Breaks `s` into lines no wider than `w`: at spaces, or between letters when a word is too long (Chinese, Japanese).
-fn wrap(m: Measure<'_>, s: &str, f: Font, w: f32) -> Vec<String> {
+pub(super) fn wrap(m: Measure<'_>, s: &str, f: Font, w: f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for word in s.split_inclusive(' ') {
@@ -1185,6 +1186,15 @@ impl SettingsPanel {
                         let row = Row { sub: cal_page::link_sub(), ..Row::new(cal_page::CAL_ICON, cal_page::title()) };
                         if n == 0 { row.chevron() } else { row.val(Val::Text(n.to_string())) }
                     })],
+                },
+                Grp {
+                    title: t!("Bluetooth и устройства", "Bluetooth and devices", ja: "Bluetooth とデバイス", pt: "Bluetooth e dispositivos", zh: "蓝牙和设备"),
+                    rows: vec![R::Seg {
+                        base: DEV_BATTERY,
+                        label: t!("Заряд устройств на панели", "Device battery on the bar", ja: "バーのデバイス残量", pt: "Bateria dos dispositivos na barra", zh: "任务栏上的设备电量"),
+                        opts: vec![t!("Когда мало", "When low", ja: "残量低下時", pt: "Quando baixa", zh: "电量低时"), t!("Всегда", "Always", ja: "常に", pt: "Sempre", zh: "始终"), t!("Нет", "Never", ja: "なし", pt: "Nunca", zh: "从不")],
+                        cur: style::device_battery() as usize,
+                    }],
                 },
                 Grp {
                     title: t!("Нагрузка системы", "System load", ja: "システム負荷", pt: "Carga do sistema", zh: "系统负载"),
@@ -2235,6 +2245,10 @@ impl Content for SettingsPanel {
             }
             i if (ISLAND_DELAY..ISLAND_DELAY + 3).contains(&i) => {
                 style::set_island_delay(style::IslandDelay::ALL[(i - ISLAND_DELAY) as usize]);
+                self.relook(cx);
+            }
+            i if (DEV_BATTERY..DEV_BATTERY + 3).contains(&i) => {
+                style::set_device_battery(style::DeviceBattery::ALL[(i - DEV_BATTERY) as usize]);
                 self.relook(cx);
             }
             i if (ISLAND_MAX..ISLAND_MAX + 3).contains(&i) => {

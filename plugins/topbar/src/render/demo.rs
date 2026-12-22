@@ -75,6 +75,9 @@ pub(super) struct Demo {
     vpn: bool,
     /// `nightk=<kelvin>`: the night light is WinRust Settings' own filter at that strength (its tile has a chevron and says it).
     night_k: Option<u32>,
+    /// `bt=<state>`: what the Bluetooth page shows; `noadapter`: this pretended machine has no Bluetooth.
+    bt: String,
+    no_bt: bool,
 }
 
 impl Demo {
@@ -93,6 +96,8 @@ impl Demo {
             hidden: get("hide").map_or(Vec::new(), |v| v.split(',').filter_map(|n| n.parse().ok()).collect()),
             vpn: args.iter().any(|a| a == "vpn"),
             night_k: num("nightk").map(|k| k as u32),
+            bt: get("bt").unwrap_or_default().to_string(),
+            no_bt: args.iter().any(|a| a == "noadapter"),
         }
     }
 }
@@ -107,7 +112,7 @@ impl qp::Host for Demo {
         let on_text: Vec<String> = on_text.into_iter().enumerate().map(|(i, t)| if i == 7 { night_text.clone().unwrap_or(t) } else { t }).collect();
         // Dark style is on while the mode is dark, whatever `on=` says
         let on = |i: usize| if i == 5 { !i18n::style::light() } else { self.on.contains(&i) };
-        let tiles = (0..10).map(|i| qp::Tile { on: on(i), status: if on(i) { on_text[i].clone() } else { status[i].into() }, hidden: self.hidden.contains(&i) || (i == 9 && !self.vpn), more: (i == 7 && self.night_k.is_some()) || i == 9 }).collect();
+        let tiles = (0..10).map(|i| qp::Tile { on: on(i), status: if on(i) { on_text[i].clone() } else { status[i].into() }, hidden: self.hidden.contains(&i) || (i == 9 && !self.vpn), more: (i == 1 && !self.no_bt) || (i == 7 && self.night_k.is_some()) || i == 9 }).collect();
         qp::State {
             tiles,
             vol: self.vol,
@@ -155,6 +160,37 @@ impl qp::Host for Demo {
     fn wifi_join(&mut self, _ssid: &str, _password: &str) {}
     fn wifi_leave(&mut self) {}
     fn wifi_forget(&mut self, _ssid: &str) {}
+
+    fn bt(&mut self) -> qp::Bt {
+        use ui::devs::{Dev, Kind};
+        let state = self.bt.as_str();
+        let many = state == "many";
+        let d = |name: &str, kind, on: bool, audio, charge| Dev { key: name.into(), name: name.into(), kind, connected: on, audio, charge: Some(charge).filter(|&c| on && c > 0) };
+        let mut paired = vec![d("WH-1000XM5", Kind::Headphones, true, true, 80), d("MX Master 3S", Kind::Mouse, true, false, if many { 12 } else { 64 }), d("Galaxy Buds2 Pro", Kind::Headphones, false, true, 0), d("JBL Flip 6", Kind::Speaker, false, true, 0), d("Keychron K3", Kind::Keyboard, false, false, 0)];
+        if many {
+            paired.extend([d("Pixel 9", Kind::Other, false, false, 0), d("Uconnect 5 · Jeep Grand Cherokee hands-free", Kind::Speaker, false, true, 0), d("Xbox Wireless Controller", Kind::Pad, false, false, 0)]);
+        }
+        if state == "few" {
+            paired.remove(1);
+        }
+        let say = |ru: &str, en: &str| if i18n::lang() == i18n::Lang::Ru { ru.to_string() } else { en.to_string() };
+        qp::Bt {
+            on: state != "off",
+            loaded: state != "load",
+            paired: if state == "none" { Vec::new() } else { paired },
+            other: if many { ui::devs::demo().split_off(2) } else { Vec::new() },
+            busy: match state {
+                "up" => Some(("JBL Flip 6".into(), true)),
+                "down" => Some(("WH-1000XM5".into(), false)),
+                _ => None,
+            },
+            note: match state {
+                "fail" => Some((say("Не удалось отключить «WH-1000XM5»", "Could not disconnect “WH-1000XM5”"), true)),
+                "note" => Some((say("«Keychron K3» подключается сам, когда включён", "“Keychron K3” connects by itself when it is on"), false)),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// The devices of the mockup's fake machine.

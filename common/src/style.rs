@@ -358,6 +358,16 @@ choice! {
 }
 
 choice! {
+    /// The charge of mice, headsets and pads on the bar (device-battery.txt, #1010): the low ones, all of them, or none.
+    DeviceBattery, DEVICE_BATTERY = "device-battery.txt", device_battery, set_device_battery {
+        #[default]
+        Low = "low",
+        All = "all",
+        Off = "off",
+    }
+}
+
+choice! {
     /// How dense the glass is (glass-density.txt): how much of the tint lies over the blurred desktop.
     GlassDensity, GLASS_DENSITY = "glass-density.txt", glass_density, set_glass_density {
         Clear = "clear",
@@ -1564,6 +1574,7 @@ pub fn reset_all() {
     set_mark(Mark::Pill);
     set_island_max(IslandMax::Line);
     set_island_delay(IslandDelay::default());
+    set_device_battery(DeviceBattery::default());
     set_glass_density(GlassDensity::default());
     set_glass_tint(GlassTint::default());
     set_dock_icon(DockIcon::default());

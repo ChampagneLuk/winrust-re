@@ -293,7 +293,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
     let Some(file) = args.first() else { return };
     for a in &args[1..] {
         match a.split_once('=') {
-            Some(("mark" | "glass" | "tint" | "wall" | "icons", _)) => {}
+            Some(("mark" | "glass" | "tint" | "wall" | "icons" | "devs", _)) => {}
             Some(("markc", v)) => markc = v.parse().ok(),
             Some(("discord", v)) => discord = v.parse().unwrap_or(0),
             Some(("attn", v)) => attn = v.parse().ok(),
@@ -408,6 +408,12 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         clock: !args.iter().any(|a| a == "noclock"),
         tray_dot: vec![args.iter().any(|a| a == "traydot")],
         chevron_dot: args.iter().any(|a| a == "traydot"),
+        // `devs=low|all`: the mockup's low mouse, or its four devices
+        devs: match args.iter().find_map(|a| a.strip_prefix("devs=")) {
+            Some("all") => ui::devs::demo(),
+            Some(_) => ui::devs::demo().into_iter().filter(ui::devs::Dev::low).collect(),
+            None => Vec::new(),
+        },
         app_gap: 0.0,
         tray_px: 18.0,
         icon: icon_px,
@@ -560,6 +566,8 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
 /// files are the machine's. `jumplist` and `preview` belong to app button `at`
 /// (`wins` windows, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`), the clock's or Win+X, and
 /// `taskview` shows `wins` windows on `desks` desktops; the live thumbnails are faked here (there is no window to show).
+/// `bluetooth` is the Bluetooth page of quick settings: `bt=few|many|off|none|load|fail|note|up|down` (the board's states), `scroll=<px>`; `noadapter` (with
+/// `quick`) a PC without Bluetooth. `devs` is the card over the devices' charge on the bar.
 /// `osd` is the volume keys' pill: `vol=<n>`, `muted`, `hide` (the bar hides: the pill stands by the edge).
 /// `load` is the card over a segment of the load capsule: `kind=cpu|ram|gpu|net`, `state=hot` (high load), `size=<0|1|2>`, `graph`.
 /// `tray2` is a lighter bar's menu of tray icons: `state=three|none|limit|closed` (the mockup's states); `traylist` is the main
@@ -597,7 +605,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
-            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll" | "ren" | "vol", _)) => {} // the glass, calendars and templates pages: read where the panel is made
+            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll" | "ren" | "vol" | "bt", _)) => {} // the glass, calendars and templates pages: read where the panel is made
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
             Some(("height", v)) => screen_h = v.parse().unwrap_or(900.0),
             Some(("q", v)) => query = v.to_string(),
@@ -756,6 +764,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         clock: true,
         tray_dot: Vec::new(),
         chevron_dot: false,
+        devs: if what == "devs" { ui::devs::demo() } else { Vec::new() },
         app_gap: 0.0,
         tray_px: 18.0,
         icon: 0,
@@ -784,13 +793,13 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     };
     let lit = barui::Live {
         now: 100_000,
-        hot: if what == "tip" || what == "preview" { at } else if what == "load" { load_key } else { NONE },
+        hot: if what == "tip" || what == "preview" { at } else if what == "devs" { DEVBAT } else if what == "load" { load_key } else { NONE },
         tray: what == "tray" || what == "tray2",
         lang: what == "lang",
         start: what == "start",
         search: what == "search",
         gear: what.starts_with("settings"),
-        qs: what == "quick" || what == "wifi",
+        qs: matches!(what.as_str(), "quick" | "wifi" | "bluetooth"),
         cal: what == "calendar",
         task: what == "taskview",
         more: what == "more",
@@ -880,7 +889,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         ("menu", "clock") => CLOCK,
         ("menu", "winx") => 0,
         ("menu", _) => at,
-        ("quick" | "wifi", _) => WIFI_I,
+        ("quick" | "wifi" | "bluetooth", _) => WIFI_I,
+        ("devs", _) => DEVBAT,
         ("calendar" | "popups" | "month", _) => CLOCK,
         ("alarms" | "ring", _) => ALARM_I,
         ("start", _) => 0,
@@ -946,11 +956,15 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         fake_window(&mut canvas, (sw, sh), (win.0, win.1, win.0 + px(780.0), win.1 + px(500.0)), 0); // the dragged window stands over the plate
         (0, 0, sw, sh)
     } else {
-        let content: Box<dyn ui::panel::Content> = if what == "quick" || what == "wifi" {
+        let content: Box<dyn ui::panel::Content> = if what == "devs" {
+            // the card over the devices' charge
+            Box::new(ui::devs::Card::new(ui::devs::demo, 7.0, || {}))
+        } else if matches!(what.as_str(), "quick" | "wifi" | "bluetooth") {
             let get = |k: &str| args.iter().find_map(|a| a.strip_prefix(k).and_then(|v| v.strip_prefix('=')));
             let panel = qp::QuickPanel::new(Box::new(Demo::from(args)), side, what == "wifi");
             // `drag=<tile>,<slot>,<t>`: tile picked up and carried `t` (0..1) of the way to that slot
             let drag = get("drag").map(|v| v.split(',').filter_map(|n| n.parse::<f32>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 3);
+            let panel = if what == "bluetooth" { panel.at_bt().scrolled(get("scroll").and_then(|v| v.parse().ok()).unwrap_or(0.0)) } else { panel };
             let panel = if args.iter().any(|a| a == "searching") { panel.searching() } else { panel }; // `searching`: the refresh button has just been pressed
             Box::new(match (get("ask"), get("menu"), drag) {
                 (Some(ssid), ..) => panel.asking(ssid),

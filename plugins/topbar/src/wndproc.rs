@@ -77,6 +77,7 @@ pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
         GEAR => settings_toggle(),
         MON_CPU | MON_RAM | MON_GPU if left => load::open_perf(),
         MON_NET if left => load::open_net(),
+        DEVBAT => bt_page_toggle(),
         // a lighter bar's own arrow and the icons chosen for the other monitors
         TAPP2 if left => tray2_toggle(),
         TAPP2..=-1900 if h > TAPP2 && !mid => tray2_click((h - TAPP2 - 1) as usize, left),
@@ -226,6 +227,15 @@ unsafe fn app_command_run(bar: HWND, lp: LPARAM) -> LRESULT {
     1
 }
 
+/// Hovering `h` shows a card, not a hint.
+fn has_card(h: i32) -> bool {
+    matches!(h, MON_CPU | MON_RAM | MON_GPU | MON_NET | DEVBAT)
+}
+
+unsafe fn card_open(h: i32) {
+    if h == DEVBAT { devbat::card_open() } else { load::card_open(h) }
+}
+
 /// A bar's window procedure: every bar's messages are handled with that bar being served (see `bars::cur`); the keyboard's
 /// shortcuts, posted to the main bar, mean the bar on the monitor the pointer is on.
 pub(crate) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -353,10 +363,10 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_TIMER if wp == 2 => {
             KillTimer(hwnd, 2);
             let h = bars::of(hwnd).map_or(NONE, |b| b.hot.get());
-            if matches!(h, MON_CPU | MON_RAM | MON_GPU | MON_NET) {
-                // a segment of the load capsule shows its card
+            if has_card(h) {
+                // a segment of the load capsule and the devices' charge show their card
                 if !popup_open() && !preview_for(h) {
-                    load::card_open(h);
+                    card_open(h);
                 }
             } else if h != NONE && !popup_open() && !preview_for(h) {
                 // an app button with windows shows their live previews (#92), anything else its tip
@@ -495,6 +505,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 bars::follow_hidden(); // the displays without a bar (#691), when something else changed the list
             }
             load::tick(); // the processor and memory widgets, while one is on
+            devbat::tick(); // the charge of mice and headsets, every half a minute while the settings ask for it
             island::tick(); // the Dynamic Island, while it is on: the clock, the battery, the volume
             drag_hover::arm(); // the left button down: a drag from another window may be coming over the bar (#265)
             repaint_if_changed(hwnd, true);
@@ -550,16 +561,16 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 hide_tip(hwnd);
                 if h != NONE {
                     let has_wins = h >= 1 && btn_at(h).is_some_and(|b| !b.1.is_empty());
-                    let seg = matches!(h, MON_CPU | MON_RAM | MON_GPU | MON_NET);
-                    if seg {
+                    let seg = has_card(h);
+                    if seg && h != DEVBAT {
                         load::hovered();
                     }
-                    // the previews come after the mockup's .38 s, at once when others are open (`hvEnter`); the load card after .35 s
-                    SetTimer(hwnd, 2, if seg { 350 } else if has_wins { 380 } else { 450 }, None);
+                    // the previews come after the mockup's .38 s, at once when others are open (`hvEnter`); the load card after .35 s, the devices' after .1 s
+                    SetTimer(hwnd, 2, if h == DEVBAT { 100 } else if seg { 350 } else if has_wins { 380 } else { 450 }, None);
                     if ui::panel::is_open(ui::panel::Id::Preview) {
                         if seg {
                             if !preview_for(h) && !popup_open() {
-                                load::card_open(h); // the other segment's card is open: this one's takes its place at once
+                                card_open(h); // the other segment's card is open: this one's takes its place at once
                             }
                         } else if has_wins {
                             if !preview_for(h) && !popup_open() && !preview_open(h, false, 0) {

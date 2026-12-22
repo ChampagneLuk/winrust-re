@@ -68,7 +68,7 @@ fn hex12_runs(s: &str) -> impl Iterator<Item = &str> {
 
 /// A Bluetooth audio device by its class: a speaker (loudspeaker, portable or car audio, hi-fi) or something worn (headset,
 /// hands-free, headphones). None for what the class does not say (the device is then taken for headphones, as before).
-fn bt_kind(cod: u32) -> Option<Kind> {
+pub(crate) fn bt_kind(cod: u32) -> Option<Kind> {
     if (cod >> 8) & 0x1f != 4 {
         return None; // not Audio/Video
     }

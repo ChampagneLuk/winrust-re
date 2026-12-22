@@ -129,8 +129,8 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     // switches that a dock or a vertical bar greys out)
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
     assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([0, RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT, SHRINK]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock, the bar's length, and the icons that shrink before "+N"
-    assert_eq!(on(Page::Widgets)[..13], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_PC, ISLAND_DELAY, ISLAND_FULL, ISLAND_KEEP, GO_CAL, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph
-    assert_eq!(on(Page::Widgets).len(), 14);
+    assert_eq!(on(Page::Widgets)[..14], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_PC, ISLAND_DELAY, ISLAND_FULL, ISLAND_KEEP, GO_CAL, DEV_BATTERY, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph
+    assert_eq!(on(Page::Widgets).len(), 15);
     assert_eq!(on(Page::Windows), [BEHAVIOR + 4, DRAG_SNAP, TILE, BEHAVIOR + 3, BEHAVIOR + 5, GO_APPBTN, ANIM]);
     assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, TRAY_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19, MIDDLE_NEW]); // + 18: never combine, + 19: End process
     assert_eq!(on(Page::Keys), [ALT_SPACE, 0, 0, 0, BEHAVIOR + 7, GO_SHOT]); // Ctrl+Shift+Esc and Win+V are the installer's, Win+. the bar's own; the capture keys are let go on the Screenshots page (#611)
@@ -327,7 +327,7 @@ fn id_ranges() -> Vec<(&'static str, i32, usize)> {
         "GROUP_CLICK" GROUP_CLICK, style::GroupClick::ALL.len(); "BAR_MON" BAR_MON, 8; "ISLAND_MAX" ISLAND_MAX, style::IslandMax::ALL.len();
         "ALT_SPACE" ALT_SPACE, 1; "MIDDLE_NEW" MIDDLE_NEW, 1; "HIBERNATE" HIBERNATE, 1; "WIN_I" WIN_I, 2; "WIN_D" WIN_D, 2;
         "SECOND_START" SECOND_START, 1; "SECOND_PINS" SECOND_PINS, 1; "SECOND_CLOCK" SECOND_CLOCK, 1; "TRAY_DOT" TRAY_DOT, 1;
-        "ISLAND_DELAY" ISLAND_DELAY, style::IslandDelay::ALL.len(); "ISLAND_FULL" ISLAND_FULL, 1; "ISLAND_PC" ISLAND_PC, 1; "BAR_OVER" BAR_OVER, 1; "BAR_HOST" BAR_HOST, 6;
+        "ISLAND_DELAY" ISLAND_DELAY, style::IslandDelay::ALL.len(); "ISLAND_FULL" ISLAND_FULL, 1; "ISLAND_PC" ISLAND_PC, 1; "DEV_BATTERY" DEV_BATTERY, style::DeviceBattery::ALL.len(); "BAR_OVER" BAR_OVER, 1; "BAR_HOST" BAR_HOST, 6;
         "OPEN_LOG" OPEN_LOG, 1; "RESTART" RESTART, 1; "CHECK_NOW" CHECK_NOW, 1; "AUTO_UPDATE" AUTO_UPDATE, 1; "REMOVE" REMOVE, 1;
         "UNDO" UNDO, 1; "REMOVE_YES" REMOVE_YES, 1; "PREVIEW" PREVIEW, 1;
         "shot::KEY" shot_page::KEY, 1; "shot::ALWAYS" shot_page::ALWAYS, 1; "shot::CLIP" shot_page::CLIP, 1; "shot::FILE_ON" shot_page::FILE_ON, 1;
@@ -392,7 +392,7 @@ fn own(id: i32) -> &'static [&'static str] {
         (MIDDLE_NEW, 1, &["middle-new.txt"]), (HIBERNATE, 1, &["show-hibernate.txt"]), (WIN_I, 2, &["win-i-windows.txt"]),
         (WIN_D, 2, &["win-d-primary.txt"]), (SECOND_START, 1, &["second-start.txt"]), (SECOND_PINS, 1, &["second-pins.txt"]),
         (SECOND_CLOCK, 1, &["second-clock.txt"]), (TRAY_DOT, 1, &["tray-dot.txt"]), (ISLAND_DELAY, 3, &["island-delay.txt"]),
-        (ISLAND_FULL, 1, &["island-full.txt"]), (ISLAND_PC, 1, &["island-pc.txt"]), (BAR_OVER, 1, &["bar-over.txt"]), (BAR_HOST, 6, &["topbar-bar-monitor.txt"]),
+        (ISLAND_FULL, 1, &["island-full.txt"]), (ISLAND_PC, 1, &["island-pc.txt"]), (DEV_BATTERY, 3, &["device-battery.txt"]), (BAR_OVER, 1, &["bar-over.txt"]), (BAR_HOST, 6, &["topbar-bar-monitor.txt"]),
     ];
     table.iter().find(|(first, n, _)| (*first..*first + *n as i32).contains(&id)).map_or(&[], |r| r.2)
 }

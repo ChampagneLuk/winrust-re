@@ -1,4 +1,4 @@
-//! The quick settings panel (the network, volume and battery buttons of the bar), and the Wi-Fi page that opens inside it.
+//! The quick settings panel (the network, volume and battery buttons of the bar), and the Wi-Fi and Bluetooth pages that open inside it.
 //!
 //! The first page is the mockup's: a 3x3 grid of switches, the sound card (volume, and brightness on a laptop), the player and
 //! the footer with the battery and the gear. A tile fills with the accent from its chip outwards when it goes on; the Wi-Fi
@@ -26,9 +26,11 @@ use super::panel::{Along, Button, Content, Cx, Dir, Entry, Frame, Id, Look, Orig
 use super::qs_order::{self, Order};
 use winrust_common::style::{self, Side, pal};
 
+mod bt;
 mod draw;
 mod order;
 mod wifi;
+pub use bt::Bt;
 use draw::*;
 
 const W: f32 = 380.0;
@@ -65,6 +67,8 @@ const DISCONNECT: i32 = 43;
 const DISMISS: i32 = 44;
 const RESCAN: i32 = 45;
 const NET: i32 = 1000; // 1000.. the networks in the order they are listed
+const BT_DEV: i32 = 1500; // 1500.. the paired Bluetooth devices in the order they are listed
+const BT_SET: i32 = 46; // the way into Windows' Bluetooth settings
 const MENU: i32 = 90; // 90.. the items of the context menu
 
 const INK: Rgba = Rgba::css(236, 238, 244, 1.0);
@@ -158,7 +162,7 @@ pub struct Tile {
     pub on: bool,
     /// This machine has nothing for the tile to switch: it is not shown, and keeps its place in the order for the day it is.
     pub hidden: bool,
-    /// A chevron in its corner opens something of its own (`Host::tile_more`); Wi-Fi's always has one, for its page.
+    /// A chevron in its corner opens something of its own (`Host::tile_more`, Bluetooth's its page); Wi-Fi's always has one, for its page.
     pub more: bool,
 }
 
@@ -310,6 +314,16 @@ pub trait Host {
     fn wifi_join(&mut self, ssid: &str, password: &str);
     fn wifi_leave(&mut self);
     fn wifi_forget(&mut self, ssid: &str);
+    /// The Bluetooth page is opened, or its refresh button pressed: read the devices again.
+    fn bt_open(&mut self) {}
+    /// Called every frame of that page: reads what changes by itself.
+    fn bt_tick(&mut self) {}
+    fn bt(&mut self) -> Bt {
+        Bt::default()
+    }
+    fn bt_power(&mut self, _on: bool) {}
+    /// A click on a device: connects or disconnects it.
+    fn bt_pick(&mut self, _key: &str) {}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -552,24 +566,27 @@ impl Slide {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub enum Page {
     Main,
     Wifi,
+    Bt,
 }
 
 thread_local! {
-    static ON_WIFI: Cell<bool> = const { Cell::new(false) };
+    static SHOWN: Cell<Page> = const { Cell::new(Page::Main) };
 }
 
-/// The panel in front shows its Wi-Fi page (a right click on the network icon asks).
+/// The page the panel in front shows (a click on the bar's button of a page asks).
 #[must_use]
-pub fn on_wifi_page() -> bool {
-    ON_WIFI.get()
+pub fn shown_page() -> Page {
+    SHOWN.get()
 }
 
 /// How long the refresh button of the Wi-Fi page spins after a press: a scan has reported its networks by then.
 const SCAN_MS: u64 = 4000;
 
+/// The tallest the Bluetooth page gets: a head with three lines of a note, 456 of the list, the link under it.
+const BT_MAX: f32 = PAD + 68.0 + GAP + 456.0 + GAP + 40.0 + PAD;
 const MENU_W: f32 = 196.0;
 const MENU_ROW: f32 = 34.0;
 
@@ -598,6 +615,10 @@ pub struct QuickPanel {
     bright: bool,
     st: State,
     wifi: Wifi,
+    bt: Bt,
+    /// How many lines the Bluetooth page's note and the words of its empty card take, and how far its list is scrolled (DIPs).
+    bt_lines: (usize, usize),
+    bt_scroll: Cell<f32>,
     /// The network a password is typed for, and the password.
     pass: Option<(String, String)>,
     /// The network whose context menu is open.
@@ -639,7 +660,7 @@ impl QuickPanel {
             host.wifi_open();
         }
         let wf = host.wifi();
-        ON_WIFI.set(wifi);
+        SHOWN.set(if wifi { Page::Wifi } else { Page::Main });
         let mut panel = Self {
             bright: st.bright.is_some(),
             bright_v: st.bright.unwrap_or(0),
@@ -649,6 +670,9 @@ impl QuickPanel {
             flip: None,
             st,
             wifi: wf,
+            bt: Bt::default(),
+            bt_lines: (0, 0),
+            bt_scroll: Cell::new(0.0),
             pass: None,
             ctx: None,
             scan: None,
@@ -671,6 +695,26 @@ impl QuickPanel {
         panel.arrange(true);
         panel.size.1 = panel.geo().height;
         panel
+    }
+
+    /// The panel opened on its Bluetooth page.
+    #[must_use]
+    pub fn at_bt(mut self) -> Self {
+        self.go(Page::Bt);
+        self.flip = None;
+        self
+    }
+
+    /// The Bluetooth page's list scrolled this far (the renderer shows its end).
+    #[must_use]
+    pub fn scrolled(self, px: f32) -> Self {
+        self.bt_scroll.set(px);
+        self
+    }
+
+    /// How tall the page is.
+    fn height(&self) -> f32 {
+        if self.page == Page::Bt { self.bt_height() } else { self.geo().height }
     }
 
     /// A drag already under way (the renderer shows it): tile `tile` picked up and carried `t` (0..1) of the way to slot `to`.
@@ -707,13 +751,18 @@ impl QuickPanel {
 
     /// The refresh button still spins: a press on it means nothing.
     fn scanning(&self) -> bool {
-        self.scan.is_some_and(|t0| t0 == 0 || self.now.saturating_sub(t0) < SCAN_MS)
+        self.scan.is_some_and(|t0| t0 == 0 || if self.page == Page::Bt { !self.bt_scanned(t0, self.now) } else { self.now.saturating_sub(t0) < SCAN_MS })
     }
 
     fn go(&mut self, to: Page) {
-        let dir = if to == Page::Wifi { 1.0 } else { -1.0 };
-        if to == Page::Wifi {
-            self.host.wifi_open();
+        let dir = if to == Page::Main { -1.0 } else { 1.0 };
+        match to {
+            Page::Main => {}
+            Page::Wifi => self.host.wifi_open(),
+            Page::Bt => {
+                self.host.bt_open();
+                self.bt = self.host.bt();
+            }
         }
         self.page = to;
         self.slide.set(false, self.now, true); // the Wi-Fi page has the panel at its first size
@@ -722,12 +771,13 @@ impl QuickPanel {
         self.ctx = None;
         self.scan = None;
         self.scroll.set(0);
-        ON_WIFI.set(to == Page::Wifi);
+        self.bt_scroll.set(0.0);
+        SHOWN.set(to);
     }
 
-    /// The sheet as it is at the time of the frame being drawn (the Wi-Fi page keeps to the closed one).
+    /// The sheet as it is at the time of the frame being drawn (the other pages keep to the closed one).
     fn sheet(&self) -> Sheet {
-        if self.page == Page::Wifi {
+        if self.page != Page::Main {
             return Sheet::CLOSED;
         }
         let mut sh = self.slide.sheet(self.now);
@@ -756,15 +806,16 @@ impl Content for QuickPanel {
         Place { along: Along::ScreenEnd, ..Place::default() }
     }
 
-    fn size(&mut self, _g: &mut Gfx) -> (f32, f32) {
-        (W, self.geo().height)
+    fn size(&mut self, g: &mut Gfx) -> (f32, f32) {
+        self.bt_measure(g);
+        (W, self.height())
     }
 
     /// The box with the list shown and the strip in its row, the largest the first page takes: the glass under it is grabbed
     /// when the panel opens.
     fn max_size(&mut self, _g: &mut Gfx) -> Option<(f32, f32)> {
         let lines = self.lines();
-        Some((W, geo(Sheet::OPEN, self.bright, self.device_w, lines.shown(), self.count()).height.max(self.geo().height)))
+        Some((W, geo(Sheet::OPEN, self.bright, self.device_w, lines.shown(), self.count()).height.max(self.geo().height).max(BT_MAX)))
     }
 
     /// The panel takes the height the strip and the list have got to: the list opens and closes here, at the time of the frame.
@@ -777,7 +828,8 @@ impl Content for QuickPanel {
         let name = self.current_output().map_or("\u{2014}", |d| d.name.as_str());
         let w = 8.0 + 14.0 + 7.0 + g.measure(name, Font::new(12.0, 500)).ceil() + 7.0 + 11.0 + 8.0;
         self.device_w = w.min(220.0);
-        let new = (W, self.geo().height);
+        self.bt_measure(g);
+        let new = (W, self.height());
         (new != std::mem::replace(&mut self.size, new)).then_some(new)
     }
 
@@ -786,7 +838,7 @@ impl Content for QuickPanel {
     }
 
     fn animating(&self, now: u64) -> bool {
-        self.pass.is_some() || self.flip.is_some() || self.scan.is_some() || self.wifi.joining.is_some() || self.toggle || self.slide.running(now) || self.pos.iter().any(|p| p.0.running(now) || p.1.running(now))
+        self.pass.is_some() || self.flip.is_some() || self.scan.is_some() || self.wifi.joining.is_some() || (self.page == Page::Bt && (self.bt.busy.is_some() || self.bt_loading())) || self.toggle || self.slide.running(now) || self.pos.iter().any(|p| p.0.running(now) || p.1.running(now))
     }
 
     fn draw(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
@@ -794,8 +846,13 @@ impl Content for QuickPanel {
         self.host.tick(self.page == Page::Wifi);
         self.st = self.host.state();
         self.wifi = self.host.wifi();
-        // the search for networks is stamped by its first frame and over after its time, or when the radio goes off
-        self.scan = self.scan.map(|t0| if t0 == 0 { f.now } else { t0 }).filter(|_| self.wifi.on && self.scanning());
+        if self.page == Page::Bt {
+            self.host.bt_tick();
+            self.bt = self.host.bt();
+        }
+        // the search is stamped by its first frame and over after its time, or when the radio goes off
+        let on = if self.page == Page::Bt { self.bt.on } else { self.wifi.on };
+        self.scan = self.scan.map(|t0| if t0 == 0 { f.now } else { t0 }).filter(|_| on && self.scanning());
         // a tile came or went (a radio was plugged in): the others take their slots at once, there is nothing to glide from
         let present = self.shown();
         if present != std::mem::replace(&mut self.present, present) {
@@ -820,12 +877,14 @@ impl Content for QuickPanel {
             c.transformed(0.0, 0.0, 1.0, dx, 0.0, |c| match self.page {
                 Page::Main => self.draw_main(c, f),
                 Page::Wifi => self.draw_wifi(c, f),
+                Page::Bt => self.draw_bt(c, f),
             });
         });
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<i32> {
         match self.page {
+            Page::Bt => self.hit_bt(x, y),
             Page::Main => {
                 let g = self.geo();
                 if let Some(i) = (0..NT).find(|&i| self.present[i] && g.tiles[i].contains(x, y)) {
@@ -917,6 +976,7 @@ impl Content for QuickPanel {
         match id {
             0..=9 => self.host.tile(id as usize, cx),
             MORE => self.go(Page::Wifi),
+            c if c == CORNER + 1 => self.go(Page::Bt),
             c if (CORNER + 1..CORNER + NT as i32).contains(&c) => self.host.tile_more((c - CORNER) as usize, cx),
             MUTE => self.host.mute(),
             MIXER => self.host.mixer(cx),
@@ -936,7 +996,23 @@ impl Content for QuickPanel {
                 }
             }
             BACK => self.go(Page::Main),
+            SWITCH if self.page == Page::Bt => {
+                self.host.bt_power(!self.bt.on);
+                self.scan = (!self.bt.on).then_some(0); // coming on, it looks what is there
+            }
             SWITCH => self.host.wifi_power(!self.wifi.on),
+            RESCAN if self.page == Page::Bt => {
+                if self.bt.on && !self.scanning() {
+                    self.host.bt_open();
+                    self.scan = Some(0);
+                }
+            }
+            BT_SET => self.host.settings("ms-settings:bluetooth", cx),
+            i if (BT_DEV..BT_DEV + LISTED).contains(&i) => {
+                if let Some(d) = self.bt.paired.get((i - BT_DEV) as usize) {
+                    self.host.bt_pick(&d.key);
+                }
+            }
             RESCAN => {
                 if self.wifi.on && !self.scanning() {
                     self.host.wifi_scan();
@@ -1008,6 +1084,9 @@ impl Content for QuickPanel {
     }
 
     fn wheel(&mut self, _x: f32, _y: f32, up: bool) {
+        if self.page == Page::Bt {
+            return self.bt_wheel(up);
+        }
         if self.page == Page::Wifi {
             let at = self.scroll.get().min(self.max_scroll.get());
             let to = if up { at.saturating_sub(1) } else { (at + 1).min(self.max_scroll.get()) };
@@ -1071,16 +1150,23 @@ impl Content for QuickPanel {
         if id == RESCAN && self.page == Page::Wifi {
             return Some((t!("Искать сети заново", "Search for networks again", ja: "ネットワークを再検索", pt: "Procurar redes novamente", zh: "重新搜索网络").to_string(), Self::rescan_rect()));
         }
+        if id == RESCAN && self.page == Page::Bt {
+            return Some((t!("Обновить", "Refresh", ja: "更新", pt: "Atualizar", zh: "刷新").to_string(), self.bt_button(RESCAN)));
+        }
+        if id == CORNER + 1 && self.page == Page::Main {
+            return Some((t!("Устройства Bluetooth", "Bluetooth devices", ja: "Bluetooth デバイス", pt: "Dispositivos Bluetooth", zh: "蓝牙设备").to_string(), self.geo().tiles[1]));
+        }
         let i = usize::try_from(id).ok().filter(|&i| i < NT && self.page == Page::Main && self.sheet().tiles[i] > 0.9)?;
         Some((label(i).to_string(), self.geo().tiles[i]))
     }
 
     fn nav(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
         let order: Vec<i32> = match self.page {
+            Page::Bt => self.bt_order(),
             Page::Main => {
                 let devices = self.lines().lines.into_iter().map(|(l, ..)| l.id()).filter(|&id| id >= 0 && self.slide.open);
                 // the tiles in the order they stand in, so the arrows go where the eye goes
-                qs_order::visible(&self.order, &self.present).into_iter().map(|i| i as i32).chain([MORE, DEVICE]).chain(devices).chain([MUTE, VOL, MIXER]).chain(self.bright.then_some(BRIGHT)).chain([MEDIA, MEDIA + 1, MEDIA + 2, GEAR]).collect()
+                qs_order::visible(&self.order, &self.present).into_iter().map(|i| i as i32).chain([MORE]).chain(self.has_more(1).then_some(CORNER + 1)).chain([DEVICE]).chain(devices).chain([MUTE, VOL, MIXER]).chain(self.bright.then_some(BRIGHT)).chain([MEDIA, MEDIA + 1, MEDIA + 2, GEAR]).collect()
             }
             Page::Wifi => {
                 let (card, _, rows) = self.layout();
@@ -1103,6 +1189,9 @@ impl Content for QuickPanel {
             (Some(i), Dir::Up | Dir::Left) => i.saturating_sub(1),
             (Some(i), Dir::Down | Dir::Right) => (i + 1).min(n - 1),
         };
+        if self.page == Page::Bt {
+            self.bt_show(order[i]); // a row out of sight comes into it
+        }
         order.get(i).copied()
     }
 }
