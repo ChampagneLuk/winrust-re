@@ -36,6 +36,8 @@ fn demo(state: &str) -> Box<dyn App> {
 }
 
 fn main() {
+    // SAFETY: a plain call with a flag.
+    unsafe { windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32) };
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // the mockup's stage is 1080 x 720 (the window 1000 x 640 in it)
     if args.iter().any(|a| a == "--render") {

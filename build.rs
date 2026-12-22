@@ -6,6 +6,9 @@ fn main() {
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=payload.txt");
     embed_resource::compile("app.rc", embed_resource::NONE).manifest_required().unwrap();
+    // The installer runs elevated from Downloads, and the loader looks in the exe's own folder first: the imported DLLs come from
+    // System32 only (dwmapi, d3d11, d2d1 and others are not KnownDLLs). Runtime loads are covered by main().
+    println!("cargo:rustc-link-arg=/DEPENDENTLOADFLAG:0x800");
 
     // payload.txt -> `const PAYLOAD: [(&str, &[u8]); N]` with every listed exe from payload\ embedded.
     let root = env::var("CARGO_MANIFEST_DIR").unwrap();
