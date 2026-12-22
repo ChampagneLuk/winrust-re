@@ -2502,12 +2502,17 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     let data: Vec<String> = ["AAA.txt", "BBB"].iter().map(|i| d.join(format!("$R{i}")).to_string_lossy().into_owned()).collect();
     let infos: Vec<String> = ["AAA.txt", "BBB"].iter().map(|i| d.join(format!("$I{i}")).to_string_lossy().into_owned()).collect();
     let mut t = T::new("folder");
+    // the made-up bin lies in the temp folder: "its drive" is that one, whichever it is
+    let here = format!("{}\\", d.components().next().unwrap().as_os_str().to_string_lossy());
+    let other = if here.eq_ignore_ascii_case(r"D:\") { r"C:\" } else { r"D:\" };
+    let docs = PathBuf::from(format!(r"{here}Users\Alex\Documents"));
+    t.fm.dir = PathBuf::from(&here);
     t.fm.geo.content = Rect::new(216.0, 98.0, 700.0, 600.0);
     t.fm.geo.places = vec![
-        (Rect::new(8.0, 200.0, 200.0, 32.0), PathBuf::from(r"C:\Users\Alex\Documents")),
+        (Rect::new(8.0, 200.0, 200.0, 32.0), docs.clone()),
         (Rect::new(8.0, 240.0, 200.0, 32.0), bin_dir()),
         (Rect::new(8.0, 280.0, 200.0, 32.0), pc_dir()),
-        (Rect::new(8.0, 320.0, 200.0, 32.0), PathBuf::from(r"D:\")),
+        (Rect::new(8.0, 320.0, 200.0, 32.0), PathBuf::from(other)),
     ];
     let mut cx = Cx::default();
     // a folder of a place on the drive of the bin: a move, whatever Ctrl says; and the drop tells the source nothing was moved (a worker does
@@ -2519,7 +2524,7 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     assert_eq!(t.fm.drop_effect(&[r"C:\x.txt".to_string()], false, false), DropFx::Move, "files of the disk are answered as ever");
     t.fm.drop(data.clone(), 20.0, 210.0, &mut cx);
     let calls = t.calls();
-    assert_eq!(calls, [format!("BinTake {{ ids: {:?}, to: {:?} }}", infos.iter().map(PathBuf::from).collect::<Vec<_>>(), r"C:\Users\Alex\Documents")], "the `$I` files are named: that is what the bin knows items by");
+    assert_eq!(calls, [format!("BinTake {{ ids: {:?}, to: {:?} }}", infos.iter().map(PathBuf::from).collect::<Vec<_>>(), docs)], "the `$I` files are named: that is what the bin knows items by");
     // another drive is Restore's: no drop cursor, nothing done
     assert!(!t.fm.drag_over(&data, 20.0, 330.0));
     t.fm.drop(data.clone(), 20.0, 330.0, &mut cx);
@@ -2527,7 +2532,7 @@ fn items_of_the_bin_dropped_on_a_folder_are_put_back_there_as_a_move_and_nowhere
     // the list of the folder shown takes them too
     assert!(t.fm.drag_over(&data, 500.0, 300.0));
     t.fm.drop(data.clone(), 500.0, 300.0, &mut cx);
-    assert!(t.calls()[0].ends_with(r#"to: "C:\\" }"#));
+    assert!(t.calls()[0].ends_with(&format!("to: {:?} }}", t.fm.dir)));
     // the bin itself and This PC are no place to drop them on: nothing is offered and nothing is done
     for y in [250.0, 290.0] {
         assert!(!t.fm.drag_over(&data, 20.0, y), "{y}");
