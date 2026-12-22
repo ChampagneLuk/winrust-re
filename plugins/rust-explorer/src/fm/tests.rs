@@ -841,6 +841,13 @@ fn the_folders_menu_changes_the_view_the_sort_and_the_grouping() {
     t.fm.folder_command(F_VIEW_ICONS, &mut cx);
     assert_eq!(t.fm.view, View::Icons);
     t.fm.folder_command(F_VIEW_LIST, &mut cx);
+    // Explorer's four sizes are in the View menu, and the pick is kept for next time like Ctrl+wheel's
+    t.fm.folder_command(F_SIZE + 3, &mut cx);
+    assert_eq!(t.fm.size(), Some(3));
+    assert_eq!(t.fake.settings.lock().unwrap().get("view-size").map(String::as_str), Some("3"));
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Menu { items, .. } if format!("{items:?}").contains(&format!("{}", F_SIZE)))));
+    t.fm.folder_command(F_VIEW_LIST, &mut cx);
     t.fm.folder_command(F_SORT + 3, &mut cx);
     t.fm.folder_command(F_DESC, &mut cx);
     assert_eq!(t.fm.sort, (3, false));

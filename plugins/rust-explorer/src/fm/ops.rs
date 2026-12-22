@@ -18,6 +18,7 @@ use super::{
 // the choices of the folder's menu
 pub const F_VIEW_LIST: usize = 1;
 pub const F_VIEW_ICONS: usize = 2;
+pub const F_SIZE: usize = 50; // 50..54: small, medium, large and extra large icons (`zoom::SCALE`)
 pub const F_SORT: usize = 10; // 10..14: name, date, type, size
 pub const F_ASC: usize = 20;
 pub const F_DESC: usize = 21;
@@ -416,10 +417,16 @@ impl Fm {
             v.extend(self.bin_actions());
             v.push(MenuItem::sep());
         }
+        // Explorer's sizes, biggest first, with the keys that pick them
+        let size = self.size();
+        let icons = |i: usize, label: &str, key: &str| MenuItem::new(label).radio(size == Some(i)).kbd(key).value(F_SIZE + i);
         v.push(
             MenuItem::new(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看")).icon(ic::VIEW).submenu(vec![
-                MenuItem::new(t!("Список", "List", ja: "リスト", pt: "Lista", zh: "列表")).radio(self.view == View::List).value(F_VIEW_LIST),
-                MenuItem::new(t!("Крупные значки", "Large icons", ja: "大きいアイコン", pt: "Ícones grandes", zh: "大图标")).radio(self.view == View::Icons).value(F_VIEW_ICONS),
+                icons(3, t!("Огромные значки", "Extra large icons", ja: "特大アイコン", pt: "Ícones extragrandes", zh: "超大图标"), "Ctrl+Shift+1"),
+                icons(2, t!("Крупные значки", "Large icons", ja: "大アイコン", pt: "Ícones grandes", zh: "大图标"), "Ctrl+Shift+2"),
+                icons(1, t!("Обычные значки", "Medium icons", ja: "中アイコン", pt: "Ícones médios", zh: "中等图标"), "Ctrl+Shift+3"),
+                icons(0, t!("Мелкие значки", "Small icons", ja: "小アイコン", pt: "Ícones pequenos", zh: "小图标"), "Ctrl+Shift+4"),
+                MenuItem::new(t!("Список", "List", ja: "リスト", pt: "Lista", zh: "列表")).radio(size.is_none()).kbd("Ctrl+Shift+6").value(F_VIEW_LIST),
             ]),
         );
         let (col, asc) = self.sort;
@@ -467,6 +474,7 @@ impl Fm {
         match choice {
             F_VIEW_LIST => self.set_view(View::List, cx),
             F_VIEW_ICONS => self.set_view(View::Icons, cx),
+            c if (F_SIZE..F_SIZE + super::zoom::SCALE.len()).contains(&c) => self.set_size(Some(c - F_SIZE), cx),
             c if (F_SORT..F_SORT + 4).contains(&c) => {
                 let col = c - F_SORT;
                 self.set_sort(col, self.sort.1, cx);
