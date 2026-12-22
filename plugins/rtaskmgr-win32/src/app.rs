@@ -722,6 +722,18 @@ impl Tm {
     }
 }
 
+/// pid -> parent, for the real and non-critical children only: Windows reuses PIDs, so a "parent" that started after the
+/// process (or whose start is unknown) is not its parent; ending csrss and the like is a blue screen.
+pub fn tree_parents(procs: &[crate::data::Proc]) -> HashMap<u32, u32> {
+    let started: HashMap<u32, u64> = procs.iter().map(|p| (p.pid, p.started)).collect();
+    procs
+        .iter()
+        .filter(|p| started.get(&p.ppid).is_some_and(|&parent| parent != 0 && p.started >= parent))
+        .filter(|p| !crate::data::CRITICAL.contains(&p.name.to_lowercase().as_str()))
+        .map(|p| (p.pid, p.ppid))
+        .collect()
+}
+
 /// pid + all of its descendants (by the table pid -> parent).
 pub fn descendants(parent_of: &HashMap<u32, u32>, roots: &[u32]) -> Vec<u32> {
     let mut out: Vec<u32> = roots.to_vec();

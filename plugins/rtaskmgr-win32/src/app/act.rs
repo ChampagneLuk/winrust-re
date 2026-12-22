@@ -335,8 +335,7 @@ impl Tm {
                 report(self, t!("Завершение", "Ending", ja: "終了中", pt: "Finalizando", zh: "正在结束"), ok);
             }
             Act::EndTree => {
-                let parents: HashMap<u32, u32> = self.d.procs.iter().map(|p| (p.pid, p.ppid)).collect();
-                let all = descendants(&parents, pids);
+                let all = descendants(&tree_parents(&self.d.procs), pids);
                 let ok = all.iter().filter(|&&p| self.m.kill(&self.d, p)).count();
                 self.sel = None;
                 let text = tf!("Завершено {ok} из {} (с потомками)", "Ended {ok} of {} (with children)", ja: "{} 件中 {ok} 件を終了しました (子プロセス含む)", pt: "Finalizados {ok} de {} (com os filhos)", zh: "已结束 {ok} 个，共 {} 个（含子进程）", all.len());
