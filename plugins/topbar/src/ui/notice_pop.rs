@@ -218,6 +218,9 @@ impl Stack {
         let mut cards: Vec<Card> = Vec::new();
         for (pop, note, progress) in list {
             let rep = self.replying == Some(pop.id);
+            if self.parts.get(&(pop.id, rep)).is_some_and(|p| p.fail.is_some() != note.fail.is_some()) {
+                self.parts.remove(&(pop.id, rep));
+            }
             let parts = self.parts.entry((pop.id, rep)).or_insert_with(|| nc::parts(&note, Flavour::Pop, W, rep, now, &mut MeasureGfx(g))).clone();
             cards.push(Card { id: pop.id, pop, note, rect: Rect::new(x, 0.0, W, parts.h), parts, progress });
         }
@@ -389,6 +392,15 @@ impl Stack {
         std::mem::replace(&mut self.hover, h) != h
     }
 
+    /// The words of the button under the pointer that has only an icon, and the middle of its top edge in the window (device pixels).
+    fn hint(&self) -> Option<(&str, (i32, i32))> {
+        let Some(h @ Hit::Act(id, a)) = self.hover else { return None };
+        let n = &self.cards.iter().find(|c| c.id == id)?.note;
+        let act = n.acts.get(usize::from(a)).filter(|a| nc::icon_act(n, a))?;
+        let r = self.hits.iter().find(|(_, x)| *x == h)?.0;
+        Some((&act.label, ((r.cx() * self.scale) as i32, (r.y * self.scale) as i32)))
+    }
+
     /// Puts the pointer on the `k`-th card (the renderer's hand).
     pub fn point_at(&mut self, k: usize) {
         self.hover = self.cards.get(k).map(|c| Hit::Item(c.id));
@@ -501,7 +513,7 @@ fn draw_card(c: &mut Canvas<'_>, (tw, pics): (&mut Tw, &nc::Pictures), hov: Opti
         nc::body(c, n, b);
     }
     if let (Some(path), Some(r)) = (n.image.as_deref(), p.image) {
-        nc::picture(c, pics, path, r);
+        nc::picture(c, pics, path, r, n.size.is_some());
         nc::video_badge(c, n, r);
     }
     let reply = notify::with(|s| s.reply().filter(|r| r.id == card.id).map(|r| r.text.clone()));
@@ -510,7 +522,10 @@ fn draw_card(c: &mut Canvas<'_>, (tw, pics): (&mut Tw, &nc::Pictures), hov: Opti
     }
     let first = n.acts.iter().position(|a| a.does != notify::Do::Read).map_or(0, |_| 0);
     for (k, (a, r)) in p.acts.iter().enumerate() {
-        nc::act_button(c, tw, hov, Hit::Act(card.id, *a as u8), *r, &n.acts[*a].label, k == first, n.danger, true);
+        nc::act_button(c, tw, hov, Hit::Act(card.id, *a as u8), *r, n, &n.acts[*a], k == first, true);
+    }
+    if let (Some(why), Some(r)) = (&n.fail, p.fail) {
+        nc::fail_strip(c, why, r);
     }
     // the timer: a line that runs out from the right, seen only while the pointer rests on the card
     let seen = tw.go(Hit::Item(card.id).key(), 3, f32::from(card.pop.held() || swiping || hov.and_then(Hit::note) == Some(card.id)), 200, EASE);
@@ -532,6 +547,8 @@ struct Host {
     up: bool,
     timer: bool,
     last_win: (i32, i32, i32, i32),
+    /// The hint of an icon button is up.
+    hint: bool,
 }
 
 thread_local! {
@@ -571,7 +588,7 @@ pub fn init(hi: HINSTANCE, scale: f32, anchor: Anchor) -> bool {
         return false;
     }
     gfx::through(super::panel::whwnd(shade));
-    HOST.set(Some(Host { stack: Stack::new(scale, anchor), gfx, wnd, shade, grab: Surface::new(), up: false, timer: false, last_win: (0, 0, 0, 0) }));
+    HOST.set(Some(Host { stack: Stack::new(scale, anchor), gfx, wnd, shade, grab: Surface::new(), up: false, timer: false, last_win: (0, 0, 0, 0), hint: false }));
     true
 }
 
@@ -602,6 +619,20 @@ impl Host {
             SetWindowPos(self.shade, HWND_TOPMOST, 0, 0, 0, 0, f);
             SetWindowPos(self.wnd, HWND_TOPMOST, 0, 0, 0, 0, f);
         }
+    }
+
+    /// The hint follows the pointer.
+    fn hints(&mut self) {
+        let hint = self.stack.hint();
+        if let Some((text, (x, y))) = hint {
+            let (l, t, ..) = self.last_win;
+            let a = self.stack.anchor;
+            let place = super::tip::Place { side: Side::Bottom, along: l + x, edge: t + y - (8.0 * self.stack.scale) as i32, mon: (a.origin.0, a.origin.1, a.screen.0, a.screen.1), glass: None };
+            super::tip::show(text, place, 450, None);
+        } else if self.hint {
+            super::tip::hide();
+        }
+        self.hint = hint.is_some();
     }
 
     fn frame(&mut self, t: u64) {
@@ -639,6 +670,7 @@ impl Host {
                 ShowWindow(self.shade, SW_HIDE);
             }
             self.stack.release_surfaces();
+            self.hints();
             gfx::commit();
             gfx::trim();
         }
@@ -693,8 +725,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 TrackMouseEvent(&mut tme);
             }
             input(|s, _| s.pointer(x, y));
+            with(Host::hints);
         }
-        0x02A3 => input(|s, _| s.leave()),
+        0x02A3 => {
+            input(|s, _| s.leave());
+            with(Host::hints);
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = xy(lp);
             // SAFETY: the pointer is followed past the window while a card is held.

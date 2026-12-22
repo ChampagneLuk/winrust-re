@@ -39,6 +39,7 @@ mod pin;
 mod screen;
 pub(crate) use demo::*;
 use pin::PinWin;
+pub(crate) use screen::bitmap_of;
 use screen::*;
 
 const WM_CMD: u32 = WM_APP + 1;
@@ -99,6 +100,10 @@ pub enum Outcome {
     RecFailed(String),
     /// "Text": how the reading goes.
     Text(ocr::Text),
+    /// A button of a note that needs a file: whether it is there (`notify::act`).
+    File { id: u64, act: notify::Do, end: notify::FileEnd },
+    /// No editor could be started for a picture.
+    NoEditor,
 }
 
 fn send(c: Cmd) {
@@ -160,7 +165,7 @@ pub fn outcomes() -> Vec<Outcome> {
     std::mem::take(&mut *OUTCOMES.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn outcome(o: Outcome) {
+pub(crate) fn outcome(o: Outcome) {
     OUTCOMES.lock().unwrap_or_else(|e| e.into_inner()).push(o);
     // SAFETY: a message to the bar's window.
     unsafe { PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 2, 0) };
@@ -552,6 +557,8 @@ pub(crate) fn tell() {
             }
             Outcome::RecFailed(e) => notify::recording_failed(&e),
             Outcome::Text(t) => ocr::tell(t),
+            Outcome::File { id, act, end } => notify::file_done(id, &act, end),
+            Outcome::NoEditor => alarms_live::say_as(ui::toast::Sign::Nothing, t!("Не удалось открыть редактор", "Could not open an editor", ja: "エディターを開けませんでした", pt: "Não foi possível abrir um editor", zh: "无法打开编辑器")),
         }
     }
 }

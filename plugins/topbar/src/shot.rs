@@ -377,7 +377,7 @@ pub(crate) unsafe fn save_bitmap(bmp: HBITMAP, clip: bool, save: bool) -> Option
         saved = encode(bmp, &path, format, c.quality);
     }
     let lost = (save && !saved).then(|| dir.to_string_lossy().into_owned());
-    let copied = (clip || lost.is_some()) && to_clipboard(bmp, (saved && format == Format::Png).then_some(path.as_path()));
+    let copied = (clip || lost.is_some()) && to_clipboard(bmp, if saved && format == Format::Png { std::fs::read(&path).ok() } else { None });
     if c.upload && !shotcfg::host(&c.url).is_empty() {
         // the saved file's own bytes, or a temporary file's when nothing is kept on the disk
         let temp = std::env::temp_dir().join(format!("winrust-upload-{}.{}", std::process::id(), format.ext()));
@@ -459,8 +459,8 @@ fn free_name(dir: &std::path::Path, stem: &str, ext: &str) -> String {
 
 /// Puts a screen bitmap on the clipboard the way image editors and browsers read it: a PNG and a 32-bit DIB (Windows makes the
 /// other formats from the DIB). A bare CF_BITMAP from a thread without a window was not something a Chromium-based app could
-/// paste. `png` is the file the picture was saved to, if it was.
-unsafe fn to_clipboard(bmp: HBITMAP, png: Option<&std::path::Path>) -> bool {
+/// paste. `png` is the picture as a PNG file has it, if it is in one.
+unsafe fn to_clipboard(bmp: HBITMAP, png: Option<Vec<u8>>) -> bool {
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, RegisterClipboardFormatW, SetClipboardData};
     use windows_sys::Win32::{Foundation::GlobalFree, System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock}};
     let global = |bytes: &[u8]| {
@@ -493,7 +493,7 @@ unsafe fn to_clipboard(bmp: HBITMAP, png: Option<&std::path::Path>) -> bool {
     // the PNG: the saved file's bytes, or a temporary file's
     let temp = std::env::temp_dir().join(format!("winrust-clip-{}.png", std::process::id()));
     let png_bytes = match png {
-        Some(p) => std::fs::read(p).ok(),
+        Some(p) => Some(p),
         None => write_png(bmp, &temp).then(|| std::fs::read(&temp).ok()).flatten(),
     };
     let _ = std::fs::remove_file(&temp);
@@ -518,6 +518,66 @@ unsafe fn to_clipboard(bmp: HBITMAP, png: Option<&std::path::Path>) -> bool {
     }
     CloseClipboard();
     ok
+}
+
+/// "Copy" on a screenshot's notification: the picture of the file goes on the clipboard again. Not for the bar's thread.
+pub(crate) fn copy_file(path: &std::path::Path) -> bool {
+    let Some((bytes, (px, w, h))) = own_bytes(path).ok().and_then(|b| decoded(&b).map(|p| (b, p))) else { return false };
+    let png = bytes.starts_with(b"\x89PNG").then_some(bytes);
+    // SAFETY: a bitmap of our own, deleted once.
+    unsafe {
+        let bmp = snip::bitmap_of(&px, w, h);
+        drop(px);
+        let ok = !bmp.is_null() && to_clipboard(bmp, png);
+        DeleteObject(bmp);
+        ok
+    }
+}
+
+/// The bytes of a file in a folder anybody of the user's may write to. The bar can read more than the user: a link put in the file's
+/// place must not lead it to a picture of somebody else's, so what was opened has to be the very file of that name. (`trust::plain`
+/// refuses OneDrive's files too, whose placeholders are no links.)
+fn own_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::{io::Read, os::windows::{fs::OpenOptionsExt, io::AsRawHandle}};
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle};
+    let id = |f: &std::fs::File| {
+        // SAFETY: a plain query about an open file into a local struct.
+        let mut i: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
+        (unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut i) } != 0).then_some((i.dwVolumeSerialNumber, i.nFileIndexHigh, i.nFileIndexLow))
+    };
+    let (file, itself) = (std::fs::File::open(path)?, std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?);
+    if id(&file).is_none() || id(&file) != id(&itself) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(PICTURE_MOST).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// More bytes than this, or more pixels than a quarter of it, is no screenshot.
+const PICTURE_MOST: u64 = 1 << 30;
+
+/// The opaque pixels of a picture file of any format Windows reads.
+fn decoded(bytes: &[u8]) -> Option<(Vec<u32>, i32, i32)> {
+    use windows::Win32::Graphics::Imaging::{GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand};
+    // SAFETY: the decoder reads `bytes`, which outlive it, and writes into a buffer of the size and the stride given.
+    unsafe {
+        let f = wic()?;
+        let stream = f.CreateStream().ok()?;
+        stream.InitializeFromMemory(bytes).ok()?;
+        let frame = f.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        let (mut w, mut h) = (0u32, 0u32);
+        frame.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || u64::from(w) * u64::from(h) > PICTURE_MOST / 4 {
+            return None;
+        }
+        let conv = f.CreateFormatConverter().ok()?;
+        conv.Initialize(&frame, &GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut).ok()?;
+        let mut px = vec![0u32; w as usize * h as usize];
+        conv.CopyPixels(std::ptr::null(), w * 4, std::slice::from_raw_parts_mut(px.as_mut_ptr().cast::<u8>(), px.len() * 4)).ok()?;
+        px.iter_mut().for_each(|p| *p |= 0xff00_0000);
+        Some((px, w as i32, h as i32))
+    }
 }
 
 /// The snip tool finished (or failed): the notifications say so. Runs on the bar's thread.
@@ -574,6 +634,33 @@ mod tests {
         assert_eq!(super::on_screen([-8, -8, 2568, 1088], screen), Some(screen), "a maximized window sticks out of its monitor");
         assert_eq!(super::on_screen([3000, 0, 3500, 500], screen), None, "off every screen");
         assert_eq!(super::on_screen([100, 100, 100, 700], screen), None, "no width");
+    }
+
+    // only on files of a temp folder, and nothing goes on the clipboard
+    #[test]
+    fn a_saved_picture_is_read_back_as_it_was_and_a_link_in_its_place_is_not_followed() {
+        let dir = std::env::temp_dir().join(format!("winrust-shot-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (f, link) = (dir.join("a.png"), dir.join("b.png"));
+        let px: Vec<u32> = (0..12u32).map(|i| 0xff00_0000 | i * 0x0014_0a05).collect();
+        std::thread::spawn({
+            let (f, px) = (f.clone(), px.clone());
+            // SAFETY: COM for the encoder on a thread of its own.
+            move || unsafe {
+                windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).ok().unwrap();
+                winrust_ui::gfx::Gfx::new(1.0).unwrap().save_png(&f.to_string_lossy(), 4, 3, &px).unwrap();
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(super::decoded(&super::own_bytes(&f).unwrap()), Some((px, 4, 3)));
+        assert_eq!(super::decoded(b"no picture"), None);
+        assert!(super::own_bytes(&dir.join("none.png")).is_err());
+        // making a link needs a right the test may not have
+        if std::os::windows::fs::symlink_file(&f, &link).is_ok() {
+            assert_eq!(super::own_bytes(&link).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

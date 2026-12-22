@@ -54,20 +54,33 @@ pub struct App {
 pub enum Do {
     /// Opens a file with its program.
     Open(String),
-    /// Shows a file in Explorer.
+    /// Shows a file in the file manager.
     Show(String),
-    /// Puts a text on the clipboard (the address of an uploaded screenshot).
-    Copy(String),
+    /// Puts the picture in a file on the clipboard, or opens it in an editor (a screenshot).
+    CopyPicture(String),
+    Edit(String),
     /// Reads the text of the last picture once more.
     ReadAgain,
     /// Opens Windows' language settings, where a language's text recognition is installed.
     Languages,
+    /// Puts a text on the clipboard (the address of an uploaded screenshot).
+    Copy(String),
     /// Opens the bar's settings on the Screenshots page.
     ShotSettings,
     /// The note is read, nothing else happens ("Mark as read").
     Read,
     /// An answer is typed under the note. Only a source that can take it offers this button.
     Reply,
+}
+
+impl Do {
+    /// The file it needs (an address is not one).
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            Do::Open(p) | Do::Show(p) | Do::CopyPicture(p) | Do::Edit(p) if !p.contains("://") => Some(p),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +115,10 @@ pub struct Note {
     pub acts: Vec<Act>,
     /// A picture file shown under the text (a screenshot).
     pub image: Option<String>,
+    /// The picture's own size, when it is known: it is shown in its proportions then.
+    pub size: Option<(u32, u32)>,
+    /// What went wrong with the last button: it stands in the buttons' place.
+    pub fail: Option<String>,
     /// The picture is the cover of a video of this length (`0:24`): a play button over it and the length in a corner.
     pub video: Option<String>,
     pub avatar: Option<Avatar>,
@@ -127,6 +144,8 @@ impl Note {
             body: body.into(),
             acts: Vec::new(),
             image: None,
+            size: None,
+            fail: None,
             video: None,
             avatar: None,
             danger: false,
@@ -540,6 +559,19 @@ impl Store {
         }
     }
 
+    /// What a button was for cannot be done any more: the note says why in the buttons' place, and its pop-up has its whole time
+    /// again to be read.
+    pub fn fail(&mut self, id: u64, why: &str, now: u64) {
+        if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) {
+            (n.fail, n.target) = (Some(why.into()), Target::Nothing);
+            n.acts.clear();
+        }
+        if let Some(p) = self.pops.iter_mut().find(|p| p.id == id) {
+            p.held = now.saturating_sub(p.born);
+            p.since = p.since.map(|_| now);
+        }
+    }
+
     /// A pop-up leaves at once (swiped away).
     pub fn pop_drop(&mut self, id: u64) {
         self.pops.retain(|p| p.id != id);
@@ -727,10 +759,13 @@ pub fn bar_changed() {
     }
 }
 
+/// The key of the notes about screenshots.
+pub const SHOT_KEY: &str = "winrust-screenshot";
+
 /// The face of WinRust's screenshot tools.
 fn shot_app() -> App {
     App {
-        key: "winrust-screenshot".into(),
+        key: SHOT_KEY.into(),
         name: t!("Снимок экрана", "Screenshot", ja: "スクリーンショット", pt: "Captura de tela", zh: "截图").to_string(),
         icon: AppIcon::Plate("M8 5H5v3M16 5h3v3M8 19H5v-3M16 19h3v-3M12 12h.01", 0x7b6cf0, 0x5b4bd8),
     }
@@ -758,9 +793,9 @@ pub(crate) fn shot_note(name: Option<&str>, there: bool, size: Option<(u32, u32)
     };
     let body = match name {
         Some(n) => format!("{}{at}", crumbs(n, &crate::shot::screenshots_dir().to_string_lossy())),
-        None => format!("{}{at}", t!("Скопирован в буфер обмена", "Copied to clipboard", ja: "クリップボードにコピーしました", pt: "Copiado para a área de transferência", zh: "已复制到剪贴板")),
+        None => format!("{}{at}", t!("В буфере обмена", "On the clipboard", ja: "クリップボードにあります", pt: "Na área de transferência", zh: "在剪贴板中")),
     };
-    let mut n = Note::new(shot_app(), title, body);
+    let mut n = Note { size, ..Note::new(shot_app(), title, body) };
     let file = name.filter(|_| there).map(str::to_string);
     if let Some(p) = file.clone().or(preview) {
         n = n.image(p);
@@ -768,7 +803,8 @@ pub(crate) fn shot_note(name: Option<&str>, there: bool, size: Option<(u32, u32)
     if let Some(p) = file {
         n = n
             .acts(vec![
-                Act { label: t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开").to_string(), does: Do::Open(p.clone()) },
+                Act { label: t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制").to_string(), does: Do::CopyPicture(p.clone()) },
+                Act { label: t!("Изменить", "Edit", ja: "編集", pt: "Editar", zh: "编辑").to_string(), does: Do::Edit(p.clone()) },
                 Act { label: t!("Показать в папке", "Show in folder", ja: "フォルダーで表示", pt: "Mostrar na pasta", zh: "在文件夹中显示").to_string(), does: Do::Show(p.clone()) },
             ])
             .target(Target::File(p));
@@ -1002,25 +1038,83 @@ pub(crate) fn version_string(exe: &str, key: &str) -> Option<String> {
 
 use winrust_common::wide;
 
-fn shell(verb: &str, file: &str, args: Option<&str>) {
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let (verb, file, args) = (wide(verb), wide(file), args.map(wide));
-    // SAFETY: NUL-terminated strings that outlive the call; no window, no directory.
-    unsafe {
-        ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), args.as_ref().map_or(std::ptr::null(), |a| a.as_ptr()), std::ptr::null(), SW_SHOWNORMAL);
+thread_local! {
+    /// The notes whose file is being looked at: a second click meanwhile is not a second copy.
+    static ASKING: RefCell<std::collections::HashSet<u64>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// How a button that needs a file went, before anything is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileEnd {
+    Ready,
+    /// It was moved or deleted since.
+    Gone,
+    NotCopied,
+}
+
+/// A button under the note `id`, or the note itself, was clicked. The file it needs may be gone, or on a drive that takes its time
+/// to say so: a thread looks (and copies a picture), and `file_done` goes on from there.
+pub fn act(id: u64, d: Do) {
+    if d.file().is_none() {
+        return perform(&d);
+    }
+    if !ASKING.with_borrow_mut(|a| a.insert(id)) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("note-file".into()).spawn(move || {
+        let end = file_end(&d, |p| crate::shot::copy_file(p));
+        crate::snip::outcome(crate::snip::Outcome::File { id, act: d, end });
+    });
+    if spawned.is_err() {
+        ASKING.with_borrow_mut(|a| a.remove(&id));
     }
 }
 
-/// A button under a note.
+fn file_end(d: &Do, copy: impl Fn(&std::path::Path) -> bool) -> FileEnd {
+    let Some(p) = d.file().map(std::path::Path::new) else { return FileEnd::Ready };
+    match d {
+        _ if !p.is_file() => FileEnd::Gone,
+        Do::CopyPicture(_) if !copy(p) => FileEnd::NotCopied,
+        _ => FileEnd::Ready,
+    }
+}
+
+pub(crate) fn gone_text() -> &'static str {
+    t!("Файл не найден · его переместили или удалили", "File not found · it was moved or deleted", ja: "ファイルが見つかりません · 移動または削除されました", pt: "Arquivo não encontrado · foi movido ou excluído", zh: "找不到文件 · 已被移动或删除")
+}
+
+/// The bar's thread: the file was there and the note is done with, or the note says what is wrong.
+pub fn file_done(id: u64, d: &Do, end: FileEnd) {
+    ASKING.with_borrow_mut(|a| a.remove(&id));
+    let now = tick();
+    match end {
+        FileEnd::Ready => {
+            with(|s| s.dismiss(id, now));
+            if let Do::CopyPicture(_) = d {
+                crate::alarms_live::say(t!("Снимок скопирован", "Copied to the clipboard", ja: "クリップボードにコピーしました", pt: "Copiado para a área de transferência", zh: "已复制到剪贴板"));
+            } else {
+                perform(d);
+            }
+        }
+        FileEnd::Gone => with(|s| s.fail(id, gone_text(), now)),
+        FileEnd::NotCopied => with(|s| s.fail(id, t!("Не удалось скопировать снимок", "Could not copy the picture", ja: "画像をコピーできませんでした", pt: "Não foi possível copiar a captura", zh: "无法复制图片"), now)),
+    }
+    changed();
+}
+
+/// What a button does. The bar may be elevated: a file, a folder and an editor are opened with the user's own rights.
 pub fn perform(d: &Do) {
     match d {
-        Do::Open(path) => shell("open", path, None),
-        Do::Show(path) => shell("open", &winrust_common::proc::system_explorer().display().to_string(), Some(&format!("/select,\"{path}\""))),
+        // SAFETY: the bar's own thread; a path or an address is handed to the shell.
+        Do::Open(path) => unsafe { crate::launch::open(&wide(path)) },
+        Do::Show(path) => winrust_common::reveal(path),
+        Do::CopyPicture(_) => {} // `file_end` has done it
+        Do::Edit(path) => crate::launch::edit_picture(path.clone()),
+        Do::ReadAgain => crate::snip::ocr::again(),
+        // SAFETY: as above.
+        Do::Languages => unsafe { crate::launch::open(&wide("ms-settings:regionlanguage")) },
         // SAFETY: the bar's own UI thread (a click on a note's button); the bar's window owns the clipboard for the call.
         Do::Copy(text) => _ = unsafe { crate::hist::set_text(crate::BAR.load(std::sync::atomic::Ordering::Relaxed) as _, text) },
-        Do::ReadAgain => crate::snip::ocr::again(),
-        // SAFETY: the same thread; the address is handed to Windows' Settings.
-        Do::Languages => unsafe { crate::launch::open(&wide("ms-settings:regionlanguage")) },
         // SAFETY: the same thread; opens the bar's own panel.
         Do::ShotSettings => unsafe { crate::settings::shot_settings() },
         Do::Read | Do::Reply => {}
@@ -1031,7 +1125,7 @@ pub fn perform(d: &Do) {
 pub fn open_target(t: &Target) {
     match t {
         Target::Nothing => {}
-        Target::File(path) => shell("open", path, None),
+        Target::File(path) => perform(&Do::Open(path.clone())),
         // SAFETY: the tray's own table is read and a message posted to the icon's window, as a click on the icon does.
         Target::Balloon { hwnd, uid } => unsafe { crate::balloon_click(*hwnd, *uid) },
     }
@@ -1215,6 +1309,39 @@ mod tests {
         assert!(s.pops()[0].out.is_none());
         s.tick(POP_LIFE_PICTURE);
         assert!(s.pops().iter().all(|p| p.id != id || p.out.is_some()));
+    }
+
+    #[test]
+    fn a_saved_screenshot_offers_copy_edit_and_its_folder_and_one_on_the_clipboard_nothing() {
+        let f = r"D:\Shots\a.png";
+        let n = shot_note(Some(f), true, Some((520, 330)), None);
+        assert_eq!(n.acts.iter().map(|a| a.does.clone()).collect::<Vec<_>>(), [Do::CopyPicture(f.into()), Do::Edit(f.into()), Do::Show(f.into())]);
+        assert_eq!((n.target, n.size, n.image.as_deref()), (Target::File(f.into()), Some((520, 330)), Some(f)));
+        assert!(n.body.contains("a.png") && n.body.ends_with("520 \u{d7} 330"), "{}", n.body);
+        let c = shot_note(None, false, Some((520, 330)), Some("p.png".into()));
+        assert!(c.acts.is_empty() && c.target == Target::Nothing && c.image.as_deref() == Some("p.png"));
+    }
+
+    #[test]
+    fn a_button_whose_file_is_gone_says_so_in_the_note_and_does_nothing() {
+        let there = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let gone = format!("{there}.no");
+        for d in [Do::Open(gone.clone()), Do::Show(gone.clone()), Do::Edit(gone.clone()), Do::CopyPicture(gone.clone())] {
+            assert_eq!(file_end(&d, |_| panic!("nothing to copy")), FileEnd::Gone);
+        }
+        assert_eq!(file_end(&Do::Edit(there.clone()), |_| panic!("not a copy")), FileEnd::Ready);
+        assert_eq!((file_end(&Do::CopyPicture(there.clone()), |_| true), file_end(&Do::CopyPicture(there), |_| false)), (FileEnd::Ready, FileEnd::NotCopied));
+        assert_eq!(Do::Open("https://files.test/a.png".into()).file(), None, "an address is not looked for on the disk");
+        // the note: no buttons, nothing to open, and its whole time again to be read
+        let mut s = Store::new();
+        let id = s.push(shot_note(Some(&gone), true, None, None), 0);
+        s.fail(id, "gone", POP_LIFE_PICTURE - 100);
+        let n = s.note(id).unwrap();
+        assert!(n.acts.is_empty() && n.target == Target::Nothing && n.fail.as_deref() == Some("gone"));
+        s.tick(POP_LIFE_PICTURE + 1000);
+        assert!(s.pops()[0].out.is_none());
+        s.tick(2 * POP_LIFE_PICTURE);
+        assert!(s.pops().iter().all(|p| p.out.is_some()));
     }
 
     #[test]

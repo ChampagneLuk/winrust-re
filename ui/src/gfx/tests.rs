@@ -276,3 +276,26 @@ fn a_texture_written_on_a_second_device_is_drawn_with_the_same_pixels() {
     g.paint(&mut s, 2 * W as i32, 2 * H as i32, |c| c.picture_in(pic.as_ref().expect("picture"), Rect::new(0.0, 0.0, 2.0 * W as f32, 2.0 * H as f32), 0.0, 1.0, Sample::Nearest)).expect("a frame");
     assert_eq!(s.pixels()[4 * W as usize + 2], px(1, 1), "drawn twice as big, still the same texture");
 }
+
+/// A picture file made for a box fills it at any scale: at the file's own 96 DPI it came out as many times too big as the scale is.
+#[test]
+fn a_picture_file_covers_its_box_at_every_scale() {
+    let f = std::env::temp_dir().join(format!("winrust-ui-cover-{}.png", std::process::id()));
+    let path = f.to_string_lossy().into_owned();
+    // the left half red, the right one blue
+    let px: Vec<u32> = (0..80 * 40).map(|i| if i % 80 < 40 { 0xffff_0000 } else { 0xff00_00ff }).collect();
+    gfx().save_png(&path, 80, 40, &px).unwrap();
+    for k in [1.0, 1.5, 2.0] {
+        let mut g = gfx();
+        g.set_scale(k);
+        let (mut s, w) = (Surface::new(), (40.0 * k) as i32);
+        g.paint(&mut s, w, w / 2, |c| {
+            let p = c.image(&path, 40.0, 20.0).unwrap();
+            c.picture_cover_at(&p, Rect::new(0.0, 0.0, 40.0, 20.0), 0.0, 1.0, 0.0);
+        })
+        .unwrap();
+        let at = |x: f32| s.pixels()[(w * (w / 4)) as usize + (w as f32 * x) as usize];
+        assert!([0.05, 0.4].iter().all(|&x| at(x) >> 16 & 255 > 240) && [0.6, 0.95].iter().all(|&x| at(x) & 255 > 240), "at {k}");
+    }
+    let _ = std::fs::remove_file(f);
+}

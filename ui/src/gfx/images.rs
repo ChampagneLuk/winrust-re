@@ -281,7 +281,13 @@ impl Canvas<'_> {
             scaler.Initialize(&frame, pw, ph, WICBitmapInterpolationModeFant).ok()?;
             let conv = self.g.wic.CreateFormatConverter().ok()?;
             conv.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut).ok()?;
-            let bmp = rt.CreateBitmapFromWicBitmap(&conv, None).ok()?;
+            // its pixels are the screen's: at the file's own 96 DPI a brush would draw it `s` times too big
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0 * s,
+                dpiY: 96.0 * s,
+            };
+            let bmp = rt.CreateBitmapFromWicBitmap(&conv, Some(&props)).ok()?;
             Some(Picture { bmp, epoch: self.dev().epoch, w: pw as f32 / s, h: ph as f32 / s })
         }
     }

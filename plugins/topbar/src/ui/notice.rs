@@ -45,11 +45,15 @@ pub const TITLE: Font = Font::new(13.0, 600);
 pub const TEXT: Font = Font::new(12.5, 400);
 pub const LINE: f32 = 12.5 * 1.45;
 const SMALL: Font = Font::new(11.5, 400);
+const NOTICE: Font = Font::new(12.0, 400);
 
 pub const MOON: &str = "M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z";
 const BELL: &str = "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0";
 pub const CROSS: &str = "M7 7l10 10M17 7L7 17";
 pub const SEND: &str = "M4 12l16-8-6 16-2.5-6.5z";
+const FOLDER: &str = "M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z";
+const WARN: &str = "M12 8v5M12 16.5h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z";
+const AMBER: Rgba = Rgba::hex(0xe5a23a);
 const CHEVRON: &str = "M6 9l6 6 6-6";
 
 pub fn accent() -> Rgba {
@@ -287,12 +291,19 @@ pub struct Parts {
     pub reply: Option<(Rect, Rect)>,
     /// The buttons: the index into the note's `acts`, and where.
     pub acts: Vec<(usize, Rect)>,
+    /// The strip that says what went wrong, and its lines.
+    pub fail: Option<(Rect, usize)>,
     pub dismiss: Rect,
 }
 
 /// The note's buttons as they show in this flavour: the centre has no "Mark as read".
 fn shown_acts(n: &Note, flavour: Flavour) -> Vec<(usize, &Act)> {
     n.acts.iter().enumerate().filter(|(_, a)| flavour == Flavour::Pop || a.does != Do::Read).collect()
+}
+
+/// "Show in folder" of a screenshot is an icon: three words side by side do not fit.
+pub fn icon_act(n: &Note, a: &Act) -> bool {
+    n.app.key == notify::SHOT_KEY && matches!(a.does, Do::Show(_))
 }
 
 /// Lays a note's card out for width `w`.
@@ -333,7 +344,13 @@ pub fn parts(n: &Note, flavour: Flavour, w: f32, replying: bool, now: u64, m: &m
     let (rx, rw, mut yy) = if pop { (pad_x, w - 2.0 * pad_x, y + row) } else { (text_x, text_w, y + col) };
     let gap = if pop { 0.0 } else { 3.0 };
     if n.image.is_some() {
-        let (mt, h) = if pop { (10.0, 150.0) } else { (8.0, 110.0) };
+        // a picture whose size is known keeps its proportions, within reason
+        let (mt, h) = match n.size.map(|(iw, ih)| rw * ih as f32 / iw.max(1) as f32) {
+            Some(h) if pop => (10.0, h.clamp(56.0, 200.0).round()),
+            Some(h) => (8.0, h.clamp(48.0, 150.0).round()),
+            None if pop => (10.0, 150.0),
+            None => (8.0, 110.0),
+        };
         yy += gap + mt;
         p.image = Some(Rect::new(rx, yy, rw, h));
         yy += h;
@@ -349,16 +366,20 @@ pub fn parts(n: &Note, flavour: Flavour, w: f32, replying: bool, now: u64, m: &m
         if !acts.is_empty() {
             if pop {
                 yy += 12.0;
-                let each = (rw - 8.0 * (acts.len() as f32 - 1.0)) / acts.len() as f32;
-                for (k, (i, _)) in acts.iter().enumerate() {
-                    p.acts.push((*i, Rect::new(rx + k as f32 * (each + 8.0), yy, each, 32.0)));
+                let icons = acts.iter().filter(|(_, a)| icon_act(n, a)).count() as f32;
+                let each = (rw - 8.0 * (acts.len() as f32 - 1.0) - 32.0 * icons) / (acts.len() as f32 - icons).max(1.0);
+                let mut x = rx;
+                for (i, a) in &acts {
+                    let bw = if icon_act(n, a) { 32.0 } else { each };
+                    p.acts.push((*i, Rect::new(x, yy, bw, 32.0)));
+                    x += bw + 8.0;
                 }
                 yy += 32.0;
             } else {
                 yy += gap + 8.0;
                 let (mut x, mut y0) = (0.0, yy);
                 for (i, a) in &acts {
-                    let bw = m.width(&a.label, Font::new(12.0, 600)).ceil() + 24.0;
+                    let bw = if icon_act(n, a) { 15.0 } else { m.width(&a.label, Font::new(12.0, 600)).ceil() } + 24.0;
                     if x > 0.0 && x + bw > rw {
                         x = 0.0;
                         y0 += 28.0 + 6.0;
@@ -369,6 +390,12 @@ pub fn parts(n: &Note, flavour: Flavour, w: f32, replying: bool, now: u64, m: &m
                 yy = y0 + 28.0;
             }
         }
+    }
+    if let Some(why) = &n.fail {
+        yy += gap + 10.0;
+        let lines = m.lines(why, NOTICE, rw - 42.0).clamp(1, 2);
+        p.fail = Some((Rect::new(rx, yy, rw, 16.0 * lines as f32 + 16.0), lines));
+        yy += 16.0 * lines as f32 + 16.0;
     }
     p.h = yy.max(y + row) + bottom;
     p
@@ -411,14 +438,15 @@ impl Pictures {
 
 /// A screenshot under the text: covers its box, sticks to the bottom (`object-fit: cover; object-position: 50% 100%`), with a
 /// hairline ring.
-pub fn picture(c: &mut Canvas<'_>, pics: &Pictures, path: &str, r: Rect) {
+pub fn picture(c: &mut Canvas<'_>, pics: &Pictures, path: &str, r: Rect, sized: bool) {
     let key = (path.to_string(), r.w.to_bits(), r.h.to_bits());
     let mut m = pics.0.borrow_mut();
     if m.len() > 12 && !m.contains_key(&key) {
         m.clear();
     }
     match m.entry(key).or_insert_with(|| c.image(path, r.w, r.h)) {
-        Some(p) => c.picture_cover_at(p, r, 10.0, 1.0, 1.0),
+        // one shown in its own proportions is cut only when it is very tall: it keeps its top then
+        Some(p) => c.picture_cover_at(p, r, 10.0, 1.0, if sized { 0.0 } else { 1.0 }),
         None => c.fill(r, 10.0, Rgba::white(0.06)),
     }
     c.ring(r, 10.0, 1.0, Rgba::white(0.08));
@@ -473,9 +501,18 @@ pub fn reply_field(c: &mut Canvas<'_>, tw: &mut dyn Tween, hov: Option<Hit>, id:
     });
 }
 
-/// `.ncb`: a button under a note.
+/// `.ncfail`: what went wrong, in the place of the buttons.
+pub fn fail_strip(c: &mut Canvas<'_>, why: &str, (r, lines): (Rect, usize)) {
+    c.fill(r, 10.0, AMBER.alpha(0.1));
+    c.ring(r, 10.0, 1.0, AMBER.alpha(0.22));
+    c.icon(WARN, (r.x + 10.0 + 7.0, r.cy()), 14.0, 2.0, AMBER, 0.0);
+    c.text_wrapped(why, Rect::new(r.x + 32.0, r.y + 8.0, r.w - 42.0, r.h - 16.0), NOTICE, BODY, 16.0, lines);
+}
+
+/// `.ncb`: a button under the note `n`, its `act`.
 #[allow(clippy::too_many_arguments)]
-pub fn act_button(c: &mut Canvas<'_>, tw: &mut dyn Tween, hov: Option<Hit>, h: Hit, r: Rect, label: &str, first: bool, danger: bool, pop: bool) {
+pub fn act_button(c: &mut Canvas<'_>, tw: &mut dyn Tween, hov: Option<Hit>, h: Hit, r: Rect, n: &Note, act: &Act, first: bool, pop: bool) {
+    let danger = n.danger;
     let over = hot(tw, hov, h, 0, 140);
     let (bg, ink) = match (first, danger) {
         (true, true) => (RED.alpha(0.2), RED_INK),
@@ -486,7 +523,11 @@ pub fn act_button(c: &mut Canvas<'_>, tw: &mut dyn Tween, hov: Option<Hit>, h: H
     let size = if pop { 12.5 } else { 12.0 };
     c.fill(r, radius, bg);
     c.fill(r, radius, Rgba::white(0.1 * over)); // `filter: brightness(1.2)`
-    c.text_fit(label, r.inset(6.0).shift(0.0, 0.0), Font::new(size, 600), ink, Align::Center);
+    if icon_act(n, act) {
+        c.icon(FOLDER, (r.cx(), r.cy()), 15.0, 1.9, ink, 0.0);
+    } else {
+        c.text_fit(&act.label, r.inset(6.0), Font::new(size, 600), ink, Align::Center);
+    }
 }
 
 /// The x of a note: a small square that comes in on hover.
@@ -821,6 +862,9 @@ impl Centre {
             for (ii, id) in shown.iter().enumerate() {
                 let Some(n) = snap.notes.get(id) else { continue };
                 let rep = replying == Some(*id);
+                if self.parts.get(&(*id, rep)).is_some_and(|p| p.fail.is_some() != n.fail.is_some()) {
+                    self.parts.remove(&(*id, rep));
+                }
                 let p = self.parts.entry((*id, rep)).or_insert_with(|| parts(n, Flavour::Centre, iw, rep, now, m)).clone();
                 // `.nciw.gone`: the row shrinks to nothing in .3 s while it fades and slides away
                 let away = n.gone.map_or(0.0, |t| (now.saturating_sub(t) as f32 / 300.0).min(1.0));
@@ -884,6 +928,10 @@ impl Centre {
         let on = self.snap.as_ref().is_some_and(|s| s.dnd);
         match e.hit {
             Hit::Alarms => Some((t!("Будильники и таймеры", "Alarms and timers", ja: "アラームとタイマー", pt: "Alarmes e timers", zh: "闹钟和计时器").to_string(), e.rect)),
+            Hit::Act(id, a) => {
+                let n = self.snap.as_ref()?.notes.get(&id)?;
+                n.acts.get(usize::from(a)).filter(|a| icon_act(n, a)).map(|a| (a.label.clone(), e.rect))
+            }
             Hit::Dnd => Some((if on { t!("Режим «Не беспокоить» включён", "Do not disturb is on", ja: "応答不可はオンです", pt: "Não perturbe está ativado", zh: "勿扰已开启") } else { t!("Не беспокоить", "Do not disturb", ja: "応答不可", pt: "Não perturbe", zh: "勿扰") }.to_string(), e.rect)),
             _ => None,
         }
@@ -1150,7 +1198,7 @@ impl Centre {
                         body(c, n, (at(b.0), b.1));
                     }
                     if let (Some(path), Some(r)) = (n.image.as_deref(), p.image) {
-                        picture(c, &self.pics, path, at(r));
+                        picture(c, &self.pics, path, at(r), n.size.is_some());
                         video_badge(c, n, at(r));
                     }
                     if let (Some(rep), Some(r)) = (snap.reply.as_ref().filter(|r| r.id == it.id), p.reply) {
@@ -1159,7 +1207,10 @@ impl Centre {
                     for (k, (a, r)) in p.acts.iter().enumerate() {
                         let first = shown_acts(n, Flavour::Centre).first().is_some_and(|(i, _)| i == a);
                         let _ = k;
-                        act_button(c, tw, hov, Hit::Act(it.id, *a as u8), at(*r), &n.acts[*a].label, first, n.danger, false);
+                        act_button(c, tw, hov, Hit::Act(it.id, *a as u8), at(*r), n, &n.acts[*a], first, false);
+                    }
+                    if let (Some(why), Some((r, lines))) = (&n.fail, p.fail) {
+                        fail_strip(c, why, (at(r), lines));
                     }
                     dismiss_button(c, tw, hov, it.id, at(p.dismiss), hot_card, false);
                 });
@@ -1183,6 +1234,10 @@ pub fn note_clicked(id: u64, now: u64, cx: &mut Cx) {
         s.mark_read(id);
         s.note(id).map(|n| n.target.clone())
     });
+    if let Some(notify::Target::File(p)) = target {
+        // the note goes when the file turns out to be there
+        return cx.run(move || notify::act(id, Do::Open(p)));
+    }
     if let Some(t) = target.filter(|t| *t != notify::Target::Nothing) {
         // the source has it now, as Windows removes a toast that was clicked
         cx.run(move || notify::open_target(&t));
@@ -1196,6 +1251,7 @@ pub fn act_clicked(id: u64, a: usize, now: u64, cx: &mut Cx) {
     match does {
         Do::Reply => notify::with(|s| s.start_reply(id)),
         Do::Read => notify::with(|s| s.mark_read(id)),
+        d if d.file().is_some() => cx.run(move || notify::act(id, d)), // the note goes when that is done, or says why not
         d => {
             notify::with(|s| s.dismiss(id, now));
             cx.run(move || notify::perform(&d));
