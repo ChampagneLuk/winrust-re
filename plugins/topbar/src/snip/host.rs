@@ -609,11 +609,11 @@ impl Host {
             let (px, w, h) = crop(&p.frozen[mi], m.rect, area);
             let path = temp_png("thumb");
             let bmp = bitmap_of(&px, w, h);
-            let ok = !bmp.is_null() && shot::write_png(bmp, &path);
+            let path = path.filter(|p| !bmp.is_null() && shot::write_png(bmp, p));
             if !bmp.is_null() {
                 DeleteObject(bmp);
             }
-            ok.then(|| path.to_string_lossy().into_owned())
+            path.map(|p| p.to_string_lossy().into_owned())
         };
         // Recorder::start waits for the microphone and the first picture: not on the overlay's thread, or a stuck device would freeze
         // the picker (Esc included). It stays up, locked, until the recording is there; Esc throws the start away.

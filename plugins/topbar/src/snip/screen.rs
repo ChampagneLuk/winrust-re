@@ -148,26 +148,35 @@ pub(crate) unsafe fn bitmap_of(px: &[u32], w: i32, h: i32) -> HBITMAP {
     bmp
 }
 
-pub(super) fn temp_png(tag: &str) -> PathBuf {
+/// A new name for a preview picture; `None` when the folder for them is not a folder of its own (see `hold`): the note goes without.
+pub(super) fn temp_png(tag: &str) -> Option<PathBuf> {
     let dir = std::env::temp_dir().join("winrust-snip");
-    let _ = std::fs::create_dir_all(&dir);
-    // previews and cover pictures only live as long as the notification that shows them: anything a day old is stale (once per run)
-    static SWEPT: std::sync::Once = std::sync::Once::new();
-    SWEPT.call_once(|| sweep_old(&dir, Duration::from_secs(24 * 3600)));
-    dir.join(format!("{tag}-{}.png", unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }))
+    // held as long as the bar runs, so that it stays the folder that was looked at
+    static HELD: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_none() {
+        let _ = std::fs::create_dir_all(&dir);
+        *held = Some(hold(&dir)?);
+        // previews and cover pictures only live as long as the notification that shows them: anything a day old is stale (once per run)
+        sweep_old(&dir, Duration::from_secs(24 * 3600));
+    }
+    Some(dir.join(format!("{tag}-{}.png", unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() })))
 }
 
-/// Deletes the files of `dir` last written more than `age` ago. The bar may run elevated and the folder is the user's: a junction in
-/// its place must not have it delete elsewhere, so nothing is done unless `dir` is a folder of its own, which is held open (no other
-/// may write or delete it) while it is swept, and links inside are left alone.
-fn sweep_old(dir: &std::path::Path, age: Duration) {
+/// Opens `dir` so that no other may replace it, if it is a folder of its own. The bar may run elevated and the folder is the user's: a
+/// junction in its place must not have the bar write or delete elsewhere.
+fn hold(dir: &std::path::Path) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
-    let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(dir);
-    let Ok(held) = held else { return };
+    let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(dir).ok()?;
     let real = held.metadata().is_ok_and(|m| m.file_type().is_dir()) && dir.parent().zip(dir.file_name()).is_some_and(|(base, name)| winrust_common::trust::lands_at(&held, base, name.as_ref()));
+    real.then_some(held)
+}
+
+/// Deletes the files of `dir` (a folder that is held, see `hold`) last written more than `age` ago; links inside are left alone.
+fn sweep_old(dir: &std::path::Path, age: Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for e in entries.flatten().filter(|e| real && e.file_type().is_ok_and(|t| t.is_file())) {
+    for e in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
         if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > age) {
             let _ = std::fs::remove_file(e.path());
         }
@@ -189,7 +198,7 @@ pub(super) unsafe fn deliver_now(px: Vec<u32>, (w, h): (i32, i32), opts: Opts, c
         save = true; // both switched off: it must go somewhere
     }
     // a preview for the notification when no file is saved (the file itself is its own preview)
-    let preview = (!save && opts.notify).then(|| temp_png("preview")).filter(|p| shot::write_png(bmp, p));
+    let preview = (!save && opts.notify).then(|| temp_png("preview")).flatten().filter(|p| shot::write_png(bmp, p));
     match shot::save_bitmap(bmp, clip, save) {
         Some(Saved { lost: Some(dir), .. }) => outcome(Outcome::ShotUnsaved(dir)),
         Some(s) => outcome(Outcome::Shot { name: s.saved.then_some(s.name), copied: s.copied, size: (w as u32, h as u32), preview: preview.map(|p| p.to_string_lossy().into_owned()), notify: opts.notify }),
@@ -312,7 +321,7 @@ pub(super) fn feed_strip(feed: Vec<Feed>, scale: f32) {
 mod tests {
     // only on folders of a temp folder
     #[test]
-    fn the_sweep_does_not_go_through_a_junction() {
+    fn the_preview_folder_is_not_used_through_a_junction() {
         use super::*;
         let d = std::env::temp_dir().join(format!("winrust-sweep-{}", std::process::id()));
         let (theirs, link) = (d.join("theirs"), d.join("winrust-snip"));
@@ -321,11 +330,15 @@ mod tests {
         std::fs::write(theirs.join("old.png"), "x").unwrap();
         let o = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&theirs).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(hold(&link).is_none(), "nothing is written or deleted through it");
         std::thread::sleep(Duration::from_millis(30));
-        sweep_old(&link, Duration::ZERO);
-        assert!(theirs.join("old.png").is_file(), "nothing is deleted through it");
+        let held = hold(&theirs).expect("a folder of its own");
+        std::fs::write(theirs.join("new.png"), "x").expect("still written to while it is held");
+        assert!(std::fs::rename(&theirs, d.join("away")).is_err(), "and not replaced");
+        std::thread::sleep(Duration::from_millis(30));
         sweep_old(&theirs, Duration::ZERO);
-        assert!(!theirs.join("old.png").exists(), "a folder of its own is swept");
+        assert!(!theirs.join("old.png").exists(), "swept");
+        drop(held);
         std::fs::remove_dir(&link).unwrap(); // the junction first: nothing below is reached through it
         std::fs::remove_dir_all(&d).unwrap();
     }
