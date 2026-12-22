@@ -6,7 +6,7 @@
 use std::{
     env,
     fs::{self, File},
-    io::{self, BufWriter, Read, Write},
+    io::{self, Read, Write},
     mem::{size_of, ManuallyDrop},
     os::windows::io::FromRawHandle,
     path::PathBuf,
@@ -383,26 +383,36 @@ fn load_saved(drive: char, j: &USN_JOURNAL_DATA_V0) -> Option<(Index, i64)> {
     (jid == j.UsnJournalID && usn >= j.FirstUsn && usn <= j.NextUsn).then_some((idx, usn))
 }
 
+/// Takes the snapshot under the lock and writes it outside: a query must not wait for the disk. The dirty flag is used up
+/// while the journal position and the names agree; a journal event during the write sets it again.
+fn save_with(sh: &Mutex<Shared>, persist: impl FnOnce(&[u8]) -> io::Result<()>) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    {
+        let mut g = sh.lock().unwrap();
+        if !g.dirty {
+            return Ok(());
+        }
+        // exactly one snapshot, for the time of the write; an allocation that fails leaves the index dirty
+        bytes.try_reserve_exact(48 + 12 * g.idx.ents.len() + g.idx.arena.len()).map_err(io::Error::other)?;
+        g.idx.write_to(&mut bytes, g.jid, g.usn)?;
+        g.dirty = false;
+    }
+    persist(&bytes).inspect_err(|_| sh.lock().unwrap().dirty = true)
+}
+
 /// Writes the snapshot (temp file + rename, so a crash never leaves a torn file) if anything changed.
 fn save(drive: char, sh: &Mutex<Shared>) {
     let Some(path) = index_path(drive) else { return };
-    let mut g = sh.lock().unwrap();
-    if !g.dirty {
-        return;
-    }
-    let tmp = path.with_extension("tmp");
-    let r = fs::create_dir_all(path.parent().unwrap()).and_then(|_| {
-        let mut w = BufWriter::new(File::create(&tmp)?);
-        g.idx.write_to(&mut w, g.jid, g.usn)?;
-        w.flush()?;
+    let r = save_with(sh, |bytes| {
+        let tmp = path.with_extension("tmp");
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&tmp, bytes)?;
         fs::rename(&tmp, &path)
     });
-    match r {
-        Ok(()) => g.dirty = false,
-        Err(e) => eprintln!("cannot save index to {}: {e}", path.display()),
+    if let Err(e) = r {
+        eprintln!("cannot save index to {}: {e}", path.display());
     }
 }
-
 const SAVE_EVERY: Duration = Duration::from_secs(600);
 
 fn full_path(idx: &Index, drive: char, mut rec: u32) -> String {
@@ -862,6 +872,29 @@ mod tests {
         assert_eq!(full_path(&idx, 'C', 13), "C:\\Users\\Docs\\renamed.txt");
         assert_eq!(query(&idx, 'C', &["report".into()], &[]).1, 1); // "Report Final.TXT" is gone
         assert_eq!(idx.len(), 7);
+    }
+
+    #[test]
+    fn saving_holds_no_lock_over_the_disk_and_loses_no_change() {
+        let sh = Mutex::new(Shared { idx: sample(), jid: 42, usn: 100, dirty: true });
+        save_with(&sh, |bytes| {
+            let (_, jid, usn) = Index::read_from(bytes).unwrap();
+            assert_eq!((jid, usn), (42, 100));
+            let mut g = sh.try_lock().expect("queries run while the disk is written");
+            g.usn += 1;
+            g.dirty = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(sh.lock().unwrap().dirty);
+        assert!(save_with(&sh, |_| Err(io::Error::other("disk full"))).is_err());
+        assert!(sh.lock().unwrap().dirty);
+        save_with(&sh, |bytes| {
+            assert_eq!(Index::read_from(bytes).unwrap().2, 101);
+            Ok(())
+        })
+        .unwrap();
+        save_with(&sh, |_| panic!("a clean index was written twice")).unwrap();
     }
 
     fn snapshot(idx: &Index) -> Vec<u8> {
