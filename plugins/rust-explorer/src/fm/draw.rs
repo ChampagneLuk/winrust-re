@@ -911,6 +911,13 @@ impl Fm {
                 Some(t!("Очистить поиск", "Clear search", ja: "検索をクリア", pt: "Limpar pesquisa", zh: "清除搜索")),
                 IconKind::Bin,
             )
+        } else if self.search_wait {
+            (
+                t!("Поиск…", "Searching\u{2026}", ja: "検索しています…", pt: "Procurando\u{2026}", zh: "正在搜索…").into(),
+                tf!("Ищем «{}»", "Looking for \u{201C}{}\u{201D}", ja: "「{}」を探しています", pt: "Procurando por \u{201C}{}\u{201D}", zh: "正在查找「{}」", self.query.clone().unwrap_or_default()),
+                None,
+                IconKind::Folder(None),
+            )
         } else if self.searching() {
             (
                 t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到").into(),

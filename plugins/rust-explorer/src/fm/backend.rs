@@ -159,6 +159,8 @@ pub enum Do {
     Navigated(PathBuf),
     /// Nothing is watched (This PC, search results).
     Unwatch,
+    /// The search the window waited for is left: its walk may stop.
+    SearchStop,
     /// The window exists: it takes the messages the host does not know.
     Start,
     /// Registers the window as a shell window (after the first frame: Windows' shell is asked, which takes a moment).
@@ -191,7 +193,9 @@ pub trait Backend: Send + Sync {
     /// The bar is there to draw the shell's menu of an item.
     fn bar(&self) -> bool;
     fn places(&self) -> Places;
-    fn search(&self, dir: &Path, q: &str, o: &Opts) -> Found;
+    /// Search number `seq` for `q` from `dir`. None: a worker looks and the window gets `MSG_FOUND` with a `Box<(u32, Found)>`; the
+    /// made-up machine answers at once.
+    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str) -> Option<Found>;
     fn flag(&self, f: Flag) -> bool;
     fn set_flag(&self, f: Flag, on: bool);
     /// A small setting the window keeps for next time (the size of the icons, the width of the sidebar): its text, if it was ever set.
@@ -295,8 +299,9 @@ impl Backend for Real {
         super::live::places()
     }
 
-    fn search(&self, dir: &Path, q: &str, _o: &Opts) -> Found {
-        crate::search_rows(dir, q)
+    fn search(&self, owner: isize, seq: u32, dir: &Path, q: &str) -> Option<Found> {
+        super::live::search(owner, seq, dir.to_path_buf(), q.to_string());
+        None
     }
 
     fn flag(&self, f: Flag) -> bool {

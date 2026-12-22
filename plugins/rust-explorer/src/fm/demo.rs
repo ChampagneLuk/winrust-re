@@ -20,9 +20,9 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 25] = [
+pub const STATES: [&str; 26] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
-    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed",
+    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -186,6 +186,8 @@ pub struct Fake {
     era: AtomicU32,
     /// Windows' single-click option, as a test sets it.
     pub single: AtomicBool,
+    /// Searches and the bin are not answered at once, as a test or a state sets it: the answer is the test's to bring.
+    pub slow: AtomicBool,
     /// The clipboard holds nothing Paste can take, as a test sets it.
     pub clip_empty: AtomicBool,
     /// What the window kept for next time (never a file: a test must not touch the real settings).
@@ -196,7 +198,7 @@ pub struct Fake {
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
     }
 }
 
@@ -255,8 +257,11 @@ impl Backend for Fake {
         places(self.drives.lock().unwrap().clone(), &self.pins.lock().unwrap())
     }
 
-    fn search(&self, dir: &Path, q: &str, _o: &Opts) -> Found {
+    fn search(&self, _owner: isize, _seq: u32, dir: &Path, q: &str) -> Option<Found> {
         self.note(format!("search {q}"));
+        if self.slow.load(Relaxed) {
+            return None;
+        }
         let q = q.to_lowercase();
         let fs = self.fs.lock().unwrap();
         let mut rows = Vec::new();
@@ -273,7 +278,7 @@ impl Backend for Fake {
             }
         }
         walk(&fs, dir, &q, 0, &mut rows);
-        Found { rows, more: String::new(), indexed: false }
+        Some(Found { rows, more: String::new(), indexed: false })
     }
 
     fn flag(&self, f: Flag) -> bool {
@@ -479,6 +484,11 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
     }
     match state {
+        "searching" => {
+            fake.slow.store(true, Relaxed);
+            fm.srch.set_text("report");
+            fm.run_search("report", &mut cx);
+        }
         "clip-cut" | "clip-copy" => {
             // two files of the folder are on the clipboard: dimmed when they were cut, outlined when they were copied (#681)
             *fake.clip.lock().unwrap() = Some((vec![p(r"C:\Projects"), p(r"C:\config.toml")], state == "clip-cut"));

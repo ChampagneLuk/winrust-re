@@ -20,7 +20,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinItem, Clock, Do, Facts, Flag, JobView, Opts, Place, Places},
+    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, Opts, Place, Places},
     look::{self, IconKind},
     text,
     thumbcache::Lru,
@@ -233,6 +233,9 @@ pub struct Fm {
     /// The results of this query are listed (None: a folder is).
     pub query: Option<String>,
     pub search_info: String,
+    /// The number of the last search asked for, and whether its answer is still awaited.
+    pub search_seq: u32,
+    pub search_wait: bool,
     pub clock: Clock,
     pub era: u32,
     // fields
@@ -342,6 +345,8 @@ impl Fm {
             pv: true,
             query: None,
             search_info: String::new(),
+            search_seq: 0,
+            search_wait: false,
             clock: Clock { now: 0, off: 0 },
             era: 0,
             addr: TextField::new(),
@@ -516,6 +521,8 @@ impl Fm {
             text::drives(n)
         } else if self.at_bin() {
             self.bin_status()
+        } else if self.search_wait && n == 0 {
+            t!("Поиск…", "Searching\u{2026}", ja: "検索しています…", pt: "Procurando\u{2026}", zh: "正在搜索…").into()
         } else if self.searching() {
             text::results(n)
         } else {
@@ -689,6 +696,9 @@ impl Fm {
         }
         self.query = None;
         self.search_info.clear();
+        if std::mem::take(&mut self.search_wait) {
+            self.be.run(self.hwnd, Do::SearchStop);
+        }
         self.era = self.be.era();
         if !same || !self.quiet {
             self.thumbs.clear();
@@ -897,9 +907,37 @@ impl Fm {
             cx.toast(t!("Сначала откройте диск", "Open a drive first", ja: "先にドライブを開いてください", pt: "Abra uma unidade primeiro", zh: "请先打开一个驱动器"), None);
             return;
         }
-        let found = self.be.search(&self.dir, q, &self.opts());
-        self.clock = self.be.clock();
+        // the same search again (F5, after a delete) keeps what is on screen until the answer is there
+        let again = self.query.as_deref() == Some(q);
         self.query = Some(q.to_string());
+        self.search_seq = self.search_seq.wrapping_add(1).max(1);
+        self.search_wait = true;
+        self.facts = None;
+        self.ren = None;
+        self.press = None;
+        self.drop_hl = None;
+        self.be.run(self.hwnd, Do::Unwatch); // the hits are all over the disk
+        if !again {
+            self.search_info = tf!("Поиск «{}»…", "Searching for \u{201C}{}\u{201D}\u{2026}", ja: "「{}」を検索しています…", pt: "Procurando \u{201C}{}\u{201D}\u{2026}", zh: "正在搜索「{}」…", q);
+            self.list = ListState::default();
+            self.set_rows(Vec::new());
+        }
+        self.set_titles();
+        cx.invalidate();
+        self.settle(cx);
+        if let Some(found) = self.be.search(self.hwnd, self.search_seq, &self.dir, q) {
+            self.found(self.search_seq, found, cx);
+        }
+    }
+
+    /// The answer of search number `seq`: nothing when another search, or another folder, has been asked for since.
+    pub fn found(&mut self, seq: u32, found: Found, cx: &mut Cx) {
+        let Some(q) = self.query.clone() else { return };
+        if !self.search_wait || seq != self.search_seq {
+            return;
+        }
+        self.search_wait = false;
+        self.clock = self.be.clock();
         let n = found.rows.len();
         let place = if found.indexed { String::new() } else { tf!(" в «{}» и вложенных папках", " in {} and its folders", ja: "（{} とその下）", pt: " em {} e subpastas", zh: "（{} 及其子文件夹）", self.label_of(&self.dir)) };
         self.search_info = format!("{}{}{}", tf!("{} для «{}»", "{} for \u{201C}{}\u{201D}", ja: "「{1}」の検索結果: {0}", pt: "{} para \u{201C}{}\u{201D}", zh: "「{1}」的搜索结果：{0}", text::results(n), q), place, found.more);
@@ -907,16 +945,21 @@ impl Fm {
         self.thumbs.clear();
         self.asked.clear();
         self.facts = None;
-        self.ren = None;
-        self.be.run(self.hwnd, Do::Unwatch); // the hits are all over the disk
         let mut rows = found.rows;
         // the hits are sorted by the window's column like a folder's rows (without date headings)
         let o = Opts { group: false, ..self.opts() };
         self.be.sort(&mut rows, &o);
+        // what was picked among the old hits stays picked, where the list was
+        let (names, scroll) = (self.sel_names(), self.list.scroll.clone());
+        let again = !self.rows.is_empty();
         self.list = ListState::default();
         self.set_rows(rows);
+        if again {
+            self.select_names(&names);
+            self.list.scroll = scroll;
+        }
         self.set_titles();
-        self.nav_fresh = self.hwnd != 0;
+        self.nav_fresh = self.hwnd != 0 && !again;
         cx.invalidate();
         self.settle(cx);
     }

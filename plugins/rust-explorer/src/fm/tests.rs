@@ -758,8 +758,8 @@ impl Backend for Barred {
     fn places(&self) -> Places {
         self.0.places()
     }
-    fn search(&self, d: &std::path::Path, q: &str, o: &Opts) -> Found {
-        self.0.search(d, q, o)
+    fn search(&self, owner: isize, seq: u32, d: &std::path::Path, q: &str) -> Option<Found> {
+        self.0.search(owner, seq, d, q)
     }
     fn flag(&self, f: Flag) -> bool {
         self.0.flag(f)
@@ -924,6 +924,42 @@ fn a_drop_of_several_moves_the_others_when_the_first_lies_there_already() {
     assert!(!t.fm.drag_over(&there, 20.0, 210.0));
     t.fm.drop(there, 20.0, 210.0, &mut cx);
     assert!(t.calls().is_empty());
+}
+
+#[test]
+fn a_search_answer_that_comes_later_is_taken_only_for_the_search_still_on_screen() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    t.fake.slow.store(true, Relaxed);
+    let hit = |name: &str| Row { name: name.into(), dir: false, size: 1, time: 1, icon: -1, hdr: false };
+    let found = |names: &[&str]| Found { rows: names.iter().map(|n| hit(n)).collect(), more: String::new(), indexed: true };
+    let mut cx = Cx::default();
+    t.fm.run_search("one", &mut cx);
+    let first = t.fm.search_seq;
+    assert!(t.fm.searching() && t.fm.search_wait && t.fm.rows.is_empty(), "the window does not wait for it");
+    t.fm.run_search("two", &mut cx);
+    let second = t.fm.search_seq;
+    t.fm.found(first, found(&[r"C:\old-one.txt"]), &mut cx);
+    assert!(t.fm.search_wait && t.fm.rows.is_empty(), "the answer of the search before is dropped");
+    t.fm.found(second, found(&[r"C:\b.txt", r"C:\a.txt"]), &mut cx);
+    assert!(!t.fm.search_wait);
+    assert_eq!(t.names(), [r"C:\a.txt", r"C:\b.txt"], "sorted like a folder");
+    // F5: the same search keeps what is shown and picked until the new answer is there
+    t.select(r"C:\b.txt");
+    t.fm.reload(&mut cx);
+    assert_eq!((t.fm.rows.len(), t.one().as_deref()), (2, Some(r"C:\b.txt")));
+    t.fm.found(t.fm.search_seq, found(&[r"C:\a.txt", r"C:\b.txt", r"C:\c.txt"]), &mut cx);
+    assert_eq!((t.fm.rows.len(), t.one().as_deref()), (3, Some(r"C:\b.txt")));
+    // left for a folder before the answer: the walk is told to stop and the answer changes nothing
+    t.fm.run_search("three", &mut cx);
+    let third = t.fm.search_seq;
+    t.calls();
+    t.fm.go(PathBuf::from(r"C:\Windows"), &mut cx);
+    assert!(t.calls().contains(&"SearchStop".to_string()));
+    let shown = t.names();
+    t.fm.found(third, found(&[r"C:\late.txt"]), &mut cx);
+    assert_eq!(t.names(), shown);
+    assert!(!t.fm.searching());
 }
 
 #[test]

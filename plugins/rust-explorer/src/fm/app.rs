@@ -18,8 +18,8 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{BinDone, Do},
-    live::{MSG_BIN_DONE, MSG_DONE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
+    backend::{BinDone, Do, Found},
+    live::{MSG_BIN_DONE, MSG_DONE, MSG_FOUND, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
@@ -831,6 +831,11 @@ impl App for Fm {
                 // SAFETY: `wp` is the `Box<BinDone>` the bin's worker posted for this window, taken back exactly once.
                 let d = unsafe { *Box::from_raw(wp as *mut BinDone) };
                 self.bin_done(&d, cx);
+            }
+            MSG_FOUND => {
+                // SAFETY: `wp` is the `Box<(u32, Found)>` the search's worker posted for this window, taken back exactly once.
+                let (seq, found) = unsafe { *Box::from_raw(wp as *mut (u32, Found)) };
+                self.found(seq, found, cx);
             }
             MSG_TICK => self.job = self.be.job(),
             MSG_RELOAD | MSG_DONE => {
