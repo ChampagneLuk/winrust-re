@@ -11,7 +11,7 @@
 // shortcuts: Win+D only minimizes ordinary top-level windows (no per-monitor / virtual-desktop logic),
 // Run/Startup entries are started through `cmd /c start` (Task Manager's disabled list in StartupApproved is honoured; no
 // RunOnce, no startup-delay rules), topbar's "open" still shells out to explorer.exe for /select; upgrade when those matter.
-use std::{os::windows::process::CommandExt, path::PathBuf, process::Command, ptr, thread, time::{Duration, Instant}};
+use std::{collections::HashSet, os::windows::process::CommandExt, path::PathBuf, process::Command, ptr, thread, time::{Duration, Instant}};
 use windows_sys::{core::BOOL, Win32::{Foundation::{HWND, LPARAM, RECT}, UI::{Input::KeyboardAndMouse::{MOD_NOREPEAT, MOD_WIN, RegisterHotKey}, WindowsAndMessaging::*}}};
 use winrust_common::reg;
 
@@ -45,6 +45,13 @@ fn parse_disabled(vals: &Values) -> std::collections::HashSet<String> {
 }
 
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+
+/// The command of the night light's Run entry (WinRust Settings' colour filter), when the filter is on (the value is emptied
+/// when it is off) and the entry is not turned off in Task Manager.
+fn night_light_cmd(run: &Values, approved: &Values) -> Option<String> {
+    let off = parse_disabled(approved);
+    parse_run_named(run).into_iter().find(|(n, _)| n.eq_ignore_ascii_case("WinRustNightLight") && !off.contains(&n.to_lowercase())).map(|(_, c)| c)
+}
 
 /// A Run command line as (exe, the rest of the line), %VARS% expanded in both; None when it is not an .exe we can tell apart
 /// (scripts, URIs).
@@ -120,6 +127,15 @@ fn find_exe(name: &str) -> PathBuf {
 /// The bar's window exists and answers (see `proc::bar_responsive`): a hung bar has hidden the taskbar and does nothing, so
 /// it must count as down. Every caller already waits for several failed looks in a row before it acts.
 fn bar_up() -> bool { winrust_common::proc::bar_responsive() }
+
+/// Starts the bar the way sign-in does: its logon task, which runs it elevated. The exe itself, with our normal rights, only
+/// where there is no task (a Run-key install, user mode). false = it could not be started.
+fn start_bar() -> bool {
+    let task = quiet("schtasks").args(["/run", "/tn", "topbar"]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
+    let ok = task || quiet(find_exe("topbar.exe")).spawn().is_ok();
+    log(&format!("topbar start (by its task: {task}) -> {ok}"));
+    ok
+}
 
 /// Explorer is not the shell, so the dialogs it normally places (Windows' "How do you want to open this file?" chooser,
 /// Properties, ...) can be created at (0,0) or off the monitor and get clipped (#191). Pull a shown top-level window back
@@ -283,25 +299,27 @@ fn run_shell() {
     if desktop.exists() && !desktop_up() { log(&format!("desktop spawn -> {:?}", quiet(&desktop).arg("--desktop").spawn().map(|_| ()))); }
     let list = autostart();
     log(&format!("autostart: {} entries", list.len()));
-    for c in list {
-        // an .exe is started the way Explorer starts a Run value: CreateProcess on the exe, the rest of the line as its arguments.
-        // Through `cmd /c start` an unquoted path with spaces ran "C:\Program", and & or | in the value were commands for cmd.
-        // Shortcuts, scripts and anything else still go through start (Startup folder entries are quoted paths).
-        let r = match split_command(&c) {
-            Some((exe, rest)) => { let mut p = quiet(exe); if !rest.is_empty() { p.raw_arg(rest); } p.spawn() }
-            None => quiet("cmd").raw_arg(format!("/c start \"\" {c}")).creation_flags(NO_WINDOW).spawn(),
-        };
-        log(&format!("start {c} -> {:?}", r.map(|_| ())));
-    }
+    list.iter().for_each(|c| launch(c));
     thread::sleep(Duration::from_secs(4)); // topbar may already have been started by its own Run entry
     set_wallpaper();
-    // no bar yet (its logon task is gone in user mode): start it and its hotkey helper from our folder, with our normal rights
-    if !bar_up() { log(&format!("topbar spawn -> {:?}", quiet(find_exe("topbar.exe")).spawn().map(|_| ()))); }
+    // no bar yet: start it and its hotkey helper
+    if !bar_up() { start_bar(); }
     let hotkeys = find_exe("reshell.exe"); // lives in topbar's folder, not ours
     if hotkeys.exists() { log(&format!("reshell spawn -> {:?}", quiet(&hotkeys).spawn().map(|_| ()))); }
     // the supervisor runs on its own thread; this one owns the hotkeys (RegisterHotKey needs the thread's message loop)
     thread::spawn(supervise);
     hotkey_loop();
+}
+
+/// Starts one autostart entry. An .exe is started the way Explorer starts a Run value: CreateProcess on the exe, the rest of the
+/// line as its arguments. Through `cmd /c start` an unquoted path with spaces ran "C:\Program", and & or | in the value were
+/// commands for cmd. Shortcuts, scripts and anything else still go through start (Startup folder entries are quoted paths).
+fn launch(c: &str) {
+    let r = match split_command(c) {
+        Some((exe, rest)) => { let mut p = quiet(exe); if !rest.is_empty() { p.raw_arg(rest); } p.spawn() }
+        None => quiet("cmd").raw_arg(format!("/c start \"\" {c}")).creation_flags(NO_WINDOW).spawn(),
+    };
+    log(&format!("start {c} -> {:?}", r.map(|_| ())));
 }
 
 /// Win+D (show desktop) and Win+E (file manager) for sessions where Explorer is not the shell. Never returns.
@@ -333,7 +351,7 @@ fn supervise() {
         if misses >= 6 { // ~6 s: the loop ticks every second now
             if since.elapsed() > Duration::from_secs(120) { (starts, since) = (0, Instant::now()); }
             starts += 1;
-            if starts > 3 || quiet(find_exe("topbar.exe")).spawn().is_err() {
+            if starts > 3 || !start_bar() {
                 // topbar will not stay up: hand the session to explorer so the user is never left with nothing (and the windows
                 // the bar hid for its own desktops come back: Explorer cannot reach them)
                 let _ = quiet(find_exe("topbar.exe")).args(GIVE_BACK).creation_flags(NO_WINDOW).status();
@@ -378,33 +396,121 @@ impl DesktopPolicy {
 
 /// Ends the Explorer that runs as the shell (started without arguments). Folder windows (started with a path) and the COM
 /// host (`/factory ... -Embedding`) are other explorer.exe processes and keep running.
-fn kill_shell_explorer() {
+fn kill_shell_explorer() -> bool {
     let n = winrust_common::proc::kill_shell_explorers();
     log(&format!("explorer shell stopped: {n}"));
+    n > 0
 }
 
 /// How long after the overlay starts Explorer may be ended even without the markers below: newer Windows builds (26300)
 /// no longer write them, and the overlay then waited forever. Explorer gets through the autostart well within this.
 const AUTOSTART_GRACE: Duration = Duration::from_secs(90);
 
-/// How long Explorer must have started no new program before it may go. It starts the autostart one program at a time,
-/// about a second apart (up to 4 s between the Run keys and the Startup folder on a Windows 10 PC).
-const AUTOSTART_QUIET: Duration = Duration::from_secs(8);
+/// How long Explorer must have started no new program before it may go. It starts the autostart one program at a time and
+/// waits up to 30 s for each GUI app to become idle (`WaitForInputIdle`), so a shorter pause does not mean the pass is over:
+/// 35 s covers that wait and the gap between the Run keys and the Startup folder (#1296).
+const AUTOSTART_QUIET: Duration = Duration::from_secs(35);
 
-/// True once Explorer has begun this session's Run keys and Startup folder. The overlay starts at logon (a scheduled task),
-/// before Explorer gets to them: ending Explorer earlier would lose the user's autostart apps. Explorer writes each marker
-/// just before its pass, not after it (StartupHasBeenRun 30 ms before the first Startup folder app), so a marker alone
-/// does not mean the programs are running: `may_end_explorer` also waits until Explorer stops starting new ones.
-fn startup_run() -> bool {
+/// Explorer's key for this session, under HKCU.
+fn session_info() -> String {
     let mut sid = 0;
     unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut sid) };
-    let k = format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{sid}");
-    // read in place: this runs every 3 s during logon (it started two reg.exe processes each time)
-    ["RunStuffHasBeenRun", "StartupHasBeenRun"].iter().all(|n| winrust_common::reg::exists(&format!(r"{k}\{n}"), None))
+    format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{sid}")
 }
 
-/// What Explorer's autostart should leave running: the exe names (lowercase) of the entries we can recognise, and how many
-/// we cannot (Startup folder shortcuts, scripts, URIs).
+fn session_value(name: &str) -> bool {
+    winrust_common::reg::exists(&format!(r"HKCU\{}\{name}", session_info()), None)
+}
+
+/// Writes a volatile key in this session's Explorer key: it must be gone at the next sign-in.
+fn mark_session_value(name: &str) {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_VOLATILE, RegCloseKey, RegCreateKeyExW};
+    let key = wide(&format!(r"{}\{name}", session_info()));
+    let mut h = ptr::null_mut();
+    let rc = unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, ptr::null(), REG_OPTION_VOLATILE, KEY_WRITE, ptr::null(), &mut h, ptr::null_mut()) };
+    if rc == 0 { unsafe { RegCloseKey(h) }; } else { log(&format!("session marker {name} not written: {rc}")); }
+}
+
+/// Our own marker, written after the overlay has ended Explorer and started what it missed. A later overlay start in the same
+/// session must not reopen programs the user closed.
+const HANDLED: &str = "WinRustAutostartDone";
+
+/// True once Explorer has begun this session's Run keys and Startup folder. Explorer writes each marker just before its pass,
+/// not after it (StartupHasBeenRun 30 ms before the first Startup folder app), so the markers say nothing about the programs
+/// running: they only tell, at our start, whether Explorer had already got that far.
+fn startup_run() -> bool {
+    // read in place: it started two reg.exe processes each time
+    ["RunStuffHasBeenRun", "StartupHasBeenRun"].iter().all(|n| session_value(n))
+}
+
+/// Extracts the local target `.exe` path from a Windows `.lnk` (MS-SHLLINK) binary's LinkInfo block, if present.
+/// Combines LocalBasePath with CommonPathSuffix (preferring Unicode offsets when LinkInfoHeaderSize >= 0x24).
+fn parse_lnk_target(bytes: &[u8]) -> Option<String> {
+    const CLSID: [u8; 16] = [0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46];
+    let u16_le = |o: usize| bytes.get(o..o.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_le = |o: usize| bytes.get(o..o.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if u32_le(0)? != 0x4C || bytes.get(4..20)? != CLSID { return None; }
+    let flags = u32_le(0x14)?;
+    let mut pos = 76usize;
+    if flags & 0x01 != 0 {
+        let id_len = u16_le(pos)? as usize;
+        pos = pos.checked_add(2)?.checked_add(id_len)?;
+    }
+    if flags & 0x02 == 0 { return None; }
+    let info_size = u32_le(pos)? as usize;
+    let hdr_size = u32_le(pos.checked_add(4)?)? as usize;
+    let info_flags = u32_le(pos.checked_add(8)?)?;
+    if hdr_size < 0x1C || info_size < hdr_size || info_flags & 1 == 0 { return None; }
+    let info_end = pos.checked_add(info_size)?.min(bytes.len());
+    let read_utf16 = |off_field: usize| -> Option<String> {
+        let off = u32_le(pos.checked_add(off_field)?)? as usize;
+        let start = pos.checked_add(off)?;
+        if off == 0 || start >= info_end { return None; }
+        let units: Vec<u16> = bytes[start..info_end]
+            .as_chunks::<2>().0.iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .take_while(|&u| u != 0)
+            .collect();
+        Some(String::from_utf16_lossy(&units))
+    };
+    let read_ansi = |off_field: usize| -> Option<String> {
+        let off = u32_le(pos.checked_add(off_field)?)? as usize;
+        let start = pos.checked_add(off)?;
+        if off == 0 || start >= info_end { return None; }
+        let slice = &bytes[start..info_end];
+        let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
+        Some(String::from_utf8_lossy(&slice[..end]).into_owned())
+    };
+    let join_suffix = |mut base: String, suffix: Option<String>| -> String {
+        if let Some(s) = suffix.filter(|s| !s.is_empty()) {
+            if !base.ends_with(['\\', '/']) && !s.starts_with(['\\', '/']) {
+                base.push('\\');
+            }
+            base.push_str(&s);
+        }
+        base
+    };
+    let path = if hdr_size >= 0x24 {
+        read_utf16(0x1C).map(|b| join_suffix(b, read_utf16(0x20)))
+    } else {
+        None
+    };
+    // shortcut: ANSI LinkInfo without Unicode offsets is read as lossy UTF-8; non-ASCII Windows shortcuts normally write Unicode offsets
+    let path = path.or_else(|| read_ansi(0x10).map(|b| join_suffix(b, read_ansi(0x18))))?;
+    path.to_ascii_lowercase().ends_with(".exe").then_some(path)
+}
+
+/// Reads the target exe file name (lowercase) of a `.lnk` shortcut, if it points to a local `.exe`.
+fn lnk_target_name(cmd: &str) -> Option<String> {
+    let raw = cmd.trim().trim_matches('"');
+    if !raw.to_ascii_lowercase().ends_with(".lnk") { return None; }
+    let bytes = std::fs::read(raw).ok()?;
+    let target = parse_lnk_target(&bytes)?;
+    target.rsplit(['\\', '/']).next().filter(|n| !n.is_empty()).map(str::to_lowercase)
+}
+
+/// What Explorer's autostart should leave running: the exe names (lowercase) of the entries we can recognise (also a Startup
+/// folder shortcut to a local exe), and how many we cannot (scripts, URIs, Store shortcuts).
 fn expected_autostart(list: &[String]) -> (Vec<String>, usize) {
     // Script hosts and command shells run their script and quit at once: waiting for them to stay up would hold Explorer
     // until the grace time when Explorer writes no session markers.
@@ -419,7 +525,7 @@ fn expected_autostart(list: &[String]) -> (Vec<String>, usize) {
                 let app = c[i + "--processstart".len()..].trim_start().trim_start_matches('"');
                 app.split(['"', ' ']).next().filter(|a| a.to_lowercase().ends_with(".exe")).map(str::to_lowercase)
             } else {
-                exe_path(c).and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().to_lowercase()))
+                exe_path(c).and_then(|p| std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().to_lowercase())).or_else(|| lnk_target_name(c))
             }?;
             (!transient(&name)).then_some(name)
         })
@@ -428,18 +534,43 @@ fn expected_autostart(list: &[String]) -> (Vec<String>, usize) {
     (exes, untracked)
 }
 
-/// The expected exes that are not running yet.
-fn missing_autostart<'a>(expected: &'a [String], running: &[(u32, String)]) -> Vec<&'a str> {
-    expected.iter().filter(|e| !running.iter().any(|(_, n)| n.eq_ignore_ascii_case(e))).map(String::as_str).collect()
+/// Remembers every process seen running: a helper that starts and quits, or a program the user closed, stays counted as started.
+fn record_running(seen: &mut HashSet<String>, running: &[(u32, String)]) {
+    seen.extend(running.iter().map(|(_, n)| n.to_lowercase()));
 }
 
-/// Explorer may go once it has started the autostart: its markers say so (older builds), or every program we expect is
-/// running and Explorer had its startup delay (~10 s; 30 s when there are entries we cannot watch, such as Startup
-/// folder shortcuts, which it runs in the same pass), or the grace time ran out (an app that starts and quits at once).
-/// In every case Explorer must have started nothing new for `quiet`: ending it in the middle of a pass loses the rest (#159).
-fn may_end_explorer(markers: bool, since_start: Duration, all_running: bool, untracked: usize, quiet: Duration) -> bool {
+/// The expected exes that have not been seen running.
+fn missing_autostart<'a>(expected: &'a [String], seen: &HashSet<String>) -> Vec<&'a str> {
+    expected.iter().filter(|e| !seen.contains(e.as_str())).map(String::as_str).collect()
+}
+
+/// Explorer may go once every program we expect is running and Explorer had its startup delay (~10 s; 30 s when there are
+/// entries we cannot watch, such as Startup folder shortcuts, which it runs in the same pass), or the grace time ran out (an
+/// app that starts and quits at once). Its markers do not end the wait: it writes them before its pass. In every case it
+/// must have started nothing new for `quiet`: ending it in the middle of a pass loses the rest (#159, #1296).
+fn may_end_explorer(since_start: Duration, all_running: bool, untracked: usize, quiet: Duration) -> bool {
     let settle = Duration::from_secs(if untracked > 0 { 30 } else { 15 });
-    quiet >= AUTOSTART_QUIET && (markers || since_start >= AUTOSTART_GRACE || (all_running && since_start >= settle))
+    quiet >= AUTOSTART_QUIET && (since_start >= AUTOSTART_GRACE || (all_running && since_start >= settle))
+}
+
+/// Whether to start, after ending Explorer, what it did not: the first time this session, and only when it had not finished
+/// its pass before we came (no markers yet at our start, or it started something while we watched).
+fn fallback_allowed(handled: bool, markers_at_start: bool, explorer_started: bool) -> bool {
+    !handled && (!markers_at_start || explorer_started)
+}
+
+/// The autostart entries with a recognisable exe that was never seen running. Entries without one are left out: they could start twice.
+fn fallback_commands(list: &[String], seen: &HashSet<String>, relaunch: bool) -> Vec<String> {
+    if !relaunch {
+        return vec![];
+    }
+    list.iter()
+        .filter(|c| {
+            let (exe, _) = expected_autostart(std::slice::from_ref(*c));
+            !exe.is_empty() && !missing_autostart(&exe, seen).is_empty()
+        })
+        .cloned()
+        .collect()
 }
 
 /// When Explorer last started a program: `kids` are its children now, `seen` the ones of the last look. Returns the
@@ -474,7 +605,10 @@ fn overlay() {
     }
     if replace { watch_stray_windows(); } // Explorer is ended below: keep its dialogs on screen (#191)
     let wp = thread::spawn(wallpaper_bmp); // the BMP the desktop window paints; the system wallpaper stays Explorer's
-    if !bar_up() { log(&format!("topbar spawn -> {:?}", quiet(find_exe("topbar.exe")).spawn().map(|_| ()))); }
+    // the colour filter came up some 30 s after sign-in with the rest of the Run keys (or never, when Explorer went first):
+    // started here at once. The helper allows one copy a session, so the Run key's later start quits.
+    if let Some(c) = night_light_cmd(&reg::values(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"), &reg::values(&format!(r"HKCU\{APPROVED}\Run"))) { launch(&c); }
+    if !bar_up() { start_bar(); }
     // Win+I / Win+E / Win+D live in reshell: its Run entry may be missing (another account's HKCU), and without it Explorer's own Win+I
     // fails once the shell is gone. A second copy exits at once (one hook per session).
     let hk = find_exe("reshell.exe");
@@ -500,11 +634,16 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
     let (mut starts, mut misses, mut dmiss, mut stable, mut killed, mut orphan) = (0, 0, 0, 0, false, 0);
     let (began, mut started_at) = (Instant::now(), Instant::now());
     // newer builds write no markers: watch for the autostart programs themselves instead of always waiting the full grace
-    let (expected, untracked) = if replace { expected_autostart(&autostart()) } else { (vec![], 0) };
+    let list = if replace { autostart() } else { vec![] };
+    let (expected, untracked) = expected_autostart(&list);
+    let handled = replace && session_value(HANDLED);
+    let markers_at_start = replace && startup_run();
     if replace { log(&format!("autostart to wait for: {} exe(s) {:?}, {} other entr(ies)", expected.len(), expected, untracked)); }
     // what the shell Explorer has started so far, and when it last started something (Startup folder shortcuts and Store
     // apps' startup tasks are its children too, even though we cannot name them in advance)
-    let (mut kids, mut last) = (vec![], began);
+    // (what runs already is not a start: `last` moves only when a new child shows up)
+    let (mut kids, mut last) = (if replace { winrust_common::proc::children(&winrust_common::proc::shell_explorers()) } else { vec![] }, began);
+    let mut seen = HashSet::new();
     loop {
         thread::sleep(Duration::from_secs(3));
         // native desktop: the desktop is Explorer's, so it is brought back when it is gone (not at once: it may be restarting)
@@ -515,12 +654,22 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
         if replace && !killed {
             // both our surfaces must be on screen before the system's one goes away
             stable = if bar_up() && up() { stable + 1 } else { 0 };
-            let missing = missing_autostart(&expected, &winrust_common::proc::list());
+            record_running(&mut seen, &winrust_common::proc::list());
+            let missing = missing_autostart(&expected, &seen);
             last = last_start(&mut kids, winrust_common::proc::children(&winrust_common::proc::shell_explorers()), last, Instant::now());
-            if stable >= 3 && may_end_explorer(startup_run(), began.elapsed(), missing.is_empty(), untracked, last.elapsed()) {
+            if stable >= 3 && may_end_explorer(began.elapsed(), missing.is_empty(), untracked, last.elapsed()) {
                 log(&format!("autostart done (markers: {}, after {} s, last start {} s ago, not running: {:?})", startup_run(), began.elapsed().as_secs(), last.elapsed().as_secs(), missing));
-                kill_shell_explorer();
                 killed = true;
+                // Explorer may have been waiting in the middle of its pass: what it never reached is started here
+                if kill_shell_explorer() {
+                    let relaunch = fallback_allowed(handled, markers_at_start, last != began);
+                    record_running(&mut seen, &winrust_common::proc::list());
+                    for c in fallback_commands(&list, &seen, relaunch) {
+                        log(&format!("autostart fallback: {c}"));
+                        launch(&c);
+                    }
+                    mark_session_value(HANDLED);
+                }
             }
         }
         // after we ended Explorer, a shell Explorer is back only because Settings needs it (common/src/settings.rs ends our
@@ -551,7 +700,7 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
         if misses < 2 { continue; }
         starts += 1;
         started_at = Instant::now();
-        if starts > 3 || quiet(find_exe("topbar.exe")).spawn().is_err() {
+        if starts > 3 || !start_bar() {
             // the bar will not stay up: give the system's taskbar (and, if we ended it, Explorer) back and stop, with every
             // window the bar hid for its own desktops shown
             let _ = quiet(find_exe("topbar.exe")).args(GIVE_BACK).creation_flags(NO_WINDOW).status();
@@ -656,24 +805,37 @@ mod tests {
         let _ = std::fs::remove_file(dst);
     }
     #[test]
-    fn ends_explorer_on_markers_or_after_grace() {
-        let (s, q) = (Duration::from_secs, Duration::from_secs(8)); // q: Explorer has started nothing new for 8 s
-        assert!(may_end_explorer(true, s(9), false, 0, q));
-        assert!(!may_end_explorer(false, s(30), false, 0, q)); // something still missing
-        assert!(may_end_explorer(false, s(90), false, 3, q)); // grace over, whatever is missing
+    fn ends_explorer_after_the_pass_or_grace() {
+        let (s, q) = (Duration::from_secs, Duration::from_secs(35)); // q: Explorer has started nothing new for 35 s
+        assert!(!may_end_explorer(s(40), false, 0, q)); // apps are still missing: only the grace time ends the wait
+        assert!(may_end_explorer(s(90), false, 0, q)); // grace over, whatever is missing
+        assert!(may_end_explorer(s(90), false, 3, q));
         // everything we watch is running: after Explorer's startup delay, longer with shortcuts we cannot watch
-        assert!(!may_end_explorer(false, s(9), true, 0, q));
-        assert!(may_end_explorer(false, s(15), true, 0, q));
-        assert!(!may_end_explorer(false, s(20), true, 1, q));
-        assert!(may_end_explorer(false, s(30), true, 1, q));
+        assert!(!may_end_explorer(s(9), true, 0, q));
+        assert!(may_end_explorer(s(15), true, 0, q));
+        assert!(!may_end_explorer(s(20), true, 1, q));
+        assert!(may_end_explorer(s(30), true, 1, q));
     }
     #[test]
     fn waits_while_explorer_still_starts_programs() {
-        // #159: the markers are written before Explorer starts the programs; ending it then lost the rest of the pass
-        let recent = Duration::from_secs(2);
-        assert!(!may_end_explorer(true, Duration::from_secs(20), true, 0, recent));
-        assert!(!may_end_explorer(false, Duration::from_secs(90), false, 0, recent));
-        assert!(!may_end_explorer(false, Duration::from_secs(30), true, 1, recent));
+        // #159, #1296: Explorer writes its markers before the Run entries and can wait 30 s for one app to become idle
+        let s = Duration::from_secs;
+        assert!(!may_end_explorer(s(20), true, 0, s(2)));
+        assert!(!may_end_explorer(s(90), false, 0, s(2)));
+        assert!(!may_end_explorer(s(40), true, 0, s(30)), "the slowest wait of Explorer's pass");
+        assert!(may_end_explorer(s(40), true, 0, s(35)));
+    }
+    #[test]
+    fn starts_what_explorer_never_reached_once_a_session() {
+        use super::{fallback_allowed, fallback_commands};
+        let list = [r"C:\a\x.exe".to_string(), r"C:\b\y.exe /bg".to_string(), r#""C:\Startup\z.lnk""#.to_string(), "script.bat".to_string()];
+        let seen = std::collections::HashSet::from(["x.exe".to_string()]);
+        assert_eq!(fallback_commands(&list, &seen, true), [r"C:\b\y.exe /bg".to_string()]);
+        assert!(fallback_commands(&list, &seen, false).is_empty());
+        assert!(fallback_allowed(false, false, false)); // sign-in, before Explorer's pass
+        assert!(fallback_allowed(false, true, true)); // Explorer was in the middle of its pass
+        assert!(!fallback_allowed(true, false, true)); // already handled this session
+        assert!(!fallback_allowed(false, true, false)); // Explorer had finished before we started
     }
     #[test]
     fn notices_each_program_explorer_starts() {
@@ -690,9 +852,13 @@ mod tests {
         let list = [r#""C:\a b\Steam.exe" -silent"#.to_string(), r"C:\d\y.exe /background".to_string(), r#""C:\Users\u\Startup\x.lnk""#.to_string()];
         let (exes, untracked) = super::expected_autostart(&list);
         assert_eq!((exes.clone(), untracked), (vec!["steam.exe".to_string(), "y.exe".to_string()], 1));
-        let running = [(1, "STEAM.EXE".to_string()), (2, "explorer.exe".to_string())];
-        assert_eq!(super::missing_autostart(&exes, &running), ["y.exe"]);
-        assert!(super::missing_autostart(&exes, &[(1, "steam.exe".into()), (3, "y.exe".into())]).is_empty());
+        let mut seen = std::collections::HashSet::new();
+        super::record_running(&mut seen, &[(1, "STEAM.EXE".to_string()), (2, "explorer.exe".to_string())]);
+        assert_eq!(super::missing_autostart(&exes, &seen), ["y.exe"]);
+        super::record_running(&mut seen, &[(3, "y.exe".to_string())]);
+        // a helper that quit again before the next look stays counted as started: the fallback must not start it twice
+        super::record_running(&mut seen, &[(2, "explorer.exe".to_string())]);
+        assert!(super::missing_autostart(&exes, &seen).is_empty());
         // Squirrel: the app it starts, not Update.exe
         let sq = [r#"C:\Users\u\AppData\Local\Discord\Update.exe --processStart Discord.exe"#.to_string(), r#""C:\S\Update.exe" --processStart "slack.exe" --process-start-args "--startup""#.to_string()];
         assert_eq!(super::expected_autostart(&sq).0, ["discord.exe", "slack.exe"]);
@@ -723,11 +889,53 @@ mod tests {
         assert_eq!(super::parse_run_named(&[sz("Steam Client", 1, "\"C:\\s\\steam.exe\" -silent")]), [("Steam Client".to_string(), "\"C:\\s\\steam.exe\" -silent".to_string())]);
     }
     #[test]
+    fn the_night_light_starts_only_when_on_and_not_disabled() {
+        let sz = |n: &str, s: &str| (n.to_string(), 1u32, s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+        let cmd = r#""C:\Program Files\rust-settings\rust-settings.exe" --nightlight"#;
+        let run = [sz("Steam", "x.exe"), sz("WinRustNightLight", cmd)];
+        assert_eq!(super::night_light_cmd(&run, &[]).as_deref(), Some(cmd));
+        assert_eq!(super::night_light_cmd(&run, &[("WinRustNightLight".to_string(), 3, vec![3, 0, 0, 0])]), None, "off in Task Manager");
+        assert_eq!(super::night_light_cmd(&[sz("WinRustNightLight", "")], &[]), None, "the filter is off");
+    }
+    #[test]
     fn reads_task_managers_disabled_entries() {
         let b = |n: &str, d: &[u8]| (n.to_string(), 3u32, d.to_vec());
         let out = [b("Discord", &[3, 0, 0, 0, 0x6A]), b("OneDrive", &[2, 0, 0, 0]), b("Spotify Web", &[7, 0, 0, 0, 0xFF]), b("Odd", &[6]), b("Junk", &[]), ("Sz".into(), 1, vec![3, 0])];
         let off = super::parse_disabled(&out);
         assert!(off.contains("discord") && off.contains("spotify web"));
         assert!(!off.contains("onedrive") && !off.contains("odd") && !off.contains("junk"));
+    }
+    #[test]
+    fn parses_lnk_target_exe_from_link_info() {
+        const CLSID: [u8; 16] = [0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46];
+        // ANSI LocalBasePath + CommonPathSuffix
+        let base = b"C:\\Program Files\\FxSound LLC\\FxSound\0";
+        let suffix = b"FxSound.exe\0";
+        let mut buf = vec![0u8; 76];
+        buf[0..4].copy_from_slice(&76u32.to_le_bytes());
+        buf[4..20].copy_from_slice(&CLSID);
+        buf[0x14..0x18].copy_from_slice(&0x02u32.to_le_bytes());
+        let hdr_size = 0x1Cu32;
+        let suffix_off = hdr_size + base.len() as u32;
+        let info_size = suffix_off + suffix.len() as u32;
+        buf.extend_from_slice(&info_size.to_le_bytes());
+        buf.extend_from_slice(&hdr_size.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes()); // VolumeIDAndLocalBasePath
+        buf.extend_from_slice(&0u32.to_le_bytes()); // VolumeIDOffset
+        buf.extend_from_slice(&hdr_size.to_le_bytes()); // LocalBasePathOffset
+        buf.extend_from_slice(&0u32.to_le_bytes()); // CommonNetworkRelativeLinkOffset
+        buf.extend_from_slice(&suffix_off.to_le_bytes()); // CommonPathSuffixOffset
+        buf.extend_from_slice(base);
+        buf.extend_from_slice(suffix);
+        assert_eq!(super::parse_lnk_target(&buf).as_deref(), Some(r"C:\Program Files\FxSound LLC\FxSound\FxSound.exe"));
+        // a Startup folder shortcut is waited for by the program it starts
+        let lnk = std::env::temp_dir().join(format!("rs-shell-lnk-{}.lnk", std::process::id()));
+        std::fs::write(&lnk, &buf).unwrap();
+        assert_eq!(super::expected_autostart(&[format!("\"{}\"", lnk.display())]), (vec!["fxsound.exe".to_string()], 0));
+        let _ = std::fs::remove_file(lnk);
+        let mut bad = buf.clone();
+        bad[4] = 0xFF;
+        assert_eq!(super::parse_lnk_target(&bad), None);
+        assert_eq!(super::parse_lnk_target(b"not a lnk"), None);
     }
 }

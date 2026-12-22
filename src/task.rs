@@ -85,6 +85,10 @@ pub fn run(name: &str) -> Result<(), String> {
     unsafe { root()?.GetTask(&BSTR::from(name)).and_then(|t| t.Run(&VARIANT::default())) }.map(|_| ()).map_err(|e| format!("task {name}: {e}"))
 }
 
+pub fn exists(name: &str) -> bool {
+    root().is_ok_and(|f| unsafe { f.GetTask(&BSTR::from(name)) }.is_ok())
+}
+
 /// Removes a task; a missing one is not an error worth reporting (callers ignore the result).
 pub fn delete(name: &str) -> Result<(), String> {
     unsafe { root()?.DeleteTask(&BSTR::from(name), 0) }.map_err(|e| format!("task {name}: {e}"))

@@ -10,9 +10,7 @@ const SUB_VIDEO: &str = "7516b95f-f776-4464-8c53-06167f40cc99";
 const LAUNCHERS: &[&str] = &["steam", "steamwebhelper", "Discord", "EpicGamesLauncher", "Battle.net", "RiotClientServices", "GalaxyClient", "EADesktop", "Origin"];
 
 fn hz_file() -> PathBuf {
-    let dir = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("reshell");
-    let _ = fs::create_dir_all(&dir);
-    dir.join("saver_hz.txt")
+    crate::data_dir().join("saver_hz.txt")
 }
 
 /// The power plan that was active before the saver, so 'off' gives that one back (not always Balanced).
@@ -95,9 +93,9 @@ pub fn recover() {
     }
 }
 
+/// The GUID on a line of powercfg's output, found by its shape: the label before it is translated.
 fn guid_in(s: &str) -> Option<String> {
-    let i = s.find("GUID:")? + 5;
-    s[i..].split_whitespace().next().map(str::to_owned)
+    s.split_whitespace().find(|w| is_guid(w)).map(str::to_owned)
 }
 
 fn is_guid(s: &str) -> bool {
@@ -160,7 +158,10 @@ pub fn run(on: bool) -> i32 {
 mod tests {
     #[test]
     fn parses_guid() {
-        assert_eq!(super::guid_in("Power Scheme GUID: abc-123  (SuperSaver)").as_deref(), Some("abc-123"));
+        // the label is translated (and has no "GUID:" in Russian): the GUID is told by its shape
+        for line in [format!("Power Scheme GUID: {}  (SuperSaver)", super::BALANCED), format!("GUID схемы питания: {}  (SuperSaver)", super::BALANCED)] {
+            assert_eq!(super::guid_in(&line).as_deref(), Some(super::BALANCED), "{line}");
+        }
         assert_eq!(super::guid_in("nothing"), None);
         assert!(super::is_guid(super::BALANCED));
         assert!(!super::is_guid("381b4222-f694-41f0-9685-ff5bb260df2e & calc"));

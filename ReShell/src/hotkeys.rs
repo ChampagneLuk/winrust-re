@@ -59,10 +59,11 @@ fn open_settings() {
     winrust_common::settings::open("ms-settings:");
 }
 
-/// What Win+<key> does here instead of in Explorer.
-fn win_action(vk: u32) -> Option<fn()> {
+/// What Win+<key> does here instead of in Explorer. Win+E only while our file manager replaces Explorer (`file_manager`,
+/// asked for that key alone): without it the key is left to Windows or to another file manager's own integration.
+fn win_action(vk: u32, file_manager: impl FnOnce() -> bool) -> Option<fn()> {
     match vk {
-        0x45 => Some(open_files),                        // E
+        0x45 => file_manager().then_some(open_files as fn()), // E
         0x44 => Some(winrust_common::desktop::toggle),   // D
         0x49 => Some(open_settings),                     // I
         _ => None,
@@ -97,7 +98,7 @@ unsafe extern "system" fn hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if (w == WM_KEYUP as usize || w == WM_SYSKEYUP as usize) && HELD.load(Relaxed) == k.vkCode {
             HELD.store(0, Relaxed); // also when Win was let go first
         }
-        if let (Some(act), true) = (win_action(k.vkCode), win && k.flags & LLKHF_INJECTED == 0) {
+        if win && k.flags & LLKHF_INJECTED == 0 && let Some(act) = win_action(k.vkCode, || winrust_common::replacement_file_manager().is_some()) {
             // swallow it so Explorer's own handler (if it still answers) does not act as well
             if w == WM_KEYDOWN as usize && HELD.swap(k.vkCode, Relaxed) != k.vkCode {
                 send(&[tap(0xE8, false), tap(0xE8, true)]); // Win release must not open Start
@@ -134,6 +135,13 @@ pub fn run() -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn win_e_is_ours_only_with_our_file_manager_in_place_of_explorer() {
+        assert!(super::win_action(0x45, || false).is_none(), "left to Windows");
+        assert!(super::win_action(0x45, || true).is_some());
+        assert!(super::win_action(0x44, || false).is_some() && super::win_action(0x49, || false).is_some());
+    }
+
     #[test]
     fn finds_index() {
         let ids = [[1u8; 16], [2; 16], [3; 16]].concat();

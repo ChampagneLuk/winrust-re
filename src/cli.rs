@@ -45,9 +45,37 @@ fn install_preview(args: Result<Vec<&str>, ()>, say: &mut dyn FnMut(&str)) -> i3
 //   plugin-launcher uninstall <plugin>
 //   plugin-launcher rollback --yes
 //   plugin-launcher autoupdate               (what the WinRust-update task runs as SYSTEM: src/update; does nothing while switched off)
+//   plugin-launcher autoupdate now           (a person's check, switch or not: the question and the answer in message boxes)
 //   plugin-launcher autoupdate on|off        (the switch: HKLM\...\Uninstall\WinRust\AutoUpdate, and the task enabled or disabled to match)
 // Exit code 0 = done, 1 = failed, 2 = bad arguments or --yes missing. Run it from an elevated terminal: the manifest
 // demands admin, and from a normal one Windows opens a separate elevated console whose output is lost.
+
+/// The Windows session this process runs in: 0 is where services and the SYSTEM task run, with no one to see a box.
+fn session() -> u32 {
+    let mut id = 0;
+    unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut id) };
+    id
+}
+
+/// A plain `autoupdate` while the switch is off is a person asking (the task is disabled then, and runs in session 0 anyway).
+fn asks_in_boxes(enabled: bool, session: u32) -> bool {
+    !enabled && session != 0
+}
+
+/// The check a person asked for: the caller has no console, so the question and the answer are message boxes.
+fn check_now_in_boxes() -> Result<String, String> {
+    let show = |text: &str, flags| unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("WinRust").as_ptr(), flags | MB_SETFOREGROUND) };
+    let r = check_now(|new| {
+        let old = installed().unwrap_or_else(|| current().into());
+        let ask = tf!("Доступна версия WinRust {new} (установлена {old}). Обновить?", "WinRust {new} is available ({old} is installed). Update?", ja: "WinRust {new} が利用できます (インストール済み: {old})。更新しますか?", pt: "O WinRust {new} está disponível (instalado: {old}). Atualizar?", zh: "WinRust {new} 可用（已安装 {old}）。要更新吗？");
+        show(&ask, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES
+    });
+    match &r {
+        Ok(m) => show(m, MB_OK | MB_ICONINFORMATION),
+        Err(e) => show(e, MB_OK | MB_ICONWARNING),
+    };
+    r
+}
 
 pub(crate) fn cli(args: &[String]) -> i32 {
     // A windows-subsystem exe has no console of its own: use stdout if the caller redirected it (pipe, file),
@@ -157,7 +185,12 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             Some(i) if !(PLUGINS[i].installed)() => return { say(&tf!("{n} не установлен", "{n} is not installed", ja: "{n} はインストールされていません", pt: "{n} não está instalado", zh: "{n} 未安装")); 0 },
             Some(i) => uninstall_plugin(i),
         },
+        // Settings > "Check now": `now`, or (the bar's way) a plain `autoupdate` from a person's session while the switch is off,
+        // which used to do nothing at all
+        ["autoupdate", "now"] => check_now_in_boxes(),
+        ["autoupdate"] if asks_in_boxes(autoupdate_enabled(), session()) => check_now_in_boxes(),
         ["autoupdate"] => autoupdate(),
+        ["autoupdate", "apply"] => autoupdate_apply(), // for the updater itself, after it has swapped WinRust.exe
         ["autoupdate", "on"] => set_autoupdate(true),
         ["autoupdate", "off"] => set_autoupdate(false),
         ["rollback"] if yes => rollback(),
@@ -173,6 +206,13 @@ pub(crate) fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_check_by_a_person_with_the_switch_off_is_answered() {
+        assert!(asks_in_boxes(false, 1), "it used to exit silently");
+        assert!(!asks_in_boxes(false, 0), "no box in the services session");
+        assert!(!asks_in_boxes(true, 1));
+    }
 
     #[test]
     fn install_names_resolve_in_table_order_through_aliases() {
