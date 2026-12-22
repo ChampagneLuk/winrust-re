@@ -69,6 +69,7 @@ impl Tm {
                     let kinds: Vec<PerfKind> = self.perf_list().iter().map(|i| i.kind).collect();
                     if let Some(&k) = kinds.get((id - ID_PERF) as usize) {
                         self.perf_sel = k;
+                        self.perf_sc = Default::default(); // another device's card is read from its top
                         self.d.want_gpu_temp = matches!(k, PerfKind::Gpu(_)); // the temperature at once, not at the next tick
                     }
                 }

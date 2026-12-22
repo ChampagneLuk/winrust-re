@@ -1,6 +1,13 @@
 //! The window's events as `winrust-ui` hands them over (the App impl): clicks, drags, keys, the wheel, messages, the timer, closing.
 use super::*;
 
+impl Tm {
+    /// The scrollbar `id` of the parts that only scroll in a short window.
+    fn short_window_bar(&mut self, id: Id) -> Option<&mut Scroll> {
+        [(ID_SCROLL_SIDE, &mut self.side_sc), (ID_SCROLL_PERF, &mut self.perf_sc), (ID_SCROLL_PERF_LIST, &mut self.perf_list_sc)].into_iter().find(|(of, _)| id == scroll::bar_id(*of)).map(|(_, s)| s)
+    }
+}
+
 impl App for Tm {
     fn title(&self) -> String {
         t!("Диспетчер задач", "Task Manager", ja: "タスク マネージャー", pt: "Gerenciador de Tarefas", zh: "任务管理器").into()
@@ -66,6 +73,8 @@ impl App for Tm {
             scroll::bar_down(&mut self.set_sc, y, now);
         } else if id == scroll::bar_id(ID_SCROLL_INS) {
             scroll::bar_down(&mut self.ins_sc, y, now);
+        } else if let Some(s) = self.short_window_bar(id) {
+            scroll::bar_down(s, y, now);
         } else if let Some(ColItem::Grip(k)) = col_of(ID_COLS, id) {
             self.cols.grip_down(k, x);
         }
@@ -90,6 +99,8 @@ impl App for Tm {
             scroll::bar_drag(&mut self.set_sc, y, now);
         } else if id == scroll::bar_id(ID_SCROLL_INS) {
             scroll::bar_drag(&mut self.ins_sc, y, now);
+        } else if let Some(s) = self.short_window_bar(id) {
+            scroll::bar_drag(s, y, now);
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
             self.cols.grip_drag(x);
         }
@@ -113,6 +124,8 @@ impl App for Tm {
             scroll::bar_up(&mut self.set_sc);
         } else if id == scroll::bar_id(ID_SCROLL_INS) {
             scroll::bar_up(&mut self.ins_sc);
+        } else if let Some(s) = self.short_window_bar(id) {
+            scroll::bar_up(s);
         } else if matches!(col_of(ID_COLS, id), Some(ColItem::Grip(_))) {
             self.cols.grip_up();
             self.keep_widths();
@@ -140,13 +153,17 @@ impl App for Tm {
         }
         let now = now_ms();
         let p = cx.pointer;
+        if scroll::wheel(&mut self.side_sc, p, dy, 38.0, now) {
+            cx.invalidate();
+            return;
+        }
         match self.page {
             Page::Processes => scroll::wheel(&mut self.proc_sc, p, dy, ROW_H, now),
             Page::Users => scroll::wheel(&mut self.u_sc, p, dy, 56.0, now),
             Page::Boost => scroll::wheel(&mut self.speed_sc, p, dy, 60.0, now),
             Page::Settings => scroll::wheel(&mut self.set_sc, p, dy, 68.0, now),
             Page::Insights => scroll::wheel(&mut self.ins_sc, p, dy, 60.0, now),
-            Page::Performance => false,
+            Page::Performance => scroll::wheel(&mut self.perf_sc, p, dy, 70.0, now) || scroll::wheel(&mut self.perf_list_sc, p, dy, 74.0, now),
             _ => scroll::wheel(&mut self.list.scroll, p, dy, ROW_H, now),
         };
         cx.invalidate();
