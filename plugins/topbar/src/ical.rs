@@ -132,11 +132,11 @@ fn days_in(y: i64, m: i64) -> i64 {
     days_from_civil(next.0, next.1, 1) - days_from_civil(y, m, 1)
 }
 
-/// `20261126`, `20261126T143000`, `…Z`: the time, and whether it is a date alone. Years outside 1970–2100 are not read.
+/// `20261126`, `20261126T143000`, `…Z`: the time, and whether it is a date alone. Years outside 1601–2100 are not read.
 fn stamp(params: &str, value: &str) -> Option<(Stamp, bool)> {
     let v = value.trim();
     let (y, m, d) = (num(v, 0, 4)?, num(v, 4, 6)?, num(v, 6, 8)?);
-    if !(1970..=2100).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in(y, m) {
+    if !(1601..=2100).contains(&y) || !(1..=12).contains(&m) || d < 1 || d > days_in(y, m) {
         return None;
     }
     let day = days_from_civil(y, m, d) * DAY;
@@ -700,6 +700,12 @@ mod tests {
         assert_eq!(la("\"America/Los_Angeles\""), la("Pacific Standard Time"));
         // a zone nobody knows is the viewer's own clock
         assert_eq!(la("Mars/Olympus"), [(26, "09:00-10:00".to_string(), "x".to_string())]);
+    }
+
+    #[test]
+    fn birthdays_that_began_before_1970_come_every_year() {
+        let c = cal(&ev("DTSTART;VALUE=DATE:19650312\nRRULE:FREQ=YEARLY\nSUMMARY:born"));
+        assert_eq!(rows(&c, day(2026, 3, 1), day(2026, 3, 31)), [(12, "all".to_string(), "born".to_string())]);
     }
 
     #[test]
