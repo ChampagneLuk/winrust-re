@@ -457,7 +457,7 @@ fn free_name(dir: &std::path::Path, stem: &str, ext: &str) -> String {
 /// other formats from the DIB). A bare CF_BITMAP from a thread without a window was not something a Chromium-based app could
 /// paste. `png` is the file the picture was saved to, if it was.
 unsafe fn to_clipboard(bmp: HBITMAP, png: Option<&std::path::Path>) -> bool {
-    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, RegisterClipboardFormatW, SetClipboardData};
     use windows_sys::Win32::{Foundation::GlobalFree, System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock}};
     let global = |bytes: &[u8]| {
         let g = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
@@ -494,7 +494,7 @@ unsafe fn to_clipboard(bmp: HBITMAP, png: Option<&std::path::Path>) -> bool {
     };
     let _ = std::fs::remove_file(&temp);
     // the bar's window owns what is on the clipboard (opened with no window, Windows may refuse the data)
-    if OpenClipboard(BAR.load(Relaxed) as HWND) == 0 {
+    if !hist::open_clipboard(BAR.load(Relaxed) as HWND) {
         return false;
     }
     EmptyClipboard();

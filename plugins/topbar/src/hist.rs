@@ -277,13 +277,7 @@ pub(crate) fn read_done() {
 unsafe fn read() -> Option<Body> {
     let has = |f: u32| IsClipboardFormatAvailable(f) != 0;
     let (exclude, ignore, can) = (has(format("ExcludeClipboardContentFromMonitorProcessing")), has(format("Clipboard Viewer Ignore")), format("CanIncludeInClipboardHistory"));
-    // (another program may have it open for a moment)
-    if exclude || ignore || !(has(CF_UNICODETEXT) || has(CF_DIB)) || !(0..5).any(|i| {
-        if i > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-        OpenClipboard(std::ptr::null_mut()) != 0
-    }) {
+    if exclude || ignore || !(has(CF_UNICODETEXT) || has(CF_DIB)) || !open_clipboard(std::ptr::null_mut()) {
         return None;
     }
     let can = if has(can) { data(can, 64) } else { None };
@@ -301,6 +295,16 @@ unsafe fn read() -> Option<Body> {
     body
 }
 
+/// Opens the clipboard for `owner`: another program, or the history's reader, may have it open for a moment.
+pub(crate) unsafe fn open_clipboard(owner: HWND) -> bool {
+    (0..5).any(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        OpenClipboard(owner) != 0
+    })
+}
+
 /// Puts `bytes` on the clipboard as format `fmt`, in place of what is there.
 unsafe fn set_data(bar: HWND, fmt: u32, bytes: &[u8]) -> bool {
     let g = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
@@ -314,7 +318,7 @@ unsafe fn set_data(bar: HWND, fmt: u32, bytes: &[u8]) -> bool {
     }
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
     GlobalUnlock(g);
-    if OpenClipboard(bar) == 0 {
+    if !open_clipboard(bar) {
         GlobalFree(g);
         return false;
     }
