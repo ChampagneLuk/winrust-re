@@ -131,6 +131,8 @@ pub struct NotifyApp {
     pub id: String,
     pub name: String,
     pub mode: usize,
+    /// Its notifications that are in Windows' notification centre now.
+    pub waiting: usize,
 }
 
 /// One key of the consent store's `NonPackaged` folder as it stands in the registry: a desktop app's exe path with `#` for the
@@ -433,7 +435,10 @@ pub fn notify_rows() -> Vec<Group> {
     let rows = apps
         .into_iter()
         .map(|a| {
-            let sub = if all { names[a.mode.min(2)].to_string() } else { t!("Выключено для всех приложений", "Off for every app").to_string() };
+            let mut sub = if all { names[a.mode.min(2)].to_string() } else { t!("Выключено для всех приложений", "Off for every app").to_string() };
+            if all && a.waiting > 0 {
+                sub = tf!("{} · в центре: {}", "{} \u{b7} {} in the center", ja: "{} \u{b7} 通知センターに {} 件", pt: "{} \u{b7} {} na central", zh: "{} \u{b7} 通知中心里有 {} 条", sub, a.waiting);
+            }
             let mut l = Line::new(Row::Item(a.name.clone(), String::new(), Cmd::NotifyApp(a.id.clone()))).key(format!("na:{}", a.id)).subtitle(sub).tile(app_tile(&a.name)).tone(if a.mode >= 2 || !all { Tone::Faint } else { Tone::Dim });
             l.cur = Some(a.mode);
             l

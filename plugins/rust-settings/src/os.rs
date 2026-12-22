@@ -263,6 +263,8 @@ pub trait Os {
     fn flag(&self, f: &Flag) -> Option<bool>;
     fn flag_set(&self, f: &Flag, on: bool) -> bool;
     fn notify_apps(&self) -> Vec<NotifyApp>;
+    /// Counts each app's notifications in the centre, off the window's thread; `done` runs when a count changed.
+    fn notify_count(&self, done: Ping);
     fn notify_set(&self, id: &str, mode: usize) -> bool;
     fn consent(&self, cap: Cap) -> Consent;
     fn open_security(&self);
@@ -788,6 +790,9 @@ impl Os for Live {
     }
     fn notify_apps(&self) -> Vec<NotifyApp> {
         sysx::notify_apps()
+    }
+    fn notify_count(&self, done: Ping) {
+        sysx::notify_count(done);
     }
     fn notify_set(&self, id: &str, mode: usize) -> bool {
         sysx::notify_set(id, mode)

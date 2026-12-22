@@ -414,6 +414,39 @@ pub fn flag_set(f: &Flag, on: bool) -> bool {
 // ---------------------------------------------------------------------------------------------------------------------
 // notifications
 
+/// How many notifications of each app the notification centre holds, as `notify_count` last read them.
+static WAITING: std::sync::Mutex<Vec<(String, usize)>> = std::sync::Mutex::new(Vec::new());
+
+fn waiting(id: &str) -> usize {
+    WAITING.lock().ok().and_then(|w| w.iter().find(|w| w.0 == id).map(|w| w.1)).unwrap_or(0)
+}
+
+/// Counts them off the window's thread (`ToastNotificationHistory`, by each app's id: a question to Windows' notification
+/// service); only the number is kept. `done` runs when a count changed.
+pub fn notify_count(done: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        use windows::{UI::Notifications::ToastNotificationManager, core::HSTRING};
+        // SAFETY: COM on this worker.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let Ok(history) = ToastNotificationManager::History() else { return };
+        let now: Vec<(String, usize)> = sys::subkeys(HKEY_CURRENT_USER, NOC)
+            .into_iter()
+            .filter_map(|id| {
+                let n = history.GetHistoryWithId(&HSTRING::from(id.as_str())).and_then(|h| h.Size()).ok()?;
+                (n > 0).then_some((id, n as usize))
+            })
+            .collect();
+        let changed = WAITING.lock().is_ok_and(|mut w| {
+            let changed = *w != now;
+            *w = now;
+            changed
+        });
+        if changed {
+            done();
+        }
+    });
+}
+
 pub fn notify_apps() -> Vec<NotifyApp> {
     let mut v: Vec<NotifyApp> = sys::subkeys(HKEY_CURRENT_USER, NOC)
         .into_iter()
@@ -421,7 +454,7 @@ pub fn notify_apps() -> Vec<NotifyApp> {
         .map(|id| {
             let key = format!(r"{NOC}\{id}");
             let mode = if sys::dword(HKEY_CURRENT_USER, &key, "Enabled") == Some(0) { 2 } else { usize::from(sys::dword(HKEY_CURRENT_USER, &key, "ShowBanner") == Some(0)) };
-            NotifyApp { name: app_name(&id), id, mode }
+            NotifyApp { name: app_name(&id), waiting: waiting(&id), id, mode }
         })
         .collect();
     v.sort_by_key(|a| a.name.to_lowercase());

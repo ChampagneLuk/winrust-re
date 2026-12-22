@@ -542,6 +542,9 @@ impl Settings {
             if self.page == BT_PAGE {
                 o.bt_refresh(ping());
             }
+            if self.page == crate::NOTIFY_PAGE {
+                o.notify_count(ping());
+            }
             if self.page == 0 {
                 o.brightness_read(ping()); // the keys of a laptop change it too
             }

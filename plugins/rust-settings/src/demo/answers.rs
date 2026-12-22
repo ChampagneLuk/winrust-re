@@ -666,6 +666,7 @@ impl Os for Demo {
             true
         })
     }
+    fn notify_count(&self, _done: Ping) {}
     fn notify_apps(&self) -> Vec<NotifyApp> {
         self.with(|s| s.notify.clone())
     }

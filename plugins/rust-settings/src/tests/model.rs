@@ -235,3 +235,11 @@ fn use_winrust_defaults_opens_windows_page_of_our_program_and_writes_nothing() {
     s.reread();
     assert!(button(&s).is_none());
 }
+
+#[test]
+fn an_apps_line_says_how_many_of_its_notifications_wait_in_the_center() {
+    let (s, _d) = win("notify");
+    let sub = |key: &str| s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == key).unwrap().sub.clone();
+    assert!(sub("na:discord").contains("12"), "{}", sub("na:discord"));
+    assert!(!sub("na:spotify").contains('\u{b7}'), "none wait: only how it notifies");
+}

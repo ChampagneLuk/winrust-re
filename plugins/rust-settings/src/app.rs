@@ -420,6 +420,7 @@ impl Settings {
         let o = os();
         match i {
             0 => o.brightness_read(ping()),
+            crate::NOTIFY_PAGE => o.notify_count(ping()),
             NET_PAGE => o.wifi_scan(),
             // the protection state and the threat history are read off this thread, again each time the page opens
             crate::SECURITY_PAGE => {
