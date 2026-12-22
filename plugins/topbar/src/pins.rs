@@ -222,6 +222,9 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
     let starts: Vec<usize> = (0..blob.len().saturating_sub(HEAD.len())).filter(|&i| blob[i..i + HEAD.len()] == HEAD).collect();
     let dir = appdata_file("topbar-taskband");
     let _ = std::fs::create_dir_all(&dir);
+    if !real_dir(&appdata_file(""), &dir) {
+        return vec![]; // a junction in the way: nothing is deleted or written through it
+    }
     // copies from an earlier run: a pin removed in Windows since must not linger
     std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))).for_each(|e| {
         let _ = std::fs::remove_file(e.path());
@@ -400,10 +403,23 @@ pub(crate) unsafe fn unpin(i: usize) {
     }
     // only a file that is the pin itself: one from ImplicitAppShortcuts (a browser profile's) belongs to the browser
     let file = PathBuf::from(String::from_utf16_lossy(&p.lnk[..n]));
-    if pin_file_is_ours(&file, &[pin_dir(), appdata_file("topbar-taskband")]) {
+    if pin_file_is_ours(&file, &[pin_dir(), appdata_file("topbar-taskband")]) && file.parent().is_some_and(|d| real_dir(&appdata_file(""), d)) {
         let _ = std::fs::remove_file(file);
     }
     destroy_icon(p.icon);
+}
+
+/// Every folder of `dir` below `base` is a folder of its own, no junction or link: the bar may run elevated, and what it
+/// deletes there must not be somewhere else that a program of the user's pointed it to.
+fn real_dir(base: &std::path::Path, dir: &std::path::Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    let Ok(below) = dir.strip_prefix(base) else { return false };
+    let mut at = base.to_path_buf();
+    below.components().all(|c| {
+        at.push(c);
+        // (symlink_metadata looks at the link itself; 0x400: FILE_ATTRIBUTE_REPARSE_POINT)
+        std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_attributes() & 0x400 == 0 && m.file_attributes() & 0x10 != 0)
+    })
 }
 
 /// `file` sits directly in one of the folders that hold the bar's pins (the TaskBar folder, our copies of Taskband entries).
@@ -879,6 +895,24 @@ mod tests {
         assert_eq!(super::steam_pin_id(5), "steam.app.5");
         assert!("steam.app.5".starts_with(super::STEAM_PIN));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_is_deleted_through_a_junction() {
+        let base = std::env::temp_dir().join(format!("winrust-realdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(r"own\deep")).unwrap();
+        std::fs::create_dir_all(base.join(r"elsewhere\deep")).unwrap();
+        let linked = base.join("linked");
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/j"]).arg(&linked).arg(base.join("elsewhere")).output().unwrap();
+        assert!(made.status.success(), "mklink: {}", String::from_utf8_lossy(&made.stderr));
+        assert!(super::real_dir(&base, &base.join(r"own\deep")));
+        assert!(!super::real_dir(&base, &linked), "the junction itself");
+        assert!(!super::real_dir(&base, &linked.join("deep")), "a folder reached through it");
+        assert!(!super::real_dir(&base, &base.join("missing")));
+        assert!(!super::real_dir(&base.join("own"), &base), "not below the base");
+        let _ = std::fs::remove_dir(&linked); // the link, not what it points to
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
