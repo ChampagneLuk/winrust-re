@@ -234,7 +234,7 @@ pub enum Pace {
 // ---------------------------------------------------------------------------------------------------------------------
 // the island
 
-/// One of the four contents: its opacity, its scale (0..1: .94 to 1), and the opacity and rise of its four parts.
+/// One of the contents: its opacity, its scale (0..1: .94 to 1), and the opacity and rise of its four parts.
 #[derive(Clone, Copy)]
 struct Layer {
     op: Transition,
@@ -246,6 +246,9 @@ const C_CLOCK: usize = 0;
 const C_MUSIC: usize = 1;
 const X_CLOCK: usize = 2;
 const X_MUSIC: usize = 3;
+/// The volume, for a moment after a volume key.
+const C_VOL: usize = 4;
+const LAYERS: usize = 5;
 
 struct Pics {
     cover: Arc<Cover>,
@@ -270,6 +273,10 @@ pub struct Island {
     /// There is a session; without one `track` is the last there was, for the frames that fade it out.
     music: bool,
     pub want: Want,
+    /// The volume keys' indicator: the volume and whether it is muted while it is shown, the last one after that (it fades out).
+    osd: bool,
+    vol: (u8, bool),
+    level: Transition,
     w: Transition,
     h: Transition,
     r: Transition,
@@ -280,7 +287,7 @@ pub struct Island {
     tint: Transition,
     vis: Transition,
     press: Transition,
-    layer: [Layer; 4],
+    layer: [Layer; LAYERS],
     /// When the track changed.
     swap: Option<u64>,
     /// The clock of the long titles: how long they ran before the last pause, and since when they run again.
@@ -312,6 +319,9 @@ impl Island {
             track: Track::default(),
             music: false,
             want: Want::default(),
+            osd: false,
+            vol: (0, false),
+            level: still,
             w: still,
             h: still,
             r: still,
@@ -320,7 +330,7 @@ impl Island {
             tint: still,
             vis: still,
             press: still,
-            layer: [layer; 4],
+            layer: [layer; LAYERS],
             swap: None,
             ran: (0, None),
             jump: still,
@@ -348,6 +358,8 @@ impl Island {
         let w = self.want;
         if w.hover || w.pin || w.peek {
             Size::Open
+        } else if self.osd {
+            Size::Compact // from the line too, and from the open one that only the music keeps
         } else if self.facts.max_line {
             Size::Line
         } else if self.facts.keep && self.playing() && !w.folded {
@@ -359,7 +371,8 @@ impl Island {
 
     /// [`form`] as it stands now: the line beside a maximized window sits higher (3 px from the edge, the notch's too).
     fn form_of(&self, size: Size) -> Form {
-        let f = form(size, self.music, self.facts.notch);
+        // the volume is as wide as the music
+        let f = form(size, self.music || (self.osd && size == Size::Compact), self.facts.notch);
         if size == Size::Line && self.facts.max_line { Form { top: MAX_LINE_TOP, h: f.h - f.pt, pt: 0.0, ..f } } else { f }
     }
 
@@ -379,7 +392,7 @@ impl Island {
             let f = self.form_of(size);
             return Rect::new(WIN.0 / 2.0 - f.w / 2.0 - LINE_PAD, 0.0, f.w + 2.0 * LINE_PAD, f.top + f.h + MAX_LINE_UNDER);
         }
-        hit_box(size, self.music, self.facts.notch)
+        hit_box(size, self.music || (self.osd && size == Size::Compact), self.facts.notch)
     }
 
     /// The corner radius of [`Island::hit_box`]; the notch's upper corners are square.
@@ -405,6 +418,23 @@ impl Island {
         f(&mut self.want);
         self.dirty = true; // the pin mark
         self.aim(now);
+    }
+
+    /// A volume key: the volume `v` in the compact island until `None`. False when it can not show it (it is open for the pointer
+    /// or a new track, and that view has no volume): the pill does then.
+    pub fn show_volume(&mut self, v: Option<(u8, bool)>, now: u64) -> bool {
+        let was = std::mem::replace(&mut self.osd, v.is_some());
+        if let Some(v) = v {
+            if !was {
+                self.level.snap(super::osd::level(v)); // it comes with its level: only a change on it glides
+            }
+            (self.vol, self.facts.volume) = (v, Some(v));
+            let (dur, _) = anim::timing(self.facts.motion, 120, 0);
+            self.level.set(super::osd::level(v), now, dur, 0, EASE);
+        }
+        self.dirty = true;
+        self.aim(now);
+        self.size() != Size::Open || (self.music && self.facts.battery.is_none())
     }
 
     /// Another track, another state of it, or none. True when it is another one that plays: the island opens for a moment.
@@ -475,6 +505,7 @@ impl Island {
         }
         let shown = match (size, self.music) {
             (Size::Line, _) => usize::MAX,
+            (Size::Compact, _) if self.osd => C_VOL,
             (Size::Compact, music) => C_CLOCK + usize::from(music),
             (Size::Open, music) => X_CLOCK + usize::from(music),
         };
@@ -570,7 +601,7 @@ impl Island {
     // the frames
 
     fn moving(&self, now: u64) -> bool {
-        let own = [&self.way, &self.w, &self.h, &self.r, &self.tint, &self.vis, &self.press, &self.jump];
+        let own = [&self.way, &self.w, &self.h, &self.r, &self.tint, &self.vis, &self.press, &self.jump, &self.level];
         own.into_iter().chain(&self.glow).chain(&self.push).any(|t| t.running(now))
             || self.layer.iter().any(|l| l.op.running(now) || l.grow.running(now) || l.part.iter().any(|p| p.0.running(now) || p.1.running(now)))
             || self.swap.is_some_and(|t| now < t + 500)
@@ -580,6 +611,7 @@ impl Island {
     fn long(&self, g: &mut Gfx) -> bool {
         match self.size() {
             Size::Line => false,
+            Size::Compact if self.osd => false,
             Size::Compact => compact_text(&self.track).iter().map(|(s, f, _)| g.measure(s, *f)).sum::<f32>() > COMPACT_ROOM,
             Size::Open => g.measure(self.track.title(), TITLE) > title_room(self.want.pin),
         }
@@ -589,7 +621,7 @@ impl Island {
     pub fn pace(&self, g: &mut Gfx, now: u64) -> Pace {
         if self.moving(now) {
             Pace::Screen
-        } else if self.facts.hidden || !self.full() || !self.playing() || self.size() == Size::Line {
+        } else if self.facts.hidden || !self.full() || !self.playing() || self.size() == Size::Line || (self.osd && self.size() == Size::Compact) {
             Pace::Rest
         } else if self.long(g) {
             Pace::Every(RUN_MS)

@@ -560,6 +560,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
 /// files are the machine's. `jumplist` and `preview` belong to app button `at`
 /// (`wins` windows, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`), the clock's or Win+X, and
 /// `taskview` shows `wins` windows on `desks` desktops; the live thumbnails are faked here (there is no window to show).
+/// `osd` is the volume keys' pill: `vol=<n>`, `muted`, `hide` (the bar hides: the pill stands by the edge).
 /// `load` is the card over a segment of the load capsule: `kind=cpu|ram|gpu|net`, `state=hot` (high load), `size=<0|1|2>`, `graph`.
 /// `tray2` is a lighter bar's menu of tray icons: `state=three|none|limit|closed` (the mockup's states); `traylist` is the main
 /// bar's list of them (right click on the arrow) with `n` programs, the first three kept on the bar. With
@@ -596,7 +597,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
-            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll" | "ren", _)) => {} // the glass, calendars and templates pages: read where the panel is made
+            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll" | "ren" | "vol", _)) => {} // the glass, calendars and templates pages: read where the panel is made
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
             Some(("height", v)) => screen_h = v.parse().unwrap_or(900.0),
             Some(("q", v)) => query = v.to_string(),
@@ -663,6 +664,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 "hidesmart" => hide = i18n::style::AutoHide::Smart,
                 "alignl" => alignl = true,
                 "recent" => recent = true,
+                "muted" => {} // `osd muted`, `quick muted`
                 "island" => {} // `settings:widgets island`: read where the switches are set
                 "nokill" => {} // `jumplist nokill`: "End process" is switched off; read where the jump list is made
                 "noshrink" => {} // `more noshrink`: the "Shrink icons" switch is off; read where the view is made
@@ -684,7 +686,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         demo_notes(what == "popups", notes_arg, expand, reply_text, (dnd_flag, undo_flag), pops_arg, base);
         crate::alarms_live::demo(|_| ()); // the header's alarms button shows the demo's alarms, not the user's
     }
-    let sandbox = what.starts_with("settings") || what == "alarms" || what == "ring" || what == "toast" || what == "load" || what == "tray2" || notifying || lang_arg != "en"; // a language is the scratch folder's too
+    let sandbox = what.starts_with("settings") || what == "alarms" || what == "ring" || what == "toast" || what == "osd" || what == "load" || what == "tray2" || notifying || lang_arg != "en"; // a language is the scratch folder's too
     if sandbox {
         // SAFETY: single-threaded at this point; the process only ever reads these settings from its own scratch folder.
         if !benchmarking { unsafe { std::env::set_var("ProgramData", std::env::temp_dir().join("topbar-render")) }; }
@@ -704,7 +706,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         i18n::style::set_other_bars(i18n::style::OtherBars::parse(&other_bars));
         i18n::style::FLAGS.iter().for_each(|f| f.reset()); // the switches of the settings pages as a new machine has them
         i18n::style::ISLAND.set(args.iter().any(|a| a == "island")); // `settings:widgets island`: the Dynamic Island switched on
-        if !t_given && what == "toast" {
+        if !t_given && matches!(what.as_str(), "toast" | "osd") {
             t = 800;
         }
     }
@@ -883,7 +885,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         ("alarms" | "ring", _) => ALARM_I,
         ("start", _) => 0,
         ("search", _) => SEARCH,
-        ("settings" | "toast", _) => GEAR,
+        ("settings" | "toast" | "osd", _) => GEAR,
         ("load", _) => load_key,
         ("tray2", _) => TAPP2,
         ("more", _) => MORE,
@@ -903,6 +905,15 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         toast.show(&mut gfx, text, side, (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3), 0);
         let (win, _, alpha) = toast.frame(&mut gfx, t);
         blend(&mut canvas, (sw, sh), toast.surface().pixels(), win.2, (win.0, win.1), alpha);
+        around(win)
+    } else if what == "osd" {
+        // the volume keys' pill: `vol=<n>`, `muted`; `t` is the time since the key (it rests from 180 ms to 1.2 s)
+        let vol = args.iter().find_map(|a| a.strip_prefix("vol=")).and_then(|v| v.parse().ok()).unwrap_or(40);
+        let over = (side == Side::Bottom && hide == i18n::style::AutoHide::Off).then_some(p.rest.1);
+        let mut osd = ui::osd::Osd::new();
+        osd.show((vol, args.iter().any(|a| a == "muted")), ui::osd::place((0, 0, sw, sh), over, scale), scale, 0);
+        let (win, _, alpha) = osd.frame(&mut gfx, t);
+        blend(&mut canvas, (sw, sh), osd.surface().pixels(), win.2, (win.0, win.1), alpha);
         around(win)
     } else if what == "tip" {
         let mut tip = ui::tip::Tip::new(scale, (sw, sh));

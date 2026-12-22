@@ -464,10 +464,14 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         VOLKEY => {
+            // the key first: whatever becomes of the indicator, the volume has changed
             if wp == 2 { toggle_mute() } else { add_volume(if wp == 0 { 4 } else { -4 }) }
             KillTimer(hwnd, 2);
-            key_tip(VOL_I, vol_tip(), 0, None);
-            SetTimer(hwnd, 6, 1200, None);
+            if !volume_shown() {
+                // no indicator (its window could not be made, no sound device): the readout over the speaker, as the wheel has it
+                key_tip(VOL_I, vol_tip(), 0, None);
+                SetTimer(hwnd, 6, 1200, None);
+            }
             InvalidateRect(hwnd, null(), 0);
         }
         WM_DROPFILES => on_drop(hwnd, wp as HDROP),

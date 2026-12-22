@@ -45,13 +45,12 @@ impl Island {
             }
         }
         let mut inside = |c: &mut Canvas<'_>| {
-            for i in 0..4 {
-                let l = &self.layer[i];
+            for (i, l) in self.layer.iter().enumerate() {
                 let op = l.op.value(now);
                 if op <= 0.002 {
                     continue;
                 }
-                let f = form(if i < X_CLOCK { Size::Compact } else { Size::Open }, i % 2 == 1, notch);
+                let f = form(if i == X_CLOCK || i == X_MUSIC { Size::Open } else { Size::Compact }, matches!(i, C_MUSIC | X_MUSIC | C_VOL), notch);
                 let o = Rect::new(cx - f.w / 2.0, top + f.pt, f.w, f.h - f.pt);
                 let grow = 0.94 + 0.06 * l.grow.value(now);
                 c.faded(op, |c| {
@@ -59,6 +58,7 @@ impl Island {
                         c.transformed(o.cx(), o.cy(), grow, 0.0, 0.0, |c| match i {
                             C_CLOCK => c.text(&self.facts.time, o, Font::new(14.0, 500).tabular(), ink(), Align::Center),
                             C_MUSIC => self.compact_music(c, o, now, pics),
+                            C_VOL => self.compact_volume(c, o, now),
                             X_CLOCK => self.open_clock(c, o, now),
                             _ => self.open_music(c, o, now, pics),
                         });
@@ -118,6 +118,18 @@ impl Island {
             self.run_text(c, &text, room, run_ms(chars, false), now);
         });
         self.equalizer(c, o.x + o.w - 14.0 - 18.0, o.cy() - 7.0, now);
+    }
+
+    /// The speaker, the level as a track and as a number: `padding: 0 14px 0 12px`, 10 between them, the number at least 34 wide.
+    fn compact_volume(&self, c: &mut Canvas<'_>, o: Rect, now: u64) {
+        use crate::ui::osd;
+        let (words, font) = (osd::words(self.vol), Font::new(12.5, 500).tabular());
+        let color = if osd::silent(self.vol) { dim() } else { ink() };
+        let w = c.measure(&words, font).ceil().max(34.0);
+        osd::speaker(c, (o.x + 12.0 + 8.0, o.cy()), 16.0, 2.0, self.vol, color);
+        c.text(&words, Rect::new(o.x + o.w - 14.0 - w - 1.0, o.y, w + 1.0, o.h), font, color, Align::End);
+        let x = o.x + 12.0 + 16.0 + 10.0;
+        osd::track(c, Rect::new(x, o.cy() - 2.0, o.x + o.w - 14.0 - w - 10.0 - x, 4.0), self.level.value(now), ink());
     }
 
     fn open_clock(&self, c: &mut Canvas<'_>, o: Rect, now: u64) {

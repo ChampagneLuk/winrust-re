@@ -23,6 +23,7 @@ const FRAME: usize = 1;
 const LEAVE: usize = 2;
 const PEEK: usize = 3;
 const DWELL: usize = 4;
+const VOLUME: usize = 5;
 
 /// Where it is: the main bar's monitor (left, top, width, height), how much of its top a bar takes there, and its scale.
 #[derive(Clone, Copy, PartialEq)]
@@ -225,6 +226,22 @@ pub(crate) unsafe fn close() {
     }
     drop(h);
     gfx::trim();
+}
+
+/// A volume key: the island shows the volume for a moment. False when there is no island, it is out of sight or it is open on
+/// something else.
+pub(crate) fn show_volume(v: (u8, bool)) -> bool {
+    with(|h| {
+        if h.ui.hidden() || h.locked {
+            return false;
+        }
+        let shown = h.ui.show_volume(Some(v), now());
+        h.frame();
+        // SAFETY: a one-shot timer of our own window.
+        unsafe { SetTimer(h.catch, VOLUME, ui::osd::HOLD_MS as u32, None) };
+        shown
+    })
+    .unwrap_or(false)
 }
 
 /// Another track, for the self-test; live they come from `now_playing`.
@@ -447,6 +464,7 @@ unsafe extern "system" fn catch_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         h.ui.wants(now(), |w| w.hover = true);
                     }
                     PEEK => h.ui.wants(now(), |w| w.peek = false),
+                    VOLUME => _ = h.ui.show_volume(None, now()),
                     _ => {}
                 }
                 h.frame();

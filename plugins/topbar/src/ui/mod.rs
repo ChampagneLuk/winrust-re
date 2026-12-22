@@ -24,6 +24,7 @@ pub mod menu;
 pub mod more_popup;
 pub mod notice;
 pub mod notice_pop;
+pub mod osd;
 pub mod panel;
 pub mod power_popup;
 pub mod remove_popup;

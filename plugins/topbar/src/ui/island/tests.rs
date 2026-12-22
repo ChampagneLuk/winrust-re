@@ -243,3 +243,28 @@ fn a_maximized_window_makes_it_the_line_near_the_edge_and_music_may_keep_it_open
     isl.flip(0);
     assert_eq!(isl.size(), Size::Compact, "paused: it rests again");
 }
+
+#[test]
+fn a_volume_key_shows_the_volume_in_the_compact_island_for_a_moment() {
+    let mut g = gfx();
+    let still = |f: Facts| Facts { motion: Anim::Off, ..f };
+    // over the clock, the music, the line and an island that only the music keeps open; then each is what it was
+    for (f, music, before) in [(facts(), false, Size::Compact), (Facts { thin: true, ..facts() }, false, Size::Line), (Facts { max_line: true, ..facts() }, true, Size::Line), (Facts { keep: true, ..facts() }, true, Size::Open)] {
+        let mut i = Island::new(still(f), 0);
+        i.set_track(track("A", true, 0).filter(|_| music), 0);
+        assert_eq!(i.size(), before);
+        assert!(i.show_volume(Some((40, false)), 0));
+        assert_eq!((i.size(), i.w.value(0), i.level.value(0)), (Size::Compact, 230.0, 0.4));
+        assert!(i.layer[C_VOL].op.value(0) == 1.0 && i.layer[C_MUSIC].op.value(0) == 0.0 && i.layer[C_CLOCK].op.value(0) == 0.0);
+        assert_eq!(i.pace(&mut g, 10_000), Pace::Rest, "the volume stands still, whatever plays");
+        i.show_volume(None, 1200);
+        assert_eq!(i.size(), before);
+    }
+    // open for the pointer it has no place for it (the pill shows it then), but on a desktop PC the music's view has
+    let mut i = Island::new(facts(), 0);
+    i.wants(0, |w| w.pin = true);
+    assert!(!i.show_volume(Some((40, false)), 0) && i.size() == Size::Open);
+    i.set_facts(Facts { battery: None, ..facts() }, 0);
+    i.set_track(track("A", true, 0), 0);
+    assert!(i.show_volume(Some((44, false)), 0) && i.facts().volume == Some((44, false)));
+}

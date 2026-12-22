@@ -135,6 +135,37 @@ pub(crate) unsafe fn toggle_mute() {
     }
 }
 
+/// A volume key changed the volume: the island shows it, or the pill on the pointer's monitor, and over a full-screen program
+/// nothing does. False when it could not be shown.
+pub(crate) unsafe fn volume_shown() -> bool {
+    let (pct, muted) = VOL.get();
+    if pct < 0 {
+        return false;
+    }
+    let vol = (pct.min(100) as u8, muted);
+    if island::show_volume(vol) {
+        return true;
+    }
+    let mut pt: POINT = zeroed();
+    GetCursorPos(&mut pt);
+    let id = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) as isize;
+    let Some(mon) = bars::monitors().into_iter().find(|m| m.id == id) else { return false };
+    let bar = bars::all().into_iter().find(|b| b.mon.get().id == id);
+    let full = match &bar {
+        Some(b) => b.fs.get(),
+        None => {
+            // a monitor without a bar: nobody watches it, so its window in front is looked at now
+            let (fg, (left, top, right, bottom)) = (GetForegroundWindow(), mon.rect);
+            bars::monitor_of(fg) == id && window_covers_monitor(fg, RECT { left, top, right, bottom }, IsZoomed(fg) != 0)
+        }
+    };
+    if full {
+        return true;
+    }
+    let over = bar.filter(|_| !vert() && !i18n::style::autohide()).map(|b| mon.rect.3 - b.outer());
+    ui::osd::show(vol, ui::osd::place((mon.rect.0, mon.rect.1, mon.w(), mon.h()), over, mon.scale()), mon.scale())
+}
+
 thread_local! {
     static WLAN: Cell<usize> = const { Cell::new(0) }; // WLAN client handle, opened once (opening it talks to wlansvc every time)
 }

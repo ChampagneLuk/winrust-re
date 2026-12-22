@@ -1,6 +1,6 @@
 //! `topbar --render-panel <file.png> island [line|compact|open] [music|paused|none] [track=0..3] [batt=<percent>|batt=no] [charging]
 //! [remind] [muted] [notch] [thin] [pin] [hover=prev|play|next|date] [press] [fs] [still] [t=<ms>] [ran=<ms>] [scale=1.5] [op=85] [light]
-//! [lang=ru] [max=line|room|top] [keep]`
+//! [lang=ru] [max=line|room|top] [keep] [osd=<percent>|osd=muted]`
 //!
 //! The Dynamic Island in one state of the mockup, on a plain backdrop the size of its window. `t=<ms>` is so long after the change
 //! from the compact view to the asked one (5 s: at rest), `ran=<ms>` how long a long title has run. `max=` puts a maximized
@@ -93,6 +93,10 @@ pub(crate) unsafe fn render_island(args: &[String]) {
         w.hover = has("open");
         w.folded = has("line");
     });
+    // `osd=`: a volume key was pressed
+    if let Some(v) = val("osd") {
+        isl.show_volume(Some(v.parse().map_or((40, true), |n| (n, false))), t0);
+    }
     if has("fs") {
         let f = Facts { hidden: true, ..isl.facts().clone() };
         isl.set_facts(f, t0);
