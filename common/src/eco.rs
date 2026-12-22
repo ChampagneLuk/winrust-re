@@ -26,7 +26,7 @@ fn profile_file() -> Option<PathBuf> {
 
 /// The "Game" profile is on (rtaskmgr writes `game` as the first line of profile.txt).
 pub fn game_on() -> bool {
-    profile_file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| t.lines().next().map(str::trim) == Some("game"))
+    profile_file().and_then(|f| crate::trust::read(&f).ok()).is_some_and(|t| t.lines().next().map(str::trim) == Some("game"))
 }
 
 /// Used over half a core on average during the last tick (CPU time in 100 ns units).

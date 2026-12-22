@@ -36,6 +36,7 @@ pub mod steam;
 pub mod style;
 pub mod svc;
 pub mod terminal;
+pub mod trust;
 pub mod tweaks;
 pub mod uninstall;
 pub mod usage;
