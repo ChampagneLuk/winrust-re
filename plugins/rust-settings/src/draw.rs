@@ -686,7 +686,12 @@ impl Settings {
         }
         if has_sub {
             let tone = self.sub_tone(l);
-            c.text_fit(&sub_text, Rect::new(lx, top + 18.0, avail, 15.0), SMALL, tone_ink(tone), Align::Start);
+            // a device that waits for the person has a dot before its words
+            let dot = if tone == Tone::Accent && matches!(l.row, Row::Item(_, _, Cmd::BtPair(_))) { 12.0 } else { 0.0 };
+            if dot > 0.0 {
+                c.circle(lx + 3.0, top + 25.5, 3.0, tone_ink(tone));
+            }
+            c.text_fit(&sub_text, Rect::new(lx + dot, top + 18.0, avail - dot, 15.0), SMALL, tone_ink(tone), Align::Start);
         }
         // the items
         for (i, it) in items.iter().enumerate() {

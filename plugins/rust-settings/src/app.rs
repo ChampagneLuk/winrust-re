@@ -1389,5 +1389,6 @@ pub fn run(start: usize, query: &str) {
     let mut app = Settings::new(start);
     app.search_apps(query);
     let code = run_window(Box::new(app), options());
+    os().bt_pair_settle();
     quit(code as u32);
 }

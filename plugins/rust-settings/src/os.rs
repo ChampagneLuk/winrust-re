@@ -104,6 +104,8 @@ pub trait Os {
     fn bt_pair_accept(&self, session: u32, pin: Option<String>);
     /// Lets the request of `session` go unaccepted and cancels the pairing (also when the window closes).
     fn bt_pair_cancel(&self, session: u32);
+    /// The window has closed: waits a moment for a pairing it cancelled to be over.
+    fn bt_pair_settle(&self);
     fn bt_unpair(&self, id: String, done: Ping);
     /// Connects a paired device that is in range; the note (`bt_take_note`) says what came of it.
     fn bt_connect(&self, id: String, said: Ping, done: Ping);
@@ -467,6 +469,9 @@ impl Os for Live {
     }
     fn bt_pair_cancel(&self, session: u32) {
         bt::pair_cancel(session);
+    }
+    fn bt_pair_settle(&self) {
+        bt::pair_settle();
     }
     fn bt_unpair(&self, id: String, done: Ping) {
         bt::unpair(id, done);

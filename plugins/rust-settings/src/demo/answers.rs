@@ -238,6 +238,7 @@ impl Os for Demo {
     fn bt_pair_cancel(&self, session: u32) {
         self.note(format!("bt_pair_cancel #{session}"));
     }
+    fn bt_pair_settle(&self) {}
     fn bt_unpair(&self, id: String, _done: Ping) {
         self.note(format!("bt_unpair {id}"));
         self.with(|s| s.bt.paired.retain(|d| d.id != id));

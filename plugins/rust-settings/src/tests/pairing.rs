@@ -85,6 +85,7 @@ fn a_code_to_compare_is_not_accepted_until_the_person_says_it_matches() {
     assert_eq!(s.pair.as_ref().and_then(|d| d.left()), Some(Left::Connected));
     s.tick(t + 1600 + 200, &mut cx);
     assert!(s.pair.is_none());
+    assert!(matches!(&toasts(&cx)[..], [t] if t.contains("Pixel 8 Pro")), "said once more when the dialog is gone: {:?}", toasts(&cx));
     assert_eq!(s.pair_note, Some(("px".into(), Left::Connected)));
 }
 
