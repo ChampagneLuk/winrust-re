@@ -212,6 +212,9 @@ pub enum Hook {
     ItemMenu,
     /// The folder's menu from "More".
     FolderMenu,
+    /// Its "New" and "View" submenus by themselves (a render cannot hover).
+    NewMenu,
+    ViewMenu,
     /// The question "Empty the Recycle Bin?".
     EmptyAsk,
     /// The question of Shift+Del about the picked row.

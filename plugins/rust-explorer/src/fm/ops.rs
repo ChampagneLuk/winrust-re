@@ -450,18 +450,7 @@ impl Fm {
             v.extend(self.bin_actions());
             v.push(MenuItem::sep());
         }
-        // Explorer's sizes, biggest first, with the keys that pick them
-        let size = self.size();
-        let icons = |i: usize, label: &str, key: &str| MenuItem::new(label).radio(size == Some(i)).kbd(key).value(F_SIZE + i);
-        v.push(
-            MenuItem::new(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看")).icon(ic::VIEW).submenu(vec![
-                icons(3, t!("Огромные значки", "Extra large icons", ja: "特大アイコン", pt: "Ícones extragrandes", zh: "超大图标"), "Ctrl+Shift+1"),
-                icons(2, t!("Крупные значки", "Large icons", ja: "大アイコン", pt: "Ícones grandes", zh: "大图标"), "Ctrl+Shift+2"),
-                icons(1, t!("Обычные значки", "Medium icons", ja: "中アイコン", pt: "Ícones médios", zh: "中等图标"), "Ctrl+Shift+3"),
-                icons(0, t!("Мелкие значки", "Small icons", ja: "小アイコン", pt: "Ícones pequenos", zh: "小图标"), "Ctrl+Shift+4"),
-                MenuItem::new(t!("Список", "List", ja: "リスト", pt: "Lista", zh: "列表")).radio(size.is_none()).kbd("Ctrl+Shift+6").value(F_VIEW_LIST),
-            ]),
-        );
+        v.push(MenuItem::new(t!("Вид", "View", ja: "表示", pt: "Exibir", zh: "查看")).icon(ic::VIEW).submenu(self.view_items()));
         let (col, asc) = self.sort;
         let by = |i: usize, label: &str| MenuItem::new(label).radio(col == i).value(F_SORT + i);
         v.push(MenuItem::new(t!("Сортировка", "Sort by", ja: "並べ替え", pt: "Classificar por", zh: "排序方式")).icon(ic::SORT).submenu(vec![
@@ -478,15 +467,7 @@ impl Fm {
         if !pc && !bin {
             v.push(MenuItem::new(if self.group { t!("Не группировать", "Ungroup", ja: "グループ化を解除", pt: "Desagrupar", zh: "取消分组") } else { t!("Группировать по дате", "Group by date", ja: "日付でグループ化", pt: "Agrupar por data", zh: "按日期分组") }).icon(ic::GROUP).value(F_GROUP));
             v.push(MenuItem::sep());
-            let mut new = vec![
-                MenuItem::new(t!("Папку", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹")).value(F_NEW_FOLDER),
-                MenuItem::new(t!("Текстовый документ", "Text document", ja: "テキスト ドキュメント", pt: "Documento de texto", zh: "文本文档")).value(F_NEW_TEXT),
-            ];
-            if !self.new_types.is_empty() {
-                new.push(MenuItem::sep());
-                new.extend(self.new_types.iter().enumerate().map(|(i, t)| MenuItem::new(&t.name).value(F_NEW_TYPE + i)));
-            }
-            v.push(MenuItem::new(t!("Создать", "New", ja: "新規作成", pt: "Novo", zh: "新建")).icon(ic::NEW).disabled(self.in_zip() || self.searching()).submenu(new));
+            v.push(MenuItem::new(t!("Создать", "New", ja: "新規作成", pt: "Novo", zh: "新建")).icon(ic::NEW).disabled(self.in_zip() || self.searching()).submenu(self.new_items()));
             v.push(MenuItem::new(t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴")).icon(ic::PASTE).kbd("Ctrl+V").disabled(self.in_zip() || self.searching() || !self.be.can_paste()).value(F_PASTE));
             v.push(MenuItem::new(t!("Вставить ярлык", "Paste shortcut", ja: "ショートカットの貼り付け", pt: "Colar atalho", zh: "粘贴快捷方式")).disabled(self.in_zip() || self.searching() || self.clip.is_empty()).value(F_PASTE_LINK));
         } else {
@@ -507,6 +488,32 @@ impl Fm {
             v.push(MenuItem::new(t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")).icon(ic::PROPS).value(F_PROPS));
         }
         cx.menu(TAG_FOLDER, v, at);
+    }
+
+    /// "View": Explorer's sizes, biggest first, with the keys that pick them.
+    pub(super) fn view_items(&self) -> Vec<MenuItem> {
+        let size = self.size();
+        let icons = |i: usize, label: &str, key: &str| MenuItem::new(label).radio(size == Some(i)).kbd(key).value(F_SIZE + i);
+        vec![
+            icons(3, t!("Огромные значки", "Extra large icons", ja: "特大アイコン", pt: "Ícones extragrandes", zh: "超大图标"), "Ctrl+Shift+1"),
+            icons(2, t!("Крупные значки", "Large icons", ja: "大アイコン", pt: "Ícones grandes", zh: "大图标"), "Ctrl+Shift+2"),
+            icons(1, t!("Обычные значки", "Medium icons", ja: "中アイコン", pt: "Ícones médios", zh: "中等图标"), "Ctrl+Shift+3"),
+            icons(0, t!("Мелкие значки", "Small icons", ja: "小アイコン", pt: "Ícones pequenos", zh: "小图标"), "Ctrl+Shift+4"),
+            MenuItem::new(t!("Список", "List", ja: "リスト", pt: "Lista", zh: "列表")).radio(size.is_none()).kbd("Ctrl+Shift+6").value(F_VIEW_LIST),
+        ]
+    }
+
+    /// "New": a folder, a text document, then the registered types.
+    pub(super) fn new_items(&self) -> Vec<MenuItem> {
+        let mut new = vec![
+            MenuItem::new(t!("Папку", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹")).value(F_NEW_FOLDER),
+            MenuItem::new(t!("Текстовый документ", "Text document", ja: "テキスト ドキュメント", pt: "Documento de texto", zh: "文本文档")).value(F_NEW_TEXT),
+        ];
+        if !self.new_types.is_empty() {
+            new.push(MenuItem::sep());
+            new.extend(self.new_types.iter().enumerate().map(|(i, t)| MenuItem::new(&t.name).value(F_NEW_TYPE + i)));
+        }
+        new
     }
 
     pub fn folder_command(&mut self, choice: usize, cx: &mut Cx) {

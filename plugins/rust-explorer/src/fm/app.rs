@@ -525,6 +525,8 @@ impl App for Fm {
                     self.item_menu_own(Some((420.0, 300.0)), cx);
                 }
                 Hook::FolderMenu => self.open_folder_menu_at_pointer(640.0, 520.0, cx),
+                Hook::NewMenu => cx.menu(TAG_FOLDER, self.new_items(), Rect::new(640.0, 300.0, 0.0, 0.0)),
+                Hook::ViewMenu => cx.menu(TAG_FOLDER, self.view_items(), Rect::new(640.0, 300.0, 0.0, 0.0)),
                 Hook::EmptyAsk => self.bin_empty_ask(cx),
                 Hook::PurgeAsk => self.delete_or_purge(true, cx),
                 Hook::PlaceMenu => self.place_menu(3, (150.0, 300.0), cx),
