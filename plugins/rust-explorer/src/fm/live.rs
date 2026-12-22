@@ -762,14 +762,9 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
         for _ in 0..4 {
         let shared = shared.clone();
         std::thread::spawn(move || {
-            use std::os::windows::ffi::OsStrExt;
-            use windows::{
-                Win32::{
-                    Foundation::SIZE,
-                    System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
-                    UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY},
-                },
-                core::PCWSTR,
+            use windows::Win32::{
+                System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
+                UI::Shell::{SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY},
             };
             // SAFETY: COM for this worker thread; the shell's image factory is asked about one path at a time.
             unsafe {
@@ -792,13 +787,8 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
                     if r.era != crate::GEN.load(std::sync::atomic::Ordering::Relaxed) {
                         continue;
                     }
-                    let wide: Vec<u16> = r.path.as_os_str().encode_wide().chain([0]).collect();
-                    let Ok(f) = SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(PCWSTR(wide.as_ptr()), None) else { continue };
                     let flags = SIIGBF_BIGGERSIZEOK | if r.icon { SIIGBF_ICONONLY } else { SIIGBF_THUMBNAILONLY };
-                    let Ok(bmp) = f.GetImage(SIZE { cx: r.size, cy: r.size }, flags) else { continue };
-                    let got = pixels_of(bmp.0);
-                    DeleteObject(bmp.0);
-                    let Some((w, h, px)) = got else { continue };
+                    let Some((w, h, px)) = shell_image(&r.path, r.size, flags) else { continue };
                     post_boxed(owner, MSG_THUMB, ThumbMsg { era: r.era, icon: r.icon, path: r.path, w, h, px });
                 }
             }
@@ -811,11 +801,17 @@ fn thumbs_tx(owner: isize) -> &'static Sender<ThumbReq> {
 /// The picture the shell has for the file at `path` (a program's icon, a picture itself), `size` pixels or bigger, as premultiplied
 /// BGRA: what the picture worker asks for a row, for one file (the icons of the "Choose an app" window). The caller's thread has COM.
 pub(crate) fn shell_picture(path: &std::path::Path, size: i32) -> Option<(i32, i32, Vec<u32>)> {
+    shell_image(path, size, windows::Win32::UI::Shell::SIIGBF_BIGGERSIZEOK)
+}
+
+/// [`shell_picture`] with the shell's flags: a thumbnail only, an icon only. The one way a picture of a file is made (the
+/// rows of this window, the desktop's icons).
+pub(crate) fn shell_image(path: &std::path::Path, size: i32, flags: windows::Win32::UI::Shell::SIIGBF) -> Option<(i32, i32, Vec<u32>)> {
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         Win32::{
             Foundation::SIZE,
-            UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK},
+            UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName},
         },
         core::PCWSTR,
     };
@@ -823,7 +819,7 @@ pub(crate) fn shell_picture(path: &std::path::Path, size: i32) -> Option<(i32, i
     // SAFETY: a NUL-terminated path that outlives the call; the bitmap is ours to read and delete.
     unsafe {
         let f = SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(PCWSTR(wide.as_ptr()), None).ok()?;
-        let bmp = f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_BIGGERSIZEOK).ok()?;
+        let bmp = f.GetImage(SIZE { cx: size, cy: size }, flags).ok()?;
         let got = pixels_of(bmp.0);
         DeleteObject(bmp.0);
         got

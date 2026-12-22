@@ -18,6 +18,7 @@ use winrust_ui::{
         field::{FieldStyle, field_with},
         list::{ListLook, columns as header, grips, list_with},
         scroll::scroll,
+        scroll_model::Scroll,
     },
 };
 
@@ -34,6 +35,21 @@ pub use userpage::*;
 
 pub const HEAD_H: f32 = 64.0;
 pub const SIDE_W: f32 = 228.0;
+/// The sidebar's title, the end of its last page's row, and its load card with the margin under it.
+const SIDE_TITLE_H: f32 = 60.0;
+const NAV_END: f32 = 505.0;
+const SIDE_CARD_H: f32 = 139.0;
+
+/// Where the load card of the sidebar starts in a window `h` high: at the bottom, or in a short window under the menu (the
+/// column scrolls then), never over it (#730).
+pub fn side_card_y(h: f32) -> f32 {
+    (h - 16.0 - SIDE_CARD_H).max(NAV_END + 12.0)
+}
+
+/// Tiles to a line of the Performance card `w` wide inside: 4 as designed, 2 when a tile would be too narrow to read.
+pub fn tile_cols(w: f32) -> usize {
+    if w >= 4.0 * 110.0 + 3.0 * 8.0 { 4 } else { 2 }
+}
 const F13: Font = Font::new(13.0, 400);
 const F13M: Font = Font::new(13.0, 500);
 const F12: Font = Font::new(12.0, 400);
@@ -252,11 +268,25 @@ impl Tm {
         tile(c, mark, T_WIN);
         c.icon(NAV_PERF, (mark.cx(), mark.cy()), 14.0, 2.4, Rgba::pure_white(1.0), 0.0);
         c.text(t!("Диспетчер задач", "Task Manager", ja: "タスク マネージャー", pt: "Gerenciador de Tarefas", zh: "任务管理器"), Rect::new(52.0, 16.0, 150.0, 36.0), Font::new(14.0, 600), T1, Align::Start);
+        let card_y = side_card_y(h);
+        let content = card_y + SIDE_CARD_H + 16.0;
+        let mut sc = std::mem::take(&mut self.side_sc);
+        if content > h {
+            let area = Rect::new(0.0, SIDE_TITLE_H, SIDE_W - 1.0, h - SIDE_TITLE_H);
+            scroll(c, f, ID_SCROLL_SIDE, area, &mut sc, content - SIDE_TITLE_H, |c, f, v| self.side_body(c, f, card_y, v.at(0.0) - SIDE_TITLE_H));
+            self.side_sc = sc;
+        } else {
+            self.side_body(c, f, card_y, 0.0);
+        }
+    }
+
+    /// The menu and the load card, moved by `dy` (the column's scroll).
+    fn side_body(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, card_y: f32, dy: f32) {
         let icons = [NAV_PROC, NAV_PERF, NAV_HIST, NAV_START, NAV_USERS, NAV_DET, NAV_SVC, NAV_BOOST, NAV_SLOW, NAV_RULES, NAV_SET];
         for (i, &p) in NAV_PAGES.iter().enumerate() {
-            let y = if i < 7 { 66.0 + i as f32 * 38.0 } else { 355.0 + (i - 7) as f32 * 38.0 };
+            let y = dy + if i < 7 { 66.0 + i as f32 * 38.0 } else { 355.0 + (i - 7) as f32 * 38.0 };
             if i == 7 {
-                c.fill(Rect::new(24.0, 342.0, SIDE_W - 49.0, 1.0), 0.0, ink(0.06));
+                c.fill(Rect::new(24.0, dy + 342.0, SIDE_W - 49.0, 1.0), 0.0, ink(0.06));
             }
             let r = Rect::new(12.0, y, SIDE_W - 25.0, 36.0);
             let cur = p == self.page;
@@ -277,7 +307,7 @@ impl Tm {
             }
         }
         // the card at the bottom: two meters and the counts
-        let card = Rect::new(12.0, h - 16.0 - 139.0, SIDE_W - 25.0, 139.0);
+        let card = Rect::new(12.0, dy + card_y, SIDE_W - 25.0, SIDE_CARD_H);
         c.fill(card, 12.0, ink(0.04));
         let (cpu, mem) = (self.d.cpu_total, self.d.mem_pct);
         for (k, (label, v)) in [(t!("ЦП", "CPU", ja: "CPU", pt: "CPU", zh: "CPU"), cpu), (t!("Память", "Memory", ja: "メモリ", pt: "Memória", zh: "内存"), mem)].into_iter().enumerate() {

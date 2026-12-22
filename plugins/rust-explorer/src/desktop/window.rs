@@ -572,6 +572,16 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 }
                 0
             }
+            thumbs::WM_THUMB => {
+                if let Some(path) = thumbs::got(*Box::from_raw(wp as *mut thumbs::Made)) {
+                    let (list, row) = ST.with_borrow(|st| (st.list, st.rows.iter().position(|r| !r.dir && st.dir.join(&r.name) == path)));
+                    if let Some(i) = row {
+                        put(list, LVM_REDRAWITEMS, i, i as isize);
+                        InvalidateRect(list, ptr::null(), 1);
+                    }
+                }
+                0
+            }
             WM_WALL => {
                 use windows_sys::Win32::Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow};
                 reload_wall();
@@ -613,8 +623,11 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                             }
                             if r.hdr { if it.mask & LVIF_IMAGE != 0 { it.iImage = I_IMAGENONE; } return; }
                             if it.mask & LVIF_IMAGE != 0 {
-                                if r.icon < 0 { r.icon = icon_of(&dir.join(&r.name), r.dir); }
-                                it.iImage = icons::desk_icon(r.icon);
+                                let thumb = if !r.dir && thumbs::wanted(&r.name) { thumbs::image(h, dir.join(&r.name), (r.time, r.size)) } else { None };
+                                it.iImage = thumb.unwrap_or_else(|| {
+                                    if r.icon < 0 { r.icon = icon_of(&dir.join(&r.name), r.dir); }
+                                    icons::desk_icon(r.icon)
+                                });
                             }
                         });
                     }

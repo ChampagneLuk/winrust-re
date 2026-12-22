@@ -18,7 +18,7 @@ const LISTS: [i32; 4] = [SMALL, LARGE, EXTRALARGE, JUMBO];
 
 /// GDI+ pixel formats: 32 bit with alpha, as the icon's own bits are, and premultiplied, as the icon and the drag picture are made.
 const PX_ARGB: i32 = 0x0026_200A;
-const PX_PARGB: i32 = 0x000E_200B;
+pub(crate) const PX_PARGB: i32 = 0x000E_200B;
 
 /// The list to take icons of `px` pixels from: the smallest whose icons (`sizes`, in the order of `LISTS`) are at least that big, so an
 /// icon is only ever scaled down; the biggest when none is.
@@ -97,10 +97,11 @@ unsafe fn pixels(hicon: HICON) -> Option<(i32, i32, Vec<u32>)> {
     got
 }
 
-/// `w` x `h` pixels of an icon as a `px` x `px` icon, scaled with GDI+'s best filter. Null when GDI+ is not there.
-unsafe fn scaled(w: i32, h: i32, mut src_px: Vec<u32>, px: i32) -> HICON {
+/// `w` x `h` pixels (of `format`) as a `px` x `px` icon, scaled with GDI+'s best filter; a picture that is not square keeps its
+/// shape, in the middle. Null when GDI+ is not there.
+pub(crate) unsafe fn scaled(w: i32, h: i32, mut src_px: Vec<u32>, format: i32, px: i32) -> HICON {
     let (mut src, mut dst) = (ptr::null_mut(), ptr::null_mut());
-    if GdipCreateBitmapFromScan0(w, h, w * 4, PX_ARGB, src_px.as_mut_ptr() as *mut u8, &mut src) != 0 || src.is_null() { return ptr::null_mut(); }
+    if GdipCreateBitmapFromScan0(w, h, w * 4, format, src_px.as_mut_ptr() as *mut u8, &mut src) != 0 || src.is_null() { return ptr::null_mut(); }
     let mut out = vec![0u32; (px * px) as usize];
     if GdipCreateBitmapFromScan0(px, px, px * 4, PX_PARGB, out.as_mut_ptr() as *mut u8, &mut dst) != 0 || dst.is_null() {
         GdipDisposeImage(src as *mut GpImage);
@@ -111,7 +112,8 @@ unsafe fn scaled(w: i32, h: i32, mut src_px: Vec<u32>, px: i32) -> HICON {
         GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
         GdipSetSmoothingMode(g, SmoothingModeHighQuality);
         GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
-        GdipDrawImageRectI(g, src as *mut GpImage, 0, 0, px, px);
+        let (dw, dh) = if w >= h { (px, (px * h / w).max(1)) } else { ((px * w / h).max(1), px) };
+        GdipDrawImageRectI(g, src as *mut GpImage, (px - dw) / 2, (px - dh) / 2, dw, dh);
         GdipDeleteGraphics(g);
     }
     let mut hicon: HICON = ptr::null_mut();
@@ -129,7 +131,7 @@ unsafe fn bin_art(full: bool, px: i32) -> HICON {
     match pixels(hicon) {
         Some((w, h, src)) if w != px => {
             DestroyIcon(hicon);
-            scaled(w, h, src, px)
+            scaled(w, h, src, PX_ARGB, px)
         }
         _ => hicon,
     }
@@ -159,7 +161,7 @@ pub(crate) unsafe fn icon_at(idx: i32, px: i32) -> HICON {
         }
     }
     let Some((w, h, px_src)) = got else { return ptr::null_mut() };
-    scaled(w, h, px_src, px)
+    scaled(w, h, px_src, PX_ARGB, px)
 }
 
 /// The icon from the system's big list, stretched by Windows: for when the list above cannot be had (no GDI+).
@@ -180,7 +182,13 @@ pub(crate) unsafe fn adopt(il: isize, px: i32) {
     let (old, _) = LIST.replace((il, px));
     if old != 0 { ImageList_Destroy(old as _); }
     MAP.with_borrow_mut(HashMap::clear);
+    thumbs::clear();
     SIZES.set([0; 4]); // the system's DPI may have changed
+}
+
+/// The desktop's own image list (0: the system's is in use) and its icon size.
+pub(crate) fn list() -> (isize, i32) {
+    LIST.get()
 }
 
 /// The image number in the desktop's list of the shell's icon `sys` (made at the first ask); `sys` itself when the list is the system's.

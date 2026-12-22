@@ -55,6 +55,9 @@ pub const ID_COLS: Id = 150;
 pub const ID_CHART: Id = 160;
 /// The card of the chosen device on the Performance page: it takes the right click and the double click that the chart does not.
 pub const ID_PERF_CARD: Id = 161;
+pub const ID_SCROLL_SIDE: Id = 170;
+pub const ID_SCROLL_PERF: Id = 172;
+pub const ID_SCROLL_PERF_LIST: Id = 174;
 pub const ID_UMET: Id = 200;
 pub const ID_USER: Id = 210;
 pub const ID_UEND: Id = 20_000; // "End task" of the Users page's apps: one id each (+ 10 000 for the row's hover), however many apps there are
@@ -211,6 +214,10 @@ pub struct Tm {
     pub tw_open: HashSet<usize>,
     pub set_sc: Scroll,
     pub ins_sc: Scroll,
+    /// The sidebar, the Performance page's card and its list of devices: they scroll when the window is too short.
+    pub side_sc: Scroll,
+    pub perf_sc: Scroll,
+    pub perf_list_sc: Scroll,
     /// What the What's slow page says, made again with every tick.
     pub slow: crate::slow::Slow,
     /// The cards of that page the user folded or unfolded (0 startup, 1 apps, 2 drivers); the others are open when they are wrong.
@@ -323,6 +330,9 @@ impl Tm {
             tw_open: HashSet::new(),
             set_sc: Scroll::default(),
             ins_sc: Scroll::default(),
+            side_sc: Scroll::default(),
+            perf_sc: Scroll::default(),
+            perf_list_sc: Scroll::default(),
             slow,
             slow_open: HashMap::new(),
             slow_chk: None,

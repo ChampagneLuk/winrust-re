@@ -342,9 +342,9 @@ pub fn spawn_as_user(exe: &std::path::Path, args: &[String]) -> std::io::Result<
     }
 }
 
-/// `%SystemRoot%\explorer.exe`: never a bare name (PATH) and not a hardcoded `C:\Windows`.
+/// Windows' `explorer.exe`: never a bare name (PATH), and asked of Windows (not `%SystemRoot%`, which the user can change).
 pub fn system_explorer() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("explorer.exe")
+    crate::system::windows_dir().join("explorer.exe")
 }
 
 /// The bar must release taskman before Explorer creates its taskbar.

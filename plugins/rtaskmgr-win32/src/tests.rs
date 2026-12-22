@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use winrust_ui::{
     core::App,
+    widgets::scroll,
     frame::{Button, Cx, Mods, Req},
 };
 
@@ -11,6 +12,7 @@ use crate::{
     app::*,
     backend::{MSG_RUN, MSG_TRAY_CMD, MSG_TRAY_SHOW},
     demo::{self, Fake},
+    draw::{side_card_y, tile_cols},
     model::Page,
 };
 
@@ -800,4 +802,82 @@ fn ending_a_tree_spares_critical_children_and_processes_older_than_their_parent_
     assert!(log.contains(&"kill 90003".to_string()), "a real child goes: {log:?}");
     assert!(!log.contains(&"kill 90001".to_string()), "csrss is never ended: {log:?}");
     assert!(!log.contains(&"kill 90002".to_string()), "a reused parent PID adopts nothing: {log:?}");
+}
+
+/// The window drawn at `w` x `h` with no window: what it names is where the pointer finds it.
+struct Drawn {
+    core: winrust_ui::core::Core,
+    gfx: winrust_ui::gfx::Gfx,
+    surf: winrust_ui::gfx::Surface,
+    t: u64,
+}
+
+impl Drawn {
+    fn new(state: &str, (w, h): (f32, f32)) -> Self {
+        // SAFETY: COM for WIC on this thread.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+        let core = winrust_ui::core::Core::new(Box::new(window(state).0), (w, h), 1.0, 0);
+        // the window's own clock: a wheel's glide starts on it
+        let mut d = Self { core, gfx: winrust_ui::gfx::Gfx::new(1.0).expect("direct2d"), surf: winrust_ui::gfx::Surface::new(), t: winrust_ui::anim::now_ms() };
+        d.frame();
+        d
+    }
+    fn frame(&mut self) {
+        self.t += 1000; // every glide has arrived
+        let (w, h) = (self.core.size.0 as i32, self.core.size.1 as i32);
+        let (core, t) = (&mut self.core, self.t);
+        self.gfx.paint(&mut self.surf, w, h, |c| core.draw(c, t)).expect("a frame");
+    }
+    fn rect(&self, id: i32) -> winrust_ui::gfx::Rect {
+        self.core.hits().get(id).map(|h| h.r).unwrap_or_else(|| panic!("no item {id}"))
+    }
+    fn has(&self, id: i32) -> bool {
+        self.core.hits().get(id).is_some()
+    }
+    fn wheel_at(&mut self, x: f32, y: f32) {
+        self.core.pointer_move(x, y, self.t);
+        self.core.wheel(0.0, -5.0, Mods::default(), self.t);
+        self.frame();
+        self.frame();
+    }
+}
+
+/// #730: at the smallest window the load card lay over the bottom of the menu; now it follows the menu and the column scrolls.
+#[test]
+fn the_smallest_window_scrolls_the_sidebar_instead_of_covering_its_menu() {
+    let settings = ID_NAV + 10;
+    let mut d = Drawn::new("performance", (860.0, 560.0));
+    assert!(side_card_y(560.0) >= d.rect(settings).y + d.rect(settings).h, "the card starts under the last page");
+    let at = d.rect(settings).y;
+    d.wheel_at(100.0, 300.0);
+    assert!(d.rect(settings).y < at, "the sidebar scrolls");
+    // the normal size is as designed: the card at the bottom, nothing to scroll
+    let mut d = Drawn::new("performance", (1280.0, 780.0));
+    assert_eq!(side_card_y(780.0), 780.0 - 155.0);
+    let at = d.rect(settings).y;
+    d.wheel_at(100.0, 300.0);
+    assert_eq!(d.rect(settings).y, at);
+}
+
+/// #730: the four tiles of the Performance card were 68 wide at the smallest window (every value cut), and what did not fit
+/// was out of reach.
+#[test]
+fn the_performance_page_keeps_tiles_readable_and_reaches_what_does_not_fit() {
+    assert_eq!((tile_cols(296.0), tile_cols(716.0)), (2, 4), "the card at 860 and at 1280 wide");
+    // too short for the card: it scrolls, and the chart still takes the right click
+    let mut d = Drawn::new("performance", (860.0, 400.0));
+    let chart = d.rect(ID_CHART);
+    assert!(d.has(scroll::bar_id(ID_SCROLL_PERF)));
+    d.wheel_at(chart.cx(), chart.cy());
+    assert!(d.rect(ID_CHART).y < chart.y);
+    // too short for the five devices at a readable height: the list scrolls
+    let mut d = Drawn::new("performance", (860.0, 340.0));
+    let tab = d.rect(ID_PERF);
+    assert!(tab.h >= 52.0, "{tab:?}");
+    d.wheel_at(tab.cx(), tab.cy());
+    assert!(d.rect(ID_PERF + 1).y < tab.y + tab.h + 6.0);
+    // at the normal size neither has a bar
+    let d = Drawn::new("performance", (1280.0, 780.0));
+    assert!(!d.has(scroll::bar_id(ID_SCROLL_PERF)) && !d.has(scroll::bar_id(ID_SCROLL_PERF_LIST)) && !d.has(scroll::bar_id(ID_SCROLL_SIDE)));
+    assert_eq!(d.rect(ID_PERF).h, 68.0);
 }

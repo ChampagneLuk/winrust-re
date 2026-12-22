@@ -29,6 +29,12 @@ impl Tm {
     }
 
     pub(super) fn page_perf(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, body: Rect) {
+        let (mut card_sc, mut list_sc) = (std::mem::take(&mut self.perf_sc), std::mem::take(&mut self.perf_list_sc));
+        self.perf_body(c, f, body, &mut card_sc, &mut list_sc);
+        (self.perf_sc, self.perf_list_sc) = (card_sc, list_sc);
+    }
+
+    fn perf_body(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, body: Rect, card_sc: &mut Scroll, list_sc: &mut Scroll) {
         let items = self.perf_list();
         if items.is_empty() {
             return;
@@ -38,10 +44,12 @@ impl Tm {
         // the list: 240 wide, a tab of 68 for each; the graph summary view has none (the card takes the whole page)
         let summary = self.d.cfg.summary;
         let n = items.len() as f32;
-        let tab_h = 68.0f32.min((inner.h - 6.0 * (n - 1.0)) / n);
-        for (k, it) in items.iter().enumerate().filter(|_| !summary) {
+        // a tab keeps its two lines: when the devices do not fit at that height, the list scrolls (#730)
+        let tab_h = 68.0f32.min((inner.h - 6.0 * (n - 1.0)) / n).max(52.0);
+        let tabs_h = n * (tab_h + 6.0) - 6.0;
+        let tabs = |c: &mut Canvas<'_>, f: &mut Frame<'_>, top: f32| for (k, it) in items.iter().enumerate() {
             let col = Self::perf_color(it.kind);
-            let r = Rect::new(inner.x, inner.y + k as f32 * (tab_h + 6.0), 240.0, tab_h);
+            let r = Rect::new(inner.x, top + k as f32 * (tab_h + 6.0), 240.0, tab_h);
             let on = k == cur;
             let hot = f.focusable(ID_PERF + k as Id, r);
             f.hand();
@@ -62,64 +70,86 @@ impl Tm {
             c.text(&it.title, Rect::new(tx, r.cy() - 17.0, r.x + r.w - tx - 8.0, 18.0), F13M, T1, Align::Start);
             let sub = if it.line2.is_empty() { it.line1.replace("  ", " · ") } else { format!("{} · {}", it.line1.replace("  ", " · "), it.line2) };
             c.text_fit(&sub, Rect::new(tx, r.cy() + 1.0, r.x + r.w - tx - 8.0, 17.0), F12.tabular(), T3, Align::Start);
+        };
+        if !summary && tabs_h > inner.h {
+            // the bar stands in the gap between the list and the card
+            scroll(c, f, ID_SCROLL_PERF_LIST, Rect::new(inner.x, inner.y, 252.0, inner.h), list_sc, tabs_h, |c, f, v| tabs(c, f, v.at(0.0)));
+        } else {
+            *list_sc = Scroll::default();
+            if !summary {
+                tabs(c, f, inner.y);
+            }
         }
         // the card
         let card = if summary { inner } else { Rect::new(inner.x + 252.0, inner.y, inner.w - 252.0, inner.h) };
-        f.item(ID_PERF_CARD, card); // before the chart: the chart is on top of it
-        let it = &items[cur];
-        let col = Self::perf_color(it.kind);
         c.fill(card, 16.0, CARD);
         c.ring(card, 16.0, 1.0, ink(0.05));
-        let (px, py) = (card.x + 22.0, card.y + 20.0);
-        c.text(&it.big_title, Rect::new(px, py + 5.0, card.w - 200.0, 24.0), Font::new(20.0, 600).tracking(-0.01), T1, Align::Start);
-        c.text_fit(&it.device, Rect::new(px, py + 33.0, card.w - 240.0, 16.0), F13, T3, Align::Start);
-        let big = match it.graphs.first().and_then(|g| g.series.first()).and_then(|s| s.0.back().copied()) {
-            Some(v) if matches!(it.kind, PerfKind::Nic(_)) => format!("{:.1}", v / 1000.0),
-            Some(v) => format!("{v:.0}%"),
-            None => String::new(),
-        };
-        c.text(&big, Rect::new(px, py, card.w - 44.0, 49.0), Font::new(40.0, 600).tracking(-0.03).tabular(), col, Align::End);
-        // the tiles under the chart: 4 to a line, 62 high
+        // the tiles under the chart: 4 to a line (2 in a narrow card), 62 high
+        let it = &items[cur];
         let tiles: Vec<(String, String)> = it.stats.iter().chain(it.facts.iter()).take(12).map(|(k, v)| (k.trim_end_matches(':').to_string(), v.clone())).collect();
-        let lines = tiles.len().div_ceil(4).max(1) as f32;
+        let cols = tile_cols(card.w - 44.0);
+        let lines = tiles.len().div_ceil(cols).max(1) as f32;
         let tiles_h = lines * 62.0 + (lines - 1.0) * 8.0;
-        let chart_y = py + 49.0 + 16.0;
-        let chart_h = (card.y + card.h - 20.0 - tiles_h - 16.0 - chart_y).max(120.0);
-        let chart = Rect::new(px, chart_y, card.w - 44.0, chart_h);
-        c.fill(chart, 12.0, WELL);
-        f.item(ID_CHART, chart);
-        if let Some(g) = it.graphs.first() {
-            f.tip(g.label.clone());
-        }
-        c.clipped(chart, |c| {
-            for k in 0..4 {
-                c.fill(Rect::new(chart.x, chart.y + chart.h - 1.0 - k as f32 * chart.h / 4.0, chart.w, 1.0), 0.0, ink(0.04));
-            }
-            for k in 0..10 {
-                c.fill(Rect::new(chart.x + k as f32 * chart.w / 10.0, chart.y, 1.0, chart.h), 0.0, ink(0.04));
-            }
+        // what the card needs with the chart at its smallest: more than the window gives, and the card scrolls
+        let need = 20.0 + 49.0 + 16.0 + 120.0 + 16.0 + tiles_h + 20.0;
+        let content = |c: &mut Canvas<'_>, f: &mut Frame<'_>, top: f32| {
+            f.item(ID_PERF_CARD, card); // before the chart: the chart is on top of it
+            let col = Self::perf_color(it.kind);
+            let (px, py) = (card.x + 22.0, top + 20.0);
+            let big = match it.graphs.first().and_then(|g| g.series.first()).and_then(|s| s.0.back().copied()) {
+                Some(v) if matches!(it.kind, PerfKind::Nic(_)) => format!("{:.1}", v / 1000.0),
+                Some(v) => format!("{v:.0}%"),
+                None => String::new(),
+            };
+            let big_font = Font::new(40.0, 600).tracking(-0.03).tabular();
+            c.text(&it.big_title, Rect::new(px, py + 5.0, card.w - 200.0, 24.0), Font::new(20.0, 600).tracking(-0.01), T1, Align::Start);
+            let device_w = (card.w - 240.0).max(card.w - 44.0 - c.measure(&big, big_font) - 12.0);
+            c.text_fit(&it.device, Rect::new(px, py + 33.0, device_w, 16.0), F13, T3, Align::Start);
+            c.text(&big, Rect::new(px, py, card.w - 44.0, 49.0), big_font, col, Align::End);
+            let chart_y = py + 49.0 + 16.0;
+            let chart_h = (card.h - 20.0 - 49.0 - 16.0 - 16.0 - tiles_h - 20.0).max(120.0);
+            let chart = Rect::new(px, chart_y, card.w - 44.0, chart_h);
+            c.fill(chart, 12.0, WELL);
+            f.item(ID_CHART, chart);
             if let Some(g) = it.graphs.first() {
-                for (si, (q, _)) in g.series.iter().enumerate().take(2) {
-                    let pts = Self::chart_points(q, chart, g.ymax, 2.0);
-                    if pts.len() >= 2 {
-                        if si == 0 {
-                            c.area(&pts, chart.y + chart.h, col.alpha(0.18), col.alpha(0.18));
+                f.tip(g.label.clone());
+            }
+            c.clipped(chart, |c| {
+                for k in 0..4 {
+                    c.fill(Rect::new(chart.x, chart.y + chart.h - 1.0 - k as f32 * chart.h / 4.0, chart.w, 1.0), 0.0, ink(0.04));
+                }
+                for k in 0..10 {
+                    c.fill(Rect::new(chart.x + k as f32 * chart.w / 10.0, chart.y, 1.0, chart.h), 0.0, ink(0.04));
+                }
+                if let Some(g) = it.graphs.first() {
+                    for (si, (q, _)) in g.series.iter().enumerate().take(2) {
+                        let pts = Self::chart_points(q, chart, g.ymax, 2.0);
+                        if pts.len() >= 2 {
+                            if si == 0 {
+                                c.area(&pts, chart.y + chart.h, col.alpha(0.18), col.alpha(0.18));
+                            }
+                            c.polyline(&pts, 2.0, if si == 0 { col } else { col.alpha(0.55) });
                         }
-                        c.polyline(&pts, 2.0, if si == 0 { col } else { col.alpha(0.55) });
                     }
                 }
+            });
+            c.text(&it.graphs.first().map_or(String::new(), |g| if g.right.is_empty() { "100%".into() } else { g.right.clone() }), Rect::new(chart.x + 10.0, chart.y + 8.0, 140.0, 16.0), F12.tabular(), T3, Align::Start);
+            c.text(t!("60 с назад", "60 s ago", ja: "60 秒前", pt: "há 60 s", zh: "60 秒前"), Rect::new(chart.x + 10.0, chart.y + chart.h - 24.0, 140.0, 16.0), F12.tabular(), T3, Align::Start);
+            c.text(t!("сейчас", "now", ja: "現在", pt: "agora", zh: "现在"), Rect::new(chart.x, chart.y + chart.h - 24.0, chart.w - 10.0, 16.0), F12.tabular(), T3, Align::End);
+            let tw = (chart.w - (cols as f32 - 1.0) * 8.0) / cols as f32;
+            for (k, (label, v)) in tiles.iter().enumerate() {
+                let (col_i, row_i) = ((k % cols) as f32, (k / cols) as f32);
+                let r = Rect::new(chart.x + col_i * (tw + 8.0), chart.y + chart.h + 16.0 + row_i * 70.0, tw, 62.0);
+                c.fill(r, 12.0, ink(0.04));
+                c.text_fit(label, Rect::new(r.x + 14.0, r.y + 12.0, r.w - 28.0, 15.0), F12, T3, Align::Start);
+                c.text_fit(v, Rect::new(r.x + 14.0, r.y + 31.0, r.w - 28.0, 19.0), Font::new(15.0, 600).tabular(), T1, Align::Start);
             }
-        });
-        c.text(&it.graphs.first().map_or(String::new(), |g| if g.right.is_empty() { "100%".into() } else { g.right.clone() }), Rect::new(chart.x + 10.0, chart.y + 8.0, 140.0, 16.0), F12.tabular(), T3, Align::Start);
-        c.text(t!("60 с назад", "60 s ago", ja: "60 秒前", pt: "há 60 s", zh: "60 秒前"), Rect::new(chart.x + 10.0, chart.y + chart.h - 24.0, 140.0, 16.0), F12.tabular(), T3, Align::Start);
-        c.text(t!("сейчас", "now", ja: "現在", pt: "agora", zh: "现在"), Rect::new(chart.x, chart.y + chart.h - 24.0, chart.w - 10.0, 16.0), F12.tabular(), T3, Align::End);
-        let tw = (chart.w - 3.0 * 8.0) / 4.0;
-        for (k, (label, v)) in tiles.iter().enumerate() {
-            let (col_i, row_i) = ((k % 4) as f32, (k / 4) as f32);
-            let r = Rect::new(chart.x + col_i * (tw + 8.0), chart.y + chart.h + 16.0 + row_i * 70.0, tw, 62.0);
-            c.fill(r, 12.0, ink(0.04));
-            c.text_fit(label, Rect::new(r.x + 14.0, r.y + 12.0, r.w - 28.0, 15.0), F12, T3, Align::Start);
-            c.text_fit(v, Rect::new(r.x + 14.0, r.y + 31.0, r.w - 28.0, 19.0), Font::new(15.0, 600).tabular(), T1, Align::Start);
+        };
+        if need > card.h {
+            scroll(c, f, ID_SCROLL_PERF, card, card_sc, need, |c, f, v| content(c, f, v.at(0.0)));
+        } else {
+            *card_sc = Scroll::default();
+            content(c, f, card.y);
         }
     }
 }

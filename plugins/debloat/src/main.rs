@@ -188,17 +188,15 @@ fn run(prog: &str, args: &[&str]) -> (bool, String) {
 }
 
 fn system32() -> String {
-    format!(r"{}\System32", env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+    winrust_common::system::system32().display().to_string()
 }
-
-/// Modules come from Windows' own folder: PowerShell looks in the user's Documents first, and a module planted there
-/// under a cmdlet's name would run as administrator.
-const OWN_MODULES: &str = r"$env:PSModulePath=$PSHOME+'\Modules';";
 
 fn ps(script: &str) -> (bool, String) {
     // -ErrorAction does not cover a missing cmdlet: without this the script goes on and exits 0 (#872, after upstream v0.8.7)
-    let script = format!("{OWN_MODULES} $ErrorActionPreference='Stop'; {script}");
-    run(&format!(r"{}\WindowsPowerShell\v1.0\powershell.exe", system32()), &["-NoProfile", "-NonInteractive", "-Command", &script])
+    match winrust_common::system::powershell(&format!("$ErrorActionPreference='Stop'; {script}")).output() {
+        Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
+        Err(e) => (false, e.to_string()),
+    }
 }
 
 /// A PowerShell single-quoted string.
@@ -237,7 +235,7 @@ fn undo_path(g: Group) -> PathBuf {
 }
 
 fn hosts_path() -> PathBuf {
-    PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\drivers\etc\hosts")
+    winrust_common::system::system32().join(r"drivers\etc\hosts")
 }
 
 /// Task paths (`\Folder\Name`) from `schtasks /query /fo csv /nh`: the first column, quoted.
@@ -452,6 +450,7 @@ fn apply_regs(list: &[(&str, &str, u32, &str)], log: &mut Log) -> Result<u32, St
 /// write (PATH, the WindowsApps alias, their PowerShell modules): a planted winget.cmd would run as administrator.
 /// winget.exe is the one of the installed App Installer package; no window (conhost --headless).
 fn winget_action() -> String {
+    use winrust_common::system::OWN_MODULES;
     let system32 = system32();
     let upgrade = format!(r"{OWN_MODULES} $p=Get-AppxPackage Microsoft.DesktopAppInstaller | Where-Object {{$_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe'}} | Select-Object -First 1; & ($p.InstallLocation+'\winget.exe') upgrade --all --silent --accept-source-agreements --accept-package-agreements --disable-interactivity");
     let conhost = psq(&format!(r"{system32}\conhost.exe"));

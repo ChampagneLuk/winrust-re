@@ -99,7 +99,13 @@ pub fn auto_file() -> Option<PathBuf> {
 }
 
 pub fn auto_on() -> bool {
-    auto_file().is_some_and(|f| f.is_file())
+    auto_file().is_some_and(|f| switched_on(&f))
+}
+
+/// The file lies in ProgramData, where anybody can make it, and it sets an elevated program to work: only one an
+/// administrator wrote counts (`trust`).
+fn switched_on(f: &std::path::Path) -> bool {
+    crate::trust::open(f, std::fs::OpenOptions::new().read(true)).is_ok()
 }
 
 /// Endless loop for a resident elevated program (topbar): every 10 s, while the switch file exists, purges when `should_purge`,
@@ -121,6 +127,20 @@ pub fn auto_loop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_file_that_anybody_could_have_written_does_not_count() {
+        let f = std::env::temp_dir().join(format!("winrust-autopurge-{}.txt", std::process::id()));
+        std::fs::write(&f, "1").unwrap();
+        // the temp folder grants the user, which an elevated reader does not accept
+        if !crate::proc::elevated() {
+            assert!(switched_on(&f));
+        }
+        assert!(std::process::Command::new("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
+        let planted = switched_on(&f);
+        let _ = std::fs::remove_file(&f);
+        assert!(!planted);
+    }
 
     #[test]
     fn purge_rule() {

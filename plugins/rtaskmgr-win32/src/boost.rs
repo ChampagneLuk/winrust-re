@@ -192,7 +192,7 @@ fn run(id: Id, on: bool, donors: &[u32]) -> Result<String, String> {
         Id::MemAuto => {
             let f = winrust_common::mem::auto_file().ok_or("ProgramData?")?;
             if on {
-                fs::create_dir_all(f.parent().unwrap()).and_then(|_| fs::write(&f, "1")).map_err(|e| e.to_string())?;
+                write_profile(&f, "1")?; // a file somebody else put there would not count: it is replaced
                 Ok(t!("включено (работает, пока запущена панель)", "on (works while the bar runs)", ja: "オン (バーの実行中に動作)", pt: "ligado (funciona enquanto a barra estiver em execução)", zh: "开（仅在 topbar 运行时有效）").into())
             } else {
                 let _ = fs::remove_file(&f);

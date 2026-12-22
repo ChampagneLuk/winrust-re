@@ -70,7 +70,10 @@ fn run(prog: &str, args: &[&str]) -> (bool, String) {
 }
 
 fn ps(script: &str) -> (bool, String) {
-    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
+    match winrust_common::system::powershell(script).output() {
+        Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
+        Err(e) => (false, e.to_string()),
+    }
 }
 
 /// `appx|FullName|Name|NonRemovable` and `prov|PackageName|DisplayName` lines of the listing script.
@@ -104,7 +107,7 @@ fn task_exists(t: &str) -> bool {
 }
 
 fn onedrive_setup() -> Option<PathBuf> {
-    let root = PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let root = winrust_common::system::windows_dir();
     ["SysWOW64", "System32"].iter().map(|d| root.join(d).join("OneDriveSetup.exe")).find(|p| p.is_file())
 }
 
@@ -143,7 +146,8 @@ fn plan(od: bool, edge: bool) {
 fn apply(od: bool, edge: bool) -> Result<(), String> {
     let dir = PathBuf::from(env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into())).join("winrust-purge");
     fs::create_dir_all(&dir).map_err(|e| tf!("{0}: {1} (нужны права администратора)", "{0}: {1} (run as admin)", ja: "{0}: {1} (管理者として実行してください)", pt: "{0}: {1} (execute como admin)", zh: "{0}: {1}（请以管理员身份运行）", dir.display(), e))?;
-    let mut log = fs::OpenOptions::new().create(true).append(true).open(dir.join("removed.txt")).map_err(|e| e.to_string())?;
+    // ProgramData: a link somebody planted under this name would have this elevated process write where it points
+    let mut log = winrust_common::trust::append(&dir.join("removed.txt")).map_err(|e| format!("{}: {e}", dir.join("removed.txt").display()))?;
     let mut failed = 0;
     let mut did = |what: String, ok: bool| {
         println!("{}  {what}", if ok { t!("удалено", "removed", ja: "削除しました", pt: "removido", zh: "已移除") } else { t!("ОШИБКА ", "FAILED ", ja: "失敗   ", pt: "FALHOU ", zh: "失败   ") });
