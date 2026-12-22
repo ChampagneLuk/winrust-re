@@ -95,7 +95,7 @@ unsafe fn facts() -> Facts {
         thin: style::ISLAND_THIN.get(),
         hidden: full_screen(),
         motion: if desks_slide::may_animate() { style::anim() } else { Anim::Off },
-        opacity: style::bar_opacity(),
+        opacity: style::bar_opacity().max(40), // a see-through bar (#1008) must not make the island vanish
         keep: style::ISLAND_KEEP.get(),
         max_line: max_line().unwrap_or(false),
     }

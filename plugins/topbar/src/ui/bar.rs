@@ -1148,6 +1148,8 @@ impl Bar {
         let first = self.seen.is_none();
         let m = &mut self.motion;
         let (edge, ring, shadow) = match v.style {
+            // a bar with no background at all (#1008) has no outline and no shadow either: the icons and the texts alone
+            _ if v.op <= 0.0 && v.glass.is_none() => (0.0, 0.0, 0.0),
             Style::Classic => (1.0, 0.0, if v.glass.is_some() { 1.0 } else { 0.0 }), // the flat glass casts a shadow up the screen
             _ => (0.0, 1.0, 1.0),
         };
@@ -1245,7 +1247,8 @@ impl Bar {
         // glass is painted in the ink of its tint, whatever the mode is: dark ink on light glass, light ink on dark
         let look = style::with_light(v.glass.map(|g| g.light()), || {
             let colors = Palette::on(v.glass);
-            let look = Look { bg: v.glass.map_or(colors.bg.alpha(op), |g| g.plate(Palette::now().bg)), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
+            // never quite clear: a layered window's clear pixels let clicks through, and an empty spot of the bar must take them
+            let look = Look { bg: v.glass.map_or(colors.bg.alpha(op.max(1.0 / 255.0)), |g| g.plate(Palette::now().bg)), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
             let _ = self.gfx.paint(&mut self.surf, win_w, win_h, |c| {
                 paint(c, lay_ref, v, live, motion, &look, &colors, dock, vert);
                 if tab_k > 0.001 {

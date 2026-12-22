@@ -1186,7 +1186,13 @@ fn opacity_file() -> Option<PathBuf> {
 static OPACITY: AtomicU8 = AtomicU8::new(85);
 static OPACITY_AT: AtomicU64 = AtomicU64::new(0);
 
-fn nearest_opacity(v: u8) -> u8 { [100u8, 85, 70, 55, 40].into_iter().min_by_key(|n| n.abs_diff(v)).unwrap() }
+/// What a saved opacity means: one of the row's five, or 0, the bar with no background at all (#1008), which only an exact 0 is.
+fn nearest_opacity(v: u8) -> u8 {
+    if v == 0 {
+        return 0;
+    }
+    [100u8, 85, 70, 55, 40].into_iter().min_by_key(|n| n.abs_diff(v)).unwrap_or(85)
+}
 
 /// How opaque the topbar is, percent. Re-read once a second.
 pub fn bar_opacity() -> u8 {
@@ -1770,6 +1776,7 @@ mod tests {
         assert_eq!(back.name, "Ночь тест");
         assert_eq!((back.style, back.colors, back.opacity, back.accent), (Style::Floating, c, 70, Accent::Rose));
         assert_eq!(Theme::parse("a\tnormal\t5\t").unwrap().opacity, 40);
+        assert_eq!(Theme::parse("a\tnormal\t0\t").unwrap().opacity, 0, "fully see-through is its own choice");
         assert!(Theme::parse("").is_none() && Theme::parse("x\tnormal").is_none());
         let mut one = [u32::MAX; 7];
         one[0] = rgb(1, 2, 3);

@@ -86,7 +86,7 @@ const NEWS_FOLDER: &str = "M3.5 7.5V18h17V9h-9l-2-2h-6z";
 
 /// The twelve chips of a colour row.
 const CHIPS: [u32; 12] = [0x14151b, 0x0b0d14, 0x1d1e24, 0x2a2b33, 0xeceef4, 0xffffff, 0xa3a9b8, 0x62a0ea, 0x5bc8af, 0xc0a5f5, 0xffa348, 0xf08aa6];
-const OPACITIES: [u8; 5] = [100, 85, 70, 55, 40];
+const OPACITIES: [u8; 6] = [100, 85, 70, 55, 40, 0];
 
 // ids of what can be hovered and clicked
 const BACK: i32 = 1;
@@ -2039,7 +2039,7 @@ impl Content for SettingsPanel {
                 style::set_custom_color(row, CHIPS.get(k).map(|&h| colorref(chip(h))));
                 self.relook(cx);
             }
-            i if (OPACITY..OPACITY + 5).contains(&i) => {
+            i if (OPACITY..OPACITY + 6).contains(&i) => {
                 style::set_bar_opacity(OPACITIES[(i - OPACITY) as usize]);
                 self.relook(cx);
             }
