@@ -689,7 +689,8 @@ impl Os for Demo {
     fn sec_run(&self, what: crate::security::Run, done: Note) {
         self.note(format!("sec_run {what:?}"));
         // the demo's command is over at once
-        done(crate::security::result_text(&what, true));
+        let log = self.sec().log;
+        done(crate::security::result_text(&what, true, &log, &log));
     }
     fn sec_restore(&self, id: String, path: String, done: Note) {
         self.note(format!("sec_restore {id} {path}"));

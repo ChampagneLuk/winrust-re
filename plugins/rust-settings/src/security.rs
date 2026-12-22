@@ -196,14 +196,47 @@ fn health_tone(h: Health) -> Tone {
     }
 }
 
-/// What a command says in the toast when it is over.
+/// The detections the history holds after a command that it did not hold before it (a later action on an old one counts), and how
+/// many they are; None when the history could not be read, so nothing is known of what was found.
+fn found<'a>(before: &Log, after: &'a Log) -> Option<(Vec<&'a Threat>, usize)> {
+    let (Log::List(old, old_total), Log::List(new, new_total)) = (before, after) else { return None };
+    let fresh: Vec<&Threat> = new.iter().filter(|t| !old.iter().any(|o| o.id == t.id && o.act == t.act)).collect();
+    let n = fresh.len().max(new_total.saturating_sub(*old_total));
+    Some((fresh, n))
+}
+
+/// What a command says in the toast when it is over. Defender's exit code 0 means "nothing found" and also "found and dealt with":
+/// only the history tells them apart, so it is compared (`before`, `after`), and without it only the end of the scan is said.
 #[must_use]
-pub fn result_text(what: &Run, ok: bool) -> String {
-    match (ok, what) {
-        (true, Run::Folder(p)) => tf!("Готово: в «{}» угроз не найдено", "Done: no threats found in {}", ja: "完了: {} に脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada em {}", zh: "完成：在 {} 中未发现威胁", p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p)),
-        (true, Run::Update) => t!("Вирусные базы обновлены", "Virus definitions updated", ja: "ウイルス定義を更新しました", pt: "Definições de vírus atualizadas", zh: "病毒定义已更新").into(),
-        (true, _) => t!("Готово: угроз не найдено", "Done: no threats found", ja: "完了: 脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada", zh: "完成：未发现威胁").into(),
-        (false, _) => t!("Не получилось или найдены угрозы: откройте окно защиты", "Failed or threats found: open the protection window", ja: "失敗したか脅威が見つかりました: 保護の画面を開いてください", pt: "Falhou ou há ameaças: abra a janela de proteção", zh: "失败或发现威胁：请打开保护窗口").into(),
+pub fn result_text(what: &Run, ok: bool, before: &Log, after: &Log) -> String {
+    let failed = || t!("Не получилось или найдены угрозы: откройте окно защиты", "Failed or threats found: open the protection window", ja: "失敗したか脅威が見つかりました: 保護の画面を開いてください", pt: "Falhou ou há ameaças: abra a janela de proteção", zh: "失败或发现威胁：请打开保护窗口").to_string();
+    if *what == Run::Update {
+        return if ok { t!("Вирусные базы обновлены", "Virus definitions updated", ja: "ウイルス定義を更新しました", pt: "Definições de vírus atualizadas", zh: "病毒定义已更新").into() } else { failed() };
+    }
+    match found(before, after) {
+        Some((fresh, n)) if n > 0 => {
+            if !ok {
+                return tf!("Найдено угроз: {} · устранены не все, откройте Безопасность Windows", "Threats found: {} \u{b7} not all dealt with, open Windows Security", ja: "脅威を検出: {} 件 \u{b7} 未処理があります。Windows セキュリティを開いてください", pt: "Ameaças encontradas: {} \u{b7} nem todas tratadas, abra a Segurança do Windows", zh: "发现威胁: {} \u{b7} 尚未全部处理，请打开 Windows 安全中心", n);
+            }
+            // what was done, as the history words it (9: the event says no action yet)
+            let mut done: Vec<String> = fresh.iter().filter(|t| t.act != 9 && t.act != 0).map(|t| lower_first(&action_text(t))).collect();
+            done.sort();
+            done.dedup();
+            let count = tf!("Найдено угроз: {}", "Threats found: {}", ja: "脅威を検出: {} 件", pt: "Ameaças encontradas: {}", zh: "发现威胁: {}", n);
+            let below = t!("подробности в журнале ниже", "see the history below", ja: "詳しくは下の履歴へ", pt: "veja o histórico abaixo", zh: "详见下方历史记录");
+            let mut parts = vec![count];
+            if !done.is_empty() {
+                parts.push(done.join(", "));
+            }
+            parts.push(below.into());
+            parts.join(" \u{b7} ")
+        }
+        _ if !ok => failed(),
+        None => t!("Проверка завершена", "The scan has finished", ja: "スキャンが終了しました", pt: "A verificação terminou", zh: "扫描已结束").into(),
+        Some(_) => match what {
+            Run::Folder(p) => tf!("Готово: в «{}» угроз не найдено", "Done: no threats found in {}", ja: "完了: {} に脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada em {}", zh: "完成：在 {} 中未发现威胁", p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p)),
+            _ => t!("Готово: угроз не найдено", "Done: no threats found", ja: "完了: 脅威は見つかりませんでした", pt: "Concluído: nenhuma ameaça encontrada", zh: "完成：未发现威胁").into(),
+        },
     }
 }
 
@@ -632,10 +665,11 @@ pub mod live {
         with(|s| *s = Sec { busy: s.busy.take(), log: std::mem::take(&mut s.log), restoring: s.restoring.take(), restored: std::mem::take(&mut s.restored), ..st });
     }
 
-    fn store_log() {
+    /// The history as the Defender log holds it now.
+    fn read_threats() -> Log {
         let exe = winrust_common::system::tool_path("wevtutil");
         let args = ["qe", "Microsoft-Windows-Windows Defender/Operational", "/q:*[System[(EventID=1116 or EventID=1117)]]", "/c:100", "/rd:true", "/f:xml", "/uni:true"];
-        let log = match Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).output() {
+        match Command::new(exe).args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).output() {
             Ok(o) if o.status.success() => {
                 let wide: Vec<u16> = o.stdout.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
                 let (list, total) = parse(&String::from_utf16_lossy(&wide));
@@ -645,8 +679,13 @@ pub mod live {
                 Log::List(list, total)
             }
             _ => Log::Error,
-        };
-        with(|s| s.log = log);
+        }
+    }
+
+    fn store_log() -> Log {
+        let log = read_threats();
+        with(|s| s.log = log.clone());
+        log
     }
 
     /// Reads the state again, off the caller's thread; `done` says it is in.
@@ -680,11 +719,13 @@ pub mod live {
             return;
         }
         std::thread::spawn(move || {
+            // the history before the scan: what is new in it afterwards was found by it
+            let before = if what == Run::Update { Log::Error } else { read_threats() };
             let ok = Command::new(mpcmdrun()).args(run_args(&what)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
             with(|s| s.busy = None);
             store_state();
-            store_log();
-            done(result_text(&what, ok));
+            let after = store_log();
+            done(result_text(&what, ok, &before, &after));
         });
     }
 
@@ -791,6 +832,35 @@ mod tests {
         assert_eq!(other_product(&l(&[("Windows Defender", false), ("Kaspersky Standard", true)])), "Kaspersky Standard");
         assert_eq!(other_product(&l(&[("Windows Firewall", true), ("Old AV", false)])), "", "a product that is off does not protect");
         assert_eq!(other_product(&[]), "");
+    }
+
+    #[test]
+    fn no_threats_found_is_said_only_when_the_history_shows_it() {
+        let threat = |id: &str, act: u32| Threat { id: id.into(), name: format!("Trojan:{id}"), act, ..Threat::default() };
+        let log = |v: &[Threat]| Log::List(v.to_vec(), v.len());
+        let (old, new) = (threat("old", 3), threat("new", QUARANTINE));
+        let said = |ok, before: &Log, after: &Log| result_text(&Run::Quick, ok, before, after);
+        let clean = |t: &str| t.contains("угроз не найдено");
+        // the history is the same as before the scan: nothing was found
+        assert!(clean(&said(true, &log(&[]), &log(&[]))));
+        assert!(clean(&said(true, &log(&[old.clone()]), &log(&[old.clone()]))));
+        // exit code 0 also means "found and dealt with": the history says so
+        let t = said(true, &log(&[old.clone()]), &log(&[new.clone(), old.clone()]));
+        assert!(!clean(&t) && t.contains("1") && t.contains("в карантине") && t.contains("журнал"), "{t}");
+        // the same detection with a later action counts too
+        assert!(!clean(&said(true, &log(&[threat("new", 9)]), &log(&[new.clone()]))));
+        // not dealt with: Windows' own window is asked for
+        let t = said(false, &log(&[]), &log(&[new.clone()]));
+        assert!(t.contains("1") && t.contains("Безопасность Windows"), "{t}");
+        // the history cannot be read: only that the scan is over
+        for (b, a) in [(Log::Error, log(&[])), (log(&[]), Log::Error), (Log::Loading, Log::Loading)] {
+            assert_eq!(said(true, &b, &a), "Проверка завершена");
+            assert!(!clean(&result_text(&Run::Folder(r"C:\a\b".into()), true, &b, &a)));
+        }
+        assert!(!clean(&result_text(&Run::Folder(r"C:\a\b".into()), true, &log(&[]), &log(&[new.clone()]))));
+        // more new detections than the page shows are all counted
+        let t = said(true, &Log::List(vec![old.clone()], 1), &Log::List(vec![new.clone()], 8));
+        assert!(t.contains('7'), "{t}");
     }
 
     #[test]
