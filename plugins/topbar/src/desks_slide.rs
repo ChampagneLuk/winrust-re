@@ -157,7 +157,7 @@ unsafe fn cover_window(r: RECT) -> HWND {
 /// The bar's windows (bars and their shadows) left out of screen pictures, or back in them: the bar is not part of the slide.
 unsafe fn bars_out_of_pictures(out: bool) {
     for b in bars::all() {
-        for h in [b.hwnd, b.shadow] {
+        for h in [b.hwnd, b.shadow, b.glass.get().0] {
             if !h.is_null() {
                 SetWindowDisplayAffinity(h, if out { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
             }

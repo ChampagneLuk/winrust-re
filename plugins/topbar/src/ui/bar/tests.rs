@@ -2,6 +2,7 @@ use super::*;
 
 fn view(apps: usize) -> View {
     View {
+        glass: None,
         style: Style::Classic,
         side: Side::Bottom,
         size: 1,
@@ -833,4 +834,113 @@ fn plus_n_lights_under_the_pointer_and_while_its_popup_is_open() {
     assert!(!b.frame(&v, &Live { more: true, ..live(7_000) }).busy && b.motion.val(MORE, BG, 7_000) == 1.0, "lit while its popup is open, and still");
     b.frame(&v, &live(8_000));
     assert!(!b.frame(&v, &live(9_000)).busy && b.motion.val(MORE, BG, 9_000) == 0.0, "and dark again once it closed");
+}
+
+fn glass(density: style::GlassDensity, tint: style::GlassTint, solid: bool) -> Glass {
+    Glass { density, tint, rim: true, solid }
+}
+
+#[test]
+fn the_glass_plate_is_the_designs_tint_at_the_designs_density() {
+    use style::{GlassDensity::{Clear, Frosted, Regular}, GlassTint::{Bar, Dark, Light}};
+    let own = Rgba::new(0.2, 0.3, 0.4, 1.0);
+    let of = |g: Glass| {
+        let p = g.plate(own);
+        ((p.r * 255.0).round() as u8, (p.g * 255.0).round() as u8, (p.b * 255.0).round() as u8, p.a)
+    };
+    // dark mode: the bar's own colour, or the design's dark; 20 / 42 / 62 %
+    style::with_light(Some(false), || {
+        assert_eq!([Clear, Regular, Frosted].map(|d| of(glass(d, Bar, false))), [(51, 77, 102, 0.2), (51, 77, 102, 0.42), (51, 77, 102, 0.62)]);
+        assert_eq!(of(glass(Regular, Dark, false)), (10, 12, 18, 0.42));
+        assert_eq!([Clear, Regular, Frosted].map(|d| of(glass(d, Light, false))), [(255, 255, 255, 0.3), (255, 255, 255, 0.5), (255, 255, 255, 0.7)]);
+        assert!(!glass(Regular, Bar, false).light() && !glass(Regular, Dark, false).light() && glass(Regular, Light, false).light());
+        // solid: the same colour, 96 % (94 % when light), and no sheen
+        assert_eq!((of(glass(Clear, Bar, true)), of(glass(Frosted, Light, true))), ((51, 77, 102, 0.96), (255, 255, 255, 0.94)));
+        assert_eq!((glass(Regular, Bar, false).sheen(), glass(Regular, Light, false).sheen(), glass(Regular, Bar, true).sheen()), (Some((0.07, 0.02)), Some((0.22, 0.08)), None));
+    });
+    // light mode: "the bar's colour" is light glass too; the dark tint stays dark
+    style::with_light(Some(true), || {
+        assert_eq!(of(glass(Regular, Bar, false)), (255, 255, 255, 0.5));
+        assert!(glass(Regular, Bar, false).light() && !glass(Regular, Dark, false).light());
+        assert_eq!(of(glass(Regular, Dark, false)), (10, 12, 18, 0.42));
+    });
+}
+
+#[test]
+fn a_glass_bar_wants_a_blur_of_its_own_shape_and_no_more_frames_than_a_plain_one() {
+    use style::{GlassDensity::Regular, GlassTint::Bar};
+    let mut b = bar();
+    let rest = |b: &mut super::Bar, v: &View, t: u64| {
+        b.frame(v, &live(t));
+        b.frame(v, &live(t + 5_000))
+    };
+    // off: nothing is asked of the system, and the dock's corner is its 22
+    let plain = View { style: Style::Dock, ..view(3) };
+    let p = rest(&mut b, &plain, 0);
+    assert_eq!((p.glass, p.busy, b.shape().map(|s| s[0].r)), (None, false, Some(22)));
+    // glass: a blur behind the bar with the rounder corner, 42 % of the dock's 64; at rest it wants no frame, no pulse, no step
+    let on = View { glass: Some(glass(Regular, Bar, false)), ..plain.clone() };
+    let p = rest(&mut b, &on, 10_000);
+    assert_eq!((p.glass, p.busy, p.pulse, p.steps), (Some(27), false, false, false));
+    assert!(p.shadow.is_some() && p.alpha == 255);
+    // solid: the same shape, and no blur is asked for
+    let p = rest(&mut b, &View { glass: Some(glass(Regular, Bar, true)), ..plain.clone() }, 20_000);
+    assert_eq!((p.glass, p.busy, b.shape().map(|s| s[0].r)), (None, false, Some(27)));
+    // the flat bar: square glass, and it casts the shadow that the plain flat bar does not have
+    let mut b = bar();
+    assert!(rest(&mut b, &view(3), 0).shadow.is_none());
+    let p = rest(&mut b, &View { glass: Some(glass(Regular, Bar, false)), ..view(3) }, 10_000);
+    assert!(p.glass == Some(0) && p.shadow.is_some() && !p.busy);
+}
+
+#[test]
+fn the_plate_under_the_buttons_is_the_bars_colour_without_glass_and_the_tint_with_it() {
+    use style::{GlassDensity::Regular, GlassTint::Dark};
+    let mut b = bar();
+    // a point of the flat bar where nothing stands: between the gear and the centre group, in the middle of its height
+    let at = |b: &super::Bar| {
+        let px = b.surfaces().0.pixels()[((HEAD + 27.0) as usize) * 1440 + 200];
+        ((px >> 24) as u8, (px >> 16) as u8, (px >> 8) as u8, px as u8)
+    };
+    let pre = |c: f32, a: f32| (c * a * 255.0).round() as u8;
+    b.frame(&view(3), &live(0));
+    b.frame(&view(3), &live(5_000));
+    let bg = Palette::now().bg;
+    assert_eq!(at(&b), (217, pre(bg.r, 0.85), pre(bg.g, 0.85), pre(bg.b, 0.85)), "no glass: the colour at the bar's opacity, as ever");
+    let solid = View { glass: Some(glass(Regular, Dark, true)), ..view(3) };
+    b.frame(&solid, &live(10_000));
+    b.frame(&solid, &live(15_000));
+    assert_eq!(at(&b), (245, 10, 12, 17), "solid glass: rgb(10,12,18) at 96 %, whatever the bar's opacity is");
+    // glass lets the desktop through: the tint at 42 % and the sheen over it (5 % of white at the middle of the bar)
+    let on = View { glass: Some(glass(Regular, Dark, false)), ..view(3) };
+    b.frame(&on, &live(20_000));
+    b.frame(&on, &live(25_000));
+    let (a, ..) = at(&b);
+    assert!((112..=118).contains(&a), "about 45 % opaque: {a}");
+}
+
+#[test]
+fn on_glass_the_right_group_of_every_horizontal_bar_is_lit_on_its_near_side() {
+    use style::{GlassDensity::Regular, GlassTint::Bar};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).expect("the renderer");
+    let mut rules = |style: Style, side: Side, on: bool| {
+        let v = View { style, side, glass: on.then(|| glass(Regular, Bar, false)), ..view(4) };
+        let sh = shape(style, side, 1);
+        let l = layout(&mut g, &v, &sh, sh.thick, (!sh.dock).then_some(if sh.vert { 900.0 } else { 1440.0 }), 0.0);
+        let last = l.rect_of(4).unwrap();
+        (l.lines.iter().filter(|x| x.group).map(|x| (x.rect.x - (last.x + last.w), x.rect.h)).collect::<Vec<_>>(), sh.thick)
+    };
+    // the plain bars: only the dock has the rule
+    assert!(rules(Style::Classic, Side::Bottom, false).0.is_empty() && rules(Style::Floating, Side::Bottom, false).0.is_empty());
+    assert_eq!(rules(Style::Dock, Side::Bottom, false).0.len(), 1);
+    // glass: the flat and the floating bar have it where the centre group ends, as high as the bar; the dock keeps its own
+    for style in [Style::Classic, Style::Floating] {
+        let (lines, thick) = rules(style, Side::Bottom, true);
+        assert_eq!(lines, [(0.0, thick)]);
+        assert!(rules(style, Side::Left, true).0.is_empty(), "a bar at the side has none in the design");
+    }
+    assert_eq!(rules(Style::Dock, Side::Bottom, true).0.len(), 1);
 }

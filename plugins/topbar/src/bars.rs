@@ -235,6 +235,8 @@ pub(crate) struct BarBtn {
 pub(crate) struct BarCx {
     pub hwnd: HWND,
     pub shadow: HWND,
+    /// The window that blurs what is behind a glass bar, and the accent it carries (see `glass`); null until glass wants it.
+    pub glass: Cell<(HWND, u32)>,
     pub main: bool,
     pub mon: Cell<Mon>,
     pub scale: Cell<f32>,
@@ -470,6 +472,7 @@ unsafe fn create(mon: Mon, main: bool) -> Option<Rc<BarCx>> {
     let b = Rc::new(BarCx {
         hwnd,
         shadow,
+        glass: Cell::new((null_mut(), 0)),
         main,
         mon: Cell::new(mon),
         scale: Cell::new(scale),
@@ -545,6 +548,7 @@ unsafe fn destroy(b: &Rc<BarCx>, monitor_alive: bool) {
         ui::panel::close_now();
         fly::close_now();
     }
+    crate::glass::destroy(b);
     DestroyWindow(b.shadow);
     DestroyWindow(b.hwnd);
     // their DirectComposition targets (and click regions) go with them: the handle values are handed out again

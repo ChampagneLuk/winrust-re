@@ -61,6 +61,9 @@ pub(crate) fn picture_at(name: &str, x: f32, y: f32) -> (u8, u8, u8) {
             let front = 0.68 + 0.06 * (x * 7.0 + 1.3).sin();
             if y > front { mix((52.0, 120.0, 60.0), (24.0, 70.0, 34.0), (y - front) * 3.0) } else if y > back { (86, 150, 92) } else { mix((230.0, 236.0, 214.0), (150.0, 196.0, 220.0), y * 2.0) }
         }
+        // hard-edged bands of colour across the whole screen: something for a glass bar to blur (the bar's pictures only: it is
+        // no desktop's background)
+        "prism" => [(34, 40, 78), (232, 96, 84), (250, 196, 92), (46, 150, 170), (120, 80, 200)][((x * 1.6 + y) * 6.0) as usize % 5],
         // the main background: a calm blue-grey slope
         _ => mix((36.0, 52.0, 86.0), (12.0, 16.0, 28.0), x * 0.5 + y * 0.6),
     }

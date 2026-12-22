@@ -233,9 +233,60 @@ pub struct AlarmPill {
     pub text: String,
 }
 
+/// The glass material of the bar as a frame draws it (the design's `GL`): the system blurs what is behind the bar, the frame
+/// paints the tint, the sheen and the lit edge over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Glass {
+    pub density: style::GlassDensity,
+    pub tint: style::GlassTint,
+    /// The lit edge (`grim`).
+    pub rim: bool,
+    /// Nothing blurs behind the bar now (on battery, a remote session, no transparency effects, the system refused): the same
+    /// shape, filled (`gflat`).
+    pub solid: bool,
+}
+
+impl Glass {
+    /// The glass is light: what stands on it is drawn in the light mode's ink (`glight`).
+    #[must_use]
+    pub fn light(&self) -> bool {
+        self.tint == style::GlassTint::Light || (self.tint == style::GlassTint::Bar && style::light())
+    }
+
+    /// The plate under the sheen: white, the design's dark `rgb(10,12,18)` or the bar's own colour (`bar`), as dense as the
+    /// setting says (20 / 42 / 62 %, on light glass 30 / 50 / 70 %); 96 % (94 %) when it is solid.
+    #[must_use]
+    pub fn plate(&self, bar: Rgba) -> Rgba {
+        let light = self.light();
+        let a = match (self.solid, self.density, light) {
+            (true, _, true) => 0.94,
+            (true, _, false) => 0.96,
+            (_, style::GlassDensity::Clear, true) => 0.3,
+            (_, style::GlassDensity::Clear, false) => 0.2,
+            (_, style::GlassDensity::Regular, true) => 0.5,
+            (_, style::GlassDensity::Regular, false) => 0.42,
+            (_, style::GlassDensity::Frosted, true) => 0.7,
+            (_, style::GlassDensity::Frosted, false) => 0.62,
+        };
+        match (light, self.tint) {
+            (true, _) => Rgba::new(1.0, 1.0, 1.0, a),
+            (_, style::GlassTint::Dark) => Rgba::new(10.0 / 255.0, 12.0 / 255.0, 18.0 / 255.0, a),
+            _ => Rgba::new(bar.r, bar.g, bar.b, a),
+        }
+    }
+
+    /// The sheen over the plate, white from the top down to the bottom (7 % to 2 %, on light glass 22 % to 8 %); none when solid.
+    #[must_use]
+    pub fn sheen(&self) -> Option<(f32, f32)> {
+        (!self.solid).then(|| if self.light() { (0.22, 0.08) } else { (0.07, 0.02) })
+    }
+}
+
 /// Everything the bar shows.
 #[derive(Clone, Debug)]
 pub struct View {
+    /// The glass material (`None`: the bar is the plate of its colour and opacity, as it always was).
+    pub glass: Option<Glass>,
     pub style: Style,
     pub side: Side,
     pub size: u8,
@@ -375,6 +426,8 @@ pub struct Line {
     pub vertical: bool,
     pub alpha: f32,
     pub edge: f32,
+    /// The rule on the near side of the right group (the dock's; on glass every horizontal bar's): plain white on glass.
+    pub group: bool,
 }
 
 /// The table of one frame.
@@ -664,7 +717,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
             let off = (thick - c.cross) / 2.0;
             let r = if vert { Rect::new(off, pos, c.cross, c.main) } else { Rect::new(pos, off, c.main, c.cross) };
             if let Some((alpha, edge)) = c.line {
-                lay.lines.push(Line { rect: r, vertical: !vert, alpha, edge });
+                lay.lines.push(Line { rect: r, vertical: !vert, alpha, edge, group: false });
             } else if let Some(kind) = c.kind {
                 lay.items.push(Item { key: c.key, kind, rect: r, idx: c.idx });
             }
@@ -691,10 +744,14 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     // dock: the right group has a line on its near side
     if dock {
         if vert {
-            lay.lines.push(Line { rect: Rect::new(4.0, p3 - 8.0, thick - 8.0, 1.0), vertical: false, alpha: 0.12, edge: 0.0 });
+            lay.lines.push(Line { rect: Rect::new(4.0, p3 - 8.0, thick - 8.0, 1.0), vertical: false, alpha: 0.12, edge: 0.0, group: true });
         } else {
-            lay.lines.push(Line { rect: Rect::new(p3 - 8.0, (thick - 44.0) / 2.0, 1.0, 44.0), vertical: true, alpha: 0.12, edge: 0.0 });
+            lay.lines.push(Line { rect: Rect::new(p3 - 8.0, (thick - 44.0) / 2.0, 1.0, 44.0), vertical: true, alpha: 0.12, edge: 0.0, group: true });
         }
+    } else if v.glass.is_some() && !vert {
+        // on glass the right group of the other bars is lit on its near side too (`.bar.gl > div:last-child`): its box is the
+        // grid's last column, which starts where the centre group ends, and is as high as the bar
+        lay.lines.push(Line { rect: Rect::new(p2 + l2, 0.0, 1.0, thick), vertical: true, alpha: 0.12, edge: 0.0, group: true });
     }
     lay.bar = if vert { Rect::new(0.0, 0.0, thick, len) } else { Rect::new(0.0, 0.0, len, thick) };
     lay.natural = 2.0 * pad + l1 + l2 + l3 + 2.0 * FIT_GAP;
@@ -897,6 +954,8 @@ pub struct Placement {
     /// The same where it rests, without the entry and hide slides.
     pub rest: (i32, i32, i32, i32),
     pub alpha: u8,
+    /// The system's blur is wanted behind `bar`, cut to corners of this radius, px (`None`: no glass, or it is solid).
+    pub glass: Option<i32>,
     pub shadow: Option<(i32, i32, i32, i32)>,
     pub shadow_alpha: u8,
     /// Fully slid away: the windows can be hidden.
@@ -930,9 +989,9 @@ pub struct Bar {
     gfx: Gfx,
     surf: Surface,
     shade: Surface,
-    /// What the shadow was painted for (width, height, corner radius): it is painted again only when that changes, its
+    /// What the shadow was painted for (width, height, corner radius, which shadow: see `Bar::frame`): it is painted again only when that changes, its
     /// opacity and place follow the bar without a repaint.
-    shade_key: Option<(i32, i32, u32)>,
+    shade_key: Option<(i32, i32, u32, u8)>,
     /// The parts of the bar window that catch the mouse (a composed window has no per-pixel hit test); `None` = all of it.
     shape: Option<Vec<Rgn>>,
     motion: Motion,
@@ -1018,9 +1077,11 @@ impl Bar {
         let first = self.seen.is_none();
         let m = &mut self.motion;
         let (edge, ring, shadow) = match v.style {
-            Style::Classic => (1.0, 0.0, 0.0),
+            Style::Classic => (1.0, 0.0, if v.glass.is_some() { 1.0 } else { 0.0 }), // the flat glass casts a shadow up the screen
             _ => (0.0, 1.0, 1.0),
         };
+        // the glass dock is rounder: 42 % of its height (`Math.round(GL.hP * .42)`)
+        let sh = Shape { radius: if v.glass.is_some() && sh.dock { (sh.thick * 0.42).round() } else { sh.radius }, ..sh };
         if first {
             m.t.clear();
             for (p, to) in [(THICK, sh.thick), (INSET, sh.inset), (RADIUS, sh.radius), (OP, v.op), (EDGE, edge), (RING, ring), (SHADOW, shadow), (HIDE, 0.0)] {
@@ -1105,12 +1166,16 @@ impl Bar {
         self.carry(live, &lay, sh.vert);
         self.drive(v, live, &lay);
         let motion = &self.motion;
-        let colors = Palette::now();
-        let look = Look { bg: colors.bg.alpha(op), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
         let (dock, vert) = (sh.dock, sh.vert);
         let lay_ref = &lay;
-        let _ = self.gfx.paint(&mut self.surf, win_w, win_h, |c| {
-            paint(c, lay_ref, v, live, motion, &look, &colors, dock, vert);
+        // glass is painted in the ink of its tint, whatever the mode is: dark ink on light glass, light ink on dark
+        let look = style::with_light(v.glass.map(|g| g.light()), || {
+            let colors = Palette::on(v.glass);
+            let look = Look { bg: v.glass.map_or(colors.bg.alpha(op), |g| g.plate(Palette::now().bg)), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
+            let _ = self.gfx.paint(&mut self.surf, win_w, win_h, |c| {
+                paint(c, lay_ref, v, live, motion, &look, &colors, dock, vert);
+            });
+            look
         });
         // what catches the mouse: the bar, and the columns over the icons that jump out of it (a morph of the theme: all)
         self.shape = if self.motion.morphing(now) {
@@ -1137,10 +1202,27 @@ impl Bar {
             let (w, h) = (bw + 2 * pad, bh + 2 * pad + sdy);
             let r = Rect::new(pad as f32 / s, pad as f32 / s, bw_d, bh_d);
             let rad = look.radius;
-            let key = (w, h, rad.to_bits());
+            // the glass has shadows of its own (`GL.sh`): a close one and a wide soft one; the solid plate one; the flat bar one
+            // that goes up the screen (sideways from a bar at the side)
+            let kind = match v.glass {
+                None => 0u8,
+                Some(_) if v.style == Style::Classic => 1,
+                Some(g) if g.solid => 2,
+                Some(_) => 3,
+            };
+            let key = (w, h, rad.to_bits(), kind);
             if self.shade_key != Some(key) || !self.shade.is_current() {
+                let black = |a: f32| Rgba::new(0.0, 0.0, 0.0, a);
                 let _ = self.gfx.paint(&mut self.shade, w, h, |c| {
-                    c.shadow(r, rad, 20.0, 50.0, Rgba::new(0.0, 0.0, 0.0, 0.45));
+                    match kind {
+                        0 => c.shadow(r, rad, 20.0, 50.0, black(0.45)),
+                        1 => c.shadow(r, rad, if vert { 0.0 } else { -10.0 }, 30.0, black(0.18)),
+                        2 => c.shadow(r, rad, 12.0, 32.0, black(0.32)),
+                        _ => {
+                            c.shadow(r, rad, 16.0, 40.0, black(0.28));
+                            c.shadow(r, rad, 1.0, 2.0, black(0.2));
+                        }
+                    }
                     c.erase(r, rad);
                 });
                 self.shade_key = Some(key);
@@ -1153,6 +1235,7 @@ impl Bar {
             bar: (mx + bx, my + by, bw, bh),
             rest: (mx + bx - dx, my + by - dy, bw, bh),
             alpha: (255.0 * appear).round() as u8,
+            glass: v.glass.filter(|g| !g.solid).map(|_| px(look.radius)),
             shadow: shadow_rect.map(|(x, y, w, h)| (mx + x, my + y, w, h)),
             shadow_alpha,
             gone: hide >= 0.999 && live.hidden,

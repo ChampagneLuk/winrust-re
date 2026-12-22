@@ -37,6 +37,8 @@ unsafe fn view_sig() -> u64 {
         use i18n::style::{ATTENTION_DOT, DISCORD_COUNT, FIT_CONTENT, GPU_WIDGET, NET_WIDGET};
         (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), GPU_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
         (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon(), i18n::style::SHRINK_ICONS.get()).hash(&mut h);
+        // the glass: what the bar is made of now (the battery, the session and the system's answer are in it) and its options
+        (glass::now(), i18n::style::glass_density(), i18n::style::glass_tint(), i18n::style::GLASS_RIM.get()).hash(&mut h);
     }
     TAPPS.with_borrow(|t| t.iter().for_each(|x| (x.hwnd as usize, x.uid, x.icon as usize, x.hidden, &x.tip).hash(&mut h)));
     // the widgets and the other monitors' tray: their switches, and the programs chosen for that tray
@@ -151,6 +153,7 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
     let (vol, muted) = VOL.get();
     let mon = bar.mon.get();
     barui::View {
+        glass: glass::view(bar),
         style: style(),
         side: i18n::style::side(),
         size: i18n::style::bar_size(),
@@ -253,6 +256,7 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
     if p.gone {
         ShowWindow(hwnd, SW_HIDE); // not just moved away: a hidden bar cannot cover a game
         ShowWindow(shadow, SW_HIDE);
+        glass::place(&bar, &p);
         pacing::set(hwnd as isize, false);
         return;
     }
@@ -264,7 +268,7 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
     // the shadow of the floating styles stands right under the bar; the flat style has none
-    // (backdrop-filter: blur(30px) saturate(1.4) of the mockup would be a third, "glass" window here, behind the bar)
+    // (the mockup's backdrop-filter is a third window, behind the bar: `glass::place` below, when the glass is switched on)
     if p.shadow.is_some() {
         if IsWindowVisible(shadow) == 0 {
             ShowWindow(shadow, SW_SHOWNOACTIVATE);
@@ -273,6 +277,7 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
     } else {
         ShowWindow(shadow, SW_HIDE);
     }
+    glass::place(&bar, &p);
     pacing::set(hwnd as isize, p.busy || live.press != NONE);
 }
 
