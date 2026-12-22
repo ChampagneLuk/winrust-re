@@ -15,6 +15,8 @@ fn view(apps: usize) -> View {
         hibernate: false,
         start: true,
         clock: true,
+        tray_dot: Vec::new(),
+        chevron_dot: false,
         app_gap: 0.0,
         tray_px: 18.0,
         icon: 0,

@@ -498,6 +498,34 @@ pub(crate) fn tray_icon_of(exe: &str) -> Option<(HWND, u32, u32, u32)> {
     TAPPS.with_borrow(|t| t.iter().find(|x| x.exe == exe && x.cb != 0).map(|x| (x.hwnd, x.uid, x.cb, x.ver)))
 }
 
+// ---------- a program that asks for attention with no button on the bar (#632) ----------
+
+/// The processes of the windows in `flash` that no button stands for: all the user can be shown of them is their tray icon.
+fn hidden_askers(flash: &[HWND], has_button: impl Fn(HWND) -> bool, pid_of: impl Fn(HWND) -> u32) -> Vec<u32> {
+    flash.iter().copied().filter(|&w| !has_button(w)).map(pid_of).filter(|&p| p != 0).collect()
+}
+
+fn has_button(w: HWND) -> bool {
+    BTNS.with_borrow(|b| b.iter().any(|b| b.wins.contains(&w)))
+}
+
+/// The processes whose tray icons wear the dot now; none while the switch is off.
+pub(crate) fn asking() -> Vec<u32> {
+    if !i18n::style::TRAY_DOT.get() {
+        return Vec::new();
+    }
+    // SAFETY: a plain query of a window.
+    FLASH.with_borrow(|f| hidden_askers(f, has_button, |w| unsafe { window_pid(w) }))
+}
+
+/// The user went to the program through its icon: it has been seen.
+unsafe fn calm(pid: u32) {
+    if asking().contains(&pid) {
+        FLASH.with_borrow_mut(|f| f.retain(|&w| has_button(w) || window_pid(w) != pid));
+        bars::invalidate_all();
+    }
+}
+
 /// Posts the same messages explorer would for a click on the icon; the app shows its own window or menu.
 pub(crate) unsafe fn tray_click(t: (HWND, u32, u32, u32), left: bool) {
     let (hwnd, uid, cb, ver) = t;
@@ -506,6 +534,9 @@ pub(crate) unsafe fn tray_click(t: (HWND, u32, u32, u32), left: bool) {
     }
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, &mut pid);
+    if left {
+        calm(pid);
+    }
     AllowSetForegroundWindow(pid); // so the app can bring its popup menu to the front
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
@@ -819,10 +850,10 @@ pub(crate) fn forget_click() {
 
 /// The icons the panel shows, read afresh while it is open (programs add and drop their icons any time).
 fn panel_cells() -> Vec<ui::tray_popup::Cell> {
-    let over = over_idx();
+    let (over, asking) = (over_idx(), asking());
     TAPPS.with_borrow(|t| {
         over.iter()
-            .map(|&i| ui::tray_popup::Cell { icon: wicon(t[i].icon), tip: t[i].tip.clone(), token: i })
+            .map(|&i| ui::tray_popup::Cell { icon: wicon(t[i].icon), tip: t[i].tip.clone(), token: i, dot: asking.contains(&t[i].pid) })
             .collect()
     })
 }
@@ -1137,6 +1168,14 @@ mod tests {
         TAPPS.set(Vec::new());
         SHOWN.set(None);
         ORDERED.set(Vec::new());
+    }
+
+    #[test]
+    fn only_a_window_with_no_button_makes_its_tray_icon_ask() {
+        let (shown, hidden, gone) = (1 as HWND, 2 as HWND, 3 as HWND);
+        let pid = |w: HWND| if w == gone { 0 } else { w as u32 * 10 };
+        assert_eq!(hidden_askers(&[shown, hidden, gone], |w| w == shown, pid), [20]);
+        assert!(hidden_askers(&[], |_| false, pid).is_empty());
     }
 
     #[test]

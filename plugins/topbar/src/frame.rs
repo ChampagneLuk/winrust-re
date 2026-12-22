@@ -153,6 +153,12 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
     } else {
         (Vec::new(), Vec::new())
     };
+    let asking = asking();
+    let (tray_dot, chevron_dot) = TAPPS.with_borrow(|t| {
+        let ask = |i: &usize| t.get(*i).is_some_and(|x| asking.contains(&x.pid));
+        let shown = if tray2 { tray2_idx() } else if own_tray { bar_idx() } else { Vec::new() };
+        (shown.iter().map(ask).collect(), own_tray && over_idx().iter().any(ask))
+    });
     let (time, date) = clock_texts();
     let (bat, ac) = BAT.get();
     let (vol, muted) = VOL.get();
@@ -206,6 +212,8 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         tray2,
         chevron: own_tray && !over_idx().is_empty(),
         blink,
+        tray_dot,
+        chevron_dot,
     }
 }
 

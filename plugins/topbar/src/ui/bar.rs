@@ -390,6 +390,10 @@ pub struct View {
     pub chevron: bool,
     /// Which of `tray` are blinking (a lighter bar's: the icon flickers on a glow); shorter than `tray` = the rest are not.
     pub blink: Vec<bool>,
+    /// Which of `tray` wear a red dot (their program asks for attention), shorter than `tray` = the rest do not; and the arrow,
+    /// when an icon behind it does.
+    pub tray_dot: Vec<bool>,
+    pub chevron_dot: bool,
 }
 
 /// The pointer and the panels that are open.

@@ -405,6 +405,8 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         hibernate: false,
         start: true,
         clock: true,
+        tray_dot: Vec::new(),
+        chevron_dot: false,
         app_gap: 0.0,
         tray_px: 18.0,
         icon: icon_px,
@@ -749,6 +751,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         hibernate: false,
         start: true,
         clock: true,
+        tray_dot: Vec::new(),
+        chevron_dot: false,
         app_gap: 0.0,
         tray_px: 18.0,
         icon: 0,
@@ -1262,7 +1266,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 r"C:\Windows\System32\charmap.exe",
             ];
             DEMO.with_borrow_mut(|d| {
-                *d = (0..n_icons).map(|i| ui::tray_popup::Cell { icon: icon(exes[i % exes.len()]), tip: format!("Icon {}", i + 1), token: i }).collect();
+                *d = (0..n_icons).map(|i| ui::tray_popup::Cell { icon: icon(exes[i % exes.len()]), tip: format!("Icon {}", i + 1), token: i, dot: false }).collect();
             });
             Box::new(ui::tray_popup::TrayPanel::new(demo_cells, |_, _, _| {}))
         };

@@ -17,6 +17,8 @@ pub struct Cell {
     pub icon: HICON,
     pub tip: String,
     pub token: usize,
+    /// The program asks for attention: a red dot on the icon.
+    pub dot: bool,
 }
 
 pub struct TrayPanel {
@@ -86,6 +88,9 @@ impl Content for TrayPanel {
             c.fill(r, 10.0, Rgba::white(0.1 * t));
             let px = winrust_common::style::tray_icon_dips(); // the size the bar's tray icons have (#615)
             c.hicon(cell.icon, Rect::new(r.cx() - px / 2.0, r.cy() - px / 2.0, px, px), 1.0);
+            if cell.dot {
+                c.fill(Rect::new(r.cx() + px / 2.0 - 4.0, r.cy() - px / 2.0 - 3.0, 8.0, 8.0), 4.0, Rgba::hex(0xe5484d));
+            }
         }
     }
 
@@ -139,7 +144,7 @@ mod tests {
         unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
         ICONS.set(n);
         LOG.set(Vec::new());
-        let read = || (0..ICONS.get()).map(|i| Cell { icon: HICON(std::ptr::null_mut()), tip: String::new(), token: 100 + i }).collect();
+        let read = || (0..ICONS.get()).map(|i| Cell { icon: HICON(std::ptr::null_mut()), tip: String::new(), token: 100 + i, dot: false }).collect();
         (TrayPanel::new(read, |t, b, r| LOG.with_borrow_mut(|l| l.push((t, b, r)))), Gfx::new(1.0).expect("direct2d"))
     }
 

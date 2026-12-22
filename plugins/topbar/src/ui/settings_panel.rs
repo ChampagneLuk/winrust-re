@@ -173,6 +173,7 @@ const WIN_D: i32 = 1504; // + 0 every monitor, 1 the primary one
 const SECOND_START: i32 = 1506;
 const SECOND_PINS: i32 = 1507;
 const SECOND_CLOCK: i32 = 1508;
+const TRAY_DOT: i32 = 1509;
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1191,6 +1192,7 @@ impl SettingsPanel {
                         },
                         sw(DISCORD, t!("Число непрочитанных у Discord", "Discord unread count", ja: "Discord の未読数", pt: "Não lidas do Discord", zh: "Discord 未读数"), t!("Красный значок в углу кнопки", "A red badge in the corner of the button", ja: "ボタンの角に赤いバッジ", pt: "Selo vermelho no canto do botão", zh: "按钮角上的红色徽标"), style::DISCORD_COUNT.get()),
                         sw(ATT_DOT, t!("Точка, когда программа просит внимания", "Dot when an app needs attention", ja: "注意が必要なときにドット", pt: "Ponto quando um app pede atenção", zh: "应用需要注意时显示圆点"), t!("Вместо заливки всей кнопки", "Instead of filling the whole button", ja: "ボタン全体の塗りの代わりに", pt: "Em vez de preencher o botão", zh: "代替整个按钮高亮"), style::ATTENTION_DOT.get()),
+                        sw(TRAY_DOT, t!("Точка на значке в трее", "Dot on the tray icon", ja: "トレイ アイコンにもドット", pt: "Ponto no ícone da bandeja", zh: "在托盘图标上显示圆点"), t!("Для программ, у которых нет кнопки на панели", "For apps that have no button on the bar", ja: "バーにボタンがないアプリ向け", pt: "Para apps sem botão na barra", zh: "用于任务栏上没有按钮的应用"), style::TRAY_DOT.get()),
                         sw(BEHAVIOR + 6, t!("Клик показывает превью, если окон несколько", "A click shows previews when an app has several windows", ja: "複数ウィンドウのときはクリックでプレビュー", pt: "Clique mostra prévias com várias janelas", zh: "有多个窗口时单击显示预览"), "", PREVIEW_ON_CLICK.get()),
                         R::Seg {
                             base: GROUP_CLICK,
@@ -2073,9 +2075,10 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
+                    TRAY_DOT => &style::TRAY_DOT,
                     SECOND_START => &style::SECOND_START,
                     SECOND_PINS => &style::SECOND_PINS,
                     SECOND_CLOCK => &style::SECOND_CLOCK,

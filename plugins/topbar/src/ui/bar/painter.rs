@@ -374,13 +374,23 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
                 }
             });
         }
-        Kind::Chevron => c.icon(icons::CHEVRON, (cx, cy), 15.0, 2.2, ink, m.val(it.key, TURN, now)),
+        Kind::Chevron => {
+            c.icon(icons::CHEVRON, (cx, cy), 15.0, 2.2, ink, m.val(it.key, TURN, now));
+            if v.chevron_dot && it.key == TAPP {
+                c.fill(Rect::new(cx + 5.0, cy - 11.0, 7.0, 7.0), 3.5, BADGE_RED);
+            }
+        }
         Kind::Tray => {
             if let Some(&i) = v.tray.get(it.idx) {
                 if v.tray2 && !v.full {
                     tray2_icon(c, r, i, (v.blink.get(it.idx).copied().unwrap_or(false), v.tray_px + 1.0), pal, now);
                 } else {
                     c.hicon(i, Rect::new(cx - v.tray_px / 2.0, cy - v.tray_px / 2.0, v.tray_px, v.tray_px), 1.0);
+                }
+                if v.tray_dot.get(it.idx) == Some(&true) {
+                    let p = Rect::new(cx + v.tray_px / 2.0 - 5.0, cy - v.tray_px / 2.0 - 3.0, 8.0, 8.0);
+                    c.fill(p.inset(-1.5), 5.5, pal.bg.alpha(1.0));
+                    c.fill(p, 4.0, BADGE_RED);
                 }
             }
         }
