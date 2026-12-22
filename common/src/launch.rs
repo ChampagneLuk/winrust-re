@@ -58,6 +58,7 @@ pub fn program(target: &str) -> bool {
         return false;
     }
     let exe_like = matches!(ext_of(target).as_str(), "exe" | "com" | "scr");
+    let target = &system_program(target);
     if elevated() {
         // ShellExecuteW and CreateProcess would hand the program this process's admin token (a .bat or .msc from the Start menu
         // would run as administrator): only a token borrowed from the session, or runas's restricted one, is acceptable
@@ -68,10 +69,25 @@ pub fn program(target: &str) -> bool {
         let line = if exe_like { format!("\"{target}\"") } else { format!("\"{}\" /c start \"\" \"{target}\"", cmd.display()) };
         return as_session_user(&line).is_some() || (exe_like && Command::new("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok());
     }
-    if exe_like && Command::new("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok() {
+    // Task Manager asks an administrator to elevate: runas's limited token cannot start it, and runas fails only after it
+    // has itself started, so nothing came up
+    let task_manager = std::path::Path::new(target).file_name().is_some_and(|n| n.eq_ignore_ascii_case("taskmgr.exe"));
+    if exe_like && !task_manager && Command::new("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok() {
         return true;
     }
     shell_execute(target)
+}
+
+/// A bare program name that Windows has in System32 is that file: CreateProcessWithTokenW and runas want a path, and a
+/// name alone is looked for in folders the user can write.
+fn system_program(target: &str) -> String {
+    if !target.contains(['\\', '/', ':']) {
+        let full = format!(r"{}\System32\{target}", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+        if std::path::Path::new(&full).is_file() {
+            return full;
+        }
+    }
+    target.to_string()
 }
 
 /// The longest command line CreateProcess takes is 32767 UTF-16 units with its closing NUL; this leaves room.
@@ -328,6 +344,13 @@ fn shell_execute(target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{file_command_lines, is_program, line_params, quoted_arg, shortcut_line};
+
+    #[test]
+    fn a_bare_program_name_is_the_one_in_system32() {
+        assert!(super::system_program("taskmgr.exe").to_lowercase().ends_with(r"\system32\taskmgr.exe"));
+        assert_eq!(super::system_program(r"D:\tools\taskmgr.exe"), r"D:\tools\taskmgr.exe");
+        assert_eq!(super::system_program("no-such-winrust-tool.exe"), "no-such-winrust-tool.exe");
+    }
 
     #[test]
     fn a_new_instance_keeps_the_shortcuts_arguments_and_adds_no_empty_file() {
