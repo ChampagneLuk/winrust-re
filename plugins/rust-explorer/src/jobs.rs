@@ -317,10 +317,28 @@ fn copy_file(src: &Path, dst: &Path, size: u64, p: &Progress) -> std::io::Result
     // a path past MAX_PATH goes to CopyFileExW in its \\?\ form (it would not find the file otherwise)
     let w = |p: &Path| -> Vec<u16> { crate::longpath::wide(p) };
     let mut state: (&Progress, u64) = (p, 0);
-    let flags = COPY_FILE_FAIL_IF_EXISTS | if size >= BIG { COPY_FILE_NO_BUFFERING } else { 0 };
-    let ok = unsafe { CopyFileExW(w(src).as_ptr(), w(dst).as_ptr(), Some(cb), &mut state as *mut _ as _, std::ptr::null_mut(), flags) } != 0;
+    let copied = with_cache_if_refused(dst, size >= BIG, p, |raw| {
+        p.bytes.fetch_sub(state.1, Relaxed); // what a refused first attempt reported is counted again
+        state = (p, 0);
+        let flags = COPY_FILE_FAIL_IF_EXISTS | if raw { COPY_FILE_NO_BUFFERING } else { 0 };
+        let ok = unsafe { CopyFileExW(w(src).as_ptr(), w(dst).as_ptr(), Some(cb), &mut state as *mut _ as _, std::ptr::null_mut(), flags) } != 0;
+        if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    });
     p.bytes.fetch_add(size.saturating_sub(state.1), Relaxed); // empty files and anything the callback did not report
-    if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    copied
+}
+
+/// `copy(true)` = past the cache. Not every file system or card reader can (exFAT cards answer with an error, #1015): the file is then
+/// copied once more through it. A file that was at `dst` before, or appeared there, is never removed.
+fn with_cache_if_refused(dst: &Path, raw: bool, p: &Progress, mut copy: impl FnMut(bool) -> std::io::Result<()>) -> std::io::Result<()> {
+    let existed = fs::symlink_metadata(dst).is_ok();
+    let first = copy(raw);
+    // 80, 183: the file exists
+    if !raw || existed || first.as_ref().err().is_none_or(|e| matches!(e.raw_os_error(), Some(80 | 183))) || p.cancelled() {
+        return first;
+    }
+    let _ = fs::remove_file(dst); // no half file of the refused attempt
+    copy(false)
 }
 
 /// Moves `from` into `to` with the shell on a worker thread (a merge of folders is done file by file, and its own boxes ask about every
@@ -746,6 +764,33 @@ mod tests {
         let p = Progress::new(String::new());
         copy_file(&src, &d.join("copy.bin"), size, &p).unwrap();
         assert_eq!(fs::metadata(d.join("copy.bin")).unwrap().len(), size);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_refused_unbuffered_copy_is_made_through_the_cache_and_never_removes_what_was_there() {
+        let d = tmp("refused");
+        let dst = d.join("big.bin");
+        let p = Progress::new(String::new());
+        // the card: no unbuffered I/O, and it leaves a half file behind
+        let card = |raw: bool| {
+            if raw {
+                fs::write(&dst, "half").unwrap();
+                return Err(std::io::Error::from_raw_os_error(87));
+            }
+            assert!(!dst.exists(), "the half file is gone before the second attempt");
+            fs::write(&dst, "whole")
+        };
+        with_cache_if_refused(&dst, true, &p, card).unwrap();
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "whole");
+        // a file that was there: no second attempt, nothing removed
+        let mut tries = 0;
+        assert!(with_cache_if_refused(&dst, true, &p, |_| { tries += 1; Err(std::io::Error::from_raw_os_error(87)) }).is_err());
+        assert_eq!((tries, fs::read_to_string(&dst).unwrap().as_str()), (1, "whole"));
+        // and the real call onto it
+        fs::write(d.join("src.bin"), "new").unwrap();
+        assert!(copy_file(&d.join("src.bin"), &dst, BIG, &p).is_err());
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "whole");
         let _ = fs::remove_dir_all(&d);
     }
 
