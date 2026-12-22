@@ -181,10 +181,13 @@ fn times_survive_a_round_trip() {
 
 #[test]
 fn old_dos_names_and_cancel() {
-    assert_eq!(CP437_HIGH.chars().count(), 128);
-    assert_eq!(decode_name(&[0x82, b'a', 0x94], 0), "éaö");
-    assert_eq!(decode_name("é.txt".as_bytes(), 0), "é.txt");
-    assert_eq!(decode_name(&[b'a', 0xFF], 0x800), "a\u{FFFD}");
+    assert_eq!(decode_name(&[0x82, b'a', 0x94], 0, 437), "éaö");
+    assert_eq!(decode_name("é.txt".as_bytes(), 0, 437), "é.txt");
+    assert_eq!(decode_name(&[b'a', 0xFF], 0x800, 437), "a\u{FFFD}");
+    // an archive made on a Russian or Chinese Windows without the UTF-8 flag (#1115): that system's DOS code page
+    assert_eq!(decode_name(&[0x8E, 0xE2, 0xE7, 0xF1, 0xE2], 0, 866), "Отчёт");
+    assert_eq!(decode_name(&[0xD7, 0xEE, 0xD0, 0xC2, 0xB0, 0xE6], 0, 936), "\u{6700}\u{65b0}\u{7248}");
+    assert_eq!(decode_name(&[b'c', 0x82], 0, 936), "c\u{e9}", "not valid in the system's page: 437, as before");
     let d = tmp("cancel");
     fs::write(d.join("a.txt"), sample(3_000_000, 31)).unwrap();
     let mut w = Writer::new(fs::File::create(d.join("o.zip")).unwrap());

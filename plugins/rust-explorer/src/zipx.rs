@@ -373,7 +373,8 @@ fn central_directory<F: Read + Seek>(f: &mut F) -> io::Result<Vec<Entry>> {
             return Err(bad("broken central directory"));
         }
         let mut e = Entry {
-            name: decode_name(&cd[i + 46..i + 46 + nl], flags),
+            // SAFETY: no arguments.
+            name: decode_name(&cd[i + 46..i + 46 + nl], flags, unsafe { windows_sys::Win32::Globalization::GetOEMCP() }),
             time: (u16_at(&cd, i + 12), u16_at(&cd, i + 14)),
             method,
             flags,
@@ -405,17 +406,21 @@ fn central_directory<F: Read + Seek>(f: &mut F) -> io::Result<Vec<Entry>> {
     Ok(v)
 }
 
-const CP437_HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}";
-
-/// UTF-8 when the flag says so or the bytes are valid UTF-8; otherwise the old DOS code page 437.
-fn decode_name(b: &[u8], flags: u16) -> String {
+/// UTF-8 when the flag says so or the bytes are valid UTF-8; otherwise a DOS code page: `oem`, this system's (866, 936...: the tools
+/// that write no flag write in the page of their own system), or 437 when the bytes make no text in it.
+fn decode_name(b: &[u8], flags: u16, oem: u32) -> String {
+    use windows_sys::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
+    let in_page = |page: u32| {
+        let mut wide = vec![0u16; b.len()];
+        // SAFETY: the lengths given are those of the two buffers.
+        let n = unsafe { MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, b.as_ptr(), b.len() as i32, wide.as_mut_ptr(), wide.len() as i32) };
+        (n > 0).then(|| String::from_utf16_lossy(&wide[..n as usize]))
+    };
     match std::str::from_utf8(b) {
         Ok(s) => s.to_string(),
         Err(_) if flags & 0x800 != 0 => String::from_utf8_lossy(b).into_owned(),
-        Err(_) => {
-            let high: Vec<char> = CP437_HIGH.chars().collect();
-            b.iter().map(|&c| if c < 0x80 { c as char } else { high[c as usize - 0x80] }).collect()
-        }
+        // 65001: a system set to UTF-8 has no DOS page to go by
+        Err(_) => in_page(if oem == 65001 { 437 } else { oem }).or_else(|| in_page(437)).unwrap_or_else(|| String::from_utf8_lossy(b).into_owned()),
     }
 }
 
