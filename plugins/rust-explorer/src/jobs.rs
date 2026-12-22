@@ -66,6 +66,14 @@ pub fn cancel() {
     }
 }
 
+/// Puts a job's thread into background mode: lowest disk priority, lower CPU and memory priority, so that a long copy does not starve
+/// the window, the taskbar and other programs (upstream #1280). A thread's own mode: each copy thread takes it too.
+fn background_io() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    // SAFETY: the calling thread's own pseudo handle.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
 /// Runs `f` on a worker thread; its error (or None) is posted to `h` as WM_JOB (wp = Box<Option<String>>).
 fn spawn(h: isize, what: String, f: impl FnOnce(&Progress) -> Result<(), String> + Send + 'static) -> bool {
     if RUNNING.swap(true, Relaxed) {
@@ -85,6 +93,7 @@ fn spawn(h: isize, what: String, f: impl FnOnce(&Progress) -> Result<(), String>
         }
     });
     std::thread::spawn(move || {
+        background_io(); // the walk, the delete of a moved source, the packing: all of it behind the window and other programs
         let r = f(&p);
         *JOB.lock().unwrap() = None;
         p.done.store(true, Relaxed);
@@ -278,35 +287,67 @@ pub(crate) fn clear_seek_cache() {
 
 /// Whether the volume of `p` is a spinning disk (seeking costs time: copy and pack one file at a time there, no walks of whole trees).
 pub fn seek_penalty(p: &Path) -> bool {
-    use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::{IO::DeviceIoControl, Ioctl::*}};
-    let Some(slot) = drive_slot(p) else { return false };
+    seek_probe(p) == Some(true)
+}
+
+/// [`seek_penalty`], or None when that cannot be told (no drive letter, the volume would not answer).
+fn seek_probe(p: &Path) -> Option<bool> {
+    use windows_sys::Win32::System::Ioctl::*;
+    let slot = drive_slot(p)?;
     match SEEK_CACHE[slot].load(Relaxed) {
-        1 => return false,
-        2 => return true,
+        1 => return Some(false),
+        2 => return Some(true),
         _ => {}
     }
+    let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
+    let d: DEVICE_SEEK_PENALTY_DESCRIPTOR = volume_query(slot, IOCTL_STORAGE_QUERY_PROPERTY, Some(&q))?;
+    // an answer is kept, a failure is asked again next time
+    SEEK_CACHE[slot].store(if d.IncursSeekPenalty { 2 } else { 1 }, Relaxed);
+    Some(d.IncursSeekPenalty)
+}
+
+/// The physical disk the drive letter of `p` is on (two partitions of one share it).
+fn physical_disk(p: &Path) -> Option<u32> {
+    use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
+    volume_query::<(), STORAGE_DEVICE_NUMBER>(drive_slot(p)?, IOCTL_STORAGE_GET_DEVICE_NUMBER, None).map(|d| d.DeviceNumber)
+}
+
+/// One DeviceIoControl on the volume of drive letter `slot`, with no access rights needed.
+fn volume_query<I, O: Copy>(slot: usize, code: u32, input: Option<&I>) -> Option<O> {
+    use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*, System::IO::DeviceIoControl};
     let letter = (b'A' + slot as u8) as char;
     let dev: Vec<u16> = format!(r"\\.\{letter}:").encode_utf16().chain([0]).collect();
+    // SAFETY: the buffers are given with their sizes; `O` is a plain C struct, for which zeroes are a value.
     unsafe {
         let h = CreateFileW(dev.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut());
         if h == INVALID_HANDLE_VALUE {
-            return false;
+            return None;
         }
-        let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, AdditionalParameters: [0] };
-        let mut d: DEVICE_SEEK_PENALTY_DESCRIPTOR = std::mem::zeroed();
+        let mut out: O = std::mem::zeroed();
         let mut n = 0u32;
-        let ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q as *const _ as _, size_of::<STORAGE_PROPERTY_QUERY>() as u32, &mut d as *mut _ as _, size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32, &mut n, std::ptr::null_mut()) != 0;
+        let (in_ptr, in_len) = input.map_or((std::ptr::null(), 0), |i| (std::ptr::from_ref(i).cast(), size_of::<I>() as u32));
+        let ok = DeviceIoControl(h, code, in_ptr, in_len, std::ptr::from_mut(&mut out).cast(), size_of::<O>() as u32, &mut n, std::ptr::null_mut()) != 0;
         CloseHandle(h);
-        // an answer is kept, a failure (the volume would not open) is asked again next time
-        if ok { SEEK_CACHE[slot].store(if d.IncursSeekPenalty { 2 } else { 1 }, Relaxed); }
-        ok && d.IncursSeekPenalty
+        ok.then_some(out)
+    }
+}
+
+/// How many files are copied at once, from what is known about both ends (Some(true) = spinning, and the physical disk): one on a
+/// spinning disk or between two places of one disk, two when something cannot be told, up to eight between two solid-state disks.
+fn io_threads(from: (Option<bool>, Option<u32>), to: (Option<bool>, Option<u32>)) -> usize {
+    match (from, to) {
+        ((Some(true), _), _) | (_, (Some(true), _)) => 1,
+        ((Some(false), Some(a)), (Some(false), Some(b))) if a == b => 1,
+        ((Some(false), Some(_)), (Some(false), Some(_))) => std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(3, 8),
+        _ => 2,
     }
 }
 
 const BIG: u64 = 256 << 20;
 
-/// CopyFileExW; big files without the cache (faster for them, and they do not push everything else out of memory).
-fn copy_file(src: &Path, dst: &Path, size: u64, p: &Progress) -> std::io::Result<()> {
+/// CopyFileExW; with `unbuffered` (two different solid-state disks) big files go past the cache (faster there, and they do not push
+/// everything else out of memory). On one disk, or a spinning one, that makes the head go back and forth between small reads and writes.
+fn copy_file(src: &Path, dst: &Path, size: u64, unbuffered: bool, p: &Progress) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, CopyFileExW};
     unsafe extern "system" fn cb(_total: i64, done: i64, _st: i64, _sd: i64, _id: u32, _r: u32, _s: *mut core::ffi::c_void, _d: *mut core::ffi::c_void, data: *const core::ffi::c_void) -> u32 {
         let (prog, last) = unsafe { &mut *(data as *mut (&Progress, u64)) };
@@ -317,7 +358,7 @@ fn copy_file(src: &Path, dst: &Path, size: u64, p: &Progress) -> std::io::Result
     // a path past MAX_PATH goes to CopyFileExW in its \\?\ form (it would not find the file otherwise)
     let w = |p: &Path| -> Vec<u16> { crate::longpath::wide(p) };
     let mut state: (&Progress, u64) = (p, 0);
-    let copied = with_cache_if_refused(dst, size >= BIG, p, |raw| {
+    let copied = with_cache_if_refused(dst, unbuffered && size >= BIG, p, |raw| {
         p.bytes.fetch_sub(state.1, Relaxed); // what a refused first attempt reported is counted again
         state = (p, 0);
         let flags = COPY_FILE_FAIL_IF_EXISTS | if raw { COPY_FILE_NO_BUFFERING } else { 0 };
@@ -406,18 +447,22 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
     }
     let mut files: Vec<&Entry> = entries.iter().filter(|e| e.2.is_some()).collect();
     files.sort_by_key(|e| std::cmp::Reverse(e.2)); // big ones first: the small ones fill the gaps at the end
-    let threads = if seek_penalty(&from[0]) || seek_penalty(to) { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8) };
+    let end = |p: &Path| (seek_probe(p), physical_disk(p));
+    // ponytail: the first source stands for all of them; sources of several disks in one batch are rare (search results)
+    let threads = io_threads(end(&from[0]), end(to));
+    let unbuffered = threads > 2;
     let next = AtomicU64::new(0);
     let errors: Mutex<Vec<String>> = Mutex::new(vec![]);
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
+                background_io();
                 while let Some(e) = files.get(next.fetch_add(1, Relaxed) as usize) {
                     if p.cancelled() {
                         break;
                     }
                     let dst = to.join(&e.1);
-                    match copy_file(&e.0, &dst, e.2.unwrap(), p) {
+                    match copy_file(&e.0, &dst, e.2.unwrap(), unbuffered, p) {
                         Ok(()) => _ = p.files.fetch_add(1, Relaxed),
                         Err(err) => errors.lock().unwrap().push(format!("{}: {err}", e.0.display())),
                     }
@@ -840,7 +885,7 @@ mod tests {
         f.set_len(size).unwrap();
         drop(f);
         let p = Progress::new(String::new());
-        copy_file(&src, &d.join("copy.bin"), size, &p).unwrap();
+        copy_file(&src, &d.join("copy.bin"), size, true, &p).unwrap();
         assert_eq!(fs::metadata(d.join("copy.bin")).unwrap().len(), size);
         let _ = fs::remove_dir_all(&d);
     }
@@ -867,7 +912,7 @@ mod tests {
         assert_eq!((tries, fs::read_to_string(&dst).unwrap().as_str()), (1, "whole"));
         // and the real call onto it
         fs::write(d.join("src.bin"), "new").unwrap();
-        assert!(copy_file(&d.join("src.bin"), &dst, BIG, &p).is_err());
+        assert!(copy_file(&d.join("src.bin"), &dst, BIG, true, &p).is_err());
         assert_eq!(fs::read_to_string(&dst).unwrap(), "whole");
         let _ = fs::remove_dir_all(&d);
     }
@@ -887,10 +932,10 @@ mod tests {
         // cancelled inside a file (the callback of CopyFileExW says stop): an error and no half-written target
         let (src, dst) = (d.join("big.bin"), d.join("big-copy.bin"));
         fs::write(&src, vec![3u8; 8 << 20]).unwrap();
-        assert!(copy_file(&src, &dst, 8 << 20, &p).is_err());
+        assert!(copy_file(&src, &dst, 8 << 20, false, &p).is_err());
         assert!(!dst.exists(), "Windows deletes the half-written file");
         // not cancelled: the same call works
-        assert!(copy_file(&src, &dst, 8 << 20, &Progress::new(String::new())).is_ok());
+        assert!(copy_file(&src, &dst, 8 << 20, false, &Progress::new(String::new())).is_ok());
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -1012,6 +1057,47 @@ mod tests {
         let e = extract_selected_now(&d.join("half.zip"), &["src".to_string()], &d.join("half")).unwrap_err();
         assert!(d.join("half").is_dir() && e.contains("is in"), "{e}");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// By hand, on real disks: `RX_BENCH_SRC` and `RX_BENCH_DST` are scratch folders (made and removed here), then
+    /// `cargo test -p rust-explorer --release bench_copy -- --ignored --nocapture`. One 1 GiB file and 1000 of 64 KiB, the source
+    /// pushed out of the cache first and the copy flushed to the disk inside the time.
+    #[test]
+    #[ignore = "writes 1 GiB into the folders named by RX_BENCH_SRC and RX_BENCH_DST"]
+    fn bench_copy() {
+        use std::{io::Write, os::windows::fs::OpenOptionsExt};
+        let (Some(src), Some(dst)) = (std::env::var_os("RX_BENCH_SRC").map(PathBuf::from), std::env::var_os("RX_BENCH_DST").map(PathBuf::from)) else { return };
+        assert!(!src.exists() && !dst.exists(), "scratch folders only");
+        fs::create_dir_all(src.join("small")).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        let block: Vec<u8> = (0..1 << 20).map(|i: u32| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+        let mut big = fs::File::create(src.join("big.bin")).unwrap();
+        for _ in 0..1024 { big.write_all(&block).unwrap(); }
+        big.sync_all().unwrap();
+        drop(big);
+        for i in 0..1000 { fs::write(src.join(format!("small/{i}")), &block[..64 << 10]).unwrap(); }
+        let mut files = vec![];
+        walk(&src, PathBuf::from("src"), &mut files).unwrap();
+        let mut times = vec![];
+        for round in 0..3 {
+            for f in files.iter().filter(|e| e.2.is_some()) {
+                drop(fs::OpenOptions::new().read(true).custom_flags(0x2000_0000).open(&f.0)); // FILE_FLAG_NO_BUFFERING: drops its cache
+            }
+            let to = dst.join(round.to_string());
+            fs::create_dir(&to).unwrap();
+            let t = Instant::now();
+            copy_now(std::slice::from_ref(&src), &to, false, &Progress::new(String::new())).unwrap();
+            let mut made = vec![];
+            walk(&to, PathBuf::new(), &mut made).unwrap();
+            for f in made.iter().filter(|e| e.2.is_some()) {
+                fs::OpenOptions::new().write(true).open(&f.0).unwrap().sync_all().unwrap();
+            }
+            times.push(t.elapsed().as_secs_f64());
+            fs::remove_dir_all(&to).unwrap();
+        }
+        let mb = files.iter().filter_map(|e| e.2).sum::<u64>() as f64 / 1e6;
+        println!("BENCH {} -> {}: {times:.1?} s, {:.0} MB/s median", src.display(), dst.display(), { let mut s = times.clone(); s.sort_by(f64::total_cmp); mb / s[1] });
+        let _ = (fs::remove_dir_all(&src), fs::remove_dir_all(&dst));
     }
 
     #[test]
@@ -1193,6 +1279,15 @@ mod tests {
         assert!(!same_volume(Path::new(r"C:\a"), Path::new(r"D:\a")));
         assert_eq!(zip_name(Path::new(r"a\b\c.txt")), "a/b/c.txt");
         assert!(is_archive(Path::new("x.ZIP")) && is_archive(Path::new("y.7z")) && !is_archive(Path::new("z.rar")));
+    }
+
+    #[test]
+    fn one_file_at_a_time_on_a_spinning_or_a_shared_disk_and_many_only_between_two_ssds() {
+        let (hdd, ssd0, ssd1, unknown) = ((Some(true), Some(1)), (Some(false), Some(0)), (Some(false), Some(2)), (None, None));
+        assert_eq!((io_threads(hdd, ssd0), io_threads(ssd0, hdd), io_threads(unknown, hdd)), (1, 1, 1));
+        assert_eq!(io_threads(ssd0, ssd0), 1);
+        assert_eq!((io_threads(ssd0, unknown), io_threads(unknown, unknown), io_threads((Some(false), None), ssd0)), (2, 2, 2));
+        assert!((3..=8).contains(&io_threads(ssd0, ssd1)));
     }
 
     #[test]
