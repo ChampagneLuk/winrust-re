@@ -168,6 +168,7 @@ const ALT_SPACE: i32 = 840;
 // the switches of v0.8.8, from 1500 up: past the glass, the screenshots and the calendars
 const MIDDLE_NEW: i32 = 1500;
 const HIBERNATE: i32 = 1501;
+const WIN_I: i32 = 1502; // + 0 WinRust Settings, 1 Windows Settings
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1230,6 +1231,12 @@ impl SettingsPanel {
                     rows: vec![
                         sw(0, t!("WinRust:RE вместо Проводника как оболочка", "WinRust:RE replaces Explorer as the shell", ja: "エクスプローラーの代わりに WinRust:RE をシェルにする", pt: "WinRust:RE substitui o Explorer como shell", zh: "WinRust:RE 代替资源管理器作为外壳"), t!("Применится после повторного входа", "Applies after you sign in again", ja: "次回のサインイン後に適用", pt: "Vale após entrar novamente", zh: "重新登录后生效"), s.shell),
                         sw(0, t!("Диспетчер задач остаётся в трее при закрытии", "Task Manager stays in the tray when closed", ja: "タスク マネージャーを閉じてもトレイに残す", pt: "O Gerenciador de Tarefas fica na bandeja ao fechar", zh: "关闭任务管理器时保留在托盘"), "", s.tray.unwrap_or(false)),
+                        R::Seg {
+                            base: WIN_I,
+                            label: t!("Win+I открывает", "Win+I opens", ja: "Win+I で開くもの", pt: "Win+I abre", zh: "Win+I 打开"),
+                            opts: vec![t!("Параметры WinRust", "WinRust Settings", ja: "WinRust の設定", pt: "Config. do WinRust", zh: "WinRust 设置"), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Config. do Windows", zh: "Windows 设置")],
+                            cur: usize::from(style::WIN_I_WINDOWS.get()),
+                        },
                     ],
                 },
                 Grp {
@@ -2067,6 +2074,10 @@ impl Content for SettingsPanel {
             }
             i if (MARK..MARK + 3).contains(&i) => {
                 style::set_mark(style::Mark::ALL[(i - MARK) as usize]);
+                self.relook(cx);
+            }
+            i if (WIN_I..WIN_I + 2).contains(&i) => {
+                style::WIN_I_WINDOWS.set(i > WIN_I);
                 self.relook(cx);
             }
             i if (ISLAND_SHAPE..ISLAND_SHAPE + 2).contains(&i) => {

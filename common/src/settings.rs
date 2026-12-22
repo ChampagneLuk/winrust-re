@@ -445,6 +445,12 @@ pub fn open(uri: &str) {
     }
 }
 
+/// What Win+I opens (#746): WinRust Settings (where it is installed), or Windows' own when the choice says so. Only the key:
+/// every other `ms-settings:` link goes as it did.
+pub fn open_win_i() {
+    if crate::style::WIN_I_WINDOWS.get() { open_windows("ms-settings:") } else { open("ms-settings:") }
+}
+
 /// WinRust Settings on its Apps page with `query` in the page's search box (an app's name: its row is the one left). Windows' own
 /// Apps page when WinRust Settings is not installed: that one has no way to be given a query.
 pub fn open_apps(query: &str) {

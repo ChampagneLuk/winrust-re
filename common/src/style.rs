@@ -232,8 +232,10 @@ pub static DOCK_LABEL: Flag = Flag::new("dock-label.txt", true);
 pub static MIDDLE_NEW: Flag = Flag::new("middle-new.txt", false);
 /// A Hibernate button beside Restart and Shut down (#1046), where the PC can hibernate.
 pub static SHOW_HIBERNATE: Flag = Flag::new("show-hibernate.txt", false);
+/// Win+I opens Windows' own Settings instead of WinRust Settings (#746).
+pub static WIN_I_WINDOWS: Flag = Flag::new("win-i-windows.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 34] = [&SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 35] = [&WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

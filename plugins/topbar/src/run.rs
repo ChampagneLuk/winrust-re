@@ -456,7 +456,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
                     tap(); // a key between Win down and up: no Start menu on release
-                    std::thread::spawn(|| winrust_common::settings::open("ms-settings:")); // the hook must not wait for it
+                    std::thread::spawn(winrust_common::settings::open_win_i); // the hook must not wait for it
                 }
                 return 1;
             }

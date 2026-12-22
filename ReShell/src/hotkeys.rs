@@ -56,7 +56,7 @@ fn open_files() {
 }
 
 fn open_settings() {
-    winrust_common::settings::open("ms-settings:");
+    winrust_common::settings::open_win_i();
 }
 
 /// What Win+<key> does here instead of in Explorer. Win+E only while our file manager replaces Explorer (`file_manager`,
