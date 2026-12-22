@@ -38,12 +38,25 @@ pub(crate) fn drive_of(dir: &Path) -> Option<char> {
     }
 }
 
+/// Pages of a drive's answer that are taken: 500 names, where the walk of a folder stops too (`LOCAL_MAX`).
+const PAGES: usize = 5;
+
 /// Asks the rust-search service of drive `d` (see plugins/rust-search): terms in, one path per line out, nothing of the Recycle Bin
-/// (deleted files are no hits). None = no service for that drive, no access (its pipe is admin-only unless started with
-/// --allow) or the call failed.
-fn ask(d: char, q: &str) -> Option<String> {
-    let skip = winrust_common::search::parse_excludes(r"\$Recycle.Bin");
-    winrust_common::search::ask_excluding(d, q, &skip)?.ok()
+/// (deleted files are no hits). `each` gets the service's answer page by page, up to `PAGES` of them (a service from before
+/// pages gives the first only). False = no service for that drive, no access (its pipe is admin-only unless started with
+/// --allow) or the call failed. Returns the "... N more" line of what was left.
+fn ask(d: char, q: &str, stale: &dyn Fn() -> bool, mut each: impl FnMut(&str)) -> Option<Option<String>> {
+    use winrust_common::search::{ask_excluding, ask_next, cursor, parse_excludes};
+    let skip = parse_excludes(r"\$Recycle.Bin");
+    let mut reply = ask_excluding(d, q, &skip)?.ok()?;
+    let mut page = 1;
+    loop {
+        reply.lines().filter(|l| !l.starts_with("... ")).for_each(&mut each);
+        let left = reply.lines().find(|l| l.starts_with("... ")).map(String::from);
+        let next = cursor(&reply).filter(|_| page < PAGES && !stale()).and_then(|last| ask_next(d, q, last, &skip)?.ok());
+        let Some(next) = next.filter(|n| !n.is_empty()) else { return Some(left) };
+        (reply, page) = (next, page + 1);
+    }
 }
 
 /// Whether a search is a mask: `*` stands for any run of characters, `?` for one.
@@ -89,16 +102,15 @@ pub(crate) fn search_rows(dir: &Path, q: &str, scope: Option<Scope>, stale: &dyn
     };
     for d in drives {
         if stale() || words.is_empty() { break; }
-        let Some(reply) = ask(d, &words) else { continue };
-        indexed = true;
-        for line in reply.lines() {
-            if line.starts_with("... ") {
-                more = if mask.is_some() { t!(", остановлено: уточните запрос", ", stopped early: narrow the search", ja: "、中断: 検索範囲を狭めてください", pt: ", interrompido: refine a pesquisa", zh: "，已提前停止：请缩小搜索范围").into() } else { format!(", {}", line.trim_start_matches("... ")) };
-                continue;
-            }
-            if mask.as_deref().is_some_and(|m| !mask_matches(&line.rsplit('\\').next().unwrap_or(line).to_lowercase(), m)) { continue; }
+        let left = ask(d, &words, stale, |line| {
+            if mask.as_deref().is_some_and(|m| !mask_matches(&line.rsplit('\\').next().unwrap_or(line).to_lowercase(), m)) { return; }
             let m = fs::metadata(line).ok();
             rows.push(row(line.to_string(), m.as_ref()));
+        });
+        let Some(left) = left else { continue };
+        indexed = true;
+        if let Some(left) = left {
+            more = if mask.is_some() { t!(", остановлено: уточните запрос", ", stopped early: narrow the search", ja: "、中断: 検索範囲を狭めてください", pt: ", interrompido: refine a pesquisa", zh: "，已提前停止：请缩小搜索范围").into() } else { format!(", {}", left.trim_start_matches("... ")) };
         }
     }
     let looked = scope.unwrap_or(if indexed { Scope::Pc } else { Scope::Folder });

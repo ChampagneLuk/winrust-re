@@ -9,6 +9,7 @@ pub(crate) struct View {
     text: Vec<u16>,
     rows: Vec<(String, String, isize)>, // title, subtitle, icon
     total: usize,
+    more: bool, // the services have names past these
     sel_f: f32,
     caret: bool,
     all: bool,
@@ -163,13 +164,19 @@ pub(crate) unsafe fn ensure_icons(h: HWND) {
     if need.is_empty() {
         return;
     }
+    // Run mode: a suggested app's name has no icon of its own, its shortcut has
+    let need: Vec<(String, Option<String>)> = st(|s| need.into_iter().map(|p| (s.run.then(|| run::app_row(&p, &s.apps).map(String::from)).flatten(), p)).map(|(row, p)| (p, row)).collect());
     let hw = h as isize;
     std::thread::spawn(move || unsafe {
         use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
-        for p in need {
+        for (p, row) in need {
             let mut fi: SHFILEINFOW = zeroed();
-            let path = wide(&icon_path(&p));
+            let mut found = icon_path(&p);
+            if found == p {
+                found = row.filter(|r| r.ends_with(".lnk")).unwrap_or(found); // a command of that name comes first, as in Run
+            }
+            let path = wide(&found);
             SHGetFileInfoW(path.as_ptr(), 0, &mut fi, size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
             if fi.hIcon.is_null() {
                 // no icon of its own (unregistered type, vanished file): the generic one for that extension
@@ -192,6 +199,7 @@ pub(crate) unsafe fn paint(h: HWND) {
             (a, b, s.icons.get(p).copied().unwrap_or(0))
         }).collect(),
         total: s.results.len(),
+        more: !s.more.is_empty(),
         sel_f: s.sel_f,
         caret: s.caret,
         all: s.all,
@@ -324,7 +332,7 @@ pub(crate) unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
         text(dc, v.fonts[F_PATH], c_dim(), RECT { left, top: y0 + p(29), right, bottom: y0 + p(47) }, sub, DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     let foot_y = rows_top + (nrows as f32 * row_h) as i32;
-    let more = if v.total > nrows { format!("   \u{2022}   {}", results_text(v.total)) } else { String::new() };
+    let more = if v.total > nrows { format!("   \u{2022}   {}{}", results_text(v.total), if v.more { " +" } else { "" }) } else { String::new() };
     text(
         dc,
         v.fonts[F_HINT],

@@ -122,6 +122,8 @@ struct St {
     fonts: [isize; 5],
     text: Vec<u16>,
     results: Vec<String>,
+    more: winrust_common::search::More, // drives with names past the rows shown, and where each goes on
+    paging: bool,                        // their next page is being asked for
     top: usize, // first visible result
     sel: usize,
     sel_f: f32, // animated selection row, relative to `top`
@@ -144,7 +146,8 @@ struct St {
     purge: Option<Purge>,
     run: bool,              // Run mode (Win+R through the topbar): rows are commands, Enter starts the selected one
     run_src: Vec<run::Src>, // where each row of `results` comes from, in Run mode
-    programs: Vec<String>,  // what Run can start by name (PATH, App Paths): read when Run mode opens
+    programs: Vec<String>,  // what Run can start by name (PATH, App Paths, installed apps): read when Run mode opens
+    apps: Vec<(String, String)>, // the installed apps and what opens each (run::apps)
     ime: Option<(i32, i32, i32)>, // (caret x, composition y, candidate y) for the TSF fallback, see `place_ime`
 }
 thread_local!(static ST: RefCell<St> = RefCell::new(St::default()));
@@ -164,10 +167,6 @@ fn argb(c: Rgb) -> u32 {
     0xff00_0000 | (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32
 }
 
-/// Asks every drive's service, in drive order; a drive whose service is down or busy is skipped.
-fn ask(q: &str) -> Vec<String> {
-    winrust_common::search::ask_all(q)
-}
 
 fn is_app(path: &str) -> bool {
     let l = path.to_lowercase();
@@ -225,7 +224,8 @@ unsafe fn start_anim(h: HWND) {
 }
 
 const WM_PROGRAMS: u32 = WM_APP + 11;
-static PROGRAMS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+type Programs = (Vec<String>, Vec<(String, String)>);
+static PROGRAMS: std::sync::Mutex<Option<Programs>> = std::sync::Mutex::new(None);
 
 /// Reads what Run can start by name (PATH, App Paths) on a thread of its own: a slow folder on PATH (a network share) must never
 /// delay the card. The suggestions use the previous list until this one is in; at most one scan runs, across reopens.
@@ -237,7 +237,11 @@ fn refresh_programs(h: HWND) {
     }
     let hw = h as isize;
     let started = std::thread::Builder::new().spawn(move || {
-        *PROGRAMS.lock().unwrap() = Some(run::programs());
+        let (mut names, apps) = (run::programs(), run::apps());
+        names.extend(apps.iter().map(|a| a.0.clone())); // suggested like any program, after the ones with a command
+        names.sort_by_cached_key(|s| s.to_lowercase());
+        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        *PROGRAMS.lock().unwrap() = Some((names, apps));
         BUSY.store(false, Relaxed);
         unsafe { PostMessageW(hw as HWND, WM_PROGRAMS, 0, 0) };
     });
@@ -261,6 +265,7 @@ unsafe fn show(h: HWND, run: bool) {
     st(|s| {
         s.text.clear();
         s.all = false;
+        (s.more, s.paging) = (vec![], false);
         s.run = run;
         // Run mode opens on the recent history; search starts empty
         (s.results, s.run_src) = if run { run::suggest("", &run::history(), &[]).into_iter().unzip() } else { (vec![], vec![]) };
@@ -336,7 +341,22 @@ unsafe fn step(h: HWND) {
 // (Windows killed the launcher once for exactly that). Only the newest query's answer is applied.
 const WM_RESULTS: u32 = WM_APP + 8;
 static QUERY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static ANSWER: std::sync::Mutex<Option<(u64, Vec<String>)>> = std::sync::Mutex::new(None);
+static ANSWER: std::sync::Mutex<Option<Answer>> = std::sync::Mutex::new(None);
+
+struct Answer {
+    seq: u64,
+    rows: Vec<String>,
+    more: winrust_common::search::More,
+    append: bool, // a further page: its rows go under the ones shown
+}
+
+/// Hands rows to the window, unless the user has typed past them.
+fn post_answer(hw: isize, seq: u64, rows: Vec<String>, more: winrust_common::search::More, append: bool) {
+    if QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst) == seq {
+        *ANSWER.lock().unwrap() = Some(Answer { seq, rows, more, append });
+        unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
+    }
+}
 
 unsafe fn refresh(h: HWND) {
     use std::sync::atomic::Ordering::SeqCst;
@@ -350,12 +370,33 @@ unsafe fn refresh(h: HWND) {
         return search_text(hw, seq, q);
     }
     std::thread::spawn(move || {
-        let res = ask(&q);
-        if QUERY_SEQ.load(SeqCst) == seq {
-            *ANSWER.lock().unwrap() = Some((seq, res));
-            unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
-        }
+        let (rows, more) = winrust_common::search::ask_all_paged(&q);
+        post_answer(hw, seq, rows, more, false);
     });
+}
+
+/// The selection near the last row: the next page of every drive that has one is asked for, off the UI thread.
+fn next_page(h: HWND) {
+    let Some((q, more)) = st(|s| {
+        let near = !s.paging && !s.more.is_empty() && s.rename.is_none() && s.sel + MAX_ROWS >= s.results.len();
+        near.then(|| {
+            s.paging = true;
+            (String::from_utf16_lossy(&s.text), s.more.clone())
+        })
+    }) else {
+        return;
+    };
+    let (hw, seq) = (h as isize, QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst));
+    std::thread::spawn(move || {
+        let (rows, more) = winrust_common::search::ask_all_next(&q, &more);
+        post_answer(hw, seq, rows, more, true);
+    });
+}
+
+/// Puts a further page under the rows, without what is there already (a pinned match stands at the top).
+fn append_rows(shown: &mut Vec<String>, rows: Vec<String>) {
+    let mut have: std::collections::HashSet<String> = shown.iter().map(|p| p.to_lowercase()).collect();
+    shown.extend(rows.into_iter().filter(|p| have.insert(p.to_lowercase())));
 }
 
 /// `text:phrase [*.ext] [C:\folder]`: the files that hold the phrase. Reading files takes seconds (minutes the first time over
@@ -364,12 +405,7 @@ fn search_text(hw: isize, seq: u64, q: String) {
     use std::sync::atomic::Ordering::SeqCst;
     let Some(query) = winrust_common::content::parse(&q) else { return unsafe { apply_results(hw as HWND, vec![]) } };
     std::thread::spawn(move || {
-        let post = |res: Vec<String>| {
-            if QUERY_SEQ.load(SeqCst) == seq {
-                *ANSWER.lock().unwrap() = Some((seq, res));
-                unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
-            }
-        };
+        let post = |res: Vec<String>| post_answer(hw, seq, res, vec![], false);
         let res = winrust_common::content::search(&query, || QUERY_SEQ.load(SeqCst) == seq, |sofar| post(sofar.to_vec()));
         post(res.unwrap_or_default());
     });
@@ -380,6 +416,7 @@ unsafe fn apply_results(h: HWND, res: Vec<String>) {
         // a content search adds rows under the old ones: the selection must not jump back
         let grown = !s.results.is_empty() && res.starts_with(&s.results);
         s.results = res;
+        (s.more, s.paging) = (vec![], false);
         if !grown {
             s.menu = None;
             (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
@@ -440,32 +477,86 @@ fn open_path(p: String) {
 /// Run mode: starts the selected row (the typed text unless another row was picked), from the user's folder
 /// like the Windows Run box. Only what started goes into the history.
 unsafe fn run_selected(h: HWND, line: &str, admin: bool) {
-    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
-    let (file, args) = run::split_cmd(&run::expand(line), |p| std::path::Path::new(p).exists());
+    let (mut file, mut args) = run::split_cmd(&run::expand(line), |p| std::path::Path::new(p).exists());
+    // a whole line of several words that is an installed app's name is that app: "Git Bash" is not `git` with "Bash"
+    if let Some(row) = line.trim().contains(' ').then(|| st(|s| run::app_row(line, &s.apps).map(String::from))).flatten() {
+        (file, args) = (row, String::new());
+    }
     if admin && !run::can_admin(&file) {
-        return; // a URL, a folder or a document has nothing to elevate: the card stays
+        return; // a URL, a folder, a document or a Store app has nothing to elevate: the card stays
     }
     AllowSetForegroundWindow(ASFW_ANY); // what starts may come to the front (#272)
     hide(h);
-    let (verb, file_w, args_w, dir_w) = (wide(if admin { "runas" } else { "open" }), wide(&file), wide(&args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
+    let store = file.starts_with(run::APPS_FOLDER) && file.contains('!');
+    if store {
+        let line = line.to_string();
+        std::thread::spawn(move || {
+            if run::activate(&file[run::APPS_FOLDER.len()..]) {
+                run::remember(&line);
+            } else {
+                not_found(&file);
+            }
+        });
+        return;
+    }
+    let Err(error) = start(&file, &args, admin, 0) else { return run::remember(line) };
+    if error == ERROR_CANCELLED {
+    } else if error == ERROR_FILE_NOT_FOUND {
+        // no command of that name: perhaps an installed app has it, the whole line, exactly (#1315). The list is read anew,
+        // off the window's thread.
+        let line = line.to_string();
+        std::thread::spawn(move || {
+            let apps = run::apps();
+            let started = run::app_row(&line, &apps).is_some_and(|row| match row.strip_prefix(run::APPS_FOLDER) {
+                Some(id) => !admin && run::activate(id),
+                None => unsafe { start_on_thread(row, admin) },
+            });
+            if started {
+                run::remember(&line);
+            } else {
+                not_found(&file);
+            }
+        });
+    } else if admin {
+        // elevation failed for a reason of its own (not "the name is wrong"): say what Windows says
+        note(&format!("{file}\n{}", std::io::Error::from_raw_os_error(error as i32)), MB_ICONERROR);
+    } else {
+        not_found(&file);
+    }
+}
+
+/// Starts `file` from the user's folder; the Windows error when it did not start.
+unsafe fn start(file: &str, args: &str, admin: bool, flags: u32) -> Result<(), u32> {
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let (verb, file_w, args_w, dir_w) = (wide(if admin { "runas" } else { "open" }), wide(file), wide(args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
     let mut ei: SHELLEXECUTEINFOW = zeroed();
     ei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-    ei.fMask = SEE_MASK_FLAG_NO_UI;
+    ei.fMask = SEE_MASK_FLAG_NO_UI | flags;
     ei.lpVerb = verb.as_ptr();
     ei.lpFile = file_w.as_ptr();
     ei.lpParameters = if args.is_empty() { null() } else { args_w.as_ptr() };
     ei.lpDirectory = dir_w.as_ptr();
     ei.nShow = SW_SHOWNORMAL;
-    if ShellExecuteExW(&mut ei) != 0 {
-        run::remember(line);
-    } else if admin && GetLastError() != ERROR_CANCELLED {
-        // elevation failed for a reason of its own (not "the name is wrong"): say what Windows says
-        note(&format!("{file}\n{}", std::io::Error::from_raw_os_error(GetLastError() as i32)), MB_ICONERROR);
-    } else if GetLastError() != ERROR_CANCELLED {
-        note(&winrust_common::tf!("Не удалось найти «{}». Проверьте имя и попробуйте ещё раз.", "Windows cannot find '{}'. Make sure you typed the name correctly, and then try again.", ja: "Windows が '{}' を見つけられません。名前が正しいか確認して、もう一度お試しください。", pt: "O Windows não encontrou '{}'. Verifique se digitou o nome corretamente e tente novamente.", zh: "Windows 找不到“{}”。请检查名称拼写是否正确，然后重试。", file), MB_ICONERROR);
-    }
+    if ShellExecuteExW(&mut ei) != 0 { Ok(()) } else { Err(GetLastError()) }
 }
 
+/// `start` on a thread that ends right after: an STA for the shell's handlers, and the shell finishes before it returns.
+unsafe fn start_on_thread(file: &str, admin: bool) -> bool {
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::Shell::SEE_MASK_NOASYNC,
+    };
+    let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+    let started = start(file, "", admin, SEE_MASK_NOASYNC).is_ok();
+    if com {
+        CoUninitialize();
+    }
+    started
+}
+
+fn not_found(file: &str) {
+    note(&winrust_common::tf!("Не удалось найти «{}». Проверьте имя и попробуйте ещё раз.", "Windows cannot find '{}'. Make sure you typed the name correctly, and then try again.", ja: "Windows が '{}' を見つけられません。名前が正しいか確認して、もう一度お試しください。", pt: "O Windows não encontrou '{}'. Verifique se digitou o nome corretamente e tente novamente.", zh: "Windows 找不到“{}”。请检查名称拼写是否正确，然后重试。", file), MB_ICONERROR);
+}
 fn move_sel(delta: isize) {
     st(|s| {
         if s.results.is_empty() || s.rename.is_some() {
@@ -505,7 +596,13 @@ unsafe fn backspace(h: HWND, word: bool) {
 }
 
 unsafe fn text_changed(h: HWND) {
-    st(|s| s.all = false);
+    st(|s| {
+        s.all = false;
+        s.paging = false; // the answer on its way is dropped below
+        if s.rename.is_none() {
+            s.more.clear(); // the further pages were of the older words
+        }
+    });
     QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // any answer still in flight is for older text
     if st(|s| s.rename.is_some()) {
         // editing a file name: the results must stay put
@@ -649,9 +746,15 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 VK_RETURN => {
                     if st(|s| s.rename.is_some()) { finish_rename(h) } else { open(h, ctrl) }
                 }
-                VK_DOWN => move_sel(1),
+                VK_DOWN => {
+                    move_sel(1);
+                    next_page(h);
+                }
                 VK_UP => move_sel(-1),
-                VK_NEXT => move_sel(MAX_ROWS as isize),
+                VK_NEXT => {
+                    move_sel(MAX_ROWS as isize);
+                    next_page(h);
+                }
                 VK_PRIOR => move_sel(-(MAX_ROWS as isize)),
                 VK_BACK => backspace(h, ctrl),
                 // the field has one selection, all of it (#289): Ctrl+A, then typing, Delete, Ctrl+X or Ctrl+V replace it
@@ -740,6 +843,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 return 0;
             }
             move_sel(if ((wp >> 16) as i16) > 0 { -1 } else { 1 });
+            next_page(h);
             start_anim(h);
             0
         }
@@ -771,9 +875,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         WM_PROGRAMS => {
             let names = PROGRAMS.lock().unwrap().take();
-            if let Some(names) = names {
+            if let Some((names, apps)) = names {
                 let update = st(|s| {
-                    s.programs = names;
+                    (s.programs, s.apps) = (names, apps);
                     // never move a selection or change the command under an open menu
                     s.run && s.ta > 0.0 && s.menu.is_none() && s.sel == 0 && !s.all && !s.text.is_empty()
                 });
@@ -786,11 +890,20 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
         WM_RESULTS => {
             let a = ANSWER.lock().unwrap().take();
             // drop answers to queries the user has typed past, or that arrive after the card closed
-            if let Some((seq, res)) = a
-                && seq == QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst)
+            if let Some(a) = a
+                && a.seq == QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst)
                 && st(|s| s.ta > 0.0 && s.rename.is_none() && !s.run) // Run mode never asks the service
             {
-                apply_results(h, res);
+                if a.append {
+                    st(|s| {
+                        append_rows(&mut s.results, a.rows);
+                        s.th = target_height(s);
+                    });
+                    start_anim(h);
+                } else {
+                    apply_results(h, a.rows);
+                }
+                st(|s| (s.more, s.paging) = (a.more, false));
             }
             0
         }
@@ -911,6 +1024,13 @@ fn combo_key(k: &str) -> Option<u32> {
         "insert" | "ins" => 0x2D,
         _ => return None,
     })
+}
+
+#[test]
+fn a_further_page_goes_under_the_rows_without_repeats() {
+    let mut shown = vec![r"C:\Pinned.exe".to_string(), r"C:\a".to_string()];
+    append_rows(&mut shown, vec![r"C:\b".into(), r"c:\pinned.exe".into(), r"C:\b".into()]);
+    assert_eq!(shown, [r"C:\Pinned.exe", r"C:\a", r"C:\b"]);
 }
 
 #[test]

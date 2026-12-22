@@ -94,9 +94,38 @@ fn has_word_start(haystack: &str, needle: &str) -> bool {
         .any(|(idx, _)| haystack[..idx].chars().next_back().is_none_or(|c| !c.is_alphanumeric()))
 }
 
-fn strip_app_ext(file: &str) -> &str {
-    let without_lnk = file.strip_suffix(".lnk").unwrap_or(file);
-    without_lnk.strip_suffix(".exe").unwrap_or(without_lnk)
+/// Something that runs when opened: a shortcut, a web shortcut, a program or a script.
+pub fn is_launchable_ext(name: &str) -> bool {
+    name.as_bytes().last_chunk::<4>().is_some_and(|e| [b".lnk", b".url", b".exe", b".bat", b".cmd"].iter().any(|x| e.eq_ignore_ascii_case(*x)))
+}
+
+/// A file name without the ending of a launchable one; `.exe.lnk` goes as one, so `steam.exe.lnk` is an exact match for `steam`.
+pub fn strip_app_ext(file: &str) -> &str {
+    if file.len() <= 4 || !is_launchable_ext(file) {
+        return file;
+    }
+    let stem = &file[..file.len() - 4];
+    let ends = |s: &str, e: &[u8; 4]| s.as_bytes().last_chunk::<4>().is_some_and(|t| t.eq_ignore_ascii_case(e));
+    if ends(file, b".lnk") && stem.len() > 4 && ends(stem, b".exe") { &stem[..stem.len() - 4] } else { stem }
+}
+
+/// Which kind of thing a lower-case path is, best first: Start Menu shortcuts, other shortcuts, programs, scripts and web
+/// shortcuts (after those, so a web link never outranks a matching app), the rest and what Windows keeps of recent files.
+pub fn path_tier(lower_path: &str) -> u8 {
+    let recent = lower_path.contains("\\windows\\recent\\");
+    if lower_path.ends_with(".lnk") {
+        if lower_path.contains(START_MENU) && !lower_path.contains(START_MENU_STARTUP) {
+            0
+        } else if !recent {
+            1
+        } else {
+            3
+        }
+    } else if (lower_path.ends_with(".url") && !recent) || [".exe", ".bat", ".cmd"].iter().any(|e| lower_path.ends_with(e)) {
+        2
+    } else {
+        3
+    }
 }
 
 fn rank_key(path: &str, full_q: &str, first: &str, uses: u32) -> (u8, u8, u8, u32, usize, usize, String) {
@@ -104,19 +133,7 @@ fn rank_key(path: &str, full_q: &str, first: &str, uses: u32) -> (u8, u8, u8, u3
     let file = l.rsplit('\\').next().unwrap_or(&l);
     let stem = strip_app_ext(file);
 
-    let tier = if l.ends_with(".lnk") {
-        if l.contains(START_MENU) && !l.contains(START_MENU_STARTUP) {
-            0
-        } else if !l.contains("\\windows\\recent\\") {
-            1
-        } else {
-            3
-        }
-    } else if l.ends_with(".exe") {
-        2
-    } else {
-        3
-    };
+    let tier = path_tier(&l);
 
     let junk = JUNK.iter().any(|j| l.contains(j)) as u8;
 
@@ -221,7 +238,17 @@ pub fn hidden(rules: &[Exclude], path: &str) -> bool {
 
 /// The query as sent to a service: the typed text, then one exclusion per line (those that fit in `REQUEST_MAX`).
 pub fn request(q: &str, rules: &[&Exclude]) -> String {
-    let mut out = q.lines().next().unwrap_or("").to_string();
+    with_rules(q.lines().next().unwrap_or("").to_string(), rules)
+}
+
+/// The request for the page of names that follows the path `last`: `after:` before the words, `>` and the path on the next
+/// line. A service from before pages looks for a name with "after:" in it and finds none. None: the path does not fit.
+pub fn request_after(q: &str, last: &str, rules: &[&Exclude]) -> Option<String> {
+    let head = format!("after: {}\n>{last}", q.lines().next().unwrap_or(""));
+    (head.len() <= REQUEST_MAX).then(|| with_rules(head, rules))
+}
+
+fn with_rules(mut out: String, rules: &[&Exclude]) -> String {
     for r in rules {
         let l = r.line();
         if out.len() + 1 + l.len() > REQUEST_MAX {
@@ -249,6 +276,22 @@ pub fn ask_excluding(d: char, q: &str, rules: &[Exclude]) -> Option<io::Result<S
         Ok(s) if s.is_empty() => ask(d, q)?,
         r => r,
     };
+    Some(reply.map(|s| s.lines().filter(|l| !hidden(rules, l)).map(|l| format!("{l}\n")).collect()))
+}
+
+/// The last path of a reply that says there is more: what `ask_next` takes. None: that was all.
+pub fn cursor(reply: &str) -> Option<&str> {
+    reply.lines().any(|l| l.starts_with("... ")).then(|| reply.lines().rfind(|l| !l.is_empty() && !l.starts_with("... "))).flatten()
+}
+
+/// The page of drive `d`'s names after `last`, with the user's exclusions as in `ask_excluding`. None: no service; an empty
+/// reply: nothing more, or a service too old to give pages.
+pub fn ask_next(d: char, q: &str, last: &str, rules: &[Exclude]) -> Option<io::Result<String>> {
+    let mine: Vec<&Exclude> = rules.iter().filter(|r| r.drive.is_none_or(|x| x == d)).collect();
+    if mine.iter().any(|r| r.hides_drive(d)) {
+        return None;
+    }
+    let reply = ask(d, &request_after(q, last, &mine)?)?;
     Some(reply.map(|s| s.lines().filter(|l| !hidden(rules, l)).map(|l| format!("{l}\n")).collect()))
 }
 
@@ -302,7 +345,8 @@ pub fn pin_first(paths: &mut Vec<String>, q: &str, pins: &[String], exists: impl
     for pin in pins {
         let l = pin.to_lowercase();
         let file = l.rsplit('\\').next().unwrap_or(&l);
-        if !terms.iter().all(|t| file.contains(t.as_str())) || front.iter().any(|f| f.eq_ignore_ascii_case(pin)) {
+        let holds = |t: &String| t.strip_prefix('*').filter(|e| e.starts_with('.')).map_or_else(|| file.contains(t.as_str()), |e| file.ends_with(e)); // as the service: `*.mp3` is an extension
+        if !terms.iter().all(holds) || front.iter().any(|f| f.eq_ignore_ascii_case(pin)) {
             continue;
         }
         match paths.iter().position(|p| p.eq_ignore_ascii_case(pin)) {
@@ -318,20 +362,41 @@ pub fn pin_first(paths: &mut Vec<String>, q: &str, pins: &[String], exists: impl
     n
 }
 
-/// Result paths from every drive's service (the "... N more" line dropped), minus what the user excluded, pinned matches
-/// first. Empty when no service runs and nothing pinned matches.
-pub fn ask_all(q: &str) -> Vec<String> {
-    let rules = excludes();
-    let mut out: Vec<String> = drive_letters()
-        .into_iter()
-        .filter_map(|d| ask_excluding(d, q, &rules)?.ok())
-        .flat_map(|s| s.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from).collect::<Vec<_>>())
-        .collect();
-    sort_paths_used(&mut out, q);
-    pin_first(&mut out, q, &pins(), |p| std::path::Path::new(p).exists());
-    out
+/// The drives that have more to give, each with the last path it gave.
+pub type More = Vec<(char, String)>;
+
+/// The result paths of the drives' replies (the "... N more" lines dropped), and where to go on.
+fn gather(replies: impl Iterator<Item = (char, String)>) -> (Vec<String>, More) {
+    let (mut out, mut more) = (Vec::new(), More::new());
+    for (d, reply) in replies {
+        more.extend(cursor(&reply).map(|last| (d, last.to_string())));
+        out.extend(reply.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from));
+    }
+    (out, more)
 }
 
+/// Result paths from every drive's service, minus what the user excluded, pinned matches first. Empty when no service runs
+/// and nothing pinned matches.
+pub fn ask_all(q: &str) -> Vec<String> {
+    ask_all_paged(q).0
+}
+
+/// `ask_all` that also says which drives have more than their first page.
+pub fn ask_all_paged(q: &str) -> (Vec<String>, More) {
+    let rules = excludes();
+    let (mut out, more) = gather(drive_letters().into_iter().filter_map(|d| Some((d, ask_excluding(d, q, &rules)?.ok()?))));
+    sort_paths_used(&mut out, q);
+    pin_first(&mut out, q, &pins(), |p| std::path::Path::new(p).exists());
+    (out, more)
+}
+
+/// The next page of every drive in `more`, ranked like the first. A pinned path the first page showed may come again.
+pub fn ask_all_next(q: &str, more: &More) -> (Vec<String>, More) {
+    let rules = excludes();
+    let (mut out, more) = gather(more.iter().filter_map(|(d, last)| Some((*d, ask_next(*d, q, last, &rules)?.ok()?))));
+    sort_paths_used(&mut out, q);
+    (out, more)
+}
 #[cfg(test)]
 mod tests {
     /// A pipe open to everyone and owned by `owner` (None: this user, as any standard process's is; an elevated test has to
@@ -407,6 +472,8 @@ mod tests {
         assert_eq!(paths[0], r"A:\Games\XboxPcApp.exe");
         assert_eq!(pin_first(&mut vec![], "xbox steam", &pins, |_| true), 0);
         assert_eq!(pin_first(&mut vec![], "   ", &pins, |_| true), 0);
+        assert_eq!(pin_first(&mut vec![], "*.exe xbox", &pins, |_| true), 1);
+        assert_eq!(pin_first(&mut vec![], "*.lnk", &pins, |_| true), 0);
     }
 
     #[test]
@@ -507,6 +574,45 @@ mod tests {
         assert_eq!(steam_paths[0], r"C:\Users\Alice\Desktop\steam.exe.lnk");
         assert_eq!(steam_paths[1], r"C:\Users\Alice\Desktop\Steam Launcher.lnk");
         assert_eq!(steam_paths[2], r"A:\Games\Steam\steam.exe");
+    }
+
+    /// After upstream's test (4cf14292, #1195).
+    #[test]
+    fn url_shortcuts_and_batch_scripts_rank_above_folders() {
+        let mut games = vec![
+            r"D:\NVIDIA\Marvel Rivals".to_string(),
+            r"D:\Steam\common\MarvelRivals\MarvelRivals_Launcher.exe".to_string(),
+            r"C:\Users\Alice\Desktop\Marvel Rivals Tracker.lnk".to_string(),
+            r"C:\Users\Alice\Desktop\Marvel Rivals.url".to_string(),
+            r"C:\Users\Alice\AppData\Roaming\Microsoft\Windows\Recent\Marvel Rivals.url".to_string(),
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Marvel Rivals.url".to_string(),
+        ];
+        sort_paths(&mut games, "marvel rivals");
+        assert!(games[0].ends_with("Tracker.lnk"));
+        assert_eq!(games[1], r"C:\Users\Alice\Desktop\Marvel Rivals.url");
+        assert!(games[2].starts_with(r"C:\ProgramData") && games[3].ends_with("Launcher.exe"));
+        assert_eq!(games[4], r"D:\NVIDIA\Marvel Rivals");
+        assert!(games[5].contains("Recent"), "a recent web shortcut is no better than a file");
+        let mut web = vec![r"C:\P\Start Menu\Programs\Foo\Visit Foo.url".to_string(), r"D:\Tools\foo.exe".to_string()];
+        sort_paths(&mut web, "foo");
+        assert_eq!(web[0], r"D:\Tools\foo.exe", "a web link does not outrank a program");
+        let mut scripts = vec![r"D:\Python\grammar".to_string(), r"C:\U\Grammar Correct.bat".to_string(), r"C:\U\grammar.cmd".to_string()];
+        sort_paths(&mut scripts, "grammar");
+        assert_eq!(scripts, [r"C:\U\grammar.cmd", r"C:\U\Grammar Correct.bat", r"D:\Python\grammar"]);
+        for (name, stem) in [(".url", ".url"), ("GAME.URL", "GAME"), ("steam.exe.lnk", "steam"), (".exe.lnk", ".exe"), ("foo.exe.url", "foo.exe"), ("游戏.URL", "游戏")] {
+            assert_eq!(strip_app_ext(name), stem);
+        }
+    }
+
+    #[test]
+    fn a_reply_with_more_says_where_to_go_on() {
+        assert_eq!(cursor("C:\\a\nC:\\b\n... 7 more\n"), Some(r"C:\b"));
+        assert_eq!(cursor("C:\\a\nC:\\b\n"), None);
+        assert_eq!(cursor(""), None);
+        let (rows, more) = gather([('C', "C:\\a\n... 1 more\n".to_string()), ('D', "D:\\b\n".to_string())].into_iter());
+        assert_eq!((rows, more), (vec![r"C:\a".to_string(), r"D:\b".to_string()], vec![('C', r"C:\a".to_string())]));
+        assert_eq!(request_after("a b\nc", r"C:\x y", &[]).unwrap(), "after: a b\n>C:\\x y");
+        assert!(request_after("a", &"x".repeat(REQUEST_MAX), &[]).is_none());
     }
 
     #[test]

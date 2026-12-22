@@ -1,6 +1,14 @@
 //! The launcher's Run mode (Win+R through the topbar): what to start for a typed line, the history of what was run,
 //! and suggestions while typing (history first, then the entries of a typed folder).
-use std::path::PathBuf;
+use std::{
+    ffi::c_void,
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+};
+use windows_sys::{
+    Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+    core::GUID,
+};
 
 const HISTORY_MAX: usize = 50;
 
@@ -172,6 +180,134 @@ pub fn programs() -> Vec<String> {
     v
 }
 
+/// The start of a row that opens a Store app: `shell:AppsFolder\<app id>`, the address Windows itself uses.
+pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
+
+/// Installed apps under the names Start shows, each with what opens it: the shortcuts of the two Start Menus, then the Store
+/// apps, which have none. Reading the Apps folder takes a while: never on the window's thread.
+pub fn apps() -> Vec<(String, String)> {
+    let roots: Vec<PathBuf> = ["ProgramData", "APPDATA"].iter().filter_map(std::env::var_os).map(|b| Path::new(&b).join(r"Microsoft\Windows\Start Menu\Programs")).collect();
+    let mut apps = shortcuts(&roots);
+    let names: std::collections::HashSet<String> = apps.iter().map(|a| a.0.to_lowercase()).collect();
+    // a Store app's id is `Family!App`; the rest the folder lists are programs with shortcuts, documents and web links
+    apps.extend(apps_folder().into_iter().filter(|(n, id)| id.contains('!') && !names.contains(&n.to_lowercase()) && is_app_name(n)).map(|(n, id)| (n, format!("{APPS_FOLDER}{id}"))));
+    apps
+}
+
+fn is_app_name(name: &str) -> bool {
+    !name.to_lowercase().contains("uninstall")
+}
+
+/// The shortcuts under Start Menu programs folders, their Startup folders left out.
+fn shortcuts(roots: &[PathBuf]) -> Vec<(String, String)> {
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<(String, String)>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth < 4 && !(depth == 0 && e.file_name().eq_ignore_ascii_case("Startup")) {
+                    walk(&p, depth + 1, out);
+                }
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk") || x.eq_ignore_ascii_case("appref-ms")) {
+                let name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                if is_app_name(&name) {
+                    out.push((name, p.to_string_lossy().into_owned()));
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    roots.iter().for_each(|r| walk(r, 0, &mut out));
+    out
+}
+
+/// What opens the app named exactly `line` (any case). Never a part of a name, and nothing when two apps have the name.
+pub fn app_row<'a>(line: &str, apps: &'a [(String, String)]) -> Option<&'a str> {
+    let line = line.trim();
+    if line.is_empty() || line.contains(['\\', '/', ':', '"']) {
+        return None;
+    }
+    let low = line.to_lowercase();
+    let mut hits = apps.iter().filter(|a| a.0.to_lowercase() == low);
+    let one = hits.next()?;
+    hits.next().is_none().then_some(one.1.as_str())
+}
+
+/// The method at `slot` of a COM object's table.
+unsafe fn method<F: Copy>(object: *mut c_void, slot: usize) -> F {
+    unsafe { std::mem::transmute_copy(&*(*(object as *const *const usize)).add(slot)) }
+}
+
+unsafe fn release(object: *mut c_void) {
+    unsafe { method::<unsafe extern "system" fn(*mut c_void) -> u32>(object, 2)(object) };
+}
+
+/// (display name, app id) of everything in the shell's Apps folder (what the Windows Start menu lists).
+fn apps_folder() -> Vec<(String, String)> {
+    use windows_sys::Win32::UI::Shell::{BHID_EnumItems, FOLDERID_AppsFolder, SHGetKnownFolderItem};
+    const SHELL_ITEM: GUID = GUID::from_u128(0x43826d1e_e718_42ee_bc55_a1e261c37bfe);
+    const ENUM_ITEMS: GUID = GUID::from_u128(0x70629033_e363_4a28_a567_0db78006e6d7);
+    type Bind = unsafe extern "system" fn(*mut c_void, *mut c_void, *const GUID, *const GUID, *mut *mut c_void) -> i32;
+    type Next = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void, *mut u32) -> i32;
+    type Name = unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32;
+    let mut out = vec![];
+    // SAFETY: COM calls by their documented slots (IShellItem: BindToHandler 3, GetDisplayName 5; IEnumShellItems: Next 3),
+    // every object released once, every name freed.
+    unsafe {
+        let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let (mut folder, mut items) = (null_mut(), null_mut());
+        if SHGetKnownFolderItem(&FOLDERID_AppsFolder, 0, null_mut(), &SHELL_ITEM, &mut folder) >= 0 {
+            if method::<Bind>(folder, 3)(folder, null_mut(), &BHID_EnumItems, &ENUM_ITEMS, &mut items) >= 0 {
+                let (mut item, mut got) = (null_mut(), 0u32);
+                while method::<Next>(items, 3)(items, 1, &mut item, &mut got) == 0 && got == 1 {
+                    let name = |kind: u32| {
+                        let mut p: *mut u16 = null_mut();
+                        if method::<Name>(item, 5)(item, kind, &mut p) < 0 || p.is_null() {
+                            return None;
+                        }
+                        let n = (0..).take_while(|&i| *p.add(i) != 0).count();
+                        let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                        CoTaskMemFree(p as *const c_void);
+                        Some(s)
+                    };
+                    // SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING
+                    if let (Some(n), Some(id)) = (name(0), name(0x8001_8001)) {
+                        out.push((n, id));
+                    }
+                    release(item);
+                }
+                release(items);
+            }
+            release(folder);
+        }
+        if com {
+            CoUninitialize();
+        }
+    }
+    out
+}
+
+/// Starts a Store app by its id, as Start does: handing `shell:AppsFolder\<id>` to the shell fails with "class not
+/// registered" when Explorer is not the shell.
+pub fn activate(id: &str) -> bool {
+    const MANAGER: GUID = GUID::from_u128(0x45ba127d_10a8_46ea_8ab7_56ea9078943c);
+    const INTERFACE: GUID = GUID::from_u128(0x2e941141_7f97_4756_ba1d_9decde894a3d);
+    type Activate = unsafe extern "system" fn(*mut c_void, *const u16, *const u16, i32, *mut u32) -> i32;
+    let id: Vec<u16> = id.encode_utf16().chain([0]).collect();
+    // SAFETY: IApplicationActivationManager::ActivateApplication is slot 3; the id is NUL-terminated.
+    unsafe {
+        let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let (mut manager, mut pid, mut ok) = (null_mut(), 0u32, false);
+        if CoCreateInstance(&MANAGER, null_mut(), CLSCTX_ALL, &INTERFACE, &mut manager) >= 0 {
+            ok = method::<Activate>(manager, 3)(manager, id.as_ptr(), null(), 0, &mut pid) >= 0;
+            release(manager);
+        }
+        if com {
+            CoUninitialize();
+        }
+        ok
+    }
+}
+
 fn app_paths() -> Vec<String> {
     use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW};
     let sub: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\0".encode_utf16().collect();
@@ -307,6 +443,41 @@ mod tests {
         assert!(p.iter().any(|n| n.eq_ignore_ascii_case("cmd")), "System32 is on PATH");
         assert!(p.iter().all(|n| !n.to_lowercase().ends_with(".exe")));
         assert!(p.windows(2).all(|w| w[0].to_lowercase() < w[1].to_lowercase()), "sorted, no duplicates");
+    }
+
+    #[test]
+    fn an_app_is_started_by_its_whole_name_only() {
+        let apps = |n: &[&str]| n.iter().map(|n| (n.to_string(), format!(r"C:\Menu\{n}.lnk"))).collect::<Vec<_>>();
+        let mut list = apps(&["Git Bash", "Éditeur", "Obsidian"]);
+        assert_eq!(app_row(" git BASH ", &list), Some(r"C:\Menu\Git Bash.lnk"));
+        assert_eq!(app_row("éditeur", &list), Some(r"C:\Menu\Éditeur.lnk"));
+        for line in ["Git", "Bash", "Obsidia", "Obsidian2", "Obsidian -x", r".\Obsidian", "obsidian:x", "\"Obsidian\"", ""] {
+            assert_eq!(app_row(line, &list), None, "{line:?}: similar is not enough");
+        }
+        list.push(("obsidian".into(), r"C:\Other\obsidian.lnk".into()));
+        assert_eq!(app_row("Obsidian", &list), None, "two of one name: neither");
+    }
+
+    #[test]
+    fn start_menu_shortcuts_are_apps_but_not_uninstallers_or_startup() {
+        let base = std::env::temp_dir().join(format!("rs-apps-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for f in [r"Tool\My Tool.lnk", r"Tool\Uninstall My Tool.lnk", r"Tool\readme.txt", r"Startup\Helper.lnk", r"Click.appref-ms"] {
+            std::fs::create_dir_all(base.join(f).parent().unwrap()).unwrap();
+            std::fs::write(base.join(f), "").unwrap();
+        }
+        let mut got: Vec<String> = shortcuts(&[base.clone(), base.join("missing")]).into_iter().map(|a| a.0).collect();
+        got.sort();
+        assert_eq!(got, ["Click", "My Tool"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Reads this machine's Apps folder; nothing is started.
+    #[test]
+    fn the_apps_folder_lists_names_and_ids() {
+        let all = apps_folder();
+        assert!(!all.is_empty());
+        assert!(all.iter().all(|(n, id)| !n.is_empty() && !id.is_empty()));
     }
 
     #[test]
