@@ -446,6 +446,7 @@ pub fn run(owner: isize, d: Do) {
         Do::SearchStop => crate::search::LATEST.store(0, std::sync::atomic::Ordering::Relaxed),
         Do::Start => {
             attach(owner);
+            crate::pins::import_explorer_once();
             post(owner, MSG_REGISTER);
         }
         Do::Register => crate::shellwin::register(owner),
