@@ -13,6 +13,8 @@ fn view(apps: usize) -> View {
         buttons: [true; 6],
         recycle: false,
         hibernate: false,
+        start: true,
+        clock: true,
         app_gap: 0.0,
         tray_px: 18.0,
         icon: 0,
@@ -92,6 +94,9 @@ fn the_recycle_bin_the_icon_space_and_the_tray_size_change_the_layout() {
     let plain = lay(&base);
     assert!(plain.rect_of(TRASH).is_none(), "off by default");
     // the Recycle Bin stands after Task view, before Start, and is as wide as it
+    // another monitor's bar without Start and the clock (#1329): neither is there, the apps still are
+    let less = lay(&View { start: false, clock: false, ..view(4) });
+    assert!(less.rect_of(0).is_none() && less.rect_of(CLOCK).is_none() && less.rect_of(4).is_some());
     // the Hibernate button stands between Restart and Shut down, only when asked for
     let hib = lay(&View { hibernate: true, ..view(4) });
     let x = |key: i32| hib.rect_of(key).map(|r| r.x).unwrap();

@@ -122,6 +122,8 @@ fn view(style: Style, side: Side, apps: Vec<barui::AppView>) -> View {
         buttons: [true; 6],
         recycle: false,
         hibernate: false,
+        start: true,
+        clock: true,
         app_gap: 0.0,
         tray_px: 18.0,
         icon: 0,

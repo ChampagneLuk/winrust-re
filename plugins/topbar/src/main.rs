@@ -430,7 +430,9 @@ unsafe fn anchor_of(bar: &bars::BarCx, key: i32) -> Option<ui::panel::Anchor> {
     let b = ui.as_ref()?;
     let p = b.placement();
     let (dx, dy) = (p.rest.0 - p.bar.0, p.rest.1 - p.bar.1);
-    let button = b.screen_rect(key).map_or((0, 0, 0, 0), |r| (r.0 + dx, r.1 + dy, r.2 + dx, r.3 + dy));
+    // a bar with no Start button (#1329): its Start panel and Win+X menu stand over the middle of the bar
+    let middle = (key == 0).then(|| (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3));
+    let button = b.screen_rect(key).map(|r| (r.0 + dx, r.1 + dy, r.2 + dx, r.3 + dy)).or(middle).unwrap_or_default();
     let mon = bar.mon.get();
     Some(ui::panel::Anchor {
         side: i18n::style::side(),

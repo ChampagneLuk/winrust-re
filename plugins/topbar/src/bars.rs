@@ -638,8 +638,11 @@ pub(crate) unsafe fn rebuild_buttons() {
     let btns: Vec<(Option<usize>, Vec<(HWND, isize)>)> = BTNS.with_borrow(|b| {
         b.iter().skip(1).map(|b| (b.pin, b.wins.iter().map(|&w| (w, if apps == AppsOn::Here && bars.len() > 1 { home(w) } else { 0 })).collect())).collect()
     });
+    let idle_pins = i18n::style::SECOND_PINS.get();
     for b in bars {
-        let list = bar_buttons(&btns, b.mon.get().id, if bars_count() > 1 { apps } else { AppsOn::All });
+        let mut list = bar_buttons(&btns, b.mon.get().id, if bars_count() > 1 { apps } else { AppsOn::All });
+        // another monitor's bar may leave out the pins that are not running (#1329)
+        list.retain(|(_, wins)| b.main || idle_pins || !wins.is_empty());
         *b.btns.borrow_mut() = list.into_iter().map(|(i, wins)| BarBtn { idx: i + 1, wins }).collect();
     }
 }

@@ -170,6 +170,9 @@ const MIDDLE_NEW: i32 = 1500;
 const HIBERNATE: i32 = 1501;
 const WIN_I: i32 = 1502; // + 0 WinRust Settings, 1 Windows Settings
 const WIN_D: i32 = 1504; // + 0 every monitor, 1 the primary one
+const SECOND_START: i32 = 1506;
+const SECOND_PINS: i32 = 1507;
+const SECOND_CLOCK: i32 = 1508;
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1010,6 +1013,7 @@ impl SettingsPanel {
         let gpu = style::GPU_WIDGET.get();
         let any = cpu || ram || gpu;
         let shown: Vec<&str> = [style::ISLAND.get().then_some(t!("Остров", "Island", ja: "アイランド", pt: "Ilha", zh: "灵动岛")), cpu.then_some("CPU"), ram.then_some("RAM"), gpu.then_some("GPU"), tray.then_some(t!("трей", "tray", ja: "トレイ", pt: "bandeja", zh: "托盘"))].into_iter().flatten().collect();
+        let same = style::other_bars() == style::OtherBars::Same;
         // the displays page (#691): whether every display has a bar, where the app buttons are, what the other bars hold, and a switch for each display
         let displays = Cat {
             page: Page::Displays,
@@ -1047,12 +1051,23 @@ impl SettingsPanel {
                 },
                 Grp {
                     title: t!("Другие мониторы", "Other monitors", ja: "ほかのモニター", pt: "Outros monitores", zh: "其他显示器"),
-                    rows: [sw(
-                        BEHAVIOR + 11,
-                        t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"),
-                        t!("Выбранные значки — в меню «⌃» на втором мониторе", "Pick the icons from the “⌃” menu on the second monitor", ja: "2 台目のモニターの「⌃」メニューで選択", pt: "Escolha os ícones no menu “⌃” do segundo monitor", zh: "在第二台显示器的“⌃”菜单中选择图标"),
-                        tray,
-                    )]
+                    rows: [
+                        sw(SECOND_START, t!("Кнопка «Пуск»", "Start button", ja: "スタートボタン", pt: "Botão Iniciar", zh: "开始按钮"), "", style::SECOND_START.get()),
+                        sw(SECOND_PINS, t!("Закреплённые приложения без окон", "Pinned apps that are not running", ja: "起動していないピン留めアプリ", pt: "Apps fixados que não estão abertos", zh: "未运行的固定应用"), "", style::SECOND_PINS.get()),
+                        sw(SECOND_CLOCK, t!("Часы", "Clock", ja: "時計", pt: "Relógio", zh: "时钟"), "", style::SECOND_CLOCK.get()),
+                        // on bars that are the same as the main one the tray is there unless switched off; on the others it is
+                        // the chosen icons, when switched on
+                        if same {
+                            sw(BEHAVIOR + 11, t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"), "", style::SECOND_TRAY.get())
+                        } else {
+                            sw(
+                                BEHAVIOR + 11,
+                                t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"),
+                                t!("Выбранные значки — в меню «⌃» на втором мониторе", "Pick the icons from the “⌃” menu on the second monitor", ja: "2 台目のモニターの「⌃」メニューで選択", pt: "Escolha os ícones no menu “⌃” do segundo monitor", zh: "在第二台显示器的“⌃”菜单中选择图标"),
+                                tray,
+                            )
+                        },
+                    ]
                     .into_iter()
                     .chain(self.display_rows())
                     .collect(),
@@ -2058,9 +2073,12 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
+                    SECOND_START => &style::SECOND_START,
+                    SECOND_PINS => &style::SECOND_PINS,
+                    SECOND_CLOCK => &style::SECOND_CLOCK,
                     HIBERNATE => &style::SHOW_HIBERNATE,
                     MIDDLE_NEW => &style::MIDDLE_NEW,
                     ISLAND_FOLD => &style::ISLAND_THIN,
@@ -2253,6 +2271,10 @@ impl SettingsPanel {
             5..=10 => {
                 let f = [&ALTTAB_HOVER, &PREVIEW_ON_CLICK, &PRTSC_REGION, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH][n - 5];
                 f.set(!f.get());
+                return self.relook(cx);
+            }
+            11 if style::other_bars() == style::OtherBars::Same => {
+                style::SECOND_TRAY.set(!style::SECOND_TRAY.get());
                 return self.relook(cx);
             }
             11 => {

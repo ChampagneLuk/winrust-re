@@ -334,6 +334,9 @@ pub struct View {
     pub shrink: bool,
     /// Start stands at the far end of the bar, before the gear, instead of among the app buttons (#181).
     pub start_left: bool,
+    /// The Start button and the clock are there: the bars of other monitors may leave them out (#1329).
+    pub start: bool,
+    pub clock: bool,
     /// Visibility of gear, search, Task view, input language, restart and shutdown.
     pub buttons: [bool; 6],
     /// The size of the app icons, in dips (the "App icons" row); 0: the design's own, 30 and the dock's 40.
@@ -535,11 +538,6 @@ fn start_left(v: &View, dock: bool) -> bool {
     v.start_left && !dock
 }
 
-/// The cells of the centre group that come before the app buttons: search, Task view, Start (unless it stands at the end) and
-/// the separator.
-fn mid_head(v: &View, dock: bool) -> usize {
-    usize::from(v.buttons[1]) + usize::from(v.buttons[2]) + usize::from(v.recycle) + if start_left(v, dock) { 1 } else { 2 }
-}
 
 /// The three groups of the bar (settings, centre, right), as flex boxes along its length.
 fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra: f32) -> [Vec<Cell>; 3] {
@@ -558,7 +556,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         if vert { Cell::btn(kind, key, idx, vh, bw) } else { Cell::btn(kind, key, idx, w, h) }
     };
     let mut left = Vec::new();
-    if start_left(v, dock) {
+    if start_left(v, dock) && v.start {
         left.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
     }
     if v.full && v.buttons[0] {
@@ -578,10 +576,12 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     }
     if v.buttons[2] { mid.push(b(Kind::TaskView, TASKVIEW, 0, 42.0, 42.0, 36.0)); }
     if v.recycle { mid.push(b(Kind::Trash, TRASH, 0, 42.0, 42.0, 36.0)); }
-    if !start_left(v, dock) {
+    if !start_left(v, dock) && v.start {
         mid.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
     }
-    mid.push(if vert { Cell::sep(24.0, 4.0, 4.0, 0.22, 0.25) } else { Cell::sep(22.0, 6.0, 6.0, 0.12, 0.0) });
+    if !mid.is_empty() {
+        mid.push(if vert { Cell::sep(24.0, 4.0, 4.0, 0.22, 0.25) } else { Cell::sep(22.0, 6.0, 6.0, 0.12, 0.0) });
+    }
     for i in 0..v.apps.len() {
         let key = i as i32 + 1;
         mid.push(if vert {
@@ -666,7 +666,9 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     } else {
         (g.measure(&v.time, FONT_TIME).max(g.measure(&v.date, FONT_DATE)) + 20.0 + clock_extra, 44.0)
     };
-    right.push(b(Kind::Clock, CLOCK, 0, clock_w, clock_h, 16.0 + 2.0 * 16.0));
+    if v.clock {
+        right.push(b(Kind::Clock, CLOCK, 0, clock_w, clock_h, 16.0 + 2.0 * 16.0));
+    }
     // the show-desktop button (`.shd`): the bar's whole height and 20 wide, `margin: 0 -10px 0 2px` so that it reaches into the
     // bar's end padding; a vertical bar's is the bar's whole width and 18 high at the bottom, `margin: 4px 0 -2px`
     let mut shd = if vert { Cell::btn(Kind::ShowDesk, SHOWDESK, 0, 18.0, sh.thick) } else { Cell::btn(Kind::ShowDesk, SHOWDESK, 0, 20.0, sh.thick) };
@@ -705,7 +707,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     let room = if vert || v.align_left || v.fit || along <= 0.0 { left } else { left.min(along * SHARE[usize::from(dock)]) };
     let (mut small, mut hidden) = (false, 0);
     if n > 0 && l2 > room && !vert {
-        let head = mid_head(v, dock);
+        let head = gs[1].len() - n; // what stands before the app buttons
         let len = |main: f32, shown: usize, more: Option<f32>| group_len(&gs[1][..head], gap_mid) + shown as f32 * (gap_mid + main) + more.map_or(0.0, |w| gap_mid + w);
         let (own, less, cross) = (gs[1][head].main, (if dock { 44.0 } else { 36.0 } + v.app_gap).min(gs[1][head].main), gs[1][head].cross);
         small = v.shrink;
@@ -724,7 +726,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
         }
         l2 = group_len(&gs[1], gap_mid);
     } else if n > 0 && l2 > room {
-        let head = mid_head(v, dock);
+        let head = gs[1].len() - n;
         let cur = gs[1][head].main;
         let shrink = ((l2 - room) / n as f32).ceil();
         gs = groups(g, v, &sh, Some((cur - shrink).max(20.0)), clock_extra);

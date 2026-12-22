@@ -236,8 +236,14 @@ pub static SHOW_HIBERNATE: Flag = Flag::new("show-hibernate.txt", false);
 pub static WIN_I_WINDOWS: Flag = Flag::new("win-i-windows.txt", false);
 /// Win+D minimizes and brings back the windows of the primary monitor only (#1327).
 pub static DESKTOP_PRIMARY: Flag = Flag::new("win-d-primary.txt", false);
+/// What the bars of the other monitors hold (#1329): Start, the pinned apps that are not running, the clock, and the tray of a
+/// bar that is the same as the main one.
+pub static SECOND_START: Flag = Flag::new("second-start.txt", true);
+pub static SECOND_PINS: Flag = Flag::new("second-pins.txt", true);
+pub static SECOND_CLOCK: Flag = Flag::new("second-clock.txt", true);
+pub static SECOND_TRAY: Flag = Flag::new("second-tray.txt", true);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 36] = [&DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 40] = [&SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
