@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::{
         Input::KeyboardAndMouse::SetFocus,
-        WindowsAndMessaging::{BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetForegroundWindow},
+        WindowsAndMessaging::{BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow, SMTO_ABORTIFHUNG, SendMessageTimeoutW, SetForegroundWindow},
     },
 };
 
@@ -33,9 +33,11 @@ pub fn force(h: HWND) {
             return;
         }
         let me = GetCurrentThreadId();
-        // 1) share the input queue of the foreground thread for a moment: while attached we may set the foreground
-        let ft = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
-        let attach = ft != 0 && ft != me && AttachThreadInput(me, ft, 1) != 0;
+        // 1) share the input queue of the foreground thread for a moment: while attached we may set the foreground. Not of a
+        // hung program's: a shared queue would hang us with it
+        let fg = GetForegroundWindow();
+        let ft = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+        let attach = ft != 0 && ft != me && IsHungAppWindow(fg) == 0 && AttachThreadInput(me, ft, 1) != 0;
         BringWindowToTop(h);
         SetForegroundWindow(h);
         if attach {

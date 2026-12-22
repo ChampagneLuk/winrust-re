@@ -39,10 +39,11 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
         OnDrop::Nothing => return,
         OnDrop::Snap => {}
     }
-    // the same target the hint showed while the window was dragged (`snap_target` is what both ask)
+    // the same target the hint showed while the window was dragged (`snap_target` is what both ask). Async: a program that
+    // hangs right after the drag must not hold the bar
     match snap {
-        Some(t) if t.edge == Edge::Top => _ = ShowWindow(w, SW_MAXIMIZE),
-        Some(Target { rect: [l, t, r, b], .. }) => _ = SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE),
+        Some(t) if t.edge == Edge::Top => _ = ShowWindowAsync(w, SW_MAXIMIZE),
+        Some(Target { rect: [l, t, r, b], .. }) => _ = SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS),
         None => {}
     }
 }
@@ -206,14 +207,20 @@ unsafe fn magnet_window(w: HWND, r: RECT) {
     if (dx, dy) != (0, 0) {
         let mut wr: RECT = zeroed();
         GetWindowRect(w, &mut wr);
-        SetWindowPos(w, null_mut(), wr.left + dx, wr.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(w, null_mut(), wr.left + dx, wr.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 }
 
 // ---------- Win+arrow keys, Win+M, Win+Shift+M, Win+Home without Explorer (Explorer's shell does these itself, #907) ----------
 
+/// A window's rectangle before Win+arrow snapped or maximized it (window, left top right bottom).
+static BEFORE_SNAP: Mutex<Vec<(isize, [i32; 4])>> = Mutex::new(Vec::new());
+
+fn before_snap() -> std::sync::MutexGuard<'static, Vec<(isize, [i32; 4])>> {
+    BEFORE_SNAP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 thread_local! {
-    static BEFORE_SNAP: RefCell<Vec<(HWND, RECT)>> = const { RefCell::new(Vec::new()) }; // a window's rectangle before Win+arrow snapped or maximized it
     static MINIMIZED_ALL: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) }; // what Win+M minimized, front first (Win+Shift+M)
     static MINIMIZED_OTHERS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) }; // what Win+Home minimized (its second press)
 }
@@ -274,28 +281,39 @@ unsafe fn place_frame(w: HWND, target: [i32; 4]) {
 unsafe fn remember(w: HWND) {
     let mut r: RECT = zeroed();
     GetWindowRect(w, &mut r);
-    BEFORE_SNAP.with_borrow_mut(|v| {
-        v.retain(|&(x, _)| IsWindow(x) != 0 && x != w);
-        v.push((w, r));
-    });
+    let mut v = before_snap();
+    v.retain(|&(x, _)| IsWindow(x as HWND) != 0 && x != w as isize);
+    v.push((w as isize, arr(r)));
 }
 
 /// A minimize of ours: a restore still on its way for the window (`bring`) must not undo it.
 unsafe fn minimize(w: HWND, cmd: i32) {
     new_request(w);
-    ShowWindow(w, cmd);
+    ShowWindowAsync(w, cmd);
 }
 
 /// Win+Left/Right/Up/Down (`key` 0..3), with Shift: Left/Right move the window to the next monitor.
 /// Only the window in front, and only one that has a button on a bar.
 pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
-    // (the bar is per-monitor DPI aware: every rectangle here is in real pixels of its monitor)
-    use crate::winkeys::{Arrow, State, Step, neighbour, slot_rect, state_of};
+    use crate::winkeys::Arrow;
     let Some(key) = [Arrow::Left, Arrow::Right, Arrow::Up, Arrow::Down].get(key).copied() else { return };
     let w = GetForegroundWindow();
     if w.is_null() || IsIconic(w) != 0 || !app_windows().contains(&w) {
         return;
     }
+    // moving the window waits for its program: off the bar's thread; a busy one is left where it is
+    crate::busy::off_bar(w, move |w, answers| {
+        if answers {
+            // SAFETY: calls on a window that the system checks.
+            unsafe { arrow(w, key, shift) }
+        }
+    });
+}
+
+/// What one Win+arrow press does to window `w`.
+unsafe fn arrow(w: HWND, key: crate::winkeys::Arrow, shift: bool) {
+    // (the bar is per-monitor DPI aware: every rectangle here is in real pixels of its monitor)
+    use crate::winkeys::{State, Step, neighbour, slot_rect, state_of};
     let Some((work, all)) = work_areas_of(w) else { return };
     let style = GetWindowLongW(w, GWL_STYLE) as u32;
     let sizable = style & WS_THICKFRAME != 0;
@@ -319,7 +337,7 @@ pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
         Step::Snap(s) if sizable => {
             if state == State::Maximized {
                 ShowWindow(w, SW_RESTORE); // its normal rectangle is the way back, unless an earlier snap left one
-                if BEFORE_SNAP.with_borrow(|v| !v.iter().any(|&(x, _)| x == w)) {
+                if !before_snap().iter().any(|&(x, _)| x == w as isize) {
                     remember(w);
                 }
             } else if state == State::Normal {
@@ -341,8 +359,14 @@ pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
         Step::Restore => {
             if state == State::Maximized {
                 ShowWindow(w, SW_RESTORE);
-            } else if let Some((_, r)) = BEFORE_SNAP.with_borrow_mut(|v| v.iter().position(|&(x, _)| x == w).map(|i| v.swap_remove(i))) {
-                SetWindowPos(w, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            } else {
+                let had = {
+                    let mut v = before_snap();
+                    v.iter().position(|&(x, _)| x == w as isize).map(|i| v.swap_remove(i).1)
+                };
+                if let Some([l, t, r, b]) = had {
+                    SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
             }
         }
         Step::Minimize if style & WS_MINIMIZEBOX != 0 => minimize(w, SW_MINIMIZE),
@@ -354,13 +378,19 @@ pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
 /// 2: Win+Home minimizes all but the window in front; pressed again it brings them back.
 pub(crate) unsafe fn min_windows(what: usize) {
     let restore = |list: Vec<HWND>| {
-        // back to front, so the window that was in front ends up in front again
-        for &w in list.iter().rev() {
-            if IsWindow(w) != 0 && IsIconic(w) != 0 {
-                new_request(w);
-                ShowWindow(w, SW_RESTORE);
+        // back to front, so the window that was in front ends up in front again; one after the other on a thread of their own,
+        // a busy program is only asked (it comes back when it can)
+        let list: Vec<isize> = list.into_iter().filter(|&w| IsWindow(w) != 0 && IsIconic(w) != 0).map(|w| w as isize).collect();
+        list.iter().for_each(|&w| _ = new_request(w as HWND));
+        std::thread::spawn(move || unsafe {
+            for w in list.into_iter().rev().map(|w| w as HWND) {
+                if crate::busy::answers(w) {
+                    ShowWindow(w, SW_RESTORE);
+                } else {
+                    ShowWindowAsync(w, SW_RESTORE);
+                }
             }
-        }
+        });
     };
     let minimize_all = |list: &[HWND]| list.iter().for_each(|&w| minimize(w, SW_SHOWMINNOACTIVE));
     match what {

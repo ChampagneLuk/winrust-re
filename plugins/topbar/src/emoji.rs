@@ -159,17 +159,18 @@ pub(crate) unsafe fn put(target: isize, s: &str) {
         }
         return;
     }
-    crate::force_fg(w);
     let v = key_inputs(s);
-    SendInput(v.len() as u32, v.as_ptr(), size_of::<INPUT>() as i32);
+    crate::force_fg_then(w, move || {
+        // SAFETY: the events of the array, as many as said.
+        unsafe { SendInput(v.len() as u32, v.as_ptr(), size_of::<INPUT>() as i32) };
+    });
 }
 
 /// A clipboard history entry for `target`: on the clipboard and pasted with Ctrl+V, as Win+V does (see `hist::paste`).
 pub(crate) unsafe fn paste(target: isize, s: &str) {
     let w = target as HWND;
     if crate::hist::set_text(BAR.load(std::sync::atomic::Ordering::Relaxed) as HWND, s) && !w.is_null() && IsWindow(w) != 0 {
-        crate::force_fg(w);
-        crate::keys(&[VK_CONTROL, b'V' as u16]);
+        crate::force_fg_then(w, || unsafe { crate::keys(&[VK_CONTROL, b'V' as u16]) });
     }
 }
 

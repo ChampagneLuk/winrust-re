@@ -360,7 +360,7 @@ impl Host {
             p.busy = true;
             p.raising = Some(w);
             if IsIconic(win) != 0 {
-                ShowWindow(win, SW_RESTORE);
+                ShowWindowAsync(win, SW_RESTORE);
             }
             super::force_fg(win);
             SetTimer(self.ctl, T_RAISED, 320, None); // the restore animation
