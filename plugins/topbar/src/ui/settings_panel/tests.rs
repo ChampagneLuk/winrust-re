@@ -94,7 +94,7 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Displays, Page::AppButtons, Page::Glass]);
     let on = |page: Page| ids(&cats.iter().find(|c| c.page == page).unwrap().groups);
     // (a switch that the dock or a vertical bar greys out answers 0, so the count is what is asserted for those)
-    assert_eq!(on(Page::Layout).len(), 9); // position, size; hide, buttons left, Start left; the links to the buttons' page and the displays'; the glass and its page
+    assert_eq!(on(Page::Layout).len(), 10); // position, size; hide, no room from windows, buttons left, Start left; the links to the buttons' page and the displays'; the glass and its page
     for id in [SIDE, SIZE, AUTOHIDE, GO_BUTTONS, GO_DISPLAYS, GLASS_ON, GO_GLASS] {
         assert!(on(Page::Layout).contains(&id), "{id}");
     }

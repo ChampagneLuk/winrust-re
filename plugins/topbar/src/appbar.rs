@@ -201,8 +201,8 @@ unsafe fn query_strip(bar: &bars::BarCx) -> (APPBARDATA, bars::R4) {
     ab.cbSize = size_of::<APPBARDATA>() as u32;
     ab.hWnd = hwnd;
     // the bar and its gap to the screen edge (classic: no gap): maximized windows end above it, the dock included;
-    // auto-hide reserves nothing (the bar slides in over the windows)
-    let strip = if i18n::style::autohide() { 0 } else { bar.dp(shape().reserve()) };
+    // auto-hide reserves nothing (the bar slides in over the windows), nor does a bar set to lie over them (#1098)
+    let strip = if i18n::style::autohide() || i18n::style::BAR_OVER.get() { 0 } else { bar.dp(shape().reserve()) };
     ab.uEdge = match side {
         Side::Left => ABE_LEFT,
         Side::Right => ABE_RIGHT,

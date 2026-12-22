@@ -183,6 +183,7 @@ const SECOND_CLOCK: i32 = 1508;
 const TRAY_DOT: i32 = 1509;
 const ISLAND_DELAY: i32 = 1510; // + the place in `style::IslandDelay::ALL`
 const ISLAND_FULL: i32 = 1513;
+const BAR_OVER: i32 = 1520;
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1027,6 +1028,13 @@ impl SettingsPanel {
                             opts: vec![t!("Нет", "Off", ja: "オフ", pt: "Não", zh: "关闭"), t!("Под окнами", "Under windows", ja: "ウィンドウの下", pt: "Sob janelas", zh: "被窗口遮挡时"), t!("Всегда", "Always", ja: "常に", pt: "Sempre", zh: "始终")],
                             cur: style::AutoHide::ALL.iter().position(|&m| m == style::autohide_mode()).unwrap_or(0),
                         },
+                        // a bar that hides takes no room as it is
+                        sw(
+                            if style::autohide() { 0 } else { BAR_OVER },
+                            t!("Не отнимать место у окон", "Take no room from windows", ja: "ウィンドウの領域を取らない", pt: "Não tirar espaço das janelas", zh: "不占用窗口空间"),
+                            t!("Панель лежит поверх развёрнутых окон", "The bar lies over maximized windows", ja: "最大化したウィンドウの上にバーを重ねます", pt: "A barra fica sobre as janelas maximizadas", zh: "任务栏覆盖在最大化窗口上"),
+                            style::BAR_OVER.get() && !style::autohide(),
+                        ),
                         sw(if left_off { 0 } else { BEHAVIOR + 1 }, t!("Кнопки слева, как в Windows 10", "Buttons on the left, like Windows 10", ja: "ボタンを左に配置 (Windows 10 風)", pt: "Botões à esquerda, como no Windows 10", zh: "按钮靠左，如同 Windows 10"), left_sub, style::align_left() && !left_off),
                         R::Link(GO_BUTTONS, Row::new(BAR_ICON, t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮")).chevron()),
                         R::Link(GO_DISPLAYS, Row::new(DISPLAYS_ICON, t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Monitores", zh: "显示器")).chevron()),
@@ -2160,9 +2168,10 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT | ISLAND_FULL => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT | ISLAND_FULL | BAR_OVER => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
+                    BAR_OVER => &style::BAR_OVER,
                     ISLAND_FULL => &style::ISLAND_FULL,
                     TRAY_DOT => &style::TRAY_DOT,
                     SECOND_START => &style::SECOND_START,
@@ -2299,9 +2308,9 @@ impl Content for SettingsPanel {
 impl SettingsPanel {
     /// The page is longer than the panel may be: what is under its head (Back and the title, `shot_page::FIXED` items down to
     /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page; the glass, calendars, widgets and
-    /// displays, buttons and templates pages like it.
+    /// layout, displays, buttons, app buttons and templates pages like it.
     fn scrolls(&self) -> bool {
-        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets | Page::Displays | Page::Buttons | Page::Templates)
+        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets | Page::Layout | Page::Displays | Page::Buttons | Page::AppButtons | Page::Templates)
     }
 
     /// What stays of a scrolling page: how many items, and where the rest begins. The templates page has the plain head (Back,
