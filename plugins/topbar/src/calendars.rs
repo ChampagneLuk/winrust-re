@@ -228,7 +228,9 @@ impl Book {
     /// Takes what the reading thread found. False: the calendar is not there any more (its kept copy goes too).
     fn apply(&mut self, d: Done, now: i64) -> bool {
         self.shown.clear();
-        if d.fetched && self.pending.as_ref().is_some_and(|p| p.id == d.id) {
+        // the address that was read says which request this answers: a read of the old address that was under way when a new one was
+        // saved is neither the new one's answer nor allowed to overwrite what the new one brought (each save encrypts anew)
+        if d.fetched && self.pending.as_ref().is_some_and(|p| p.id == d.id && p.secret == d.secret) {
             let Some(p) = self.pending.take() else { return false };
             let events = match d.got {
                 Ok(e) => e,
@@ -248,6 +250,9 @@ impl Book {
             return true;
         }
         let Some(c) = self.cals.iter_mut().find(|c| c.id == d.id) else { return false };
+        if d.fetched && c.secret != d.secret {
+            return true; // of an address the calendar no longer has
+        }
         match d.got {
             Ok(e) => {
                 c.events = e;
@@ -368,6 +373,8 @@ struct Job {
 
 struct Done {
     id: u32,
+    /// The address that was read, as the job had it (encrypted).
+    secret: Vec<u8>,
     got: Result<Vec<ical::Event>, Fail>,
     fetched: bool,
 }
@@ -420,7 +427,7 @@ fn run(jobs: Vec<Job>) {
         };
         for j in jobs {
             let got = work(&dir, &j);
-            INBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Done { id: j.id, got, fetched: j.fetch });
+            INBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Done { id: j.id, secret: j.secret, got, fetched: j.fetch });
             tell();
         }
         BUSY.fetch_sub(1, Relaxed);
@@ -639,7 +646,7 @@ mod tests {
         let job = b.connect("Work", url, 1, None).expect("an address");
         assert!(job.fetch && b.connecting());
         // the feed arrives: the calendar joins the list, and the file that keeps it has no part of the address in it
-        assert!(b.apply(Done { id: job.id, got: Ok(Vec::new()), fetched: true }, 1000));
+        assert!(b.apply(Done { id: job.id, secret: job.secret.clone(), got: Ok(Vec::new()), fetched: true }, 1000));
         assert_eq!(b.tried, Some(Ok(("Work".to_string(), 0))));
         let file = b.save();
         for part in ["calendar.google.com", "private-3f9a0c7e", "me%40gmail", "https"] {
@@ -678,10 +685,10 @@ mod tests {
         // one at a time
         assert_eq!(no(&mut b, "https://example.org/team.ics"), Some(Reject::Busy));
         // a feed that is no calendar: nothing joins the list, and the form is told why
-        assert!(!b.apply(Done { id: job.id, got: Err(Fail::NotCalendar), fetched: true }, 0));
+        assert!(!b.apply(Done { id: job.id, secret: job.secret.clone(), got: Err(Fail::NotCalendar), fetched: true }, 0));
         assert_eq!((b.tried.clone(), b.cals.len(), b.connecting()), (Some(Err(Fail::NotCalendar)), 0, false));
         let job = b.connect("  Team\tA  ", "https://example.org/team.ics", 3, None).expect("an address");
-        assert!(b.apply(Done { id: job.id, got: Ok(Vec::new()), fetched: true }, 5));
+        assert!(b.apply(Done { id: job.id, secret: job.secret.clone(), got: Ok(Vec::new()), fetched: true }, 5));
         assert_eq!(b.cals.iter().map(|c| (c.id, c.name.as_str(), c.src, c.color, c.on, c.synced)).collect::<Vec<_>>(), [(1, "Team A", Src::Other, 3, true, 5)]);
         // no more than the list holds
         b.cals = (1..=MAX_CALS as u32).map(|id| Cal { id, ..b.cals[0].clone() }).collect();
@@ -690,13 +697,29 @@ mod tests {
         let old = b.cals[2].secret.clone();
         let job = b.connect("", "https://outlook.office365.com/owa/calendar/x/reachcalendar.ics", 0, Some(3)).expect("a fix");
         assert_eq!(job.id, 3);
-        assert!(b.apply(Done { id: 3, got: Err(Fail::Address), fetched: true }, 9));
+        assert!(b.apply(Done { id: 3, secret: job.secret.clone(), got: Err(Fail::Address), fetched: true }, 9));
         assert!(b.cals[2].secret == old && b.cals.len() == MAX_CALS);
         let job = b.connect("", "https://outlook.office365.com/owa/calendar/x/reachcalendar.ics", 0, Some(3)).expect("a fix");
         b.cals[2].err = Some((Fail::Address, 1));
         b.cals[2].on = false;
-        assert!(b.apply(Done { id: 3, got: Ok(Vec::new()), fetched: true }, 9));
+        assert!(b.apply(Done { id: 3, secret: job.secret.clone(), got: Ok(Vec::new()), fetched: true }, 9));
         assert!(b.cals[2].secret == job.secret && b.cals[2].src == Src::Outlook && b.cals[2].err.is_none() && b.cals[2].on && b.cals.len() == MAX_CALS);
+    }
+
+    #[test]
+    fn a_new_address_saved_while_the_old_one_is_being_read_is_not_lost() {
+        let mut b = Book::default();
+        let old = b.connect("Team", "https://example.org/old.ics", 0, None).expect("an address");
+        assert!(b.apply(Done { id: old.id, secret: old.secret.clone(), got: Ok(Vec::new()), fetched: true }, 1));
+        // a scheduled read of the old address is under way; the user types a new one
+        let new = b.connect("", "https://example.org/new.ics", 0, Some(old.id)).expect("a fix");
+        assert!(b.apply(Done { id: old.id, secret: old.secret.clone(), got: Err(Fail::Address), fetched: true }, 2));
+        assert!(b.connecting() && b.tried.is_none(), "the old answer is not the new address's");
+        assert!(b.apply(Done { id: new.id, secret: new.secret.clone(), got: Ok(Vec::new()), fetched: true }, 3));
+        assert!(b.cals[0].secret == new.secret && b.cals[0].err.is_none());
+        // and an old answer that comes after the new one changes nothing
+        assert!(b.apply(Done { id: old.id, secret: old.secret, got: Err(Fail::Address), fetched: true }, 4));
+        assert_eq!((b.cals[0].err, b.cals[0].synced), (None, 3));
     }
 
     #[test]
@@ -706,24 +729,24 @@ mod tests {
         let all = ["Thanksgiving Day", "Daily stand-up", "Design review · calendar in WinRust", "Ужин у родителей"];
         assert_eq!(on_26(), all);
         // the network is away: the row says so, the events stay
-        with(|b| assert!(b.apply(Done { id: 1, got: Err(Fail::Offline), fetched: true }, 77)));
+        with(|b| assert!(b.apply(Done { id: 1, secret: Vec::new(), got: Err(Fail::Offline), fetched: true }, 77)));
         assert_eq!(with(|b| (b.cals[0].err, b.cals[0].broken(), b.cals[0].events())), (Some((Fail::Offline, 77)), false, 4));
         assert_eq!(on_26(), all);
         // a copy that could not be read changes nothing either
-        with(|b| assert!(b.apply(Done { id: 1, got: Err(Fail::NotCalendar), fetched: false }, 78)));
+        with(|b| assert!(b.apply(Done { id: 1, secret: Vec::new(), got: Err(Fail::NotCalendar), fetched: false }, 78)));
         assert_eq!(with(|b| b.cals[0].err), Some((Fail::Offline, 77)));
         // the address stopped working: the calendar leaves the clock until it has a new one
-        with(|b| assert!(b.apply(Done { id: 1, got: Err(Fail::Address), fetched: true }, 79)));
+        with(|b| assert!(b.apply(Done { id: 1, secret: Vec::new(), got: Err(Fail::Address), fetched: true }, 79)));
         assert!(with(|b| b.cals[0].broken()));
         assert_eq!(on_26(), ["Thanksgiving Day", "Ужин у родителей"]);
         // it works again
         let fresh = ical::parse("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261126T090000\nSUMMARY:New\nEND:VEVENT\nEND:VCALENDAR").unwrap_or_default();
-        with(|b| assert!(b.apply(Done { id: 1, got: Ok(fresh), fetched: true }, 80)));
+        with(|b| assert!(b.apply(Done { id: 1, secret: Vec::new(), got: Ok(fresh), fetched: true }, 80)));
         assert_eq!(with(|b| (b.cals[0].err, b.cals[0].synced)), (None, 80));
         assert_eq!(on_26(), ["Thanksgiving Day", "New", "Ужин у родителей"]);
         // what comes for a calendar that was removed is dropped
         with(|b| b.cals.retain(|c| c.id != 1));
-        assert!(!with(|b| b.apply(Done { id: 1, got: Ok(Vec::new()), fetched: true }, 81)));
+        assert!(!with(|b| b.apply(Done { id: 1, secret: Vec::new(), got: Ok(Vec::new()), fetched: true }, 81)));
         BOOK.set(None);
     }
 
