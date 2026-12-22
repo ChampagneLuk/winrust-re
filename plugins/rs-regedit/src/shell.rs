@@ -82,7 +82,7 @@ pub fn save_reg(owner: isize, leaf: &str) -> Option<PathBuf> {
 /// go through the UAC prompt without the redirect bringing us back), so this works for a start that already has the rights, and for
 /// a user who is not an administrator. True when it runs.
 pub fn windows_regedit(tail: &[String]) -> bool {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     let exe = format!(r"{root}\regedit.exe");
     let line = std::iter::once(exe.as_str()).chain(tail.iter().map(String::as_str)).map(|a| if a.is_empty() || a.contains([' ', '\t']) { format!("\"{a}\"") } else { a.to_string() }).collect::<Vec<_>>().join(" ");
     match winrust_common::ifeo::spawn_past(&exe, &line) {

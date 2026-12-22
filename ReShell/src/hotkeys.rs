@@ -45,7 +45,7 @@ fn open_files() {
     use std::{path::PathBuf, process::{Command, Stdio}};
     let mine = std::env::var_os("LOCALAPPDATA").map(|b| PathBuf::from(b).join(r"plugin-launcher\bin\rust-explorer.exe"));
     let beside = std::env::current_exe().ok().map(|e| e.with_file_name("rust-explorer.exe"));
-    let installed = std::env::var_os("ProgramFiles").map(|b| PathBuf::from(b).join(r"rust-explorer\rust-explorer.exe"));
+    let installed = Some(winrust_common::system::program_files().join(r"rust-explorer\rust-explorer.exe"));
     // not installed: Explorer, whatever copies lie around (a stale user-folder one opened windows without an icon);
     // installed: the newest copy wins, so a stale one in the user's folder never shadows it (two bar buttons, old UI)
     // elevated (the bar's helper can be): only the Program Files copy, which a normal process cannot replace, never a newer one

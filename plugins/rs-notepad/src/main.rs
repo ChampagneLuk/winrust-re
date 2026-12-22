@@ -115,7 +115,7 @@ fn print_only(s: &Start) -> u32 {
 fn fall_back(tail: &str) -> u32 {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     let exe = format!(r"{root}\System32\notepad.exe");
     match winrust_common::ifeo::spawn_past(&exe, &format!("\"{exe}\" {tail}")) {
         Ok(h) => {

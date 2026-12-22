@@ -102,7 +102,7 @@ pub fn local_file(name: &str) -> PathBuf {
 /// installer put in place.
 #[must_use]
 pub fn installed(rel: &str) -> Option<PathBuf> {
-    let p = PathBuf::from(std::env::var_os("ProgramFiles")?).join(rel);
+    let p = system::program_files().join(rel);
     p.is_file().then_some(p)
 }
 

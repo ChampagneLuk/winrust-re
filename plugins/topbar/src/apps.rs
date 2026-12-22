@@ -88,7 +88,7 @@ pub fn load() {
     // already (a shortcut into its folder) is left out. No Steam: nothing but one registry lookup.
     add_games(&mut v, &mut targets, &steam_games());
     // the classic panels: found by search, not listed among the apps
-    let sys32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32");
+    let sys32 = winrust_common::system::system32();
     let names: Vec<String> = v.iter().map(|a| a.0.clone()).collect();
     *PANELS.lock().unwrap() = classic_panels(&names, &sys32.to_string_lossy(), |p| std::path::Path::new(p).is_file()).into_iter().filter(|(_, p)| !replaced_console(p)).map(|(n, p)| (n, wide(&p))).collect();
     // where each app stands in "All apps" is settled before the list is published, so the first open is already in order
@@ -628,7 +628,7 @@ pub fn current_note() -> Option<String> {
 pub fn find_loose_exes(q: &str) {
     let q = q.trim().to_string();
     let gen_ = EXE_GEN.fetch_add(1, Rlx) + 1;
-    let rs = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"rs-search\rs.exe");
+    let rs = winrust_common::system::program_files().join(r"rs-search\rs.exe");
     if q.chars().count() < 2 || !rs.is_file() {
         return;
     }
@@ -1210,7 +1210,7 @@ fn round_picture(data: &[u8]) -> Option<HICON> {
 
 /// Lock and sleep (restart and shut down ask first, in `power_click`).
 pub fn lock() {
-    let _ = Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn();
+    let _ = winrust_common::system::tool("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn();
 }
 
 /// Sleep, never hibernate (the work is `winrust_common::power::sleep_now`: Modern Standby aware). It returns only after

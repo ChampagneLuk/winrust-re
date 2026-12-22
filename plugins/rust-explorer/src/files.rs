@@ -7,7 +7,7 @@ pub(crate) const WM_JOB: u32 = WM_APP + 5; // jobs.rs worker finished: wp = Box<
 
 /// Our own tools installed by the launcher (photoview, videoview, winrust-disk; the terminal is `winrust_common::terminal`): the exe in Program Files, None when not installed.
 pub(crate) fn tool(name: &str) -> Option<PathBuf> {
-    let pf = PathBuf::from(env::var_os("ProgramFiles")?);
+    let pf = winrust_common::system::program_files();
     // the disk map: a copy installed under its old name (wiztree) stays in use until the next update moves it
     if name == winrust_common::disk::NAME {
         return winrust_common::disk::exe_in(&pf);
@@ -453,7 +453,7 @@ pub(crate) fn program_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 
 /// [`program_in`] Windows' own folders and then the PATH, leaving out the folders on shares (asking one that is away would stall).
 pub(crate) fn program_on_path(name: &str) -> Option<PathBuf> {
-    let win = PathBuf::from(env::var_os("SystemRoot")?);
+    let win = winrust_common::system::windows_dir();
     let mut dirs = vec![win.join("System32"), win.clone()];
     dirs.extend(env::var_os("PATH").iter().flat_map(env::split_paths).filter(|d| !d.to_string_lossy().starts_with(r"\\")));
     program_in(name, &dirs)

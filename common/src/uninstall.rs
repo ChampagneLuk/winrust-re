@@ -117,7 +117,7 @@ fn exe_file(s: &str) -> Option<PathBuf> {
         let p = PathBuf::from(s);
         return (p.is_absolute() && p.is_file()).then_some(p);
     }
-    let win = PathBuf::from(std::env::var_os("SystemRoot")?);
+    let win = crate::system::windows_dir();
     [win.join("System32"), win].into_iter().map(|d| d.join(s)).find(|p| p.is_file())
 }
 

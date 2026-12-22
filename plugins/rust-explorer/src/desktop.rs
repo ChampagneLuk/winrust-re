@@ -296,7 +296,7 @@ mod view_tests {
         fs::create_dir_all(&d).unwrap();
         // the consoles print the long name: a temp dir given in 8.3 form (RUNNER~1 on CI) is spelled out first
         let d = PathBuf::from(fs::canonicalize(&d).unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
-        let sys = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32");
+        let sys = winrust_common::system::system32();
         let ds = d.to_string_lossy().into_owned();
         let out = std::process::Command::new(sys.join("cmd.exe")).raw_arg(format!("{} && cd", cmd_args(&ds))).stdin(std::process::Stdio::null()).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).lines().find(|l| !l.trim().is_empty()).map(str::trim), Some(ds.as_str()));

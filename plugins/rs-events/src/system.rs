@@ -38,7 +38,7 @@ pub fn relaunch_as_admin(log: &LogId) -> bool {
 /// It is mmc with eventvwr.msc, started through the shell (mmc.exe is not redirected, and Windows elevates the console as it does for
 /// a double click): eventvwr.exe itself would start mmc.exe, which rs-mmc sends back here.
 pub fn start_windows_viewer(args: &[String]) -> bool {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     let exe = format!(r"{root}\System32\mmc.exe");
     let params = [format!("\"{root}\\System32\\eventvwr.msc\""), "/s".into()].into_iter().chain(args.iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() })).collect::<Vec<_>>().join(" ");
     // SAFETY: the process handle `shell_start` handed us (null when it gave none), closed once.

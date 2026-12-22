@@ -6,7 +6,7 @@
 // What Tiny11 cuts out of the image, done on a running system: bundled Store apps (installed and provisioned, so new
 // users do not get them back) and the telemetry scheduled tasks. Never touched: the Store, Settings, the shell hosts,
 // runtimes and everything in PROTECTED. Reinstalling an app means Store or winget; deleted tasks do not come back.
-use std::{env, fs, io::Write, path::PathBuf, process::Command};
+use std::{env, fs, io::Write, path::PathBuf};
 use winrust_common::{t, tf};
 
 /// Apps to remove: a package name starts with one of these (a name of 5+ letters without a dot also matches anywhere).
@@ -63,7 +63,7 @@ enum Item {
 }
 
 fn run(prog: &str, args: &[&str]) -> (bool, String) {
-    match Command::new(prog).args(args).output() {
+    match winrust_common::system::tool(prog).args(args).output() {
         Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
         Err(e) => (false, e.to_string()),
     }
@@ -112,7 +112,7 @@ fn onedrive_setup() -> Option<PathBuf> {
 }
 
 fn edge_setup() -> Option<PathBuf> {
-    let base = PathBuf::from(env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into())).join(r"Microsoft\Edge\Application");
+    let base = winrust_common::system::program_files_x86().join(r"Microsoft\Edge\Application");
     let mut vs: Vec<PathBuf> = fs::read_dir(base).ok()?.flatten().map(|e| e.path().join(r"Installer\setup.exe")).filter(|p| p.is_file()).collect();
     vs.sort();
     vs.pop()

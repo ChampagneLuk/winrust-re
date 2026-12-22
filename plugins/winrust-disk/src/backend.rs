@@ -174,7 +174,7 @@ impl Backend for Real {
         if elevation() != 3 && !via_shell && explorer_is_shell() && let Some(note) = note_path() {
             // a token UAC cannot raise: Explorer starts a copy with its own, and that one asks
             let _ = note.parent().map(std::fs::create_dir_all);
-            if std::fs::write(&note, format!("{drive}: --via-shell")).is_ok() && std::process::Command::new("explorer.exe").arg(&exe).spawn().is_ok() {
+            if std::fs::write(&note, format!("{drive}: --via-shell")).is_ok() && std::process::Command::new(winrust_common::proc::system_explorer()).arg(&exe).spawn().is_ok() {
                 return true;
             }
         }
@@ -280,7 +280,7 @@ mod tests {
         let f = d.join("zeros.bin");
         std::fs::write(&f, vec![0u8; 8 << 20]).unwrap();
         // `compact /c` needs no rights; a volume that cannot compress (ReFS, a Dev Drive, FAT) leaves the file as it was: nothing to check
-        let compressed = std::process::Command::new("compact").arg("/c").arg(&f).output().is_ok_and(|o| o.status.success()) && std::fs::metadata(&f).is_ok_and(|m| m.file_attributes() & 0x800 != 0);
+        let compressed = winrust_common::system::tool("compact").arg("/c").arg(&f).output().is_ok_and(|o| o.status.success()) && std::fs::metadata(&f).is_ok_and(|m| m.file_attributes() & 0x800 != 0);
         let t = build(walk(&d, 0, &mut |_, _| {}));
         std::fs::remove_dir_all(&d).unwrap();
         // (zeros compress to no cluster at all, and a folder of no size has no total)
@@ -301,7 +301,7 @@ mod tests {
         std::fs::write(real.join("big.bin"), [0u8; 9000]).unwrap();
         std::fs::write(other.join("own.bin"), [0u8; 10]).unwrap();
         // a directory junction needs no rights: `mklink /J`
-        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(other.join("link")).arg(&real).output().is_ok_and(|o| o.status.success());
+        let made = winrust_common::system::tool("cmd").args(["/C", "mklink", "/J"]).arg(other.join("link")).arg(&real).output().is_ok_and(|o| o.status.success());
         assert!(made, "the junction could not be made");
         let t = build(walk(&other, 0, &mut |_, _| {}));
         let removed = std::fs::remove_dir(other.join("link")); // (only the link goes, never what it points at)

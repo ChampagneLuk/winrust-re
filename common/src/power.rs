@@ -2,7 +2,7 @@
 use std::{
     io,
     os::windows::process::CommandExt,
-    process::{Command, Stdio},
+    process::Stdio,
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -37,7 +37,7 @@ impl Action {
     /// Does it. Sleep returns only after wake-up: call from a thread that may block.
     pub fn run(self) -> io::Result<()> {
         match self.shutdown_args(self == Action::ShutDown && fast_startup()) {
-            Some(args) => Command::new("shutdown.exe").args(args).creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop),
+            Some(args) => crate::system::tool("shutdown.exe").args(args).creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop),
             None => {
                 sleep_now();
                 Ok(())

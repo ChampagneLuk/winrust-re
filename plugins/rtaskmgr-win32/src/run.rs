@@ -139,7 +139,7 @@ fn find(name: &str) -> Option<PathBuf> {
         return None;
     }
     let names: Vec<String> = if launch::is_program(name) { vec![name.to_string()] } else { ["exe", "com", "bat", "cmd"].iter().map(|e| format!("{name}.{e}")).collect() };
-    let win = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
+    let win = winrust_common::system::windows_dir();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs = [win.join("System32"), win].into_iter().chain(std::env::split_paths(&path).filter(|d| d.is_absolute()));
     if let Some(p) = dirs.flat_map(|d| names.iter().map(move |n| d.join(n)).collect::<Vec<_>>()).find(|p| p.symlink_metadata().is_ok_and(|m| !m.is_dir())) {
@@ -433,7 +433,7 @@ mod tests {
         // a path of another computer is told by its name: nobody is asked
         assert_eq!((k(r"\\no-such-host\share"), k(r"\\no-such-host\share\a.txt"), k(r"\\no-such-host\share\a.exe")), (Some(Kind::Dir), Some(Kind::Doc), Some(Kind::App)));
         // this computer's own: a folder, a program by its bare name and by its path, a file
-        let win = std::env::var("SystemRoot").expect("SystemRoot");
+        let win = winrust_common::system::windows_dir().display().to_string();
         assert_eq!((k(&win), k("cmd"), k("CMD.EXE"), k("devmgmt.msc")), (Some(Kind::Dir), Some(Kind::App), Some(Kind::App), Some(Kind::App)));
         assert_eq!((k(&format!(r"{win}\System32\cmd.exe")), k(&format!(r"{win}\win.ini"))), (Some(Kind::App), Some(Kind::Doc)));
         assert_eq!((k("notepd.exe"), k("no such thing"), k(r"C:\no\such\file.txt"), k("")), (None, None, None, None));

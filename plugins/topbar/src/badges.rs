@@ -87,7 +87,10 @@ pub(crate) fn set_color(key: &str, c: Option<u32>) {
         if let Some(p) = winrust_common::data_file("app-colors.txt") {
             let mut lines: Vec<String> = m.iter().map(|(k, v)| format!("{k}\t{v:06X}")).collect();
             lines.sort();
-            let _ = std::fs::write(p, lines.join("\r\n"));
+            // ProgramData, and the bar may run elevated: a link planted under this name must not be written through. What stands
+            // there goes first (also a file a non-elevated bar made, which the check would refuse), then the checked write
+            let _ = std::fs::remove_file(&p);
+            let _ = winrust_common::trust::write(&p, &lines.join("\r\n"));
         }
     });
     unsafe { bars::invalidate_all() };

@@ -103,7 +103,7 @@ pub fn take_done() -> Vec<String> {
 }
 
 fn program_files() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
+    winrust_common::system::program_files()
 }
 
 fn program_data() -> PathBuf {
@@ -398,7 +398,7 @@ const IFEO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Exe
 
 /// Вместо процесса Windows запускает systray.exe: он ничего не показывает и сразу завершается.
 fn noop_debugger() -> String {
-    format!(r"{}\System32\systray.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+    format!(r"{}\System32\systray.exe", winrust_common::system::windows_dir().display().to_string())
 }
 
 use winrust_common::wide as w;
@@ -473,7 +473,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(&f, profile_text(Id::Work, &["BITS"], &["\"a.exe\"".into()])).unwrap();
         // everyone may change it, as a file a standard user made (only this temp file)
-        assert!(Command::new("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
+        assert!(winrust_common::system::tool("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
         assert_eq!(read_profile(&f), None);
         assert_eq!(write_profile(&f, "game\n"), Ok(true), "the planted file goes, a new one takes its place");
         assert!(fs::read_to_string(&f).unwrap() == "game\n");

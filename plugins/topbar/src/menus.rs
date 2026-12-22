@@ -111,7 +111,7 @@ pub(crate) fn bar_menu_items(kind: &str) -> (Vec<Item>, f32) {
 unsafe fn pick_clock(i: usize) {
     if i == 0 {
         // the classic applet opens at once with or without Explorer; the Settings page needs Explorer started first
-        let _ = Command::new("control.exe").arg("timedate.cpl").creation_flags(NO_WINDOW).spawn();
+        let _ = winrust_common::system::tool("control.exe").arg("timedate.cpl").creation_flags(NO_WINDOW).spawn();
     } else if i == 2 {
         let f = &i18n::style::CLOCK_SECONDS;
         f.set(!f.get());
@@ -133,7 +133,7 @@ unsafe fn ctx_act(a: Act) {
             relook();
         }
         // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH
-        Act::TaskManager => open(&wide(&format!(r"{}\System32\taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))),
+        Act::TaskManager => open(&wide(&winrust_common::system::tool_path("taskmgr").to_string_lossy())),
         Act::Terminal => open_terminal(None),
         Act::Disk => open_disk(),
         Act::Cleaner => open_cleaner(),
@@ -334,27 +334,27 @@ enum Do {
 }
 
 /// The program that stands for a terminal: Windows Terminal if it is installed, else PowerShell.
-fn terminal() -> &'static str {
+fn terminal() -> String {
     let wt = std::env::var_os("LOCALAPPDATA").map(|b| PathBuf::from(b).join(r"Microsoft\WindowsApps\wt.exe")).filter(|p| p.is_file());
-    if wt.is_some() { "wt.exe" } else { "powershell.exe" }
+    if wt.is_some() { "wt.exe".into() } else { winrust_common::system::tool_path("powershell").display().to_string() }
 }
 
 unsafe fn act(what: Do) {
     match what {
         Do::Open(target) => open(&wide(target)),
-        Do::Terminal => open(&wide(terminal())),
-        Do::TerminalAdmin => _ = ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(terminal()).as_ptr(), null(), null(), SW_SHOWNORMAL),
+        Do::Terminal => open(&wide(&terminal())),
+        Do::TerminalAdmin => _ = ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&terminal()).as_ptr(), null(), null(), SW_SHOWNORMAL),
         Do::Search => search_toggle(),
         Do::Run => run_box(),
         Do::Desktop => winrust_common::desktop::toggle(),
-        Do::Lock => _ = Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn(),
-        Do::SignOut => _ = Command::new("shutdown.exe").arg("/l").creation_flags(NO_WINDOW).spawn(),
+        Do::Lock => _ = winrust_common::system::tool("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(NO_WINDOW).spawn(),
+        Do::SignOut => _ = winrust_common::system::tool("shutdown.exe").arg("/l").creation_flags(NO_WINDOW).spawn(),
         Do::Sleep => apps::sleep(),
-        Do::Hibernate => _ = Command::new("shutdown.exe").arg("/h").creation_flags(NO_WINDOW).spawn(),
+        Do::Hibernate => _ = winrust_common::system::tool("shutdown.exe").arg("/h").creation_flags(NO_WINDOW).spawn(),
         Do::Restart => power_click(POW_R), // asks first, like the bar's own button
         Do::Shutdown => power_click(POW_S),
         // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH
-        Do::TaskManager => open(&wide(&format!(r"{}\System32\taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))),
+        Do::TaskManager => open(&wide(&winrust_common::system::tool_path("taskmgr").to_string_lossy())),
         Do::Explorer => open(&wide("shell:MyComputerFolder")),
         Do::Nothing => {}
     }

@@ -207,7 +207,7 @@ pub fn is_admin() -> bool {
 /// с правами администратора и без окна UAC. false — задачи нет или она не запустилась.
 pub fn run_elevated_task() -> bool {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("schtasks").args(["/run", "/tn", "rtaskmgr"]).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success())
+    winrust_common::system::tool("schtasks").args(["/run", "/tn", "rtaskmgr"]).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success())
 }
 
 /// Запускает себя заново с запросом UAC и аргументами `args`. true — пользователь согласился.
@@ -230,7 +230,7 @@ pub fn taskmgr_args(args: &[String]) -> Option<String> {
 /// Без прав администратора Taskmgr.exe не стартует (ERROR_ELEVATION_REQUIRED): тогда просим UAC для себя
 /// с `--real-taskmgr` и делаем это уже оттуда; `elevate` = false не даёт этому зациклиться.
 pub fn start_real_taskmgr(args: &str, elevate: bool) -> bool {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     let exe = format!(r"{root}\System32\Taskmgr.exe");
     match winrust_common::ifeo::spawn_past(&exe, &format!("\"{exe}\" {args}")) {
         Ok(h) => {

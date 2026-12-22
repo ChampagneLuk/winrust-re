@@ -487,7 +487,7 @@ impl qp::Host for Live {
                         cx.close();
                     }
                 }
-                8 => cx.close_then(|| _ = Command::new("DisplaySwitch.exe").spawn()), // Win+P's own panel; it needs no Explorer
+                8 => cx.close_then(|| _ = winrust_common::system::tool("DisplaySwitch.exe").spawn()), // Win+P's own panel; it needs no Explorer
                 _ => {
                     // the VPN: no client to switch, then Windows' own page for setting one up
                     if !crate::quick::toggle_vpn() {
@@ -528,7 +528,7 @@ impl qp::Host for Live {
 
     fn mixer(&mut self, cx: &mut ui::panel::Cx) {
         // the mixer starts with the desktop user's token like any program (the bar may be elevated)
-        let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\SndVol.exe");
+        let exe = winrust_common::system::tool_path("SndVol");
         winrust_common::launch::program(&exe.to_string_lossy());
         cx.close();
     }

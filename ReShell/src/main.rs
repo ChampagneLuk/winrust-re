@@ -62,7 +62,7 @@ mod tests {
     fn programs_start_after_the_console_is_left() {
         if std::env::args().any(|a| a == MARK) {
             super::detach_console();
-            let run = std::process::Command::new("cmd").args(["/c", "exit", "7"]).status();
+            let run = winrust_common::system::tool("cmd").args(["/c", "exit", "7"]).status();
             std::process::exit(match run {
                 Ok(s) if s.code() == Some(7) => 0,
                 Ok(_) => -1,

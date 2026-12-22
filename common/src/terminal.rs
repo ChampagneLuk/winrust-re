@@ -31,7 +31,7 @@ pub fn exe_in(pf: &Path) -> Option<PathBuf> {
 
 /// [`exe_in`] Program Files.
 pub fn exe() -> Option<PathBuf> {
-    exe_in(&PathBuf::from(std::env::var_os("ProgramFiles")?))
+    exe_in(&crate::system::program_files())
 }
 
 /// The arguments that open `dir` in `exe`. The new terminal takes a `file://` URL: it opens a tab there in its window, or a window

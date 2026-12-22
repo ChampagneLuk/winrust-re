@@ -17,7 +17,7 @@ pub(crate) use {disk_move::*, explorer::*, journal::*, put::*, search::*, sessio
 pub(crate) fn out(prog: &str, args: &[&str]) -> Result<String, String> {
     // reg.exe: HKCU means the signed-in user's, not the elevated account's (see session.rs)
     let owned: Vec<String> = if prog == "reg" { i18n::reg::user_args(args) } else { args.iter().map(|a| a.to_string()).collect() };
-    let mut c = Command::new(prog);
+    let mut c = winrust_common::system::tool(prog);
     c.args(&owned);
     output(c, prog, &owned.join(" "))
 }
@@ -151,7 +151,11 @@ pub(crate) fn with_payload<T>(need: &[&str], f: impl FnOnce(&Path) -> Result<T, 
 }
 
 pub(crate) fn program_files() -> PathBuf {
-    PathBuf::from(env::var("ProgramFiles").unwrap_or(r"C:\Program Files".into()))
+    #[cfg(test)]
+    if let Some(p) = env::var_os("WINRUST_TEST_PROGRAM_FILES") {
+        return p.into();
+    }
+    winrust_common::system::program_files()
 }
 
 // shortcut: Windows makes at most one restore point per 24 h and it needs System Protection on; failures are ignored.
@@ -206,7 +210,7 @@ mod log_tests {
         let _ = std::fs::remove_dir_all(&d);
         let (target, folder) = (d.join("somebody-else"), d.join("plugin-launcher"));
         std::fs::create_dir_all(&target).unwrap();
-        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&folder).arg(&target).output().unwrap();
+        let made = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&folder).arg(&target).output().unwrap();
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
         super::append_log(&folder, "line");
         assert!(!target.join("install.log").exists(), "written into the junction's target");

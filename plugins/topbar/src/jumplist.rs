@@ -254,7 +254,7 @@ pub(crate) unsafe fn jump_list(h: i32) {
                         let mut shell = 0u32;
                         GetWindowThreadProcessId(GetShellWindow(), &mut shell);
                         let args = taskkill_args(pid, &winrust_common::proc::exe_name(pid).unwrap_or_default(), shell);
-                        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide("taskkill.exe").as_ptr(), wide(&args).as_ptr(), null(), SW_HIDE);
+                        ShellExecuteW(null_mut(), wide("runas").as_ptr(), winrust_common::wide_os(winrust_common::system::tool_path("taskkill")).as_ptr(), wide(&args).as_ptr(), null(), SW_HIDE);
                     }
                     if !p.is_null() {
                         CloseHandle(p);

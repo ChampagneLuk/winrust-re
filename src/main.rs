@@ -35,6 +35,34 @@ use windows_sys::Win32::{
 
 pub(crate) use winrust_common::wide;
 
+/// The installer runs as administrator from the folder it was downloaded to, where anything may have put a DLL. build.rs has
+/// the loader take the imported ones from System32 (/DEPENDENTLOADFLAG); this checks it on a copy of the test exe.
+#[cfg(test)]
+mod planted_dll_tests {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetErrorMode(mode: u32) -> u32;
+    }
+
+    #[test]
+    fn a_dll_planted_beside_the_exe_is_not_loaded() {
+        let d = std::env::temp_dir().join(format!("winrust-planted-dll-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let exe = d.join("copy.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        // not DLLs: a loader that picks one up fails, and nothing of them could ever run. What this binary imports outside
+        // KnownDLLs (userenv: std's) and what the installer's window does
+        for dll in ["userenv.dll", "dwmapi.dll", "d3d11.dll"] {
+            std::fs::write(d.join(dll), "planted by a test").unwrap();
+        }
+        // SAFETY: a plain call; the child inherits it, so a failed load ends it with no message box (SEM_FAILCRITICALERRORS).
+        unsafe { SetErrorMode(1) };
+        let ran = std::process::Command::new(&exe).arg("--list").output().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(ran.status.success(), "a planted DLL was loaded: {}", ran.status);
+    }
+}
+
 /// A text in all languages (ru, en, ja, pt, zh) for static tables: `.get()` picks the current one.
 #[derive(Clone, Copy)]
 struct Tr(&'static str, &'static str, &'static str, &'static str, &'static str);
@@ -237,7 +265,7 @@ impl ui::Backend for RealBackend {
         update::look_for_update()
     }
     fn open_releases(&self) {
-        let _ = Command::new("explorer.exe").arg(format!("{}/latest", update::BASE)).spawn();
+        let _ = Command::new(winrust_common::proc::system_explorer()).arg(format!("{}/latest", update::BASE)).spawn();
     }
     fn sign_out(&self) {
         // the interactive session's, which is not this process's own account when UAC was answered with another administrator's
@@ -245,9 +273,9 @@ impl ui::Backend for RealBackend {
         // SAFETY: a plain query of this process's session into a local.
         let known = unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(windows_sys::Win32::System::Threading::GetCurrentProcessId(), &mut session) } != 0;
         // a failed query leaves 0, and session 0 is never the user's: `shutdown /l` signs out the caller's own session instead
-        let r = if known && session != 0 { Command::new("logoff").arg(session.to_string()).creation_flags(0x0800_0000).spawn() } else { Err(std::io::Error::other("session unknown")) };
+        let r = if known && session != 0 { winrust_common::system::tool("logoff").arg(session.to_string()).creation_flags(0x0800_0000).spawn() } else { Err(std::io::Error::other("session unknown")) };
         if r.is_err() {
-            let _ = Command::new("shutdown").arg("/l").creation_flags(0x0800_0000).spawn();
+            let _ = winrust_common::system::tool("shutdown").arg("/l").creation_flags(0x0800_0000).spawn();
         }
     }
     fn elevated(&self) -> bool {
@@ -271,6 +299,10 @@ fn window_size() -> (f32, f32) {
 }
 
 fn main() {
+    // before anything loads a DLL by name: from System32 only, never from the folder the installer was downloaded to
+    // (the imported ones: build.rs)
+    // SAFETY: a plain call with a flag.
+    unsafe { windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32) };
     winrust_common::crash::install("installer"); // a panic leaves its message in %LOCALAPPDATA%\WinRust\crash.log before the abort
     let args: Vec<String> = env::args().skip(1).collect();
     if !args.is_empty() {

@@ -66,7 +66,7 @@ pub(crate) unsafe fn close_window(w: HWND) {
     if PostMessageW(w, WM_CLOSE, 0, 0) == 0 {
         let mut pid = 0u32;
         GetWindowThreadProcessId(w, &mut pid);
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide("taskkill.exe").as_ptr(), wide(&format!("/PID {pid}")).as_ptr(), null(), SW_HIDE);
+        ShellExecuteW(null_mut(), wide("runas").as_ptr(), winrust_common::wide_os(winrust_common::system::tool_path("taskkill")).as_ptr(), wide(&format!("/PID {pid}")).as_ptr(), null(), SW_HIDE);
     }
 }
 
@@ -161,7 +161,7 @@ pub(crate) unsafe fn open(path: &[u16]) {
             unsafe {
                 let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok();
                 if !activate_app(&id) {
-                    let _ = Command::new("explorer.exe").arg(&p).spawn();
+                    let _ = Command::new(winrust_common::proc::system_explorer()).arg(&p).spawn();
                 }
                 if com {
                     windows::Win32::System::Com::CoUninitialize();
@@ -192,7 +192,7 @@ pub(crate) unsafe fn open(path: &[u16]) {
         return;
     }
     use std::os::windows::process::CommandExt;
-    if Command::new("explorer.exe").raw_arg(explorer_arg(&p)).spawn().is_err() {
+    if Command::new(winrust_common::proc::system_explorer()).raw_arg(explorer_arg(&p)).spawn().is_err() {
         ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&p).as_ptr(), null(), null(), SW_SHOWNORMAL);
     }
 }
@@ -313,10 +313,8 @@ pub(crate) fn purge_installed() -> bool {
 }
 
 pub(crate) unsafe fn open_purge() {
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let exe = PathBuf::from(pf).join(r"purge\purge.exe");
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);
-    }
+    let exe = winrust_common::system::program_files().join(r"purge\purge.exe");
+    ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);
 }
 
 /// WinRust's terminal, once the installer has put it in Program Files: the menus offer it only then (`winrust_common::terminal`).
@@ -326,7 +324,7 @@ pub(crate) fn terminal_exe() -> Option<PathBuf> {
 
 /// WinRust Disk, or the copy still installed under its old name until the next update moves it (`winrust_common::disk`).
 pub(crate) fn disk_exe() -> Option<PathBuf> {
-    winrust_common::disk::exe_in(&PathBuf::from(std::env::var_os("ProgramFiles")?))
+    winrust_common::disk::exe_in(&winrust_common::system::program_files())
 }
 
 /// Opens the terminal, in `dir` when one is given. The bar may run elevated: the terminal gets the user's normal token, and
@@ -358,8 +356,7 @@ pub(crate) fn desktop_dir() -> Option<PathBuf> {
 
 /// Starts the disk cleaner (rs-du, installed next to the task manager) elevated: it reads the raw volume.
 pub(crate) unsafe fn open_cleaner() {
-    let Some(pf) = std::env::var_os("ProgramFiles") else { return };
-    let exe = PathBuf::from(pf).join(r"rtaskmgr\rs-du.exe");
+    let exe = winrust_common::system::program_files().join(r"rtaskmgr\rs-du.exe");
     if exe.is_file() {
         ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("C: --clean --ask").as_ptr(), null(), SW_SHOWNORMAL);
     }

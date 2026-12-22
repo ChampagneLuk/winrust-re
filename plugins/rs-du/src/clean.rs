@@ -39,7 +39,7 @@ fn subdirs(base: &Path, pred: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 /// The known places. Paths that do not exist are dropped later, so rules for software you do not have cost nothing.
 fn rules() -> Vec<Item> {
     let var = |k: &str| env::var_os(k).map(PathBuf::from);
-    let (local, roam, home, win, pdata) = (var("LOCALAPPDATA"), var("APPDATA"), var("USERPROFILE"), var("SystemRoot"), var("ProgramData"));
+    let (local, roam, home, win, pdata) = (var("LOCALAPPDATA"), var("APPDATA"), var("USERPROFILE"), Some(winrust_common::system::windows_dir()), var("ProgramData"));
     let at = |b: &Option<PathBuf>, rel: &[&str]| -> Vec<PathBuf> { b.iter().flat_map(|b| rel.iter().map(move |r| b.join(r))).collect() };
     let mut v: Vec<Item> = vec![];
     let mut add = |risk, label: &str, note, paths: Vec<PathBuf>| v.push(Item { risk, how: How::Wipe, label: label.into(), note, paths, bytes: 0 });
@@ -170,7 +170,7 @@ fn mpath(drive: char) -> PathBuf {
 // shortcut: a folder a user created before rs-du ever ran stays owned by them; the trusted list above keeps that harmless.
 fn lock(root: &Path) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| { let _ = std::process::Command::new("icacls").arg(root).args(["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "/Q"]).output(); });
+    ONCE.call_once(|| { let _ = winrust_common::system::tool("icacls").arg(root).args(["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "/Q"]).output(); });
 }
 
 fn quarantine(p: &Path, stamp: u64, n: usize) -> bool {

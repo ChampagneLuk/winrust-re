@@ -19,7 +19,6 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
 use winrust_common::{reg, t, tf, tweaks::{bg_regs, ntfs_regs, vbs_regs}};
 
@@ -181,7 +180,7 @@ impl Group {
 }
 
 fn run(prog: &str, args: &[&str]) -> (bool, String) {
-    match Command::new(prog).args(args).output() {
+    match winrust_common::system::tool(prog).args(args).output() {
         Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
         Err(e) => (false, e.to_string()),
     }
@@ -278,9 +277,7 @@ fn defender_paths() -> Vec<String> {
         v.push(la.join(r"Yarn\Cache"));
         v.push(la.join(r"pnpm\store"));
     }
-    if let Some(pf) = env::var_os("ProgramFiles").map(PathBuf::from) {
-        v.push(pf.join("Epic Games"));
-    }
+    v.push(winrust_common::system::program_files().join("Epic Games"));
     v.extend(steam_libraries());
     // SteamPath is stored with forward slashes and in lower case: one spelling per folder
     let mut seen = std::collections::HashSet::new();
@@ -856,7 +853,7 @@ mod tests {
         let (dir, target) = (base.join("winrust-debloat"), base.join("target"));
         fs::create_dir(&target).unwrap();
         fs::write(target.join("keep.txt"), "x").unwrap();
-        assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&dir).arg(&target).output().unwrap().status.success());
+        assert!(winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&dir).arg(&target).output().unwrap().status.success());
         let owned = own_dir(&dir);
         assert!(fs::symlink_metadata(&dir).unwrap().is_dir() && !fs::symlink_metadata(&dir).unwrap().file_type().is_symlink());
         assert!(!dir.join("keep.txt").exists() && target.join("keep.txt").is_file(), "the link's target is left alone");

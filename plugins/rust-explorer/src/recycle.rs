@@ -562,7 +562,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(d.join("item")).unwrap();
         std::fs::create_dir_all(d.join("target")).unwrap();
         std::fs::write(d.join("target/keep.txt"), "x").unwrap();
-        let ok = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.join("item").join("link")).arg(d.join("target")).output().unwrap().status.success();
+        let ok = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(d.join("item").join("link")).arg(d.join("target")).output().unwrap().status.success();
         assert!(ok, "mklink /J");
         super::remove_all(&d.join("item")).unwrap();
         assert!(!d.join("item").exists());
@@ -828,7 +828,7 @@ pub(crate) mod tests {
     fn a_junction_into_a_bin_is_a_bin_whatever_it_is_called() {
         let (root, d) = sid_bin("junction", &[("AAA.txt", r"C:\old\a.txt", 5, false)]);
         let jn = root.join("innocent");
-        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&jn).arg(&d).output().map(|o| o.status.success()).unwrap_or(false);
+        let made = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&jn).arg(&d).output().map(|o| o.status.success()).unwrap_or(false);
         if made {
             assert!(target_dir(&d.join("$RAAA.txt"), &jn, &volume_of).is_err(), "the real place is in a bin");
             assert_eq!(run_into(&[d.join("$IAAA.txt")], &jn).failed.len(), 1);

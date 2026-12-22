@@ -64,7 +64,7 @@ impl Target {
 pub fn windows_explorer(exe: &str) -> bool {
     exe.eq_ignore_ascii_case("explorer")
         || exe.eq_ignore_ascii_case("explorer.exe")
-        || std::env::var("windir").is_ok_and(|dir| exe.eq_ignore_ascii_case(&format!(r"{dir}\explorer.exe")))
+        || exe.eq_ignore_ascii_case(&crate::proc::system_explorer().to_string_lossy())
 }
 
 #[cfg(test)]

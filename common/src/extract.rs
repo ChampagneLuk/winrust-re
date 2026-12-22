@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn a_filter_that_fails_or_hangs_is_cut_off() {
         let cmd = |line: &str| {
-            let mut c = Command::new("cmd");
+            let mut c = crate::system::tool("cmd");
             c.args(["/c", line]);
             c
         };
@@ -301,7 +301,7 @@ mod tests {
         assert_eq!(run(cmd("exit 1"), long), None);
         assert_eq!(run(cmd("exit 9"), long), Some(String::new()), "a crash");
         let t = Instant::now();
-        let mut ping = Command::new("ping"); // not through cmd: a grandchild would keep the pipe open
+        let mut ping = crate::system::tool("ping"); // not through cmd: a grandchild would keep the pipe open
         ping.args(["-n", "30", "127.0.0.1"]);
         assert_eq!(run(ping, Duration::from_millis(200)), None, "not cached as a file without text");
         assert!(t.elapsed() < long);

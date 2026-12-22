@@ -408,7 +408,7 @@ mod tests {
             Storage::FileSystem::PIPE_ACCESS_DUPLEX,
             System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_WAIT},
         };
-        let who = std::process::Command::new("whoami").args(["/user", "/fo", "csv", "/nh"]).output().unwrap().stdout;
+        let who = crate::system::tool("whoami").args(["/user", "/fo", "csv", "/nh"]).output().unwrap().stdout;
         let sid = String::from_utf8_lossy(&who).trim().rsplit('"').nth(1).unwrap().to_string();
         let name = format!(r"\\.\pipe\winrust-test-{}-{}", std::process::id(), owner.is_some());
         let sddl = crate::wide(&format!("O:{}D:(A;;GA;;;WD)", owner.unwrap_or(&sid)));

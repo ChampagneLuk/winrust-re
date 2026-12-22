@@ -740,7 +740,7 @@ pub(crate) fn terminal(dir: &Path) {
     }
     // Windows Terminal when it is installed (its alias lives in WindowsApps), else PowerShell in a console of its own
     if windows_terminal(dir).spawn().is_err() {
-        let _ = Command::new("cmd.exe").args(["/c", "start", "powershell.exe", "-NoExit"]).current_dir(dir).creation_flags(0x0800_0000).spawn();
+        let _ = winrust_common::system::tool("cmd").args(["/c", "start"]).arg(winrust_common::system::tool_path("powershell")).arg("-NoExit").current_dir(dir).creation_flags(0x0800_0000).spawn();
     }
 }
 

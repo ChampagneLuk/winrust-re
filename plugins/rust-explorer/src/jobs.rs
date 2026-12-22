@@ -816,7 +816,7 @@ mod tests {
         fs::create_dir_all(&sub).unwrap();
         fs::create_dir(d.join("other")).unwrap();
         fs::write(src.join("keep.txt"), "safe").unwrap();
-        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&alias).arg(&src).output().unwrap().status.success());
+        assert!(winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(&alias).arg(&src).output().unwrap().status.success());
         let from = std::slice::from_ref(&src);
         assert!(!can_fast_copy(from, &d.join("SRC").join("Sub")), "another case");
         assert!(!can_fast_copy(from, &alias.join("sub")), "through a junction");
@@ -838,7 +838,7 @@ mod tests {
         let d = tmp("marks");
         tree(&d);
         fs::create_dir(d.join("dst")).unwrap();
-        let attrib = |f: &str, p: PathBuf| assert!(std::process::Command::new("attrib").arg(f).arg(p).status().unwrap().success());
+        let attrib = |f: &str, p: PathBuf| assert!(winrust_common::system::tool("attrib").arg(f).arg(p).status().unwrap().success());
         attrib("+r", d.join("src/one.txt"));
         attrib("+h", d.join("src/a"));
         attrib("+r", d.join("src/a/b"));
@@ -1127,7 +1127,7 @@ mod tests {
         a.by_name("src/a/two.bin").unwrap().read_to_end(&mut two).unwrap(); // the crate checks the CRC itself
         assert_eq!(two, vec![7u8; 300_000]);
         assert!(a.by_name("src/a/b/").is_ok() && a.by_name("src/one.txt").is_ok());
-        let t = std::process::Command::new("tar").arg("-xf").arg(&z).arg("-C").arg(&d).current_dir(&d).status();
+        let t = winrust_common::system::tool("tar").arg("-xf").arg(&z).arg("-C").arg(&d).current_dir(&d).status();
         if let Ok(t) = t {
             assert!(t.success(), "tar could not read our zip");
             assert_eq!(fs::read(d.join("src/a/two.bin")).unwrap().len(), 300_000);
@@ -1215,10 +1215,10 @@ mod tests {
             fs::create_dir_all(o).unwrap();
         }
         let t = Instant::now();
-        assert!(std::process::Command::new("tar").arg("-xf").arg(&z).arg("-C").arg(&a).status().unwrap().success());
+        assert!(winrust_common::system::tool("tar").arg("-xf").arg(&z).arg("-C").arg(&a).status().unwrap().success());
         println!("LIVE tar unpacked in {:?}", t.elapsed());
         let t = Instant::now();
-        let ps = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &format!("Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force", z.display(), b.display())]).status().unwrap();
+        let ps = winrust_common::system::tool("powershell").args(["-NoProfile", "-Command", &format!("Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force", z.display(), b.display())]).status().unwrap();
         println!("LIVE Expand-Archive {} in {:?}", ps.success(), t.elapsed());
         assert!(ps.success());
         let t = Instant::now();
@@ -1261,7 +1261,7 @@ mod tests {
         let d = tmp("links");
         tree(&d);
         fs::create_dir(d.join("dst")).unwrap();
-        let made = std::process::Command::new("cmd").arg("/c").arg("mklink").arg("/J").arg(d.join("src/jn")).arg(d.join("dst")).output().is_ok_and(|o| o.status.success());
+        let made = winrust_common::system::tool("cmd").arg("/c").arg("mklink").arg("/J").arg(d.join("src/jn")).arg(d.join("dst")).output().is_ok_and(|o| o.status.success());
         if made {
             let e = copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new())).unwrap_err();
             assert!(e.contains("jn") && d.join("src/one.txt").is_file() && !d.join("dst/src").exists(), "{e}");

@@ -1,5 +1,5 @@
 //! Replacement for SuperSaver.ps1: 60 Hz, Power Saver-based scheme, launchers closed.
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf};
 use windows_sys::Win32::Graphics::Gdi::*;
 
 const NAME: &str = "SuperSaver";
@@ -36,7 +36,7 @@ fn set_hz(hz: u32) -> bool {
 }
 
 fn powercfg(args: &[&str]) -> String {
-    Command::new("powercfg").args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    winrust_common::system::tool("powercfg").args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
 /// The scheme `on` made (its GUID is kept here): never found by name, or a user's own plan with "SuperSaver" in its name would be
@@ -131,7 +131,7 @@ pub fn run(on: bool) -> i32 {
         if !hz_file().exists() { let _ = fs::write(hz_file(), cur.to_string()); } // remember for 'off'
         if !set_hz(60) { eprintln!("60 Hz not supported on this display"); }
     }
-    let mut kill = Command::new("taskkill");
+    let mut kill = winrust_common::system::tool("taskkill");
     kill.arg("/F");
     for n in LAUNCHERS { kill.args(["/IM", &format!("{n}.exe")]); }
     let _ = kill.output(); // not running -> error exit, ignored on purpose

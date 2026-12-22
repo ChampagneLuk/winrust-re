@@ -381,7 +381,7 @@ fn run(uri: &str) {
     if st.0 == 0 && st.1 != 0 {
         kill_stale();
         proc::kill_shell_explorers();
-        let rx = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"rust-explorer\rust-explorer.exe");
+        let rx = crate::system::program_files().join(r"rust-explorer\rust-explorer.exe");
         // an elevated host (the bar runs elevated) would give the desktop its admin rights, and every app opened from it, and
         // Windows blocks drag and drop between those and normal windows: rs-shell brings it back with normal rights within
         // seconds once the lend is over (overlay_watch). With no rs-shell to do that, it is started here with the user's own

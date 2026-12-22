@@ -49,7 +49,7 @@ pub(crate) fn targets(name: &str) -> Vec<PathBuf> {
 /// curl.exe ships with Windows 10 1803+ and Windows 11 (schannel TLS, the system's certificates).
 /// shortcut: no proxy from the user's settings (the task runs as SYSTEM); switch to WinHTTP if someone needs one.
 fn fetch(url: &str, dst: &Path) -> Result<(), String> {
-    let curl = PathBuf::from(env::var("SystemRoot").unwrap_or(r"C:\Windows".into())).join(r"System32\curl.exe");
+    let curl = winrust_common::system::tool_path("curl");
     run(&curl.to_string_lossy(), &["-fsSL", "--retry", "2", "--max-time", "600", "-o", &dst.to_string_lossy(), url])
 }
 

@@ -93,7 +93,7 @@ fn type_name(ext: &str) -> Option<String> {
 /// Where a template named without a path is looked for.
 fn template_dirs() -> Vec<PathBuf> {
     let var = |v: &str, tail: &str| std::env::var_os(v).map(|r| PathBuf::from(r).join(tail));
-    [var("APPDATA", r"Microsoft\Windows\Templates"), var("ProgramData", r"Microsoft\Windows\Templates"), var("SystemRoot", "ShellNew")].into_iter().flatten().collect()
+    [var("APPDATA", r"Microsoft\Windows\Templates"), var("ProgramData", r"Microsoft\Windows\Templates"), Some(winrust_common::system::windows_dir().join("ShellNew"))].into_iter().flatten().collect()
 }
 
 /// Makes a new file of type `t` in `dir` under a free name ("New <type>.ext"), over nothing; the name it got.

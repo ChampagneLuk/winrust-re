@@ -224,7 +224,7 @@ pub fn set_enabled(it: &Item, on: bool) -> Result<(), u32> {
 /// Код 5 (нет прав), если команда не удалась: schtasks и sc без администратора отказывают именно так.
 fn cmd_ok(prog: &str, args: &[&str]) -> Result<(), u32> {
     use std::os::windows::process::CommandExt;
-    match std::process::Command::new(prog).args(args).creation_flags(0x0800_0000 /*CREATE_NO_WINDOW*/).output() {
+    match winrust_common::system::tool(prog).args(args).creation_flags(0x0800_0000 /*CREATE_NO_WINDOW*/).output() {
         Ok(o) if o.status.success() => Ok(()),
         Ok(_) => Err(5),
         Err(e) => Err(e.raw_os_error().unwrap_or(1) as u32),
@@ -266,7 +266,7 @@ fn decode_task_file(b: &[u8]) -> String {
 
 /// Файлы задач лежат в System32\Tasks (читает только администратор); папка \Microsoft — сама Windows, её не показываем.
 fn tasks() -> Vec<Item> {
-    let Some(root) = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join(r"System32\Tasks")) else { return vec![] };
+    let root = winrust_common::system::system32().join("Tasks");
     let mut out = vec![];
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {

@@ -135,7 +135,7 @@ mod tests {
         let d = tmp("junction");
         fs::create_dir(d.join("target")).unwrap();
         // a junction needs no rights (a symbolic link does); mklink is a cmd built-in
-        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.join("link")).arg(d.join("target")).status().is_ok_and(|s| s.success());
+        let made = winrust_common::system::tool("cmd").args(["/c", "mklink", "/J"]).arg(d.join("link")).arg(d.join("target")).status().is_ok_and(|s| s.success());
         if made {
             let items = all(&d);
             let link = items.iter().find(|i| i.name == "link").unwrap();
