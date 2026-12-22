@@ -58,6 +58,10 @@ pub enum Do {
     Show(String),
     /// Puts a text on the clipboard (the address of an uploaded screenshot).
     Copy(String),
+    /// Reads the text of the last picture once more.
+    ReadAgain,
+    /// Opens Windows' language settings, where a language's text recognition is installed.
+    Languages,
     /// Opens the bar's settings on the Screenshots page.
     ShotSettings,
     /// The note is read, nothing else happens ("Mark as read").
@@ -772,6 +776,25 @@ pub(crate) fn shot_note(name: Option<&str>, there: bool, size: Option<(u32, u32)
     n
 }
 
+/// The text of a picture could not be read or copied: why, and what can be done about it.
+pub(crate) fn text_note(t: &crate::snip::ocr::Text) -> Note {
+    use crate::snip::ocr::Text;
+    let again = || Act { label: t!("Повторить", "Try again", ja: "再試行", pt: "Tentar novamente", zh: "重试").to_string(), does: Do::ReadAgain };
+    match t {
+        Text::NoPack => Note::new(
+            shot_app(),
+            t!("Распознавание текста недоступно", "Text recognition is not available", ja: "テキスト認識を利用できません", pt: "O reconhecimento de texto não está disponível", zh: "文字识别不可用"),
+            t!("В Windows не установлен пакет распознавания (OCR) для ваших языков", "Windows has no OCR language pack installed for your languages", ja: "お使いの言語の OCR 言語パックが Windows にインストールされていません", pt: "O Windows não tem um pacote de OCR instalado para os seus idiomas", zh: "Windows 未安装适用于你的语言的 OCR 语言包"),
+        )
+        .acts(vec![Act { label: t!("Открыть настройки языка", "Open language settings", ja: "言語の設定を開く", pt: "Abrir configurações de idioma", zh: "打开语言设置").to_string(), does: Do::Languages }]),
+        Text::NotCopied => Note::new(shot_app(), t!("Не удалось скопировать текст", "Could not copy the text", ja: "テキストをコピーできませんでした", pt: "Não foi possível copiar o texto", zh: "无法复制文字"), "").acts(vec![again()]),
+        t => {
+            let why = if let Text::Failed(w) = t { w.as_str() } else { "" };
+            Note::new(shot_app(), t!("Не удалось распознать текст", "Could not read the text", ja: "テキストを読み取れませんでした", pt: "Não foi possível ler o texto", zh: "无法识别文字"), why).acts(vec![again()])
+        }
+    }
+}
+
 /// The picker or PrtSc took a screenshot: the file at `name` (when it was saved) and/or the clipboard.
 pub fn screenshot_done(name: Option<&str>, size: Option<(u32, u32)>, copied: bool, preview: Option<String>) {
     let _ = copied;
@@ -995,6 +1018,9 @@ pub fn perform(d: &Do) {
         Do::Show(path) => shell("open", &winrust_common::proc::system_explorer().display().to_string(), Some(&format!("/select,\"{path}\""))),
         // SAFETY: the bar's own UI thread (a click on a note's button); the bar's window owns the clipboard for the call.
         Do::Copy(text) => _ = unsafe { crate::hist::set_text(crate::BAR.load(std::sync::atomic::Ordering::Relaxed) as _, text) },
+        Do::ReadAgain => crate::snip::ocr::again(),
+        // SAFETY: the same thread; the address is handed to Windows' Settings.
+        Do::Languages => unsafe { crate::launch::open(&wide("ms-settings:regionlanguage")) },
         // SAFETY: the same thread; opens the bar's own panel.
         Do::ShotSettings => unsafe { crate::settings::shot_settings() },
         Do::Read | Do::Reply => {}

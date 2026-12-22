@@ -34,6 +34,7 @@ use windows_sys::Win32::{
 
 mod demo;
 mod host;
+pub(crate) mod ocr;
 mod pin;
 mod screen;
 pub(crate) use demo::*;
@@ -96,6 +97,8 @@ pub enum Outcome {
     ShotUnsaved(String),
     Rec { path: String, secs: u64, bytes: u64, thumb: Option<String>, notify: bool },
     RecFailed(String),
+    /// "Text": how the reading goes.
+    Text(ocr::Text),
 }
 
 fn send(c: Cmd) {
@@ -548,6 +551,7 @@ pub(crate) fn tell() {
                 }
             }
             Outcome::RecFailed(e) => notify::recording_failed(&e),
+            Outcome::Text(t) => ocr::tell(t),
         }
     }
 }

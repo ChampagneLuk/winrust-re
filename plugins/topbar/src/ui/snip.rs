@@ -186,8 +186,9 @@ pub enum Ctl {
     Ink(usize),
     Width(usize),
     Undo,
-    /// The picture stays on the screen, on top of the windows.
+    /// The picture stays on the screen, on top of the windows; and the text that is in it.
     Pin,
+    Text,
     Copy,
     /// Done (a screenshot) or Record.
     Go,
@@ -219,6 +220,7 @@ pub enum Act {
     /// Like Done, with a file whatever the popover says (Ctrl+S).
     Save,
     Pin,
+    Text,
     /// A card of the strip was picked (an index into `Snip::strip`): the host brings the window and takes it.
     Window(usize),
 }
@@ -330,6 +332,7 @@ const I_COPY: &str = "M8 8h11v11H8zM5 15V5h10";
 const I_CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
 const I_UNDO: &str = "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3";
 const I_PIN: &str = "M12 16.5V21M9 3.5h6l-.8 5.5 3.3 3.5v2h-11v-2L9.8 9z";
+const I_TEXT: &str = "M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8.5 9h7M12 9v6.5";
 /// How long the pointer rests on a button before its hint comes.
 const TIP_MS: u64 = 450;
 
@@ -650,7 +653,7 @@ impl Snip {
             }
         }
         if self.opts.kind == Kind::Shot {
-            v.extend([Ctl::Pin, Ctl::Copy]);
+            v.extend([Ctl::Pin, Ctl::Text, Ctl::Copy]);
         }
         v.push(Ctl::Go);
         v
@@ -900,6 +903,7 @@ impl Snip {
             Ctl::Width(i) => self.opts.width = i as u8,
             Ctl::Undo => self.undo(false),
             Ctl::Pin => return Act::Pin,
+            Ctl::Text => return Act::Text,
             Ctl::Copy => return Act::Capture { copy_only: true },
             Ctl::Go => return Act::Capture { copy_only: false },
             Ctl::Switch(i) => {
@@ -1166,6 +1170,7 @@ impl Snip {
             Ctl::Width(i) => Some(width_label(i).into()),
             Ctl::Undo => keyed(t!("Отменить", "Undo", ja: "元に戻す", pt: "Desfazer", zh: "撤销"), "Ctrl+Z"),
             Ctl::Pin => Some(t!("Закрепить поверх окон", "Pin on top", ja: "手前に固定", pt: "Fixar por cima", zh: "固定在最前").into()),
+            Ctl::Text => Some(t!("Скопировать текст с картинки", "Copy text from the picture", ja: "画像のテキストをコピー", pt: "Copiar o texto da imagem", zh: "复制图片中的文字").into()),
             Ctl::Copy => keyed(copy_label(), "Ctrl+C"),
             Ctl::Go => keyed(if self.opts.kind == Kind::Rec { rec_label() } else { done_label() }, "Enter"),
             _ => None,

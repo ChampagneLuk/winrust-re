@@ -318,10 +318,14 @@ pub(crate) fn answer(snooze: bool) {
 
 /// The main bar's toast.
 pub(crate) fn say(text: &str) {
+    say_as(ui::toast::Sign::Done, text);
+}
+
+pub(crate) fn say_as(sign: ui::toast::Sign, text: &str) {
     // SAFETY: our own bar's place and window.
     unsafe {
         if let Some(a) = anchor_main(NONE) {
-            ui::toast::show(text, a.side, a.bar, (a.origin.0, a.origin.1, a.screen.0, a.screen.1));
+            ui::toast::show_as(sign, text, a.side, a.bar, (a.origin.0, a.origin.1, a.screen.0, a.screen.1));
         }
     }
 }

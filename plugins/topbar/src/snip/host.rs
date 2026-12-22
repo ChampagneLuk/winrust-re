@@ -332,6 +332,7 @@ impl Host {
             Act::Capture { copy_only } => self.capture(copy_only, false),
             Act::Save => self.capture(false, true),
             Act::Pin => self.pin(),
+            Act::Text => self.read_text(),
         }
     }
 
@@ -502,6 +503,16 @@ impl Host {
         }
         self.end_pick(true);
         self.frame();
+    }
+
+    /// "Text": the picker goes at once, the words come as a toast (`ocr`). The lines drawn on the picture would only be in the way of
+    /// the letters; what was hidden stays hidden.
+    unsafe fn read_text(&mut self) {
+        let Some(p) = &mut self.pick else { return };
+        let Some((px, at, _)) = p.snip.target().and_then(|s| p.picture(s, false)) else { return };
+        save_opts(&p.snip.opts);
+        ocr::read(px, at.w(), at.h());
+        self.end_pick(true);
     }
 
     // -----------------------------------------------------------------------------------------------------------------

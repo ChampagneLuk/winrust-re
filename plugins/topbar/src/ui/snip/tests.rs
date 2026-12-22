@@ -485,12 +485,12 @@ fn there_are_no_tools_for_a_recording_a_window_the_full_screen_or_after_a_delay(
     s.set_kind(Kind::Rec, 50);
     assert!(!has(&s) && s.marks().is_empty());
     let lay = s.layout(0, &mut |t, f| text_w(t, f));
-    assert!(lay.rect_of(Ctl::Pin).is_none() && lay.rect_of(Ctl::Go).is_some());
+    assert!(lay.rect_of(Ctl::Pin).is_none() && lay.rect_of(Ctl::Text).is_none() && lay.rect_of(Ctl::Go).is_some());
     s.set_kind(Kind::Shot, 51);
     assert_eq!(s.marks().len(), 1, "a look at the recording does not lose them");
     s.set_mode(Mode::Full, 52);
     assert!(!has(&s));
-    assert!(s.layout(0, &mut |t, f| text_w(t, f)).rect_of(Ctl::Pin).is_some(), "the full screen can be pinned");
+    assert!(s.layout(0, &mut |t, f| text_w(t, f)).rect_of(Ctl::Pin).is_some(), "the full screen can be pinned and read");
     s.set_mode(Mode::Region, 53);
     assert!(s.marks().is_empty(), "another mode starts clean");
 }
@@ -532,6 +532,8 @@ fn the_keyboard_goes_along_the_action_bar_and_its_shortcuts_work() {
     assert_eq!(s.focus, Some(Ctl::Palette));
     assert_eq!(tab(&mut s, false), Some(Ctl::Pin));
     assert_eq!(s.key(Key::Enter, 5), Act::Pin);
+    assert_eq!(tab(&mut s, false), Some(Ctl::Text));
+    assert_eq!(s.key(Key::Enter, 5), Act::Text);
     (0..2).for_each(|_| _ = tab(&mut s, false));
     assert_eq!(s.focus, Some(Ctl::Go));
     assert_eq!(tab(&mut s, false), Some(Ctl::Cancel), "and round again");
@@ -560,7 +562,7 @@ fn the_action_bar_keeps_to_the_monitor_and_out_of_the_toolbars_way() {
     assert_eq!((bar.x + bar.w, bar.y), (972.0, 530.0));
     let x = |c| lay.rect_of(c).unwrap().x - bar.x;
     assert_eq!((x(Ctl::Cancel), x(Ctl::Tool(Tool::Pen)), x(Ctl::Tool(Tool::Box)), x(Ctl::Palette)), (4.0, 49.0, 83.0, 185.0));
-    assert_eq!((x(Ctl::Pin), x(Ctl::Copy)), (230.0, 266.0));
+    assert_eq!((x(Ctl::Pin), x(Ctl::Text)), (230.0, 266.0));
     assert_eq!((pal.x - bar.x, pal.y - bar.y, pal.w, pal.h), (150.0, 48.0, 261.0, 40.0));
     assert_eq!(lay.hit(pal.x + 20.0, pal.y + 20.0), Hit::Ctl(Ctl::Ink(0)));
     assert_eq!(lay.hit(pal.x + 2.0, pal.y + 2.0), Hit::Chrome, "a press beside a swatch does not draw");

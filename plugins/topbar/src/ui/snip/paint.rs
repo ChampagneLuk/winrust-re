@@ -250,7 +250,7 @@ impl Snip {
             c.ring(r.inset((32.0 - d) / 2.0 - 1.5), d, 1.5, Rgba::white(0.28));
             c.circle(r.cx(), r.cy(), d / 2.0, marks::plain(INKS[usize::from(self.opts.ink)]));
         }
-        for (ctl, d) in [(Ctl::Undo, I_UNDO), (Ctl::Pin, I_PIN)] {
+        for (ctl, d) in [(Ctl::Undo, I_UNDO), (Ctl::Pin, I_PIN), (Ctl::Text, I_TEXT)] {
             let Some(r) = lay.rect_of(ctl) else { continue };
             self.hover_fill(c, ctl, r, 9.0, now);
             c.icon(d, (r.cx(), r.cy()), 16.0, 1.9, SOFT_INK, 0.0);

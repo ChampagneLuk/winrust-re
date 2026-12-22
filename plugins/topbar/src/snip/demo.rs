@@ -261,7 +261,7 @@ pub(crate) unsafe fn render(args: &[String]) {
                 }
             }
             if let Some(i) = get("hover").and_then(|v| v.parse::<usize>().ok()) {
-                let c = [Ctl::Kind(Kind::Shot), Ctl::Kind(Kind::Rec), Ctl::Mode(Mode::Region), Ctl::Mode(Mode::Window), Ctl::Mode(Mode::Full), Ctl::Gear, Ctl::Close, Ctl::Cancel, Ctl::Copy, Ctl::Go, Ctl::Tool(Tool::Blur), Ctl::Palette, Ctl::Undo, Ctl::Pin, Ctl::Ink(1)][i.min(14)];
+                let c = [Ctl::Kind(Kind::Shot), Ctl::Kind(Kind::Rec), Ctl::Mode(Mode::Region), Ctl::Mode(Mode::Window), Ctl::Mode(Mode::Full), Ctl::Gear, Ctl::Close, Ctl::Cancel, Ctl::Copy, Ctl::Go, Ctl::Tool(Tool::Blur), Ctl::Palette, Ctl::Undo, Ctl::Pin, Ctl::Text, Ctl::Ink(1)][i.min(15)];
                 snip.point_at(Some(c), base + 3);
             }
             if flag("flash") {

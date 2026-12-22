@@ -912,7 +912,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let crop = if what == "toast" || (what == "clipboard" && fm_state == "admin") {
         let text = if what == "clipboard" { hist::admin_text() } else { text }; // `clipboard state=admin`: what a pick for an elevated window says
         let mut toast = ui::toast::Toast::new(scale, (sw, sh));
-        toast.show(&mut gfx, text, side, (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3), 0);
+        let sign = if args.iter().any(|a| a == "wait") { ui::toast::Sign::Wait } else if args.iter().any(|a| a == "none") { ui::toast::Sign::Nothing } else { ui::toast::Sign::Done };
+        toast.show(&mut gfx, sign, text, side, (p.rest.0, p.rest.1, p.rest.0 + p.rest.2, p.rest.1 + p.rest.3), 0);
         let (win, _, alpha) = toast.frame(&mut gfx, t);
         blend(&mut canvas, (sw, sh), toast.surface().pixels(), win.2, (win.0, win.1), alpha);
         around(win)
