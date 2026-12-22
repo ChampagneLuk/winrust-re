@@ -141,7 +141,8 @@ pub(crate) fn autoupdate() -> Result<String, String> {
     // new one through its own logon task (the user's session and run level); before, a new bar came only with the next sign-in
     for name in ["topbar", "reshell"] {
         let moved = fs::read_dir(bar_dir()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with(&format!("{name}.exe.old")));
-        if moved && run("taskkill", &["/f", "/im", &format!("{name}.exe")]).is_ok() {
+        // without its logon task (a Run-key install) it could not be started again from here: it keeps running until the next sign-in
+        if moved && crate::task::exists(name) && run("taskkill", &["/f", "/im", &format!("{name}.exe")]).is_ok() {
             let _ = crate::task::run(name);
             log(&format!("autoupdate: {name} was restarted on its new exe"));
         }
