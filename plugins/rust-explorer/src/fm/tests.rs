@@ -847,7 +847,7 @@ fn the_folders_menu_changes_the_view_the_sort_and_the_grouping() {
     // Explorer's four sizes are in the View menu, and the pick is kept for next time like Ctrl+wheel's
     t.fm.folder_command(F_SIZE + 3, &mut cx);
     assert_eq!(t.fm.size(), Some(3));
-    assert_eq!(t.fake.settings.lock().unwrap().get("view-size").map(String::as_str), Some("3"));
+    assert_eq!(t.fake.settings.lock().unwrap().get("view-step").map(String::as_str), Some("3"));
     t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
     assert!(cx.reqs.iter().any(|r| matches!(r, Req::Menu { items, .. } if format!("{items:?}").contains(&format!("{}", F_SIZE)))));
     t.fm.folder_command(F_VIEW_LIST, &mut cx);
@@ -1323,7 +1323,7 @@ fn ctrl_wheel_and_ctrl_shift_numbers_change_the_size_and_it_is_kept_for_next_tim
     assert_eq!(t.fm.size(), Some(3), "nothing is bigger than extra large");
     wheel(&mut t, -9.0);
     assert_eq!(t.fm.size(), None, "smaller than the smallest icons is the details");
-    assert_eq!(t.fake.setting("view-size").as_deref(), Some("details"));
+    assert_eq!(t.fake.setting("view-step").as_deref(), Some("details"));
     // without Ctrl the wheel scrolls
     let mut cx = t.cx(false);
     t.fm.wheel(None, 0.0, 1.0, Mods::default(), &mut cx);
@@ -1334,14 +1334,14 @@ fn ctrl_wheel_and_ctrl_shift_numbers_change_the_size_and_it_is_kept_for_next_tim
         assert_eq!(t.fm.size(), want, "vk {vk:#x}");
     }
     t.key(0x31, true, true, false);
-    assert_eq!(t.fake.setting("view-size").as_deref(), Some("3"));
+    assert_eq!(t.fake.setting("view-step").as_deref(), Some("3"));
     // a window that opens next time takes it up
     let (mut fm, _) = build("folder");
     fm.be = t.fake.clone();
     fm.flags_from_backend();
     assert_eq!((fm.view, fm.tile), (View::Icons, 3));
     // a size that is none of ours is ignored
-    t.fake.set_setting("view-size", "17");
+    t.fake.set_setting("view-step", "17");
     let (mut fm, _) = build("folder");
     fm.be = t.fake.clone();
     fm.flags_from_backend();
@@ -1437,6 +1437,15 @@ fn a_pin_of_quick_access_is_dragged_into_a_gap_and_a_drag_is_no_click() {
     // Home is no pin: it is not held; and with one pin only there is nothing to put in order
     t.fm.down(ID_PLACE, Button::Left, 100.0, row_y(0), &mut Cx::default());
     assert!(t.fm.pin_press.is_none());
+    // the release went elsewhere (Win+L in the middle of the drag): the pin goes back, nothing is moved
+    t.calls();
+    let mut cx = Cx::default();
+    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.drag(id, 100.0, 10.0, &mut cx);
+    assert!(t.fm.pin_gap.is_some());
+    t.fm.cancel(id, &mut cx);
+    assert!(t.fm.pin_press.is_none() && t.fm.pin_gap.is_none());
+    assert_eq!(t.calls(), Vec::<String>::new());
 }
 
 #[test]

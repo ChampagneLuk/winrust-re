@@ -1268,7 +1268,7 @@ impl Fm {
             }
             None => self.set_view(View::List, cx),
         }
-        self.be.set_setting("view-size", &super::zoom::encode(at));
+        self.be.set_setting(super::zoom::KEY, &super::zoom::encode(at));
         cx.invalidate();
     }
 

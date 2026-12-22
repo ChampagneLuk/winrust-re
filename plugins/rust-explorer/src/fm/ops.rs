@@ -642,7 +642,7 @@ impl Fm {
         }
         self.scope = self.be.setting("search-scope").and_then(|s| Scope::from_name(&s));
         // the size the window was left at (#780)
-        if let Some(at) = self.be.setting("view-size").and_then(|s| super::zoom::decode(&s)) {
+        if let Some(at) = super::zoom::kept(self.be.setting(super::zoom::KEY).as_deref(), self.be.setting(super::zoom::OLD_KEY).as_deref()) {
             if let Some(i) = at {
                 self.tile = i;
             }
