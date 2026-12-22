@@ -303,6 +303,9 @@ impl Os for Demo {
         self.note(format!("wifi_connect {profile}"));
         true
     }
+    fn wifi_saved(&self, profile: &str) -> Option<GUID> {
+        self.with(|s| s.nets.iter().find(|n| n.profile.as_deref() == Some(profile)).map(|n| n.iface))
+    }
     fn wifi_disconnect(&self, _iface: &GUID) -> bool {
         self.note("wifi_disconnect");
         true

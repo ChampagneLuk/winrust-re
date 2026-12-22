@@ -205,7 +205,16 @@ impl Settings {
                 v.push(ExpItem::Field(Fid::Ssid, t!("Имя сети", "Network name")));
                 v.push(ExpItem::Field(Fid::Pass2, t!("Пароль (пусто: открытая сеть)", "Password (leave empty for an open network)")));
                 err(&mut v);
-                v.push(ExpItem::Acts(vec![Act { label: t!("Подключить", "Connect").into(), kind: BKind::Primary, busy: false }]));
+                let name = &self.fields.ssid.text;
+                if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() == Some(name.as_str()) {
+                    v.push(ExpItem::Note(tf!("Сеть «{}» уже сохранена на этом ПК.", "\"{}\" is already saved on this PC.", ja: "「{}」はこの PC に保存済みです。", pt: "\"{}\" já está salva neste PC.", zh: "“{}”已保存在此电脑上。", name)));
+                    v.push(ExpItem::Acts(vec![
+                        Act { label: t!("Подключить с сохранённым паролем", "Connect with the saved password", ja: "保存済みのパスワードで接続", pt: "Conectar com a senha salva", zh: "用已保存的密码连接").into(), kind: BKind::Primary, busy: false },
+                        Act { label: t!("Заменить пароль", "Replace the password", ja: "パスワードを置き換える", pt: "Substituir a senha", zh: "替换密码").into(), kind: BKind::Quiet, busy: false },
+                    ]));
+                } else {
+                    v.push(ExpItem::Acts(vec![Act { label: t!("Подключить", "Connect").into(), kind: BKind::Primary, busy: false }]));
+                }
             }
             Row::Cycle(_, _, Op::Proxy) => {
                 v.push(ExpItem::Field(Fid::Proxy, "proxy.example.com:8080"));

@@ -127,6 +127,8 @@ pub trait Os {
     fn wifi_set_radio(&self, on: bool);
     fn wifi_connect(&self, profile: &str, iface: &windows_sys::core::GUID) -> bool;
     fn wifi_disconnect(&self, iface: &windows_sys::core::GUID) -> bool;
+    /// The adapter that has a saved profile of this name already.
+    fn wifi_saved(&self, profile: &str) -> Option<windows_sys::core::GUID>;
     fn wifi_forget(&self, profile: &str, iface: Option<&windows_sys::core::GUID>) -> bool;
     /// The password goes into the profile Windows keeps, nowhere else.
     fn wifi_add_and_connect(&self, ssid: &str, raw: &[u8], sec: wifi::Sec, key: &str, hidden: bool, iface: Option<&windows_sys::core::GUID>) -> Result<String, String>;
@@ -493,6 +495,9 @@ impl Os for Live {
     }
     fn wifi_disconnect(&self, iface: &windows_sys::core::GUID) -> bool {
         wifi::disconnect(iface)
+    }
+    fn wifi_saved(&self, profile: &str) -> Option<windows_sys::core::GUID> {
+        wifi::saved(profile)
     }
     fn wifi_forget(&self, profile: &str, iface: Option<&windows_sys::core::GUID>) -> bool {
         wifi::forget(profile, iface)

@@ -117,7 +117,7 @@ impl Settings {
         match fid {
             Fid::Proxy => self.commit_proxy(false, cx),
             Fid::Pac => self.commit_proxy(true, cx),
-            Fid::Ssid | Fid::Pass2 => self.connect_hidden(cx),
+            Fid::Ssid | Fid::Pass2 => self.connect_hidden(false, cx),
             Fid::Try | Fid::Pin => {}
             Fid::Pc => self.save_rename(cx),
             Fid::Excl => self.excl_add_typed(cx),

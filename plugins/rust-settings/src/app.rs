@@ -172,6 +172,8 @@ pub struct Settings {
     pub field_err: String,
     /// The key of the line the error is under.
     pub field_err_key: String,
+    /// The typed name of a hidden network that turned out to be saved already: the line asks which password to use.
+    pub hidden_asked: Option<String>,
     /// (SSID, profile, made just now): a connection is being waited for.
     pub connecting: Option<(String, String, bool)>,
     /// The Bluetooth pairing that runs, or that is shown as it ended (its dialog, and the state of the device's row).
@@ -257,6 +259,7 @@ impl Settings {
             fields: Fields::new(),
             field_err: String::new(),
             field_err_key: String::new(),
+            hidden_asked: None,
             connecting: None,
             pair: None,
             pair_note: None,
@@ -730,12 +733,25 @@ impl Settings {
         }
     }
 
-    /// "Other network…": the name leads to the connection; an empty password means an open network.
-    fn connect_hidden(&mut self, cx: &mut Cx) {
+    /// "Other network…": the name leads to the connection; an empty password means an open network. A name that is saved
+    /// already connects with what is saved, and replacing it is asked for (`replace`): saving again would overwrite it.
+    fn connect_hidden(&mut self, replace: bool, cx: &mut Cx) {
         let s = self.fields.ssid.text.clone();
         if s.trim().is_empty() || s.len() > 32 {
             let k = self.open_key();
             self.fail(&k, t!("Имя сети: от 1 до 32 байт", "Network name: 1 to 32 bytes", ja: "ネットワーク名: 1 ～ 32 バイト", pt: "Nome da rede: de 1 a 32 bytes", zh: "网络名称：1 到 32 字节"));
+            return;
+        }
+        if !replace && let Some(iface) = os().wifi_saved(&s) {
+            // a password was typed: say that the name is known before anything is done with either
+            if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() != Some(s.as_str()) {
+                self.hidden_asked = Some(s);
+                self.field_err.clear();
+            } else if os().wifi_connect(&s, &iface) {
+                self.fields.wipe_wifi();
+                self.start_wait(s.clone(), s, false, cx);
+            }
+            cx.invalidate();
             return;
         }
         // SAFETY: the interface id is a plain value; the zero one is what the profile code was always given for a hidden network.
@@ -941,7 +957,7 @@ impl Settings {
             Adapter(String),
             Forget(String, windows_sys::core::GUID),
             Disconnect(windows_sys::core::GUID),
-            Hidden,
+            Hidden(bool),
             WuToggle(String, bool),
             WuKb(String),
             Ext(String, bool, crate::menu::Lock),
@@ -956,7 +972,8 @@ impl Settings {
             (Row::Flag(_, f), P_CTL) if line.on.is_some() && !line.dis => Do::Flag(f.clone()),
             (Row::Cycle(_, _, op), p) if seg && (matches!(op, Op::Topology | Op::Plan) || is_seg(*op)) => Do::Choose(*op, (p - P_SEG) as usize),
             (Row::Cycle(_, _, Op::Hidden), P_BODY) => Do::Toggle,
-            (Row::Cycle(_, _, Op::Hidden), P_ACT) => Do::Hidden,
+            (Row::Cycle(_, _, Op::Hidden), P_ACT) => Do::Hidden(false),
+            (Row::Cycle(_, _, Op::Hidden), p) if p == P_ACT + 1 => Do::Hidden(true),
             (Row::Cycle(_, _, op), P_CTL) if listed(*op) && !matches!(op, Op::Night | Op::Topology) => Do::Pick(*op),
             (Row::Slider(..), P_MUTE) => line.mute.map_or(Do::Nothing, |(op, _)| Do::Op(op)),
             (Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_)), P_BODY) => Do::Toggle,
@@ -1020,7 +1037,7 @@ impl Settings {
             }
             Do::Forget(p, iface) => self.wifi_forget(&p, &iface, cx),
             Do::Disconnect(iface) => self.wifi_disconnect(&iface, cx),
-            Do::Hidden => self.connect_hidden(cx),
+            Do::Hidden(replace) => self.connect_hidden(replace, cx),
             Do::WuToggle(id, on) => {
                 crate::wupage::toggle(&id, on);
                 self.read_page();
