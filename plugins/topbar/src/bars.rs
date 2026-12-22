@@ -5,7 +5,7 @@
 //! of main.rs through `super::*`).
 use super::*;
 use std::rc::Rc;
-use winrust_common::style::{AppsOn, OtherBars, Side};
+use winrust_common::style::{AppsOn, IslandMax, OtherBars, Side};
 
 /// A rectangle as (left, top, right, bottom), device pixels on the virtual screen.
 pub(crate) type R4 = (i32, i32, i32, i32);
@@ -136,6 +136,25 @@ pub(crate) fn work_after_leaving(mon: R4, side: Side, strip: R4, work: R4) -> R4
         _ => {}
     }
     w
+}
+
+/// What the Dynamic Island keeps free at the top of a monitor's work area, DIPs: 40 (the compact island and its gap; the notch
+/// gets the same) while it is switched on, the settings say "Make room" beside maximized windows and the monitor is the island's
+/// (the primary one). Maximized windows then begin under it. Nothing in every other case.
+pub(crate) fn island_room(on: bool, max: IslandMax, primary: bool) -> f32 {
+    if on && primary && max == IslandMax::Room { 40.0 } else { 0.0 }
+}
+
+/// The work area `work` of monitor `mon` without the `room` px the island held at its top. A top that is not where the room put
+/// it (another appbar's, Explorer's own idea) is left alone.
+pub(crate) fn without_island_room(mon: R4, work: R4, room: i32) -> R4 {
+    if room > 0 && work.1 == mon.1 + room { (work.0, mon.1, work.2, work.3) } else { work }
+}
+
+/// How far under its monitor's top the island stands: what is reserved there (`work_top`: a bar of another program) less the
+/// `room` px of it that are the island's own.
+pub(crate) fn island_inset(mon_top: i32, work_top: i32, room: i32) -> i32 {
+    (work_top - mon_top - room).max(0)
 }
 
 /// The pointer is in the hot zone of a bar's edge of monitor `mon`: `reach` deep from the edge (the bar's own depth while it is out,
@@ -275,6 +294,8 @@ thread_local! {
     static CUR: Cell<HWND> = const { Cell::new(null_mut()) };
     /// The bar the open panel was opened from: what its follow-ups (a menu, a move) anchor to when no bar message is running.
     static OPENER: Cell<HWND> = const { Cell::new(null_mut()) };
+    /// The island's room the main bar holds at the top of its monitor's work area now, px (`appbar::place` writes it).
+    pub(crate) static ROOM: Cell<i32> = const { Cell::new(0) };
 }
 
 /// Every bar, the main one first.
@@ -500,6 +521,8 @@ unsafe fn release_work_area(b: &BarCx) {
     mi.cbSize = size_of::<MONITORINFO>() as u32;
     let cur = if GetMonitorInfoW(id as HMONITOR, &mut mi) != 0 { (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom) } else { r };
     let w = work_after_leaving(r, i18n::style::side(), b.strip.get(), cur);
+    // the island's room was on the main bar's monitor: it goes with the bar (the island follows it to the new primary monitor)
+    let w = if b.main { without_island_room(r, w, ROOM.take()) } else { w };
     set_work_area(RECT { left: w.0, top: w.1, right: w.2, bottom: w.3 }, id);
 }
 
@@ -859,6 +882,23 @@ mod tests {
         assert_eq!(work_after_leaving(left, Side::Left, (-1920, 0, -1866, 1080), (-1866, 0, 0, 1080)), left);
         assert_eq!(work_after_leaving(left, Side::Right, (-54, 0, 0, 1080), (-1920, 0, -54, 1080)), left);
         assert_eq!(work_after_leaving(left, Side::Bottom, (0, 0, 0, 0), (-1920, 0, 0, 1080)), left, "nothing reserved: untouched");
+    }
+
+    #[test]
+    fn the_island_has_room_only_while_it_is_on_asks_for_it_and_on_its_own_monitor() {
+        use IslandMax::{Line, Room, Top};
+        assert_eq!(island_room(true, Room, true), 40.0);
+        assert_eq!(island_room(false, Room, true), 0.0, "switched off: the room is given back");
+        assert_eq!([Line, Top].map(|m| island_room(true, m, true)), [0.0, 0.0], "another choice: given back");
+        assert_eq!(island_room(true, Room, false), 0.0, "a monitor the island is not on");
+        // the bar leaves the monitor (another one became primary): the room goes back with its strip
+        let mon = (0, 0, 1920, 1080);
+        let left = work_after_leaving(mon, Side::Bottom, (0, 1026, 1920, 1080), (0, 60, 1920, 1026));
+        assert_eq!(without_island_room(mon, left, 60), mon, "40 DIPs at 150 %");
+        assert_eq!(without_island_room(mon, (0, 30, 1920, 1080), 60), (0, 30, 1920, 1080), "not our top: another appbar's stays");
+        assert_eq!(without_island_room(mon, mon, 0), mon);
+        // the island stays at the very top while its own room is under it, and under another program's bar
+        assert_eq!([island_inset(0, 0, 0), island_inset(0, 60, 60), island_inset(200, 256, 0), island_inset(0, 0, 60)], [0, 0, 56, 0]);
     }
 
     #[test]

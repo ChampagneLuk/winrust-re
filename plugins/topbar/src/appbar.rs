@@ -142,7 +142,11 @@ pub(crate) unsafe fn place(hwnd: HWND) {
     // No explorer (rs-shell / rust-explorer): nobody handles appbars, so set the work area ourselves. Without it maximized
     // windows slide under the bar and, covering the whole monitor, count as "fullscreen" and hide the bar.
     // Also with Explorer: it does not always honour the appbar when its own taskbar is hidden (#89).
-    let w = island_room(&bar, bars::work_rect(mon.rect, side, r));
+    let base = bars::work_rect(mon.rect, side, r);
+    let w = island_room(&bar, base);
+    if bar.main {
+        bars::ROOM.set(w.1 - base.1); // what `release_work_area` gives back and the island does not count as a bar above it
+    }
     set_work_area(RECT { left: w.0, top: w.1, right: w.2, bottom: w.3 }, mon.id);
     // the window in front may have lost its maximized state while the strip was free (the bar restarting): it would run under it
     remaximize_lost(GetForegroundWindow());
@@ -234,11 +238,13 @@ pub(crate) unsafe fn place_if_drifted(hwnd: HWND) {
     }
 }
 
-/// The work area "work" of a bar's monitor, less the island's room at its top when the island stands on that monitor and the
-/// settings ask for "Make room" beside maximized windows (40 DIPs: the compact island and its gap).
+/// The work area "work" of a bar's monitor, less the island's room at its top (`bars::island_room` says when). It is part of
+/// the work area the bar sets, so it goes the same ways: with the bar's strip when the bar ends (WM_DESTROY gives the whole
+/// monitor back) and, after a bar that was killed, at the next start, which resets every monitor before it reserves anything.
 unsafe fn island_room(bar: &bars::BarCx, work: bars::R4) -> bars::R4 {
-    let room = i18n::style::ISLAND.get() && i18n::style::island_max() == i18n::style::IslandMax::Room && bars::monitors().iter().any(|m| m.primary && m.rect == bar.mon.get().rect);
-    if room { (work.0, work.1 + bar.dp(40.0), work.2, work.3) } else { work }
+    let primary = bars::monitors().iter().any(|m| m.primary && m.rect == bar.mon.get().rect);
+    let room = bars::island_room(i18n::style::ISLAND.get(), i18n::style::island_max(), primary);
+    (work.0, work.1 + bar.dp(room), work.2, work.3)
 }
 
 /// Sets the work area of the monitor mon (a handle); want is inside it, which is how SPI_SETWORKAREA knows which one.

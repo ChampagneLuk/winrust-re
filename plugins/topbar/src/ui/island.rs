@@ -357,7 +357,7 @@ impl Island {
         }
     }
 
-    /// [orm] as it stands now: the line beside a maximized window sits higher (3 px from the edge, the notch's too).
+    /// [`form`] as it stands now: the line beside a maximized window sits higher (3 px from the edge, the notch's too).
     fn form_of(&self, size: Size) -> Form {
         let f = form(size, self.music, self.facts.notch);
         if size == Size::Line && self.facts.max_line { Form { top: MAX_LINE_TOP, h: f.h - f.pt, pt: 0.0, ..f } } else { f }

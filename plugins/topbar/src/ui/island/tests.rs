@@ -224,6 +224,16 @@ fn a_maximized_window_makes_it_the_line_near_the_edge_and_music_may_keep_it_open
     assert_eq!(isl.hit_box().y, 0.0, "the pointer stopped at the screen's edge is on it");
     isl.wants(0, |w| w.hover = true); // the pointer rested on it
     assert_eq!(isl.size(), Size::Open);
+    // "Stay open while music plays" does not hold it open over the window (the board's island folds whatever plays)...
+    let mut isl = Island::new(Facts { max_line: true, keep: true, ..facts() }, 0);
+    isl.set_track(track("Bohemian Rhapsody", true, 0), 0);
+    assert_eq!(isl.size(), Size::Line);
+    assert_eq!((isl.form_of(Size::Line).top, isl.hit_box().h), (3.0, 3.0 + 6.0 + 4.0), "3 from the edge, 4 under it catch the pointer");
+    isl.wants(0, |w| w.peek = true); // ...a new track still shows itself for its 3 s
+    assert_eq!(isl.size(), Size::Open);
+    // the notch folds to the same line
+    let notch = Island::new(Facts { max_line: true, notch: true, ..facts() }, 0);
+    assert_eq!((notch.size(), notch.form_of(Size::Line)), (Size::Line, isl.form_of(Size::Line)));
     let mut isl = Island::new(Facts { keep: true, ..facts() }, 0);
     isl.set_track(track("Bohemian Rhapsody", true, 0), 0);
     assert_eq!(isl.size(), Size::Open, "it plays: it stays open");

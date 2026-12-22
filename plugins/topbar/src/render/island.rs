@@ -1,9 +1,11 @@
 //! `topbar --render-panel <file.png> island [line|compact|open] [music|paused|none] [track=0..3] [batt=<percent>|batt=no] [charging]
 //! [remind] [muted] [notch] [thin] [pin] [hover=prev|play|next|date] [press] [fs] [still] [t=<ms>] [ran=<ms>] [scale=1.5] [op=85] [light]
-//! [lang=ru]`
+//! [lang=ru] [max=line|room|top] [keep]`
 //!
 //! The Dynamic Island in one state of the mockup, on a plain backdrop the size of its window. `t=<ms>` is so long after the change
-//! from the compact view to the asked one (5 s: at rest), `ran=<ms>` how long a long title has run. And its part of `--bench`.
+//! from the compact view to the asked one (5 s: at rest), `ran=<ms>` how long a long title has run. `max=` puts a maximized
+//! browser under it and the island does what that setting says: `line` folds it to the line near the edge (with `open`: the
+//! pointer rested on it), `room` lets the window begin 40 under the top, `top` leaves it over the window. And its part of `--bench`.
 use super::*;
 use i18n::style::Anim;
 use std::sync::Arc;
@@ -72,7 +74,7 @@ pub(crate) unsafe fn render_island(args: &[String]) {
     f.reminder = has("remind").then(|| (t!("Сегодня, 15:30", "Today, 15:30", ja: "今日 15:30", pt: "Hoje, 15:30", zh: "今天 15:30").into(), t!("Позвонить маме", "Call mom", ja: "母に電話", pt: "Ligar para a mãe", zh: "给妈妈打电话").into()));
     (f.notch, f.thin) = (has("notch"), has("thin"));
     // maxline: a window is maximized and the island rests as the line near the edge; keep: a playing track keeps it open
-    (f.max_line, f.keep) = (has("maxline"), has("keep"));
+    (f.max_line, f.keep) = (has("maxline") || val("max") == Some("line"), has("keep"));
     f.opacity = val("op").and_then(|s| s.parse().ok()).unwrap_or(85);
     if has("still") {
         f.motion = Anim::Off;
@@ -112,10 +114,40 @@ pub(crate) unsafe fn render_island(args: &[String]) {
             if i18n::style::light() { 0xff00_0000 | c(176.0, 222.0) << 16 | c(200.0, 214.0) << 8 | c(232.0, 226.0) } else { 0xff00_0000 | c(38.0, 92.0) << 16 | c(58.0, 66.0) << 8 | c(92.0, 110.0) }
         })
         .collect();
+    if let Some(max) = val("max") {
+        let room = bars::island_room(true, i18n::style::IslandMax::parse(max), true);
+        browser(&mut canvas, (w, h), scale, room);
+    }
     blend(&mut canvas, (w, h), isl.surface().pixels(), w, (0, (dy * scale).round() as i32), (alpha * 255.0).round() as u8);
     if gfx.save_png(file, w as u32, h as u32, &canvas).is_err() {
         let _ = std::fs::write(format!("{file}.err.txt"), "could not write the png");
     }
+}
+
+/// The top of the mockup's maximized browser over the whole canvas, `room` DIPs under its top: the strip of tabs (40) with one
+/// tab, the address bar (44), the bookmarks (32) and the page. With room over it its upper corners are round (14).
+fn browser(canvas: &mut [u32], (w, h): (i32, i32), scale: f32, room: f32) {
+    let px = |v: f32| (v * scale).round() as i32;
+    let light = i18n::style::light();
+    let (strip, bar, page, field) = if light { (0xfff5_f6f8_u32, 0xffee_eff1, 0xfff5_f6f8, 0xffdd_dee0) } else { (0xff0c_0d12, 0xff1b_1c22, 0xff0b_0d14, 0xff2b_2c31) };
+    // a box with round upper corners, or with all four round
+    let mut fill = |(x0, y0, x1, y1): (f32, f32, f32, f32), r: f32, all: bool, c: u32| {
+        let (x0, y0, x1, y1, r) = (px(x0), px(room + y0), px(x1).min(w), px(room + y1).min(h), px(r));
+        for y in y0.max(0)..y1 {
+            for x in x0.max(0)..x1 {
+                let (cx, cy) = ((x0 + r - x).max(x - (x1 - 1 - r)), (y0 + r - y).max(if all { y - (y1 - 1 - r) } else { 0 }));
+                if cx <= 0 || cy <= 0 || cx * cx + cy * cy <= r * r {
+                    canvas[(y * w + x) as usize] = c;
+                }
+            }
+        }
+    };
+    let (cw, ch) = (w as f32 / scale, h as f32 / scale);
+    fill((0.0, 0.0, cw, ch), if room > 0.0 { 14.0 } else { 0.0 }, false, strip);
+    fill((8.0, 6.0, 208.0, 40.0), 10.0, false, bar); // the tab in front
+    fill((0.0, 40.0, cw, 116.0), 0.0, false, bar);
+    fill((118.0, 46.0, cw - 52.0, 78.0), 16.0, true, field); // the address
+    fill((0.0, 117.0, cw, ch), 0.0, false, page);
 }
 
 /// The island's lines of `--bench`: a frame while it grows, and the ones the equalizer and a long title ask for.
