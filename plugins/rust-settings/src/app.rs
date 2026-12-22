@@ -389,6 +389,8 @@ impl Settings {
                     o.temp_measure(ping());
                 }
                 o.bin_measure(ping());
+                o.storage_probe(ping());
+                o.storage_system(ping());
             }
             _ => {}
         }

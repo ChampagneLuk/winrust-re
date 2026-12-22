@@ -58,6 +58,7 @@ mod pair;
 mod power;
 mod search;
 mod security;
+mod storage;
 mod sys;
 mod sysx;
 mod wall;

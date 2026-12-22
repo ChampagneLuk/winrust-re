@@ -260,12 +260,11 @@ pub(crate) fn power_rows() -> Vec<Group> {
         .power_drives()
         .into_iter()
         .map(|(l, free, total)| {
-            let used = total.saturating_sub(free);
-            let share = if total == 0 { 0.0 } else { used as f32 / total as f32 };
+            let drive = tf!("Диск {}:", "Drive {}:", ja: "ドライブ {}:", pt: "Unidade {}:", zh: "驱动器 {}:", l);
             Drive {
-                name: tf!("Диск {}:", "Drive {}:", ja: "ドライブ {}:", pt: "Unidade {}:", zh: "驱动器 {}:", l),
+                name: o.drive_model(l).map_or_else(|| drive.clone(), |m| format!("{drive} \u{b7} {m}")),
                 txt: tf!("{} свободно из {}", "{} free of {}", ja: "{} 空き / {}", pt: "{} livres de {}", zh: "{} 可用，共 {}", power::size(free), power::size(total)),
-                parts: vec![(share, Hue::Accent, tf!("Занято {}", "Used {}", power::size(used)))],
+                parts: drive_bar(total.saturating_sub(free), total, o.drive_parts(l)),
             }
         })
         .collect();
@@ -303,6 +302,23 @@ pub(crate) fn power_rows() -> Vec<Group> {
             recycle,
         ]),
     ]
+}
+
+/// The bar of a drive: programs and files, Windows' own, and what the cleanup rows below could free (the last two only
+/// where there is any; together with the first they are the used space).
+pub(crate) fn drive_bar(used: u64, total: u64, (system, cleanable): (u64, u64)) -> Vec<(f32, Hue, String)> {
+    let share = |b: u64| if total == 0 { 0.0 } else { b as f32 / total as f32 };
+    let system = system.min(used);
+    let cleanable = cleanable.min(used - system);
+    let files = used - system - cleanable;
+    let mut v = vec![(share(files), Hue::Accent, tf!("Приложения и файлы {}", "Apps and files {}", ja: "アプリとファイル {}", pt: "Apps e arquivos {}", zh: "应用和文件 {}", power::size(files)))];
+    if system > 0 {
+        v.push((share(system), Hue::Soft, tf!("Система {}", "System {}", ja: "システム {}", pt: "Sistema {}", zh: "系统 {}", power::size(system))));
+    }
+    if cleanable >= 1 << 20 {
+        v.push((share(cleanable), Hue::Yellow, tf!("Можно очистить {}", "Can be cleaned {}", ja: "削除できる項目 {}", pt: "Pode ser limpo {}", zh: "可清理 {}", power::size(cleanable))));
+    }
+    v
 }
 
 /// A glyph for a Bluetooth device, guessed from its name (the radio API gives no kind).

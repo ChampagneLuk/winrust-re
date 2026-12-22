@@ -104,6 +104,14 @@ pub trait Os {
     // ---- power and storage
     fn power_battery(&self) -> Option<Battery>;
     fn power_drives(&self) -> Vec<(char, u64, u64)>;
+    /// Reads the disks behind the drives and their recycle bins, off the window's thread; `done` says they are in.
+    fn storage_probe(&self, done: Ping);
+    /// Measures Windows' own share of the drives (once a run), off the window's thread.
+    fn storage_system(&self, done: Ping);
+    /// The disk behind a drive ("model · SSD"); None until `storage_probe` has found it.
+    fn drive_model(&self, letter: char) -> Option<String>;
+    /// (Windows' own bytes, bytes the cleanup rows could free) of a drive, as far as they are measured.
+    fn drive_parts(&self, letter: char) -> (u64, u64);
     fn power_plan_text(&self) -> String;
     fn power_plans(&self) -> (Vec<String>, Option<usize>);
     fn power_set_plan(&self, i: usize);
@@ -435,6 +443,18 @@ impl Os for Live {
     fn power_drives(&self) -> Vec<(char, u64, u64)> {
         power::drives()
     }
+    fn storage_probe(&self, done: Ping) {
+        crate::storage::probe(power::drives().into_iter().map(|d| d.0).collect(), done);
+    }
+    fn storage_system(&self, done: Ping) {
+        crate::storage::measure_system(power::drives().into_iter().map(|d| d.0).collect(), done);
+    }
+    fn drive_model(&self, letter: char) -> Option<String> {
+        crate::storage::model(letter)
+    }
+    fn drive_parts(&self, letter: char) -> (u64, u64) {
+        crate::storage::parts(letter)
+    }
     fn power_plan_text(&self) -> String {
         power::plan_text()
     }
@@ -472,7 +492,11 @@ impl Os for Live {
         ext::measure_bin(done);
     }
     fn bin_empty(&self, owner: isize) -> bool {
-        ext::empty_bin(hw(owner))
+        let emptied = ext::empty_bin(hw(owner));
+        if emptied {
+            crate::storage::forget_bins();
+        }
+        emptied
     }
 
     fn net_adapters(&self) -> Vec<net::Adapter> {

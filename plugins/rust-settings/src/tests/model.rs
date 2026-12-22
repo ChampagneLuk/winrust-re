@@ -101,3 +101,23 @@ fn the_power_times_say_which_source_they_are_of() {
     assert!(note("battery-on-battery").ends_with(t!("от батареи", "on battery")));
     assert_eq!(note("battery-none"), "", "one source only: nothing to tell apart");
 }
+
+#[test]
+fn the_drive_bar_has_three_parts_that_add_up_to_what_is_used() {
+    const GB: u64 = 1 << 30;
+    let parts = page_rows::drive_bar(600 * GB, 1000 * GB, (120 * GB, 3 * GB));
+    assert_eq!(parts.iter().map(|p| p.1).collect::<Vec<_>>(), [Hue::Accent, Hue::Soft, Hue::Yellow]);
+    assert!((parts.iter().map(|p| p.0).sum::<f32>() - 0.6).abs() < 1e-4);
+    assert!(parts[0].2.ends_with("477.0 GB") && parts[1].2.ends_with("120.0 GB"), "{parts:?}");
+    // nothing measured yet, or a drive that is not Windows': one part
+    assert_eq!(page_rows::drive_bar(600 * GB, 1000 * GB, (0, 0)).len(), 1);
+    // what was measured can be newer than what is used: no part goes below nothing
+    assert!(page_rows::drive_bar(GB, 1000 * GB, (120 * GB, 3 * GB)).iter().all(|p| p.0 >= 0.0));
+}
+
+#[test]
+fn a_drive_is_shown_with_its_disk() {
+    let (s, _d) = win("power");
+    let names = s.pg.groups.iter().find_map(|g| if let Extra::Drives(d) = &g.extra { Some(d.iter().map(|d| d.name.clone()).collect::<Vec<_>>()) } else { None }).unwrap();
+    assert!(names[0].ends_with("Samsung SSD 990 PRO 1TB \u{b7} SSD") && names[1].ends_with("HDD"), "{names:?}");
+}

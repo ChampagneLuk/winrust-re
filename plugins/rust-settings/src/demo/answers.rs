@@ -233,6 +233,18 @@ impl Os for Demo {
     fn power_drives(&self) -> Vec<(char, u64, u64)> {
         vec![('C', 349 * GB, 953 * GB), ('D', 1126 * GB, 1843 * GB)]
     }
+    fn storage_probe(&self, _done: Ping) {}
+    fn storage_system(&self, _done: Ping) {}
+    fn drive_model(&self, letter: char) -> Option<String> {
+        Some(if letter == 'C' { "Samsung SSD 990 PRO 1TB \u{b7} SSD" } else { "ST2000DM008-2FR102 \u{b7} HDD" }.into())
+    }
+    fn drive_parts(&self, letter: char) -> (u64, u64) {
+        // the mockup's: 120 GB of system, and what the two cleanup rows would free
+        if letter != 'C' {
+            return (0, 0);
+        }
+        (120 * GB, self.with(|s| s.bin + if s.temp_ready { 2 * GB + (400 << 20) } else { 0 }))
+    }
     fn power_plan_text(&self) -> String {
         self.with(|s| s.plans[s.plan].clone())
     }
