@@ -26,7 +26,7 @@ use windows_sys::core::GUID;
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 109] = [
+pub const STATES: [&str; 110] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -37,7 +37,7 @@ pub const STATES: [&str; 109] = [
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
-    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license",
+    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open",
 ];
 
 /// The mockup's Security page: everything on, five detections of eight shown, two of them in quarantine.
@@ -342,7 +342,7 @@ impl Demo {
             bt: bt::State {
                 bt: Some(true),
                 air: Some(false),
-                paired: vec![bt::Dev { id: "xm5".into(), name: "WH-1000XM5".into(), connected: true }, bt::Dev { id: "mx".into(), name: "MX Master 3S".into(), connected: true }, bt::Dev { id: "k3".into(), name: "Keychron K3".into(), connected: false }],
+                paired: vec![bt::Dev { id: "xm5".into(), name: "WH-1000XM5".into(), connected: true, battery: Some(80), audio: true }, bt::Dev { id: "mx".into(), name: "MX Master 3S".into(), connected: true, battery: Some(55), audio: false }, bt::Dev { id: "k3".into(), name: "Keychron K3".into(), ..bt::Dev::default() }],
                 nearby: Vec::new(),
                 scanning: false,
                 note: String::new(),
@@ -476,17 +476,17 @@ impl Demo {
             }
             "bt-searching" | "bt-pairing" => {
                 s.bt.scanning = name == "bt-searching";
-                s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), connected: false }];
+                s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), ..bt::Dev::default() }];
             }
             // the states of the pairing dialog: the nearby list of the prototype
             n if n.starts_with("bt-pair-") => {
-                let dev = |id: &str, name: &str| bt::Dev { id: id.into(), name: name.into(), connected: false };
+                let dev = |id: &str, name: &str| bt::Dev { id: id.into(), name: name.into(), ..bt::Dev::default() };
                 s.bt.nearby = vec![dev("px", "Pixel 8 Pro"), dev("mxk", "MX Keys"), dev("jvc", "JVC Car Audio"), dev("jbl", "JBL Flip 6"), dev("tab", "Galaxy Tab S9")];
                 if n == "bt-pair-long-name" {
                     s.bt.nearby[0].name = "Alex\u{2019}s Pixel 8 Pro (work phone, second SIM, do not disturb)".into();
                 }
             }
-            "bt-needs-pin" => s.bt.nearby = vec![bt::Dev { id: "gb".into(), name: "Galaxy Buds2".into(), connected: false }],
+            "bt-needs-pin" => s.bt.nearby = vec![bt::Dev { id: "gb".into(), name: "Galaxy Buds2".into(), ..bt::Dev::default() }],
             "bt-off" => s.bt.bt = Some(false),
             "wu-available" | "wu-available-optional" | "wu-license" => s.wu = wu::State { found: Some(demo_updates()), ..wu::State::default() },
             "wu-stale" => {
@@ -599,7 +599,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "sound" | "sound-muted" => 1,
         "power" | "battery-charging" | "battery-on-battery" | "battery-low" | "battery-none" | "power-plans-many" => 2,
         "network" | "net-wifi" | "net-ethernet" | "net-no-wifi-adapter" | "net-offline" | "net-airplane" | "wifi-password" | "wifi-connected-open" | "adapter-open" | "network-hidden" | "network-hidden-saved" | "proxy-on" => 3,
-        "bluetooth" | "bt-paired" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" => 4,
+        "bluetooth" | "bt-paired" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" | "bt-device-open" => 4,
         "apps" | "apps-many" | "apps-search" | "apps-none" => 5,
         "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" | "wu-license" => crate::WU_PAGE,
         "excl" | "excl-dup" | "excl-old" | "excl-none" | "excl-many" | "excl-empty-name" => crate::SEARCH_PAGE,
@@ -619,6 +619,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "dialog-keep-display" => s.demo_confirm(),
         "wifi-password" => s.demo_open("wifi:TurkTelekom_ZT4F2", Some("Password: 8 to 63 characters")),
         "wifi-connected-open" => s.demo_open("wifi:Home-5G", None),
+        "bt-device-open" => s.demo_open("bt:xm5", None),
         "adapter-open" => crate::toggle_adapter("Ethernet"),
         "network-hidden" => s.demo_open("wifi:other", None),
         "network-hidden-saved" => {

@@ -406,15 +406,19 @@ pub(crate) fn bt_rows() -> Vec<Group> {
         .paired
         .iter()
         .map(|d| {
-            let st = if !on {
-                t!("Bluetooth выключен", "Bluetooth is off")
+            let st: String = if !on {
+                t!("Bluetooth выключен", "Bluetooth is off").into()
             } else if d.connected {
-                t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接")
+                let st = t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接");
+                d.battery.map_or_else(|| st.to_string(), |b| tf!("{} · батарея {}%", "{} \u{b7} battery {}%", ja: "{} \u{b7} バッテリー {}%", pt: "{} \u{b7} bateria {}%", zh: "{} \u{b7} 电量 {}%", st, b))
             } else {
-                t!("Сопряжено · не подключено", "Paired \u{b7} not connected")
+                t!("Сопряжено · не подключено", "Paired \u{b7} not connected").into()
             };
             let live = on && d.connected;
-            Line::new(Row::Item(d.name.clone(), st.into(), Cmd::BtUnpair(d.id.clone()))).key(format!("bt:{}", d.id)).subtitle(st).tone(if live { Tone::Good } else { Tone::Dim }).tile(if live { Tile::Lit(device_icon(&d.name)) } else { Tile::Quiet(device_icon(&d.name)) })
+            let mut l = Line::new(Row::Item(d.name.clone(), st.clone(), Cmd::BtUnpair(d.id.clone()))).key(format!("bt:{}", d.id)).subtitle(st).tone(if live { Tone::Good } else { Tone::Dim }).tile(if live { Tile::Lit(device_icon(&d.name)) } else { Tile::Quiet(device_icon(&d.name)) });
+            // the unfolded line's first button: 0 connects, 1 disconnects (only what the audio driver can let go)
+            l.cur = if !d.connected { Some(0) } else { d.audio.then_some(1) };
+            l
         })
         .collect();
     let none = paired.is_empty();

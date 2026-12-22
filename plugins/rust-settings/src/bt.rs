@@ -20,11 +20,15 @@ use windows::{
     core::HSTRING,
 };
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Dev {
     pub id: String,
     pub name: String,
     pub connected: bool,
+    /// The charge Windows reports for a connected device, percent.
+    pub battery: Option<u8>,
+    /// It has sound endpoints, so the audio driver can be asked to let it go (a mouse or a keyboard cannot be).
+    pub audio: bool,
 }
 
 #[derive(Default, Clone)]
@@ -65,7 +69,14 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
         let bt: Vec<_> = rs.iter().filter(|r| r.Kind().is_ok_and(|k| k == RadioKind::Bluetooth)).collect();
         let bt_on = (!bt.is_empty()).then(|| bt.iter().any(|r| r.State().is_ok_and(|s| s == RadioState::On)));
         let air = (!rs.is_empty()).then(|| rs.iter().all(|r| r.State().is_ok_and(|s| s != RadioState::On)));
-        let paired = if bt_on == Some(true) { list(true) } else { vec![] };
+        let mut paired = if bt_on == Some(true) { list(true) } else { vec![] };
+        if paired.iter().any(|d| d.connected) {
+            let (levels, ends) = (batteries(), audio_names());
+            for d in paired.iter_mut().filter(|d| d.connected) {
+                d.battery = level_of(&levels, &d.name);
+                d.audio = ends.iter().any(|e| names_device(e, &d.name));
+            }
+        }
         with(|s| (s.bt, s.air, s.paired) = (bt_on, air, paired));
         BUSY.store(false, Relaxed);
         done();
@@ -80,7 +91,7 @@ fn list(paired: bool) -> Vec<Dev> {
         .filter_map(|d| {
             let (id, name) = (d.Id().ok()?.to_string(), d.Name().ok()?.to_string());
             let connected = paired && BluetoothDevice::FromIdAsync(&HSTRING::from(&id)).and_then(|a| a.join()).and_then(|b| b.ConnectionStatus()).is_ok_and(|c| c.0 == 1);
-            (!name.trim().is_empty()).then_some(Dev { id, name, connected })
+            (!name.trim().is_empty()).then_some(Dev { id, name, connected, ..Dev::default() })
         })
         .collect();
     out.sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -419,10 +430,60 @@ fn names_device(endpoint: &str, device: &str) -> bool {
     !device.trim().is_empty() && endpoint.contains(device)
 }
 
-/// Asks the Bluetooth audio driver to connect a paired headset or speaker, as a click in Windows' own list does: every audio
-/// endpoint named after the device leads to a driver filter that takes KSPROPERTY_ONESHOT_RECONNECT. Returns how many accepted;
-/// 0 for a device without audio (a mouse, a keyboard: those connect by themselves).
-unsafe fn reconnect_audio(name: &str) -> windows::core::Result<u32> {
+/// The friendly names of every audio endpoint ("Headphones (WH-1000XM5 Stereo)").
+fn audio_names() -> Vec<String> {
+    use windows::Win32::{Devices::FunctionDiscovery::PKEY_Device_FriendlyName, Media::Audio::*, System::Com::*};
+    // SAFETY: COM objects made and used on this thread.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(all) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return vec![] };
+        let Ok(ends) = all.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATEMASK_ALL)) else { return vec![] };
+        (0..ends.GetCount().unwrap_or(0)).filter_map(|i| Some(ends.Item(i).ok()?.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_Device_FriendlyName).ok()?.to_string())).collect()
+    }
+}
+
+/// DEVPKEY_Bluetooth_Battery: what Windows' own list shows as a device's charge.
+const BATTERY: windows_sys::Win32::Foundation::DEVPROPKEY = windows_sys::Win32::Foundation::DEVPROPKEY { fmtid: windows_sys::core::GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5), pid: 2 };
+
+/// (the device node's name, its charge) of every present device that reports one.
+fn batteries() -> Vec<(String, u8)> {
+    use windows_sys::Win32::Devices::{DeviceAndDriverInstallation::*, Properties::DEVPKEY_Device_FriendlyName};
+    let mut out = Vec::new();
+    // SAFETY: the set is destroyed once; properties are read into a local buffer of the size given.
+    unsafe {
+        let set = SetupDiGetClassDevsW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if set as isize == -1 {
+            return out;
+        }
+        let mut info: SP_DEVINFO_DATA = std::mem::zeroed();
+        info.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;
+        let mut i = 0;
+        while SetupDiEnumDeviceInfo(set, i, &mut info) != 0 {
+            i += 1;
+            let mut buf = [0u8; 512];
+            let mut read = |key: &windows_sys::Win32::Foundation::DEVPROPKEY| {
+                let (mut ty, mut n) = (0u32, 0u32);
+                (SetupDiGetDevicePropertyW(set, &info, key, &mut ty, buf.as_mut_ptr(), buf.len() as u32, &mut n, 0) != 0).then(|| buf[..(n as usize).min(buf.len())].to_vec())
+            };
+            let Some(&level) = read(&BATTERY).as_ref().and_then(|b| b.first()) else { continue };
+            let name: Vec<u16> = read(&DEVPKEY_Device_FriendlyName).unwrap_or_default().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+            out.push((String::from_utf16_lossy(&name), level));
+        }
+        SetupDiDestroyDeviceInfoList(set);
+    }
+    out
+}
+
+/// The charge of the device `name`: of the node of that name, else of its hands-free node (where a headset keeps it).
+fn level_of(nodes: &[(String, u8)], name: &str) -> Option<u8> {
+    let of = |hit: fn(&str) -> bool| nodes.iter().find(|(n, l)| *l <= 100 && n.strip_prefix(name).is_some_and(hit)).map(|n| n.1);
+    of(str::is_empty).or_else(|| of(|rest| rest.starts_with(" Hands-Free")))
+}
+
+/// Asks the Bluetooth audio driver to connect or disconnect a paired headset or speaker, as a click in Windows' own list does:
+/// every audio endpoint named after the device leads to a driver filter that takes KSPROPERTY_ONESHOT_RECONNECT or
+/// ..._DISCONNECT. Returns how many accepted; 0 for a device without audio (a mouse, a keyboard: those connect by themselves).
+unsafe fn audio_link(name: &str, connect: bool) -> windows::core::Result<u32> {
     use windows::{
         Win32::{
             Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
@@ -453,7 +514,7 @@ unsafe fn reconnect_audio(name: &str) -> windows::core::Result<u32> {
                 let mut property = KSIDENTIFIER::default();
                 property.Anonymous.Anonymous = KSIDENTIFIER_0_0 {
                     Set: GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d), // KSPROPSETID_BtAudio
-                    Id: 0,                                                        // KSPROPERTY_ONESHOT_RECONNECT
+                    Id: u32::from(!connect),                                      // KSPROPERTY_ONESHOT_RECONNECT, _DISCONNECT
                     Flags: 1,                                                     // KSPROPERTY_TYPE_GET
                 };
                 let mut got = 0;
@@ -465,17 +526,20 @@ unsafe fn reconnect_audio(name: &str) -> windows::core::Result<u32> {
     }
 }
 
-/// Connects a paired device that is in range (a click on it in Windows' own list does the same); the note says what came of it.
-pub fn connect(name: String, done: impl FnOnce() + Send + 'static) {
+/// Connects a paired device that is in range, or lets a connected one go (a click on it in Windows' own list does the
+/// same); the note says what came of it.
+pub fn connect(name: String, on: bool, done: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
-        // SAFETY: see `reconnect_audio`.
-        let msg = if unsafe { reconnect_audio(&name) }.unwrap_or(0) > 0 {
-            tf!("Подключаю «{}»…", "Connecting \"{}\"…", ja: "「{}」に接続しています…", pt: "Conectando \"{}\"…", zh: "正在连接“{}”…", name)
-        } else {
-            tf!("«{}» подключается сам, когда включён", "\"{}\" connects by itself when it is on", ja: "「{}」は電源が入っていると自動で接続されます", pt: "\"{}\" conecta sozinho quando está ligado", zh: "“{}”开启后会自行连接", name)
+        // SAFETY: see `audio_link`.
+        let taken = unsafe { audio_link(&name, on) }.unwrap_or(0) > 0;
+        let msg = match (on, taken) {
+            (true, true) => tf!("Подключаю «{}»…", "Connecting \"{}\"…", ja: "「{}」に接続しています…", pt: "Conectando \"{}\"…", zh: "正在连接“{}”…", name),
+            (true, false) => tf!("«{}» подключается сам, когда включён", "\"{}\" connects by itself when it is on", ja: "「{}」は電源が入っていると自動で接続されます", pt: "\"{}\" conecta sozinho quando está ligado", zh: "“{}”开启后会自行连接", name),
+            (false, true) => tf!("Отключаю «{}»…", "Disconnecting \"{}\"…", ja: "「{}」を切断しています…", pt: "Desconectando \"{}\"…", zh: "正在断开“{}”…", name),
+            (false, false) => tf!("Не удалось отключить «{}»", "Could not disconnect \"{}\"", ja: "「{}」を切断できませんでした", pt: "Não foi possível desconectar \"{}\"", zh: "无法断开“{}”", name),
         };
         with(|s| s.note = msg);
-        std::thread::sleep(Duration::from_secs(3)); // the link takes a moment: then the list says Connected
+        std::thread::sleep(Duration::from_secs(3)); // the link takes a moment: then the list says what it is now
         refresh(|| {});
         done();
     });
@@ -511,6 +575,16 @@ mod tests {
         assert!(!names_device("Speakers (Realtek Audio)", "WH-1000XM5"));
         assert!(!names_device("Speakers (Realtek Audio)", ""), "an empty name is in every text");
         assert!(!names_device("Speakers (Realtek Audio)", "  "));
+    }
+
+    #[test]
+    fn a_devices_charge_is_that_of_its_own_node_or_its_hands_free_one() {
+        let nodes = [("MX Master 3S".to_string(), 55), ("WH-1000XM5 Hands-Free AG".to_string(), 80), ("Buds Pro".to_string(), 30), ("Bad".to_string(), 255)];
+        assert_eq!(level_of(&nodes, "MX Master 3S"), Some(55));
+        assert_eq!(level_of(&nodes, "WH-1000XM5"), Some(80));
+        assert_eq!(level_of(&nodes, "MX Master"), None, "another device of a longer name");
+        assert_eq!(level_of(&nodes, "Buds"), None);
+        assert_eq!(level_of(&nodes, "Bad"), None, "not a percentage");
     }
 
     #[test]

@@ -220,7 +220,7 @@ impl Os for Demo {
         self.note("bt_scan");
         self.with(|s| {
             s.bt.scanning = true;
-            s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), connected: false }];
+            s.bt.nearby = vec![bt::Dev { id: "px".into(), name: "Pixel 8 Pro".into(), ..bt::Dev::default() }];
         });
     }
     fn bt_pair(&self, id: String, session: u32, _notify: bt::Notify) {
@@ -245,6 +245,10 @@ impl Os for Demo {
     fn bt_connect(&self, name: String, _done: Ping) {
         self.note(format!("bt_connect {name}"));
         self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = true));
+    }
+    fn bt_disconnect(&self, name: String, _done: Ping) {
+        self.note(format!("bt_disconnect {name}"));
+        self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = false));
     }
     fn bt_take_note(&self) -> Option<String> {
         None

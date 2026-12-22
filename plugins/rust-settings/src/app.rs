@@ -729,6 +729,7 @@ impl Settings {
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
                     Cmd::BtConnect(name) => o.bt_connect(name, ping()),
+                    Cmd::BtDisconnect(name) => o.bt_disconnect(name, ping()),
                     Cmd::NotifyApp(_) | Cmd::Uninstall(_) | Cmd::BtUnpair(_) | Cmd::SecRestore(..) => {}
                 }
             }
@@ -1083,9 +1084,10 @@ impl Settings {
             (Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_)), P_BODY) => Do::Toggle,
             (Row::Item(_, _, Cmd::NotifyApp(id)), p) if p >= P_ACT => Do::Cmd(Cmd::NotifyMode(id.clone(), (p - P_ACT) as usize)),
             (Row::Item(_, _, cmd @ (Cmd::PrivGo(_) | Cmd::OpenSecurity | Cmd::SecSettings | Cmd::SecPage)), P_BODY) => Do::Cmd(cmd.clone()),
-            // an unfolded device: "Connect" (when it is not connected) and then "Remove"
-            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.tone != crate::Tone::Good => Do::Cmd(Cmd::BtConnect(label.clone())),
-            (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), p) if p == P_ACT + Id::from(line.tone != crate::Tone::Good) => Do::Cmd(cmd.clone()),
+            // an unfolded device: "Connect" or "Disconnect" (when there is one) and then "Remove"
+            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.cur == Some(0) => Do::Cmd(Cmd::BtConnect(label.clone())),
+            (Row::Item(label, _, Cmd::BtUnpair(_)), P_ACT) if line.cur == Some(1) => Do::Cmd(Cmd::BtDisconnect(label.clone())),
+            (Row::Item(_, _, cmd @ Cmd::BtUnpair(_)), p) if p == P_ACT + Id::from(line.cur.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Upd(u), P_BODY) if matches!(u.mode, crate::wupage::UMode::Pick(_)) => Do::WuToggle(u.upd.id.clone(), !crate::wupage::selected(&u.upd)),
             (Row::Upd(u), P_CTL) if !u.upd.kb.is_empty() => Do::WuKb(u.upd.kb.clone()),
             (Row::Item(_, _, cmd @ (Cmd::WuUninstall | Cmd::WuAdvanced | Cmd::ExFolder)), P_BODY) => Do::Cmd(cmd.clone()),

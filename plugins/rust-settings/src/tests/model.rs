@@ -175,3 +175,18 @@ fn an_app_is_muted_by_the_button_of_its_line_and_dragging_its_slider_lets_it_be_
     press(&mut s, app, P_MUTE);
     assert_eq!(d.log().last().map(String::as_str), Some("audio_app_set_mute 101 false"));
 }
+
+#[test]
+fn a_connected_device_shows_its_charge_and_only_an_audio_one_can_be_let_go() {
+    let line = |key: &'static str| move |l: &Line| l.key == key;
+    let (mut s, d) = win("bt-paired");
+    let sub = |s: &Settings, key| s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == key).unwrap().sub.clone();
+    assert!(sub(&s, "bt:xm5").ends_with("80%") && sub(&s, "bt:mx").ends_with("55%"));
+    assert!(!sub(&s, "bt:k3").contains('%'), "not connected: no charge to show");
+    press(&mut s, line("bt:xm5"), P_ACT);
+    assert_eq!(d.log(), vec!["bt_disconnect WH-1000XM5"]);
+    // a mouse has nothing to let go: its first button is Remove, which asks twice
+    let (mut s, d) = win("bt-paired");
+    press(&mut s, line("bt:mx"), P_ACT);
+    assert!(d.log().is_empty() && s.armed.as_deref() == Some("bt:mx"));
+}

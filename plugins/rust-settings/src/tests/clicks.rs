@@ -332,7 +332,8 @@ fn a_destructive_row_needs_a_second_click_on_the_same_row() {
     let row = id(&s, |l| matches!(&l.row, Row::Item(_, _, Cmd::BtUnpair(_))), P_BODY_FOR_TEST);
     click(&mut s, row); // unfolds it
     s.number_lines();
-    let remove = id(&s, |l| matches!(&l.row, Row::Item(_, _, Cmd::BtUnpair(_))), P_ACT);
+    // the headset can be disconnected, so its "Remove" is the second button
+    let remove = id(&s, |l| matches!(&l.row, Row::Item(_, _, Cmd::BtUnpair(_))), P_ACT + 1);
     click(&mut s, remove);
     assert!(d.log().is_empty(), "first click arms");
     click(&mut s, remove);

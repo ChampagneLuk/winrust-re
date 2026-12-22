@@ -182,6 +182,8 @@ pub enum Cmd {
     BtUnpair(String),
     /// A paired device that is not connected: asks the Bluetooth audio driver to connect it (the argument is its name).
     BtConnect(String),
+    /// A connected audio device: asks the driver to let it go.
+    BtDisconnect(String),
     BtScan,
     Wallpaper,
     /// A notifying app of the Notifications page: a click unfolds its three ways.
