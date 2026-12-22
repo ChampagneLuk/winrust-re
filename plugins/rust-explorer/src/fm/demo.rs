@@ -20,9 +20,10 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 32] = [
+pub const STATES: [&str; 34] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
     "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts", "new-menu", "view-menu", "tab-tear",
+    "copying-queued", "close-ask",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -182,6 +183,8 @@ pub struct Fake {
     pub pins: Mutex<Vec<PathBuf>>,
     flags: Mutex<(bool, bool)>,
     pub job: Mutex<Option<JobView>>,
+    /// How many pastes wait for the job.
+    pub waiting: std::sync::atomic::AtomicUsize,
     /// Every call the window made on the machine, in order, as a line of text.
     pub calls: Mutex<Vec<String>>,
     era: AtomicU32,
@@ -201,7 +204,7 @@ pub struct Fake {
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), alt: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), waiting: 0.into(), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), alt: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
     }
 }
 
@@ -384,6 +387,16 @@ impl Backend for Fake {
 
     fn busy(&self) -> bool {
         self.job.lock().unwrap().is_some()
+    }
+
+    fn waiting(&self) -> usize {
+        self.waiting.load(Relaxed)
+    }
+
+    fn stop_jobs(&self) -> bool {
+        self.note("stop_jobs");
+        self.waiting.store(0, Relaxed);
+        self.busy()
     }
 
     fn tool(&self, _name: &str) -> bool {
@@ -571,7 +584,13 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
                 fm.rename_begin(i, &mut cx);
             }
         }
-        "copying" => {
+        "copying" | "copying-queued" | "close-ask" => {
+            if state != "copying" {
+                fake.waiting.store(2, Relaxed);
+            }
+            if state == "close-ask" {
+                fm.hook = Hook::CloseAsk;
+            }
             *fake.job.lock().unwrap() = Some(JobView { label: "Copying Temp".into(), frac: Some(0.46) });
             fm.job = fake.job.lock().unwrap().clone();
             fm.select_names(&["Projects".to_string()]);

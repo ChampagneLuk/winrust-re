@@ -230,6 +230,14 @@ pub trait Backend: Send + Sync {
     fn job(&self) -> Option<JobView>;
     /// A copy, packing or unpacking runs (only one at a time).
     fn busy(&self) -> bool;
+    /// How many pastes wait for the running job.
+    fn waiting(&self) -> usize {
+        0
+    }
+    /// The running job is asked to stop and the waiting pastes are dropped; true when the job now ends by itself (`WM_JOB` follows).
+    fn stop_jobs(&self) -> bool {
+        false
+    }
     /// An app of ours is installed ("photoview", "winrust-disk").
     fn tool(&self, name: &str) -> bool;
     /// The listing counter: a new listing makes what workers were asked for before stale.
@@ -411,6 +419,14 @@ impl Backend for Real {
 
     fn busy(&self) -> bool {
         crate::jobs::busy()
+    }
+
+    fn waiting(&self) -> usize {
+        crate::waiting()
+    }
+
+    fn stop_jobs(&self) -> bool {
+        crate::jobs::cancel()
     }
 
     fn tool(&self, name: &str) -> bool {

@@ -988,7 +988,12 @@ impl Fm {
     fn paint_status(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect) {
         c.fill(Rect::new(r.x, r.y, r.w, 1.0), 0.0, ink(0.05));
         let r = Rect::new(r.x, r.y + 1.0, r.w, r.h - 1.0); // the text and the job are centred under the hairline
-        let job = self.job.clone();
+        let mut job = self.job.clone();
+        let waiting = self.be.waiting();
+        if let Some(j) = job.as_mut().filter(|_| waiting > 0) {
+            j.label += "  \u{00B7}  ";
+            j.label += &tf!("и ещё {}", "and {} more", ja: "ほか {} 件", pt: "e mais {}", zh: "还有 {} 个", waiting);
+        }
         let mut right = r.x + r.w - 16.0;
         if let Some(j) = &job {
             // Cancel, the bar, the label

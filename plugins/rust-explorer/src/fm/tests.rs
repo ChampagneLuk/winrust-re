@@ -2567,3 +2567,56 @@ fn dropping_things_on_the_bins_own_list_does_nothing_and_a_deleted_folder_row_is
     // a place of the sidebar is a place for them (the record is not there in this made-up bin: nothing is asked)
     assert!(t.fm.drag_over(&own, 20.0, 210.0));
 }
+
+#[test]
+fn closing_while_a_copy_runs_asks_first_and_keep_copying_is_the_default() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    let close = |t: &mut T| {
+        let mut cx = t.cx(false);
+        let ok = t.fm.close(&mut cx);
+        t.settle(cx);
+        ok
+    };
+    let answer = |t: &mut T, choice: usize| {
+        let mut cx = t.cx(false);
+        t.fm.command(TAG_CLOSE, choice, &mut cx);
+        t.settle(cx);
+    };
+    assert!(close(&mut t) && t.dialog.is_none(), "nothing runs: the window just closes");
+    *t.fake.job.lock().unwrap() = Some(JobView { label: "Copying Temp".into(), frac: Some(0.4) });
+    t.fake.waiting.store(2, Relaxed);
+    assert!(!close(&mut t), "a copy runs: not yet");
+    let (tag, d) = t.dialog.take().expect("the question");
+    assert_eq!(tag, TAG_CLOSE);
+    assert!(d.danger && d.cancel == 0 && d.buttons.len() == 2, "Enter and Esc press the first button: keep copying");
+    assert!(d.text.contains("Copying Temp") && d.text.contains('2'), "what runs and how many wait: {}", d.text);
+    answer(&mut t, 0);
+    assert!(t.closed == 0 && t.calls().is_empty(), "keep copying: nothing is stopped");
+    // stop and close: the window waits for the job to end, then goes
+    assert!(!close(&mut t));
+    answer(&mut t, 1);
+    assert_eq!(t.calls(), ["stop_jobs"]);
+    assert_eq!(t.closed, 0, "the job still cleans up its half file");
+    let _turn = crate::jobs::TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *t.fake.job.lock().unwrap() = None;
+    let mut cx = t.cx(false);
+    t.fm.message(crate::WM_JOB, Box::into_raw(Box::new(None::<String>)) as usize, 0, &mut cx);
+    t.settle(cx);
+    assert_eq!(t.closed, 1);
+    assert!(close(&mut t));
+}
+
+#[test]
+fn closing_with_only_pastes_waiting_asks_too() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    t.fake.waiting.store(1, Relaxed);
+    let mut cx = t.cx(false);
+    assert!(!t.fm.close(&mut cx));
+    t.settle(cx);
+    let mut cx = t.cx(false);
+    t.fm.command(TAG_CLOSE, 1, &mut cx);
+    t.settle(cx);
+    assert_eq!(t.closed, 1, "nothing runs that would have to stop: the window goes at once");
+}
