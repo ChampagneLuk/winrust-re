@@ -186,7 +186,7 @@ pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
 /// Installed apps under the names Start shows, each with what opens it: the shortcuts of the two Start Menus, then the Store
 /// apps, which have none. Reading the Apps folder takes a while: never on the window's thread.
 pub fn apps() -> Vec<(String, String)> {
-    let roots: Vec<PathBuf> = ["ProgramData", "APPDATA"].iter().filter_map(|v| std::env::var_os(v)).map(|b| Path::new(&b).join(r"Microsoft\Windows\Start Menu\Programs")).collect();
+    let roots: Vec<PathBuf> = ["ProgramData", "APPDATA"].iter().filter_map(std::env::var_os).map(|b| Path::new(&b).join(r"Microsoft\Windows\Start Menu\Programs")).collect();
     let mut apps = shortcuts(&roots);
     let names: std::collections::HashSet<String> = apps.iter().map(|a| a.0.to_lowercase()).collect();
     // a Store app's id is `Family!App`; the rest the folder lists are programs with shortcuts, documents and web links
