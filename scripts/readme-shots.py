@@ -40,9 +40,18 @@ RENDERS = [
     ("bar-settings", "topbar.exe", ["settings:main", "floating"], "--render-panel"),
     # the screenshot picker over its made-up desktop
     ("shot", "topbar.exe", ["shot"], "--render-panel"),
+    # whole screens on one of the demo's wallpapers ({wall}: dark and light): the Win+V card, the calendar with made-up events next
+    # to the clock, the screenshot settings, and the glass dock under its own settings page (`whole` comes before `dock`)
+    ("clipboard", "topbar.exe", ["clipboard", "state=three", "floating", "whole", "wall={wall}", "width=960", "height=600", "apps=5"], "--render-panel"),
+    ("calendar", "topbar.exe", ["calendar", "cal=on", "notes=empty", "floating", "whole", "wall={wall}", "width=1280", "height=800"], "--render-panel"),
+    ("shot-settings", "topbar.exe", ["settings:shot", "floating", "whole", "wall={wall}", "width=1440", "height=900"], "--render-panel"),
+    ("glass", "topbar.exe", ["settings:glass", "whole", "dock", "glass", "gl=on", "wall=sea"], "--render-panel"),
     # blocks on the left, htop taking the right-hand pane of a split
     ("term-split", "rs-term.exe", ["state=split-live"], "--render"),
     ("explorer-images", "rust-explorer.exe", ["state=images"], "--render"),
+    # search results with the chips that pick the folder, its drive or the whole PC
+    ("explorer-search", "rust-explorer.exe", ["state=search"], "--render"),
+    ("settings-security", "rust-settings.exe", ["state=security"], "--render"),
     ("settings-bt-pair", "rust-settings.exe", ["state=bt-pair-compare"], "--render"),
     ("tm-processes", "rtaskmgr-win32.exe", ["state=processes"], "--render"),
     ("tm-speed", "rtaskmgr-win32.exe", ["state=speed"], "--render"),
@@ -62,6 +71,8 @@ WINDOWS = {
     "terminal": "term-split",
     "explorer": "explorer-images",
     "settings": "settings-bt-pair",
+    "explorer-search": "explorer-search",
+    "security": "settings-security",
     "taskmgr": "tm-processes",
     "taskmgr-speed": "tm-speed",
     "disk": "disk-drive-map",
@@ -73,11 +84,16 @@ WINDOWS = {
 }
 
 
+# feature pictures that are the whole screen of a frame (the picture's name is the render's)
+SCREENS = ("clipboard", "calendar", "shot-settings", "glass")
+
+
 def render_all(bin_dir: Path, shots: Path):
     for name, exe, args, flag in RENDERS:
         for sfx, extra in (("", []), ("-light", ["light"])):
             out = shots / f"{name}{sfx}.png"
-            subprocess.run([str(bin_dir / exe), flag, str(out), *args, f"scale={SCALE}", *extra], check=True)
+            at = [x.replace("{wall}", "sea" if sfx else "main") for x in args]
+            subprocess.run([str(bin_dir / exe), flag, str(out), *at, f"scale={SCALE}", *extra], check=True)
             if not out.is_file():
                 raise SystemExit(f"{exe} drew nothing for {name}{sfx}")
 
@@ -215,10 +231,10 @@ def start(shots: Path, out: Path, light: bool):
     save(feature(rounded(crop, RADIUS), light), out, f"start{sfx}", FEATURE_W)
 
 
-def capture(shots: Path, out: Path, light: bool):
-    """The screenshot picker over its made-up desktop: the whole screen."""
+def screen(shots: Path, out: Path, light: bool, render: str, name: str):
+    """A frame that is a whole made-up screen."""
     sfx = "-light" if light else ""
-    save(feature(rounded(Image.open(shots / f"shot{sfx}.png"), RADIUS), light), out, f"capture{sfx}", FEATURE_W)
+    save(feature(rounded(Image.open(shots / f"{render}{sfx}.png"), RADIUS), light), out, f"{name}{sfx}", FEATURE_W)
 
 
 def corner(shots: Path, out: Path, light: bool, render: str, name: str, right: bool, panel_radius: int):
@@ -259,7 +275,9 @@ def main():
             start(shots, a.out, light)
             corner(shots, a.out, light, "bar-settings", "bar", right=False, panel_radius=PANEL_RADIUS)
             corner(shots, a.out, light, "quick-drag", "quick", right=True, panel_radius=PANEL_RADIUS)
-            capture(shots, a.out, light)
+            screen(shots, a.out, light, "shot", "capture")
+            for name in SCREENS:
+                screen(shots, a.out, light, name, name)
             sfx = "-light" if light else ""
             for name, src in WINDOWS.items():
                 save(feature(cut_window(shots / f"{src}{sfx}.png"), light), a.out, f"{name}{sfx}", FEATURE_W)

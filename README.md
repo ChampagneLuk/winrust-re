@@ -59,7 +59,7 @@ Press Win and Start fills the screen: your desktops along the top, a search for 
 
 ### A bar your way
 
-Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out. An optional Dynamic Island shows what is playing, the clock and your next reminder, and beside a maximized window it folds to a thin line.
+Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out. An optional Dynamic Island shows what is playing, the clock and your next reminder, and beside a maximized window it folds to a thin line. Apps that do not fit get smaller icons, then go under "+N"; drop files on an app's button to open them in it.
 
 [Source →](plugins/topbar)
 
@@ -71,15 +71,57 @@ Pick Classic, Floating or Dock, on the bottom, left or right edge of every monit
 <tr>
 <td width="50%" valign="middle">
 
+### A glass bar
+
+Switch it on and the desktop shows through the bar, blurred: three densities, four icon sizes on the dock, icons that rise under the pointer, a search field if you want one. It turns solid in a remote session, with Windows' transparency off and, if you like, on battery.
+
+[Source →](plugins/topbar/src/glass.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="The bar's Glass and icons page over a glass dock on a sea wallpaper: the glass switch, density, tint, lit edge and the size of the icons on the dock"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Quick settings
 
-Wi-Fi, Bluetooth, night light, sound, what is playing and the battery are one click away on the bar. Drag a tile to where you want it; the panel remembers the order.
+Wi-Fi, Bluetooth, night light, sound, what is playing and the battery are one click away on the bar. Drag a tile to where you want it; the panel remembers the order. There is a VPN tile where there is a VPN, night light strengths and the volume mixer.
 
 [Source →](plugins/topbar/src/ui/quick_popup.rs)
 
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/quick-light.webp"><img src="docs/screenshots/quick.webp" width="100%" alt="Quick settings above the right end of the bar, with the Dark style tile lifted and carried towards the second slot while the other tiles dim"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Calendars next to the clock
+
+Paste the iCal address of a Google, iCloud or Outlook calendar, or any .ics feed, and the day's events stand beside your reminders. Read only; the addresses are kept encrypted on your PC.
+
+[Source →](plugins/topbar/src/calendars.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/calendar-light.webp"><img src="docs/screenshots/calendar.webp" width="100%" alt="The calendar panel over the clock: a month with marks on the days, today's events from a work and a family calendar, and a field to add a reminder"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Clipboard history
+
+Without Explorer as the shell, Win+V opens up to 25 texts, links, code and pictures. Pin what you want to keep, paste with a click. It stays in memory, and copies that a program marks as private are skipped.
+
+[Source →](plugins/topbar/src/ui/clip_panel.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/clipboard-light.webp"><img src="docs/screenshots/clipboard.webp" width="100%" alt="The clipboard card with three entries: a link, a picture of 1920 by 1080 and a note, and a Clear all button"></picture>
 </td>
 </tr>
 <tr>
@@ -101,7 +143,7 @@ Each command comes back as a block with its folder, branch, exit status and a "D
 
 ### File manager
 
-Browse in tabs with a preview pane, open a .zip like a folder, and copy thousands of small files about seven times faster than Explorer's engine. It can draw your desktop too.
+Browse in tabs with a preview pane, open a .zip like a folder, and copy thousands of small files about seven times faster than Explorer's engine. A rename, copy or move does not take another file's place unasked. It can draw your desktop too.
 
 [Numbers →](#numbers)
 
@@ -113,9 +155,23 @@ Browse in tabs with a preview pane, open a .zip like a folder, and copy thousand
 <tr>
 <td width="50%" valign="middle">
 
+### Search and undo
+
+Search runs in the background, takes * and ?, and looks in this folder, its drive or the whole PC. Ctrl+Z and Ctrl+Y undo and redo renames, moves, copies and deletes to the Recycle Bin.
+
+[Source →](plugins/rust-explorer)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-search-light.webp"><img src="docs/screenshots/explorer-search.webp" width="100%" alt="Search results in the file manager with the This folder, Drive C: and This PC chips above them"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Settings
 
-Change resolution, scale and HDR, switch sound devices, join Wi-Fi and pair Bluetooth, comparing the code before anything connects. A display change goes back after 15 seconds unless you keep it.
+Change resolution, scale, brightness and HDR, switch sound devices and set each app's loudness, join Wi-Fi and pair Bluetooth, comparing the code before anything connects. A change of resolution or scale goes back after 15 seconds unless you keep it.
 
 [Source →](plugins/rust-settings)
 
@@ -127,9 +183,23 @@ Change resolution, scale and HDR, switch sound devices, join Wi-Fi and pair Blue
 <tr>
 <td width="50%" valign="middle">
 
+### Security at a glance
+
+What Windows Security reports, Defender's quick, full and folder scans, the threat history and restore from quarantine. The page never turns protection off.
+
+[Source →](plugins/rust-settings/src/security.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/security-light.webp"><img src="docs/screenshots/security.webp" width="100%" alt="The Security page of Settings: Protected, antivirus, firewall and real-time protection on, and buttons for quick, full and folder scans"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Task Manager
 
-See processes grouped by app with CPU, memory, disk, network and GPU, end a whole tree, and find which startup app slowed your boot, and by how much. Ctrl+Shift+Esc opens it. A priority rule makes a program start at the priority you set, every time.
+See processes grouped by app with CPU, memory, disk, network and GPU, end a whole tree, and find which startup app slowed your boot, and by how much. Programs with a window come first, and the list keeps its order while the pointer is over it. Ctrl+Shift+Esc opens it. A priority rule makes a program start at the priority you set, every time.
 
 [Source →](plugins/rtaskmgr-win32)
 
@@ -178,6 +248,20 @@ Press Win+Shift+S to snip a region, a window or the whole screen, or Win+Shift+R
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="The screenshot picker over a dimmed desktop: a selected region with its size, the Region, Window and Full screen choices at the top, and Copy and Done next to the selection"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Screenshots your way
+
+Choose the key, the clipboard, a file or both, the folder, a name template and PNG, JPG or WebP. Uploading to a server of your own is possible and off by default.
+
+[Source →](plugins/topbar/src/ui/settings_panel/shot_page.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shot-settings-light.webp"><img src="docs/screenshots/shot-settings.webp" width="100%" alt="The Screenshots page of the bar's settings: the screenshot key, where the picture goes, the folder and the name template"></picture>
 </td>
 </tr>
 <tr>
@@ -263,15 +347,15 @@ Switch on the programs you want, with a live preview of each, in one of five lan
 
 **Also in the box:**
 
-- **Search in milliseconds**: Alt+Space searches every NTFS drive from its master file table, kept current through the change journal. Pin a result from its right-click menu and it comes first; Settings has a Search page for the folders to skip. Among equal matches, what you open from search more often comes first. Type `text:phrase *.rs C:\folder` to search inside files (plain text, PDF and Office documents; the extensions and the folder are optional): nothing is indexed in the background, so the first search reads the files and can take a while.
+- **Search in milliseconds**: Alt+Space searches every NTFS drive from its master file table, kept current through the change journal. Pin a result from its right-click menu and it comes first; Settings has a Search page for the folders to skip. Among equal matches, what you open from search more often comes first. `*.mp3` finds by extension, and Win+R starts an app by its name. Type `text:phrase *.rs C:\folder` to search inside files (plain text, PDF and Office documents; the extensions and the folder are optional): nothing is indexed in the background, so the first search reads the files and can take a while.
 - **Notifications and the calendar**: a notification centre above the calendar for WinRust's own notices and the tray icons' balloons, with Do not disturb. Add a reminder to any day of the calendar and the bar tells you when it is due.
-- **On the bar**: marks under running apps, a colour per app; badges programs put on their icons, Discord's unread count and a dot when an app asks for attention; the network's speed beside the load, with a card of details.
+- **On the bar**: marks under running apps, a colour per app; badges programs put on their icons, Discord's unread count and a dot when an app asks for attention; the network's speed and, if you switch it on, the GPU beside the load, each with a card of details.
 - **Emoji and symbols**: Win+. or Win+; opens a picker with skin tones, symbols, search and recent picks, and inserts into the window you were typing in, with no Explorer needed.
-- **Windows at hand**: Task view with every window as a live picture, Alt+Tab, jump lists and previews on the bar's buttons, Win+X, Win+1..9, and Win+V clipboard history when Explorer is not the shell.
-- **Keys of our own**: Ctrl+Alt+T opens the Terminal (so does "Open in Terminal" in the file manager), Ctrl+Alt+W tiles the open windows.
-- **Your look**: Light, Dark or Auto, five accents or any colour, the bar's opacity and size, auto-hide, templates that save a whole look, animations full, reduced or off, and five languages switched live.
+- **Windows at hand**: Task view with every window as a live picture, Alt+Tab, jump lists and previews on the bar's buttons, Win+X, Win+1..9, and without Explorer Win+arrows, Win+M and Win+Home. Dragging a window to a screen edge or corner shows where it will land.
+- **Keys of our own**: Ctrl+Alt+T opens the Terminal (so does "Open in Terminal" in the file manager), Ctrl+Alt+W tiles the open windows, ` in the file manager opens a terminal in that folder, and without Explorer three fingers on a touchpad open search, show the desktop or switch windows.
+- **Your look**: Light, Dark or Auto, five accents or any colour, the bar's opacity and size, auto-hide, templates that save a whole look, animations full, reduced or off, five languages switched live, and icons of our own for every program and for Windows' tools on the bar.
 - **Signed updates**: a scheduled task checks this repository's releases, verifies an ed25519-signed manifest and every file's SHA-256, and never installs an older build.
-- **A shell without Explorer**: rs-shell keeps the session (desktop, autostart, sign-in) and reshell keeps Win+D, Win+E and Win+I working and brings the taskbar back if the bar ever dies.
+- **A shell without Explorer**: rs-shell keeps the session (desktop, autostart, sign-in) and reshell keeps Win+D, Win+E and Win+I working and, if the bar ever crashes, brings the taskbar back and starts the bar again.
 - **Clean-up tools**: rs-du clears caches into a 30-day quarantine; on the command line, debloat turns off telemetry, Copilot, Recall and ads (reversible) and purge removes the bundled Store apps (irreversible, it lists first).
 
 ---
@@ -352,8 +436,8 @@ One machine (Windows 11, Ryzen laptop, NTFS SSD); orders of magnitude, not lab r
 | Copy 5,000 small files, ~160 MB (own copier vs IFileOperation) | 16.3 s | 2.3 s | **7× faster** |
 | Pack the same files into a ZIP (vs `Compress-Archive`) | 48.4 s | 0.75 s | **64× faster** |
 | Copy one 1 GB file | 0.58 s | 0.60 s | the same |
-| File manager exe | 3,280 KB (explorer.exe) | 1,870 KB | 43% smaller |
-| Task Manager exe | 5,791 KB (Taskmgr.exe) | 1,718 KB | 70% smaller |
+| File manager exe | 3,280 KB (explorer.exe) | 2,440 KB | 26% smaller |
+| Task Manager exe | 5,791 KB (Taskmgr.exe) | 1,985 KB | 66% smaller |
 
 The search reads a ready-made MFT index (about 50 MB of memory) while `dir` walks the disk. The copier and ZIP figures come from `cargo test -p rust-explorer --release bench -- --ignored`.
 
@@ -369,7 +453,7 @@ plugins/      one crate per program: topbar, rust-explorer, rs-shell, rust-setti
               videoview, rust-term, rust-search (own workspace), rs-du, debloat, purge,
               rs-notepad, rs-calc, rs-events, rs-devices, rs-regedit, rs-diskmgmt, rs-mmc (the Windows tools)
 ReShell/      reshell: desktop hotkeys and the bar's watchdog
-scripts/      build, update one plugin, release, the README pictures
+scripts/      build, update one plugin, release, the icons, the README pictures
 ```
 
 ### Build
@@ -410,7 +494,7 @@ Adding a plugin: a crate in `plugins/`, a line in `payload.txt`, an install/unin
 
 ## Credits
 
-WinRust RE is a fork of [WinRust by Lemxy](https://github.com/Lemxy/WinRust). The installer's foundations, rust-search, the file copier and much of the system work come from that project and its [contributors](CONTRIBUTORS.md). Bugs and ideas for WinRust RE go to [our issues](https://github.com/limeflash/winrust-re/issues).
+WinRust RE is a fork of [WinRust](https://github.com/HuhDept/WinRust) by Lemxy and HuhDept. The installer's foundations, rust-search, the file copier and much of the system work come from that project and its [contributors](CONTRIBUTORS.md). Bugs and ideas for WinRust RE go to [our issues](https://github.com/limeflash/winrust-re/issues).
 
 ## License
 

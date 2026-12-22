@@ -59,7 +59,7 @@
 
 ### 随心的任务栏
 
-选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。可选的灵动岛会显示正在播放的内容、时钟和下一个提醒，在最大化窗口旁则收成一条细线。
+选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。可选的灵动岛会显示正在播放的内容、时钟和下一个提醒，在最大化窗口旁则收成一条细线。放不下的应用图标会变小，再放不下就收进“+N”；把文件拖到应用按钮上即可用它打开。
 
 [源码 →](plugins/topbar)
 
@@ -71,15 +71,57 @@
 <tr>
 <td width="50%" valign="middle">
 
+### 玻璃任务栏
+
+打开后，桌面会模糊地透过任务栏显现：三种浓度，停靠栏图标四种尺寸，图标在指针下抬起，还可以要一个搜索框。在远程会话中、Windows 透明效果关闭时，以及按你的设置在使用电池时，它会变为不透明。
+
+[源码 →](plugins/topbar/src/glass.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="海景壁纸上的玻璃停靠栏和上方的 Glass and icons 页面：玻璃开关、浓度、色调、发光边缘和停靠栏图标大小"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 快速设置
 
-Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任务栏上点一下就到。把磁贴拖到你想要的位置，面板会记住顺序。
+Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任务栏上点一下就到。把磁贴拖到你想要的位置，面板会记住顺序。有 VPN 时会出现 VPN 磁贴，还有夜间模式强度和音量合成器。
 
 [源码 →](plugins/topbar/src/ui/quick_popup.rs)
 
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/quick-light.webp"><img src="docs/screenshots/quick.webp" width="100%" alt="任务栏右端上方的快速设置：Dark style 磁贴被拿起、拖向第二个位置，其余磁贴变暗"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 时钟旁的日历
+
+粘贴 Google、iCloud 或 Outlook 日历的 iCal 地址，或任意 .ics 订阅，当天的日程就排在提醒旁边。只读；地址在你的电脑上加密保存。
+
+[源码 →](plugins/topbar/src/calendars.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/calendar-light.webp"><img src="docs/screenshots/calendar.webp" width="100%" alt="时钟上方的日历面板：带标记的月份、来自工作和家庭日历的今日日程，以及添加提醒的输入框"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 剪贴板历史
+
+资源管理器不是外壳时，按 Win+V 打开最多 25 条文本、链接、代码和图片。要保留的可以固定，点一下即粘贴。内容只存在内存中，程序标记为私密的复制不会记录。
+
+[源码 →](plugins/topbar/src/ui/clip_panel.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/clipboard-light.webp"><img src="docs/screenshots/clipboard.webp" width="100%" alt="剪贴板卡片中的三条内容：一个链接、一张 1920×1080 的图片和一条备注，以及 Clear all 按钮"></picture>
 </td>
 </tr>
 <tr>
@@ -101,7 +143,7 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 
 ### 文件管理器
 
-用标签页和预览窗格浏览，像打开文件夹一样打开 .zip，复制成千上万个小文件的速度约为资源管理器引擎的七倍。它还能绘制你的桌面。
+用标签页和预览窗格浏览，像打开文件夹一样打开 .zip，复制成千上万个小文件的速度约为资源管理器引擎的七倍。重命名、复制和移动不会不经询问就顶替另一个文件。它还能绘制你的桌面。
 
 [性能数据 →](#性能数据)
 
@@ -113,9 +155,23 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 <tr>
 <td width="50%" valign="middle">
 
+### 搜索与撤销
+
+搜索在后台进行，支持 * 和 ?，范围可选当前文件夹、所在驱动器或整台电脑。Ctrl+Z 和 Ctrl+Y 撤销和重做重命名、移动、复制以及删除到回收站。
+
+[源码 →](plugins/rust-explorer)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-search-light.webp"><img src="docs/screenshots/explorer-search.webp" width="100%" alt="文件管理器中的搜索结果，上方是 This folder、Drive C: 和 This PC 三个范围"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 设置
 
-调整分辨率、缩放和 HDR，切换声音设备，连接 Wi-Fi，配对蓝牙时先核对配对码再连接。显示设置的更改如果不确认，15 秒后会自动恢复。
+调整分辨率、缩放、亮度和 HDR，切换声音设备并设置每个应用的音量，连接 Wi-Fi，配对蓝牙时先核对配对码再连接。分辨率或缩放的更改如果不确认，15 秒后会自动恢复。
 
 [源码 →](plugins/rust-settings)
 
@@ -127,9 +183,23 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 <tr>
 <td width="50%" valign="middle">
 
+### 一页看安全
+
+Windows 安全中心报告的状态、Defender 的快速、完整和文件夹扫描、威胁历史和从隔离区还原。这个页面从不关闭防护。
+
+[源码 →](plugins/rust-settings/src/security.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/security-light.webp"><img src="docs/screenshots/security.webp" width="100%" alt="设置中的 Security 页面：Protected，杀毒、防火墙和实时防护均已开启，以及快速、完整和文件夹扫描按钮"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 任务管理器
 
-按应用分组查看进程的 CPU、内存、磁盘、网络和 GPU，一次结束整个进程树，还能找出哪个启动项拖慢了开机、拖慢了多久。按 Ctrl+Shift+Esc 打开。优先级规则能让某个程序每次都以你设定的优先级启动。
+按应用分组查看进程的 CPU、内存、磁盘、网络和 GPU，一次结束整个进程树，还能找出哪个启动项拖慢了开机、拖慢了多久。有窗口的程序排在前面，指针停在列表上时顺序保持不变。按 Ctrl+Shift+Esc 打开。优先级规则能让某个程序每次都以你设定的优先级启动。
 
 [源码 →](plugins/rtaskmgr-win32)
 
@@ -178,6 +248,20 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="变暗桌面上的截图选择器：选中的区域及其尺寸，顶部有 Region、Window、Full screen 选项，选区旁有 Copy 和 Done"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 按你的方式截图
+
+选择按键、剪贴板、文件或两者、文件夹、文件名模板以及 PNG、JPG 或 WebP。可以上传到你自己的服务器，默认关闭。
+
+[源码 →](plugins/topbar/src/ui/settings_panel/shot_page.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shot-settings-light.webp"><img src="docs/screenshots/shot-settings.webp" width="100%" alt="任务栏设置中的 Screenshots 页面：截图键、保存位置、文件夹和文件名模板"></picture>
 </td>
 </tr>
 <tr>
@@ -263,15 +347,15 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 
 **还包括：**
 
-- **毫秒级搜索**：Alt+Space 直接从主文件表搜索所有 NTFS 驱动器，并通过更改日志保持最新。在右键菜单里固定一个结果，它就排在最前；设置里的 Search 页可以列出要跳过的文件夹。
+- **毫秒级搜索**：Alt+Space 直接从主文件表搜索所有 NTFS 驱动器，并通过更改日志保持最新。在右键菜单里固定一个结果，它就排在最前；设置里的 Search 页可以列出要跳过的文件夹。`*.mp3` 按扩展名查找，Win+R 可以按名称启动应用。
 - **通知与日历**：日历上方的通知中心，显示 WinRust 自己的通知和托盘图标的气泡提示，并有免打扰模式。可以给日历上的任何一天添加提醒，到点时任务栏会通知你。
-- **任务栏上**：运行中应用下方的标记（每个应用一种颜色）、程序加在图标上的角标、Discord 的未读数、应用请求注意时的小圆点，以及负载旁边的网速（带详情卡片）。
+- **任务栏上**：运行中应用下方的标记（每个应用一种颜色）、程序加在图标上的角标、Discord 的未读数、应用请求注意时的小圆点，以及负载旁边的网速和（开启后）GPU，各带详情卡片。
 - **表情和符号**：Win+. 或 Win+; 打开选择器，有肤色、符号、搜索和最近使用，并插入你正在输入的窗口，不需要资源管理器。
-- **窗口触手可及**：任务视图把每个窗口显示为实时画面，Alt+Tab，任务栏按钮上的跳转列表和预览，Win+X，Win+1..9，资源管理器不是外壳时还有 Win+V 剪贴板历史。
-- **我们自己的快捷键**：Ctrl+Alt+T 打开终端（文件管理器里的"在终端中打开"也一样），Ctrl+Alt+W 平铺打开的窗口。
-- **你的外观**：浅色、深色或自动，五种强调色或任意颜色，任务栏的不透明度和大小，自动隐藏，保存整套外观的模板，动画完整、减弱或关闭，五种语言即时切换。
+- **窗口触手可及**：任务视图把每个窗口显示为实时画面，Alt+Tab，任务栏按钮上的跳转列表和预览，Win+X，Win+1..9，没有资源管理器时还有 Win+方向键、Win+M 和 Win+Home。把窗口拖到屏幕边缘或角落时，会显示它将停在哪里。
+- **我们自己的快捷键**：Ctrl+Alt+T 打开终端（文件管理器里的"在终端中打开"也一样），Ctrl+Alt+W 平铺打开的窗口，在文件管理器中按 ` 在当前文件夹打开终端，没有资源管理器时，触控板三指可以打开搜索、显示桌面或切换窗口。
+- **你的外观**：浅色、深色或自动，五种强调色或任意颜色，任务栏的不透明度和大小，自动隐藏，保存整套外观的模板，动画完整、减弱或关闭，五种语言即时切换，每个程序和任务栏上的 Windows 工具都有我们自己的图标。
 - **签名更新**：计划任务检查本仓库的发布版本，验证 ed25519 签名的清单和每个文件的 SHA-256，绝不安装更旧的版本。
-- **不需要资源管理器的外壳**：rs-shell 维持会话（桌面、自启动、登录），reshell 让 Win+D、Win+E 和 Win+I 照常工作，并在任务栏崩溃时恢复系统任务栏。
+- **不需要资源管理器的外壳**：rs-shell 维持会话（桌面、自启动、登录），reshell 让 Win+D、Win+E 和 Win+I 照常工作，并在任务栏崩溃时恢复系统任务栏，再重新启动任务栏。
 - **清理工具**：rs-du 清理缓存并隔离 30 天；在命令行中，debloat 关闭遥测、Copilot、Recall 和广告（可撤销），purge 删除预装的 Store 应用（不可撤销，会先列出）。
 
 ---
@@ -352,8 +436,8 @@ flowchart LR
 | 复制 5,000 个小文件，约 160 MB（自研复制器对比 IFileOperation） | 16.3 s | 2.3 s | **快 7 倍** |
 | 把同样的文件打包成 ZIP（对比 `Compress-Archive`） | 48.4 s | 0.75 s | **快 64 倍** |
 | 复制一个 1 GB 的文件 | 0.58 s | 0.60 s | 相同 |
-| 文件管理器 exe | 3,280 KB（explorer.exe） | 1,870 KB | 小 43% |
-| 任务管理器 exe | 5,791 KB（Taskmgr.exe） | 1,718 KB | 小 70% |
+| 文件管理器 exe | 3,280 KB（explorer.exe） | 2,440 KB | 小 26% |
+| 任务管理器 exe | 5,791 KB（Taskmgr.exe） | 1,985 KB | 小 66% |
 
 搜索读取现成的 MFT 索引（约 50 MB 内存），而 `dir` 要遍历磁盘。复制和 ZIP 的数据来自 `cargo test -p rust-explorer --release bench -- --ignored`。
 
@@ -369,7 +453,7 @@ plugins/      每个程序一个 crate：topbar、rust-explorer、rs-shell、rus
               videoview、rust-term、rust-search（独立 workspace）、rs-du、debloat、purge、
               rs-notepad、rs-calc、rs-events、rs-devices、rs-regedit、rs-diskmgmt、rs-mmc（Windows 工具）
 ReShell/      reshell：桌面快捷键和任务栏看门狗
-scripts/      构建、更新单个插件、发布、README 图片
+scripts/      构建、更新单个插件、发布、图标、README 图片
 ```
 
 ### 构建
@@ -410,7 +494,7 @@ plugin-launcher autoupdate on|off            (自动更新的开关)
 
 ## 致谢
 
-WinRust RE 是 [Lemxy 的 WinRust](https://github.com/Lemxy/WinRust) 的分支。安装程序的基础、rust-search、文件复制器以及大部分系统层面的工作来自该项目及其[贡献者](CONTRIBUTORS.md)。WinRust RE 的问题和想法请提交到[我们的 issues](https://github.com/limeflash/winrust-re/issues)。
+WinRust RE 是 Lemxy 和 HuhDept 的 [WinRust](https://github.com/HuhDept/WinRust) 的分支。安装程序的基础、rust-search、文件复制器以及大部分系统层面的工作来自该项目及其[贡献者](CONTRIBUTORS.md)。WinRust RE 的问题和想法请提交到[我们的 issues](https://github.com/limeflash/winrust-re/issues)。
 
 ## 许可证
 

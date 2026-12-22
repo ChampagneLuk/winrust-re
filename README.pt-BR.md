@@ -59,7 +59,7 @@ Aperte Win e o Iniciar ocupa a tela: suas áreas de trabalho no topo, uma busca 
 
 ### Uma barra do seu jeito
 
-Escolha Classic, Floating ou Dock, na borda de baixo, da esquerda ou da direita de cada monitor, e arraste os fixados para reordenar. Sobre um vídeo em tela cheia, pare o ponteiro na borda e ela aparece. Uma Dynamic Island opcional mostra o que está tocando, o relógio e o próximo lembrete, e ao lado de uma janela maximizada ela se recolhe numa linha fina.
+Escolha Classic, Floating ou Dock, na borda de baixo, da esquerda ou da direita de cada monitor, e arraste os fixados para reordenar. Sobre um vídeo em tela cheia, pare o ponteiro na borda e ela aparece. Uma Dynamic Island opcional mostra o que está tocando, o relógio e o próximo lembrete, e ao lado de uma janela maximizada ela se recolhe numa linha fina. Apps que não cabem ganham ícones menores e depois vão para o "+N"; solte arquivos no botão de um app para abri-los nele.
 
 [Código →](plugins/topbar)
 
@@ -71,15 +71,57 @@ Escolha Classic, Floating ou Dock, na borda de baixo, da esquerda ou da direita 
 <tr>
 <td width="50%" valign="middle">
 
+### Uma barra de vidro
+
+Ligue e a área de trabalho aparece desfocada através da barra: três densidades, quatro tamanhos de ícone no dock, ícones que sobem sob o ponteiro e, se quiser, um campo de busca. Ela fica sólida numa sessão remota, com a transparência do Windows desligada e, se preferir, na bateria.
+
+[Código →](plugins/topbar/src/glass.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="A página Glass and icons sobre um dock de vidro num papel de parede de mar: a chave do vidro, densidade, tom, borda iluminada e o tamanho dos ícones do dock"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Configurações rápidas
 
-Wi-Fi, Bluetooth, luz noturna, som, o que está tocando e a bateria ficam a um clique na barra. Arraste um bloco para onde quiser; o painel lembra a ordem.
+Wi-Fi, Bluetooth, luz noturna, som, o que está tocando e a bateria ficam a um clique na barra. Arraste um bloco para onde quiser; o painel lembra a ordem. Há um bloco de VPN onde existe VPN, a intensidade da luz noturna e o mixer de volume.
 
 [Código →](plugins/topbar/src/ui/quick_popup.rs)
 
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/quick-light.webp"><img src="docs/screenshots/quick.webp" width="100%" alt="Configurações rápidas sobre a ponta direita da barra, com o bloco Dark style levantado e levado à segunda posição enquanto os outros escurecem"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Calendários ao lado do relógio
+
+Cole o endereço iCal de um calendário do Google, iCloud ou Outlook, ou qualquer feed .ics, e os eventos do dia ficam ao lado dos lembretes. Só leitura; os endereços ficam criptografados no seu PC.
+
+[Código →](plugins/topbar/src/calendars.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/calendar-light.webp"><img src="docs/screenshots/calendar.webp" width="100%" alt="O painel do calendário sobre o relógio: um mês com marcas nos dias, os eventos de hoje de um calendário de trabalho e de um de família e um campo para lembrete"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Histórico da área de transferência
+
+Sem o Explorer como shell, Win+V abre até 25 textos, links, códigos e imagens. Fixe o que quiser guardar e cole com um clique. Tudo fica na memória, e cópias que um programa marca como privadas são ignoradas.
+
+[Código →](plugins/topbar/src/ui/clip_panel.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/clipboard-light.webp"><img src="docs/screenshots/clipboard.webp" width="100%" alt="O cartão da área de transferência com três itens: um link, uma imagem de 1920 por 1080 e uma nota, e o botão Clear all"></picture>
 </td>
 </tr>
 <tr>
@@ -101,7 +143,7 @@ Cada comando volta como um bloco com a pasta, o branch, o código de saída e um
 
 ### Gerenciador de arquivos
 
-Navegue em abas com painel de visualização, abra um .zip como pasta e copie milhares de arquivos pequenos cerca de sete vezes mais rápido que o motor do Explorer. Ele também pode desenhar a sua área de trabalho.
+Navegue em abas com painel de visualização, abra um .zip como pasta e copie milhares de arquivos pequenos cerca de sete vezes mais rápido que o motor do Explorer. Renomear, copiar ou mover não toma o lugar de outro arquivo sem perguntar. Ele também pode desenhar a sua área de trabalho.
 
 [Números →](#números)
 
@@ -113,9 +155,23 @@ Navegue em abas com painel de visualização, abra um .zip como pasta e copie mi
 <tr>
 <td width="50%" valign="middle">
 
+### Buscar e desfazer
+
+A busca roda em segundo plano, aceita * e ? e procura nesta pasta, na unidade ou no PC inteiro. Ctrl+Z e Ctrl+Y desfazem e refazem renomear, mover, copiar e excluir para a Lixeira.
+
+[Código →](plugins/rust-explorer)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-search-light.webp"><img src="docs/screenshots/explorer-search.webp" width="100%" alt="Resultados de busca no gerenciador de arquivos, com as opções This folder, Drive C: e This PC acima"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Configurações
 
-Mude resolução, escala e HDR, troque o dispositivo de som, entre no Wi-Fi e pareie Bluetooth conferindo o código antes de conectar. Uma mudança de tela volta sozinha em 15 segundos se você não a mantiver.
+Mude resolução, escala, brilho e HDR, troque o dispositivo de som e ajuste o volume de cada app, entre no Wi-Fi e pareie Bluetooth conferindo o código antes de conectar. Uma mudança de resolução ou de escala volta sozinha em 15 segundos se você não a mantiver.
 
 [Código →](plugins/rust-settings)
 
@@ -127,9 +183,23 @@ Mude resolução, escala e HDR, troque o dispositivo de som, entre no Wi-Fi e pa
 <tr>
 <td width="50%" valign="middle">
 
+### Segurança numa página
+
+O que a Segurança do Windows informa, as verificações rápida, completa e de pasta do Defender, o histórico de ameaças e a restauração da quarentena. A página nunca desliga a proteção.
+
+[Código →](plugins/rust-settings/src/security.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/security-light.webp"><img src="docs/screenshots/security.webp" width="100%" alt="A página Security das Configurações: Protected, antivírus, firewall e proteção em tempo real ligados e botões de verificação rápida, completa e de pasta"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Gerenciador de Tarefas
 
-Veja os processos agrupados por app com CPU, memória, disco, rede e GPU, encerre uma árvore inteira e descubra qual app de inicialização atrasou o boot, e em quanto. Ctrl+Shift+Esc abre. Uma regra de prioridade faz um programa abrir sempre na prioridade que você definiu.
+Veja os processos agrupados por app com CPU, memória, disco, rede e GPU, encerre uma árvore inteira e descubra qual app de inicialização atrasou o boot, e em quanto. Os programas com janela vêm primeiro, e a lista mantém a ordem enquanto o ponteiro está sobre ela. Ctrl+Shift+Esc abre. Uma regra de prioridade faz um programa abrir sempre na prioridade que você definiu.
 
 [Código →](plugins/rtaskmgr-win32)
 
@@ -178,6 +248,20 @@ Aperte Win+Shift+S para recortar uma área, uma janela ou a tela inteira, ou Win
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="O seletor de captura sobre a área de trabalho escurecida: uma área selecionada com o tamanho, as opções Region, Window e Full screen no topo e Copy e Done ao lado da seleção"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Capturas do seu jeito
+
+Escolha a tecla, a área de transferência, um arquivo ou os dois, a pasta, um modelo de nome e PNG, JPG ou WebP. Dá para enviar a um servidor seu; isso vem desligado.
+
+[Código →](plugins/topbar/src/ui/settings_panel/shot_page.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shot-settings-light.webp"><img src="docs/screenshots/shot-settings.webp" width="100%" alt="A página Screenshots das configurações da barra: a tecla de captura, o destino da imagem, a pasta e o modelo de nome"></picture>
 </td>
 </tr>
 <tr>
@@ -263,15 +347,15 @@ Ligue os programas que quiser, com uma prévia ao vivo de cada um, em um de cinc
 
 **Também na caixa:**
 
-- **Busca em milissegundos**: Alt+Space busca em todas as unidades NTFS a partir da tabela mestre de arquivos, sempre atualizada pelo diário de alterações. Fixe um resultado pelo menu de clique direito e ele passa a vir primeiro; a página Search das Configurações lista as pastas a ignorar.
+- **Busca em milissegundos**: Alt+Space busca em todas as unidades NTFS a partir da tabela mestre de arquivos, sempre atualizada pelo diário de alterações. Fixe um resultado pelo menu de clique direito e ele passa a vir primeiro; a página Search das Configurações lista as pastas a ignorar. `*.mp3` busca pela extensão, e Win+R abre um app pelo nome.
 - **Notificações e calendário**: uma central de notificações acima do calendário para os avisos do próprio WinRust e os balões dos ícones da bandeja, com Não perturbe. Adicione um lembrete a qualquer dia do calendário e a barra avisa quando chegar a hora.
-- **Na barra**: marcas sob os apps em execução, uma cor por app; selos que os programas põem nos ícones, a contagem de não lidas do Discord e um ponto quando um app pede atenção; a velocidade da rede ao lado da carga, com um cartão de detalhes.
+- **Na barra**: marcas sob os apps em execução, uma cor por app; selos que os programas põem nos ícones, a contagem de não lidas do Discord e um ponto quando um app pede atenção; a velocidade da rede e, se você ligar, a GPU ao lado da carga, cada uma com um cartão de detalhes.
 - **Emoji e símbolos**: Win+. ou Win+; abre um seletor com tons de pele, símbolos, busca e escolhas recentes, e insere na janela em que você estava digitando, sem precisar do Explorer.
-- **Janelas à mão**: Visão de tarefas com cada janela ao vivo, Alt+Tab, listas de atalhos e prévias nos botões da barra, Win+X, Win+1..9 e histórico da área de transferência no Win+V quando o Explorer não é o shell.
-- **Atalhos nossos**: Ctrl+Alt+T abre o Terminal (assim como "Abrir no Terminal" no gerenciador de arquivos), Ctrl+Alt+W organiza as janelas abertas.
-- **O seu visual**: claro, escuro ou automático, cinco cores de destaque ou qualquer cor, a opacidade e o tamanho da barra, ocultar automaticamente, modelos que salvam um visual inteiro, animações completas, reduzidas ou desligadas, e cinco idiomas trocados na hora.
+- **Janelas à mão**: Visão de tarefas com cada janela ao vivo, Alt+Tab, listas de atalhos e prévias nos botões da barra, Win+X, Win+1..9 e, sem o Explorer, Win+setas, Win+M e Win+Home. Ao arrastar uma janela para uma borda ou um canto da tela, aparece onde ela vai parar.
+- **Atalhos nossos**: Ctrl+Alt+T abre o Terminal (assim como "Abrir no Terminal" no gerenciador de arquivos), Ctrl+Alt+W organiza as janelas abertas, ` no gerenciador de arquivos abre um terminal na pasta, e, sem o Explorer, três dedos no touchpad abrem a busca, mostram a área de trabalho ou trocam de janela.
+- **O seu visual**: claro, escuro ou automático, cinco cores de destaque ou qualquer cor, a opacidade e o tamanho da barra, ocultar automaticamente, modelos que salvam um visual inteiro, animações completas, reduzidas ou desligadas, cinco idiomas trocados na hora e ícones próprios para cada programa e para as ferramentas do Windows na barra.
 - **Atualizações assinadas**: uma tarefa agendada verifica as versões deste repositório, confere um manifesto assinado com ed25519 e o SHA-256 de cada arquivo, e nunca instala uma build mais antiga.
-- **Um shell sem o Explorer**: o rs-shell mantém a sessão (área de trabalho, inicialização, login) e o reshell mantém Win+D, Win+E e Win+I funcionando e traz a barra de tarefas de volta se a barra cair.
+- **Um shell sem o Explorer**: o rs-shell mantém a sessão (área de trabalho, inicialização, login) e o reshell mantém Win+D, Win+E e Win+I funcionando e, se a barra cair, traz a barra de tarefas de volta e inicia a barra de novo.
 - **Ferramentas de limpeza**: o rs-du limpa caches com quarentena de 30 dias; na linha de comando, o debloat desliga telemetria, Copilot, Recall e anúncios (reversível) e o purge remove os apps da Store que vêm com o Windows (irreversível, lista primeiro).
 
 ---
@@ -352,8 +436,8 @@ Uma máquina (Windows 11, notebook Ryzen, SSD NTFS); ordens de grandeza, não re
 | Copiar 5.000 arquivos pequenos, ~160 MB (copiador próprio vs IFileOperation) | 16,3 s | 2,3 s | **7× mais rápido** |
 | Compactar os mesmos arquivos em ZIP (vs `Compress-Archive`) | 48,4 s | 0,75 s | **64× mais rápido** |
 | Copiar um arquivo de 1 GB | 0,58 s | 0,60 s | igual |
-| Exe do gerenciador de arquivos | 3.280 KB (explorer.exe) | 1.870 KB | 43% menor |
-| Exe do Gerenciador de Tarefas | 5.791 KB (Taskmgr.exe) | 1.718 KB | 70% menor |
+| Exe do gerenciador de arquivos | 3.280 KB (explorer.exe) | 2.440 KB | 26% menor |
+| Exe do Gerenciador de Tarefas | 5.791 KB (Taskmgr.exe) | 1.985 KB | 66% menor |
 
 A busca lê um índice MFT pronto (cerca de 50 MB de memória), enquanto o `dir` percorre o disco. Os números de cópia e ZIP vêm de `cargo test -p rust-explorer --release bench -- --ignored`.
 
@@ -369,7 +453,7 @@ plugins/      um crate por programa: topbar, rust-explorer, rs-shell, rust-setti
               videoview, rust-term, rust-search (workspace próprio), rs-du, debloat, purge,
               rs-notepad, rs-calc, rs-events, rs-devices, rs-regedit, rs-diskmgmt, rs-mmc (as ferramentas do Windows)
 ReShell/      reshell: atalhos da área de trabalho e o vigia da barra
-scripts/      build, atualizar um plugin, release, as imagens do README
+scripts/      build, atualizar um plugin, release, os ícones, as imagens do README
 ```
 
 ### Compilar
@@ -410,7 +494,7 @@ Para adicionar um plugin: um crate em `plugins/`, uma linha em `payload.txt`, um
 
 ## Créditos
 
-O WinRust RE é um fork do [WinRust, de Lemxy](https://github.com/Lemxy/WinRust). A base do instalador, o rust-search, o copiador de arquivos e boa parte do trabalho de sistema vêm desse projeto e dos seus [colaboradores](CONTRIBUTORS.md). Bugs e ideias para o WinRust RE vão para as [nossas issues](https://github.com/limeflash/winrust-re/issues).
+O WinRust RE é um fork do [WinRust](https://github.com/HuhDept/WinRust), de Lemxy e HuhDept. A base do instalador, o rust-search, o copiador de arquivos e boa parte do trabalho de sistema vêm desse projeto e dos seus [colaboradores](CONTRIBUTORS.md). Bugs e ideias para o WinRust RE vão para as [nossas issues](https://github.com/limeflash/winrust-re/issues).
 
 ## Licença
 

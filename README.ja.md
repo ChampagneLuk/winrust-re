@@ -59,7 +59,7 @@ Win キーを押すとスタートが画面を覆います。上にはデスク�
 
 ### 思いどおりのバー
 
-Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。任意の Dynamic Island が、再生中のもの、時計、次のリマインダーを表示し、最大化したウィンドウの横では細い線にたたまれます。
+Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。任意の Dynamic Island が、再生中のもの、時計、次のリマインダーを表示し、最大化したウィンドウの横では細い線にたたまれます。収まらないアプリはアイコンが小さくなり、それでも入らなければ「+N」にまとまります。アプリのボタンにファイルをドロップすると、そのアプリで開きます。
 
 [ソース →](plugins/topbar)
 
@@ -71,15 +71,57 @@ Classic、Floating、Dock の形を選び、各モニターの下・左・右に
 <tr>
 <td width="50%" valign="middle">
 
+### ガラスのバー
+
+オンにすると、バー越しにぼかしたデスクトップが見えます。濃さは 3 段階、ドックのアイコンは 4 サイズ、ポインターの下でアイコンが持ち上がり、検索欄も選べます。リモート セッション中、Windows の透明効果がオフのとき、設定すればバッテリー使用中も不透明になります。
+
+[ソース →](plugins/topbar/src/glass.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="海の壁紙の上のガラスのドックと、その上の Glass and icons ページ。ガラスのスイッチ、濃さ、色合い、光る縁、ドックのアイコン サイズ"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### クイック設定
 
-Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッテリーがバーからワンクリック。タイルをドラッグして好きな場所に置けば、その順番を覚えています。
+Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッテリーがバーからワンクリック。タイルをドラッグして好きな場所に置けば、その順番を覚えています。VPN があれば VPN タイルが出て、夜間モードの強さと音量ミキサーも使えます。
 
 [ソース →](plugins/topbar/src/ui/quick_popup.rs)
 
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/quick-light.webp"><img src="docs/screenshots/quick.webp" width="100%" alt="バーの右端の上にあるクイック設定。Dark style のタイルが持ち上げられて 2 番目の位置へ運ばれ、ほかのタイルは暗くなっている"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 時計の横のカレンダー
+
+Google、iCloud、Outlook のカレンダーや任意の .ics フィードの iCal アドレスを貼ると、その日の予定がリマインダーと並びます。読み取り専用で、アドレスは暗号化して PC に保存します。
+
+[ソース →](plugins/topbar/src/calendars.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/calendar-light.webp"><img src="docs/screenshots/calendar.webp" width="100%" alt="時計の上のカレンダー パネル。日付に印の付いた月、仕事と家族のカレンダーの今日の予定、リマインダーの入力欄"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### クリップボードの履歴
+
+エクスプローラーがシェルでないとき、Win+V でテキスト、リンク、コード、画像が最大 25 件開きます。残したいものはピン留めし、クリックで貼り付け。内容はメモリ上だけに置き、プログラムが非公開と指定したコピーは取りません。
+
+[ソース →](plugins/topbar/src/ui/clip_panel.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/clipboard-light.webp"><img src="docs/screenshots/clipboard.webp" width="100%" alt="3 件が並ぶクリップボードのカード。リンク、1920×1080 の画像、メモと Clear all ボタン"></picture>
 </td>
 </tr>
 <tr>
@@ -101,7 +143,7 @@ Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッ
 
 ### ファイル マネージャー
 
-タブとプレビュー ペインで閲覧し、.zip はフォルダーのように開けます。小さなファイル数千個のコピーはエクスプローラーのエンジンの約 7 倍の速さ。デスクトップの描画も担えます。
+タブとプレビュー ペインで閲覧し、.zip はフォルダーのように開けます。小さなファイル数千個のコピーはエクスプローラーのエンジンの約 7 倍の速さ。名前変更・コピー・移動で、確認なしに別のファイルが上書きされることはありません。デスクトップの描画も担えます。
 
 [数値 →](#数値)
 
@@ -113,9 +155,23 @@ Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッ
 <tr>
 <td width="50%" valign="middle">
 
+### 検索と元に戻す
+
+検索はバックグラウンドで実行され、* と ? が使え、このフォルダー、そのドライブ、PC 全体から探せます。Ctrl+Z と Ctrl+Y で、名前変更、移動、コピー、ごみ箱への削除を元に戻し、やり直せます。
+
+[ソース →](plugins/rust-explorer)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-search-light.webp"><img src="docs/screenshots/explorer-search.webp" width="100%" alt="ファイル マネージャーの検索結果と、その上の This folder・Drive C:・This PC の切り替え"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 設定
 
-解像度、拡大率、HDR、サウンド デバイスの切り替え、Wi-Fi への接続、そして接続前にコードを照合する Bluetooth のペアリング。ディスプレイの変更は、確定しなければ 15 秒で元に戻ります。
+解像度、拡大率、明るさ、HDR、サウンド デバイスの切り替えとアプリごとの音量、Wi-Fi への接続、そして接続前にコードを照合する Bluetooth のペアリング。解像度や拡大率の変更は、確定しなければ 15 秒で元に戻ります。
 
 [ソース →](plugins/rust-settings)
 
@@ -127,9 +183,23 @@ Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッ
 <tr>
 <td width="50%" valign="middle">
 
+### セキュリティを 1 ページで
+
+Windows セキュリティの報告、Defender のクイック・フル・フォルダー スキャン、脅威の履歴、検疫からの復元。このページが保護をオフにすることはありません。
+
+[ソース →](plugins/rust-settings/src/security.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/security-light.webp"><img src="docs/screenshots/security.webp" width="100%" alt="設定の Security ページ。Protected、ウイルス対策・ファイアウォール・リアルタイム保護がオン、クイック・フル・フォルダーのスキャン ボタン"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### タスク マネージャー
 
-アプリごとにまとめたプロセスと CPU・メモリ・ディスク・ネットワーク・GPU、ツリーごとの終了、そしてどのスタートアップ アプリが起動を何秒遅らせたか。Ctrl+Shift+Esc で開きます。優先度ルールを作ると、そのプログラムは毎回、設定した優先度で起動します。
+アプリごとにまとめたプロセスと CPU・メモリ・ディスク・ネットワーク・GPU、ツリーごとの終了、そしてどのスタートアップ アプリが起動を何秒遅らせたか。ウィンドウを持つプログラムが先に並び、一覧の上にポインターがある間は順序が変わりません。Ctrl+Shift+Esc で開きます。優先度ルールを作ると、そのプログラムは毎回、設定した優先度で起動します。
 
 [ソース →](plugins/rtaskmgr-win32)
 
@@ -178,6 +248,20 @@ Win+Shift+S で領域・ウィンドウ・画面全体を切り取り、Win+Shif
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="暗くしたデスクトップの上のスクリーンショット選択。選んだ領域とそのサイズ、上に Region・Window・Full screen、選択の横に Copy と Done"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 好みのスクリーンショット
+
+キー、クリップボードかファイルか両方、フォルダー、ファイル名のテンプレート、PNG・JPG・WebP を選べます。自分のサーバーへのアップロードも設定でき、初期状態はオフです。
+
+[ソース →](plugins/topbar/src/ui/settings_panel/shot_page.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shot-settings-light.webp"><img src="docs/screenshots/shot-settings.webp" width="100%" alt="バー設定の Screenshots ページ。撮影キー、保存先、フォルダー、名前のテンプレート"></picture>
 </td>
 </tr>
 <tr>
@@ -263,15 +347,15 @@ Windows 自身のコーデックで動く小さなプレーヤー: シーク時�
 
 **ほかにも入っているもの:**
 
-- **ミリ秒の検索**: Alt+Space で、すべての NTFS ドライブをマスター ファイル テーブルから検索。変更ジャーナルで常に最新です。検索結果は右クリック メニューでピン留めすると先頭に並びます。設定の Search ページで、検索から外すフォルダーを指定できます。
+- **ミリ秒の検索**: Alt+Space で、すべての NTFS ドライブをマスター ファイル テーブルから検索。変更ジャーナルで常に最新です。検索結果は右クリック メニューでピン留めすると先頭に並びます。設定の Search ページで、検索から外すフォルダーを指定できます。`*.mp3` で拡張子から探せ、Win+R はアプリ名でも起動します。
 - **通知とカレンダー**: カレンダーの上に通知センター。WinRust 自身の通知とトレイ アイコンのバルーンを表示し、応答不可モードもあります。カレンダーのどの日にもリマインダーを追加でき、期限になるとバーが知らせます。
-- **バーの上で**: 実行中のアプリの下のマーク（色はアプリごと）、プログラムがアイコンに付けるバッジ、Discord の未読数、アプリが注意を求めるときの点、負荷の横のネットワーク速度（詳細カード付き）。
+- **バーの上で**: 実行中のアプリの下のマーク（色はアプリごと）、プログラムがアイコンに付けるバッジ、Discord の未読数、アプリが注意を求めるときの点、負荷の横のネットワーク速度と、オンにすれば GPU（それぞれ詳細カード付き）。
 - **絵文字と記号**: Win+. または Win+; で、スキン トーン、記号、検索、最近使ったものを備えたピッカーが開き、入力中のウィンドウに挿入します。エクスプローラーは不要です。
-- **ウィンドウを手元に**: すべてのウィンドウをライブ表示するタスク ビュー、Alt+Tab、バーのボタンのジャンプ リストとプレビュー、Win+X、Win+1..9、エクスプローラーがシェルでないときは Win+V のクリップボード履歴。
-- **独自のショートカット**: Ctrl+Alt+T でターミナル（ファイル マネージャーの「ターミナルで開く」も同じ）、Ctrl+Alt+W で開いているウィンドウを並べます。
-- **自分好みの見た目**: ライト・ダーク・自動、5 つのアクセントか任意の色、バーの不透明度とサイズ、自動的に隠す、見た目をまるごと保存するテンプレート、アニメーションはフル・控えめ・オフ、5 言語をその場で切り替え。
+- **ウィンドウを手元に**: すべてのウィンドウをライブ表示するタスク ビュー、Alt+Tab、バーのボタンのジャンプ リストとプレビュー、Win+X、Win+1..9、エクスプローラーなしでは Win+矢印、Win+M、Win+Home。ウィンドウを画面の端や角へドラッグすると、置かれる場所が表示されます。
+- **独自のショートカット**: Ctrl+Alt+T でターミナル（ファイル マネージャーの「ターミナルで開く」も同じ）、Ctrl+Alt+W で開いているウィンドウを並べ、ファイル マネージャーの ` でそのフォルダーのターミナルが開きます。エクスプローラーなしではタッチパッドの 3 本指で検索、デスクトップ表示、ウィンドウの切り替え。
+- **自分好みの見た目**: ライト・ダーク・自動、5 つのアクセントか任意の色、バーの不透明度とサイズ、自動的に隠す、見た目をまるごと保存するテンプレート、アニメーションはフル・控えめ・オフ、5 言語をその場で切り替え、すべてのプログラムとバー上の Windows ツールに独自のアイコン。
 - **署名付きの更新**: スケジュール タスクがこのリポジトリのリリースを確認し、ed25519 で署名されたマニフェストと各ファイルの SHA-256 を検証し、古いビルドは決して入れません。
-- **エクスプローラーなしのシェル**: rs-shell がセッション（デスクトップ、スタートアップ、サインイン）を保ち、reshell が Win+D・Win+E・Win+I を動かし、バーが落ちたらタスク バーを戻します。
+- **エクスプローラーなしのシェル**: rs-shell がセッション（デスクトップ、スタートアップ、サインイン）を保ち、reshell が Win+D・Win+E・Win+I を動かし、バーが落ちたらタスク バーを戻してバーを起動し直します。
 - **掃除の道具**: rs-du はキャッシュを 30 日間の検疫付きで片づけます。コマンド ラインでは debloat がテレメトリ・Copilot・Recall・広告をオフに（元に戻せます）、purge が同梱の Store アプリを削除します（元に戻せません。まず一覧を表示）。
 
 ---
@@ -352,8 +436,8 @@ flowchart LR
 | 小さなファイル 5,000 個、約 160 MB のコピー（独自のコピー機能と IFileOperation） | 16.3 秒 | 2.3 秒 | **7 倍速い** |
 | 同じファイルを ZIP に圧縮（`Compress-Archive` と比較） | 48.4 秒 | 0.75 秒 | **64 倍速い** |
 | 1 GB のファイル 1 個のコピー | 0.58 秒 | 0.60 秒 | 同じ |
-| ファイル マネージャーの exe | 3,280 KB（explorer.exe） | 1,870 KB | 43% 小さい |
-| タスク マネージャーの exe | 5,791 KB（Taskmgr.exe） | 1,718 KB | 70% 小さい |
+| ファイル マネージャーの exe | 3,280 KB（explorer.exe） | 2,440 KB | 26% 小さい |
+| タスク マネージャーの exe | 5,791 KB（Taskmgr.exe） | 1,985 KB | 66% 小さい |
 
 検索は用意済みの MFT インデックス（メモリ約 50 MB）を読み、`dir` はディスクをたどります。コピーと ZIP の数値は `cargo test -p rust-explorer --release bench -- --ignored` によるものです。
 
@@ -369,7 +453,7 @@ plugins/      プログラムごとのクレート: topbar、rust-explorer、rs-
               videoview、rust-term、rust-search（独自のワークスペース）、rs-du、debloat、purge、
               rs-notepad、rs-calc、rs-events、rs-devices、rs-regedit、rs-diskmgmt、rs-mmc（Windows ツール）
 ReShell/      reshell: デスクトップのホットキーとバーの監視
-scripts/      ビルド、プラグイン 1 つの更新、リリース、README の画像
+scripts/      ビルド、プラグイン 1 つの更新、リリース、アイコン、README の画像
 ```
 
 ### ビルド
@@ -410,7 +494,7 @@ plugin-launcher autoupdate on|off            (自動更新のスイッチ)
 
 ## クレジット
 
-WinRust RE は [Lemxy による WinRust](https://github.com/Lemxy/WinRust) のフォークです。インストーラーの土台、rust-search、ファイルのコピー機能、システム周りの作業の多くは、そのプロジェクトと[コントリビューター](CONTRIBUTORS.md)によるものです。WinRust RE へのバグ報告やアイデアは[こちらの issues](https://github.com/limeflash/winrust-re/issues) へ。
+WinRust RE は Lemxy と HuhDept の [WinRust](https://github.com/HuhDept/WinRust) のフォークです。インストーラーの土台、rust-search、ファイルのコピー機能、システム周りの作業の多くは、そのプロジェクトと[コントリビューター](CONTRIBUTORS.md)によるものです。WinRust RE へのバグ報告やアイデアは[こちらの issues](https://github.com/limeflash/winrust-re/issues) へ。
 
 ## ライセンス
 
