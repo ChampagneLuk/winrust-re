@@ -12,6 +12,11 @@ fn view(apps: usize) -> View {
         start_left: false,
         buttons: [true; 6],
         recycle: false,
+        hibernate: false,
+        start: true,
+        clock: true,
+        tray_dot: Vec::new(),
+        chevron_dot: false,
         app_gap: 0.0,
         tray_px: 18.0,
         icon: 0,
@@ -91,6 +96,20 @@ fn the_recycle_bin_the_icon_space_and_the_tray_size_change_the_layout() {
     let plain = lay(&base);
     assert!(plain.rect_of(TRASH).is_none(), "off by default");
     // the Recycle Bin stands after Task view, before Start, and is as wide as it
+    // the very small bar (#1132): 36 px (the dock 46), and nothing on it is taller than it
+    for (mode, thick) in [(Style::Classic, 36.0), (Style::Floating, 36.0), (Style::Dock, 46.0)] {
+        assert_eq!(shape(mode, Side::Bottom, style::TINY).thick, thick);
+        let tiny = lay(&View { style: mode, size: style::TINY, ..view(4) });
+        assert!(tiny.items.iter().all(|i| i.rect.y >= 0.0 && i.rect.y + i.rect.h <= thick), "{mode:?} {:?}", tiny.items);
+    }
+    // another monitor's bar without Start and the clock (#1329): neither is there, the apps still are
+    let less = lay(&View { start: false, clock: false, ..view(4) });
+    assert!(less.rect_of(0).is_none() && less.rect_of(CLOCK).is_none() && less.rect_of(4).is_some());
+    // the Hibernate button stands between Restart and Shut down, only when asked for
+    let hib = lay(&View { hibernate: true, ..view(4) });
+    let x = |key: i32| hib.rect_of(key).map(|r| r.x).unwrap();
+    assert!(x(POW_R) < x(POW_H) && x(POW_H) < x(POW_S));
+    assert!(lay(&view(4)).rect_of(POW_H).is_none());
     let with = lay(&View { recycle: true, ..view(4) });
     let (tv, bin) = (with.rect_of(TASKVIEW).unwrap(), with.rect_of(TRASH).unwrap());
     assert_eq!((bin.w, bin.h), (tv.w, tv.h));

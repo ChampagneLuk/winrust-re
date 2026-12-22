@@ -228,8 +228,28 @@ pub static GLASS_BATTERY: Flag = Flag::new("glass-battery.txt", true);
 /// instead of the tooltip.
 pub static DOCK_LIFT: Flag = Flag::new("dock-lift.txt", true);
 pub static DOCK_LABEL: Flag = Flag::new("dock-label.txt", true);
+/// The middle button on an app button starts one more copy of the app (#1052) instead of closing its window.
+pub static MIDDLE_NEW: Flag = Flag::new("middle-new.txt", false);
+/// A Hibernate button beside Restart and Shut down (#1046), where the PC can hibernate.
+pub static SHOW_HIBERNATE: Flag = Flag::new("show-hibernate.txt", false);
+/// Win+I opens Windows' own Settings instead of WinRust Settings (#746).
+pub static WIN_I_WINDOWS: Flag = Flag::new("win-i-windows.txt", false);
+/// Win+D minimizes and brings back the windows of the primary monitor only (#1327).
+pub static DESKTOP_PRIMARY: Flag = Flag::new("win-d-primary.txt", false);
+/// What the bars of the other monitors hold (#1329): Start, the pinned apps that are not running, the clock, and the tray of a
+/// bar that is the same as the main one.
+pub static SECOND_START: Flag = Flag::new("second-start.txt", true);
+pub static SECOND_PINS: Flag = Flag::new("second-pins.txt", true);
+pub static SECOND_CLOCK: Flag = Flag::new("second-clock.txt", true);
+pub static SECOND_TRAY: Flag = Flag::new("second-tray.txt", true);
+/// A red dot on the tray icon of a program that asks for attention with a window that has no button on the bar (#632).
+pub static TRAY_DOT: Flag = Flag::new("tray-dot.txt", false);
+/// The Dynamic Island stays over full-screen programs too (#1009).
+pub static ISLAND_FULL: Flag = Flag::new("island-full.txt", false);
+/// The bar takes no room from windows: it lies over them, maximized ones included (#1098).
+pub static BAR_OVER: Flag = Flag::new("bar-over.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 32] = [&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 43] = [&BAR_OVER, &ISLAND_FULL, &TRAY_DOT, &SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -323,6 +343,16 @@ macro_rules! choice {
             $cell.set(v as usize, v.name());
         }
     };
+}
+
+choice! {
+    /// How long the pointer rests on the Dynamic Island before it opens (island-delay.txt, #1009).
+    IslandDelay, ISLAND_DELAY = "island-delay.txt", island_delay, set_island_delay {
+        Short = "short",
+        #[default]
+        Normal = "normal",
+        Long = "long",
+    }
 }
 
 choice! {
@@ -1193,7 +1223,13 @@ fn opacity_file() -> Option<PathBuf> {
 static OPACITY: AtomicU8 = AtomicU8::new(85);
 static OPACITY_AT: AtomicU64 = AtomicU64::new(0);
 
-fn nearest_opacity(v: u8) -> u8 { [100u8, 85, 70, 55, 40].into_iter().min_by_key(|n| n.abs_diff(v)).unwrap() }
+/// What a saved opacity means: one of the row's five, or 0, the bar with no background at all (#1008), which only an exact 0 is.
+fn nearest_opacity(v: u8) -> u8 {
+    if v == 0 {
+        return 0;
+    }
+    [100u8, 85, 70, 55, 40].into_iter().min_by_key(|n| n.abs_diff(v)).unwrap_or(85)
+}
 
 /// How opaque the topbar is, percent. Re-read once a second.
 pub fn bar_opacity() -> u8 {
@@ -1396,6 +1432,101 @@ pub fn save_themes(t: &[Theme]) {
     }
 }
 
+// ---------- saved looks as a file that travels (#1108, #1147) ----------
+
+/// The first line of a file of looks; the rest are the lines `themes.txt` holds.
+pub const LOOKS_HEADER: &str = "WinRust looks 1";
+/// A file of looks larger than this is not read.
+pub const LOOKS_MAX_BYTES: u64 = 64 * 1024;
+/// The longest name of a look, characters.
+pub const LOOK_NAME_MAX: usize = 40;
+
+/// What was typed or read as the name of a look: no control characters, no blanks around it, no longer than a row holds.
+pub fn look_name(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).collect();
+    s.trim().chars().take(LOOK_NAME_MAX).collect::<String>().trim_end().to_string()
+}
+
+pub fn export_looks(t: &[Theme]) -> String {
+    format!("{LOOKS_HEADER}\n{}", t.iter().map(|t| t.line() + "\n").collect::<String>())
+}
+
+/// The looks of a file someone else made. Untrusted: a look holds a name and values from fixed lists, nothing else, and a file
+/// with anything unknown in it is refused whole (`Err`: the number of the first line that is not a look, 1 = not such a file).
+pub fn import_looks(text: &str) -> Result<Vec<Theme>, usize> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate();
+    if lines.next().is_none_or(|(_, l)| l.trim_end() != LOOKS_HEADER) {
+        return Err(1);
+    }
+    lines.filter(|(_, l)| !l.trim().is_empty()).map(|(n, l)| strict_look(l).ok_or(n + 1)).collect()
+}
+
+/// One line of a file of looks: name, style, opacity, colours, accent, each exactly as `Theme::line` writes it.
+fn strict_look(l: &str) -> Option<Theme> {
+    let f: Vec<&str> = l.split('\t').collect();
+    let &[name, style, opacity, colors, accent] = f.as_slice() else { return None };
+    if name.is_empty() || look_name(name) != name {
+        return None;
+    }
+    let style = ALL.into_iter().find(|v| v.name() == style)?;
+    let opacity = opacity.parse::<u8>().ok().filter(|&v| nearest_opacity(v) == v)?;
+    let accent = Accent::ALL.into_iter().find(|v| v.name() == accent)?;
+    let mut set = [u32::MAX; 7];
+    for pair in colors.split_terminator(';') {
+        let (k, v) = pair.split_once('=')?;
+        let i = COLOR_NAMES.iter().position(|n| *n == k)?;
+        if set[i] != u32::MAX || v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let v = u32::from_str_radix(v, 16).ok()?;
+        set[i] = rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    }
+    Some(Theme { name: name.to_string(), style, colors: set, opacity, accent })
+}
+
+/// Adds `new` to the saved looks, up to `max` in all: one that is there word for word stays out, a taken name gets a number.
+/// Answers how many came in.
+pub fn merge_looks(saved: &mut Vec<Theme>, new: Vec<Theme>, max: usize) -> usize {
+    let before = saved.len();
+    for t in new {
+        if saved.len() >= max || saved.iter().any(|x| x.name == t.name && x.same_look(&t)) {
+            continue;
+        }
+        let taken = |n: &str| saved.iter().any(|x| x.name == n);
+        let name = if taken(&t.name) {
+            (2..).map(|k| format!("{} {k}", t.name.chars().take(LOOK_NAME_MAX - 4).collect::<String>())).find(|n| !taken(n)).unwrap_or_default()
+        } else {
+            t.name.clone()
+        };
+        saved.push(Theme { name, ..t });
+    }
+    saved.len() - before
+}
+
+/// Renames look `i` of the list and saves it; "Follow Windows" goes on wearing it under its new name. False: another look has
+/// that name already.
+pub fn rename_theme(t: &mut [Theme], i: usize, name: &str) -> bool {
+    if t.iter().enumerate().any(|(k, x)| k != i && x.name == name) {
+        return false;
+    }
+    let Some(x) = t.get_mut(i) else { return true };
+    if name.is_empty() || x.name == name {
+        return true;
+    }
+    let was = std::mem::replace(&mut x.name, name.to_string());
+    save_themes(t);
+    let mut f = follow();
+    if f.light == was || f.dark == was {
+        for slot in [&mut f.light, &mut f.dark] {
+            if *slot == was {
+                name.clone_into(slot);
+            }
+        }
+        save_follow(&f);
+    }
+    true
+}
+
 /// Everything the gear menu sets, back to how a fresh install looks (the saved templates stay).
 pub fn reset_all() {
     set_side(Side::Bottom);
@@ -1414,6 +1545,7 @@ pub fn reset_all() {
     set_other_bars(OtherBars::Win11);
     set_mark(Mark::Pill);
     set_island_max(IslandMax::Line);
+    set_island_delay(IslandDelay::default());
     set_glass_density(GlassDensity::default());
     set_glass_tint(GlassTint::default());
     set_dock_icon(DockIcon::default());
@@ -1506,10 +1638,11 @@ fn size_file() -> Option<PathBuf> {
 static SIZE: AtomicU8 = AtomicU8::new(1);
 static SIZE_AT: AtomicU64 = AtomicU64::new(0);
 
-/// Height class of the topbar: 0 small, 1 normal (default), 2 large. Re-read once a second.
+/// Height class of the topbar: 0 small, 1 normal (default), 2 large, 3 very small (#1132; added last, so a saved size keeps
+/// its meaning; [`BAR_SIZES`] has the order they are shown in). Re-read once a second.
 pub fn bar_size() -> u8 {
     if now_ms().saturating_sub(SIZE_AT.load(Relaxed)) > 1000 {
-        let v = size_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| s.trim().parse::<u8>().ok()).filter(|v| *v <= 2).unwrap_or(1);
+        let v = size_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| s.trim().parse::<u8>().ok()).filter(|v| *v <= TINY).unwrap_or(1);
         SIZE.store(v, Relaxed);
         SIZE_AT.store(now_ms(), Relaxed);
     }
@@ -1517,13 +1650,19 @@ pub fn bar_size() -> u8 {
 }
 
 pub fn set_bar_size(v: u8) {
-    SIZE.store(v.min(2), Relaxed);
+    let v = v.min(TINY);
+    SIZE.store(v, Relaxed);
     SIZE_AT.store(now_ms(), Relaxed);
     if let Some(f) = size_file() {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
-        let _ = std::fs::write(f, v.min(2).to_string());
+        let _ = std::fs::write(f, v.to_string());
     }
 }
+
+/// The very small bar, 36 px.
+pub const TINY: u8 = 3;
+/// The bar sizes from the smallest to the largest.
+pub const BAR_SIZES: [u8; 4] = [TINY, 0, 1, 2];
 
 fn mon_file() -> Option<PathBuf> {
     crate::data_file("alttab-monitor.txt")
@@ -1686,10 +1825,49 @@ mod tests {
         assert_eq!(back.name, "Ночь тест");
         assert_eq!((back.style, back.colors, back.opacity, back.accent), (Style::Floating, c, 70, Accent::Rose));
         assert_eq!(Theme::parse("a\tnormal\t5\t").unwrap().opacity, 40);
+        assert_eq!(Theme::parse("a\tnormal\t0\t").unwrap().opacity, 0, "fully see-through is its own choice");
         assert!(Theme::parse("").is_none() && Theme::parse("x\tnormal").is_none());
         let mut one = [u32::MAX; 7];
         one[0] = rgb(1, 2, 3);
         assert_eq!(parse_colors("bg=010203\nzz=1;text=GG"), one);
+    }
+
+    #[test]
+    fn a_file_of_looks_comes_back_as_it_went_and_anything_else_is_refused_whole() {
+        let mut c = [u32::MAX; 7];
+        c[0] = rgb(1, 2, 3);
+        c[4] = rgb(250, 128, 0);
+        let looks = vec![
+            Theme { name: "Ночь".into(), style: Style::Dock, colors: c, opacity: 70, accent: Accent::Rose },
+            Theme { name: "Day".into(), style: Style::Classic, colors: [u32::MAX; 7], opacity: 100, accent: Accent::Blue },
+        ];
+        let text = export_looks(&looks);
+        assert_eq!(import_looks(&text), Ok(looks.clone()));
+        assert_eq!(import_looks(&format!("\u{feff}{}", text.replace('\n', "\r\n"))), Ok(looks.clone()));
+        assert_eq!(import_looks(LOOKS_HEADER), Ok(vec![]));
+        assert_eq!(import_looks("Day\tclassic\t85\t\tblue"), Err(1), "no header");
+        for bad in [
+            "a\tneon\t85\t\tblue",                        // an unknown style
+            "a\tclassic\t41\t\tblue",                     // an opacity the row does not offer
+            "a\tclassic\t85\t\tpink",                     // an unknown accent
+            "a\tclassic\t85\twall=C:\\x.png;\tblue",      // an unknown key
+            "a\tclassic\t85\tbg=12345;\tblue",            // not six digits
+            "a\tclassic\t85\tbg=000000;bg=ffffff;\tblue", // twice
+            "a\tclassic\t85\t\tblue\textra",
+            "\tclassic\t85\t\tblue",
+            "a\u{7}\tclassic\t85\t\tblue",
+            &format!("{}\tclassic\t85\t\tblue", "n".repeat(LOOK_NAME_MAX + 1)),
+        ] {
+            assert_eq!(import_looks(&format!("{LOOKS_HEADER}\nok\tclassic\t85\t\tblue\n{bad}\n")), Err(3), "{bad:?}");
+        }
+        // merged: the same look stays out, a taken name gets a number, the list has its limit
+        let mut saved = looks.clone();
+        assert_eq!(merge_looks(&mut saved, looks.clone(), 50), 0);
+        let other = Theme { name: "Day".into(), opacity: 55, ..looks[1].clone() };
+        assert_eq!(merge_looks(&mut saved, vec![other.clone(), other.clone()], 4), 2);
+        assert_eq!(saved.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Ночь", "Day", "Day 2", "Day 3"]);
+        assert_eq!(merge_looks(&mut saved, vec![Theme { name: "New".into(), ..other }], 4), 0, "full");
+        assert_eq!(look_name("  a\tb\n "), "ab");
     }
 
     #[test]

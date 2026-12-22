@@ -56,7 +56,7 @@ fn open_files() {
 }
 
 fn open_settings() {
-    winrust_common::settings::open("ms-settings:");
+    winrust_common::settings::open_win_i();
 }
 
 /// What Win+<key> does here instead of in Explorer. Win+E only while our file manager replaces Explorer (`file_manager`,
@@ -64,7 +64,7 @@ fn open_settings() {
 fn win_action(vk: u32, file_manager: impl FnOnce() -> bool) -> Option<fn()> {
     match vk {
         0x45 => file_manager().then_some(open_files as fn()), // E
-        0x44 => Some(winrust_common::desktop::toggle),   // D
+        0x44 => Some(winrust_common::desktop::toggle_shortcut), // D
         0x49 => Some(open_settings),                     // I
         _ => None,
     }

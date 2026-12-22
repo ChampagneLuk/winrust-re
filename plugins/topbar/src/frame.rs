@@ -37,6 +37,8 @@ unsafe fn view_sig() -> u64 {
         use i18n::style::{ATTENTION_DOT, DISCORD_COUNT, FIT_CONTENT, GPU_WIDGET, NET_WIDGET};
         (i18n::style::mark() as u8, ATTENTION_DOT.get(), DISCORD_COUNT.get(), NET_WIDGET.get(), GPU_WIDGET.get(), FIT_CONTENT.get()).hash(&mut h);
         (i18n::style::SHOW_RECYCLE.get(), i18n::style::icon_gap(), i18n::style::tray_icon(), i18n::style::SHRINK_ICONS.get()).hash(&mut h);
+        i18n::style::SHOW_HIBERNATE.get().hash(&mut h);
+        [&i18n::style::SECOND_START, &i18n::style::SECOND_CLOCK, &i18n::style::SECOND_TRAY].map(|f| f.get()).hash(&mut h);
         // the glass: what the bar is made of now (the battery, the session and the system's answer are in it) and its options
         (glass::now(), i18n::style::glass_density(), i18n::style::glass_tint(), i18n::style::GLASS_RIM.get()).hash(&mut h);
         (i18n::style::dock_icon(), i18n::style::dock_search(), i18n::style::dock_full(), i18n::style::DOCK_LIFT.get()).hash(&mut h);
@@ -142,13 +144,21 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
     let full = bar.full();
     // a lighter bar shows the icons chosen for the other monitors, when the settings say so
     let tray2 = !full && i18n::style::TRAY_OTHER_MONITORS.get();
-    let (tray, blink) = if full || tray2 {
+    // a bar "the same as the main one" on another monitor may leave the tray out (#1329)
+    let own_tray = full && (bar.main || i18n::style::SECOND_TRAY.get());
+    let (tray, blink) = if own_tray || tray2 {
         let idx = if full { bar_idx() } else { tray2_idx() };
         let tick = windows_sys::Win32::System::SystemInformation::GetTickCount();
         TAPPS.with_borrow(|t| (idx.iter().map(|&i| wicon(t[i].icon)).collect(), idx.iter().map(|&i| tray2 && blinks(t[i].changed, tick)).collect()))
     } else {
         (Vec::new(), Vec::new())
     };
+    let asking = asking();
+    let (tray_dot, chevron_dot) = TAPPS.with_borrow(|t| {
+        let ask = |i: &usize| t.get(*i).is_some_and(|x| asking.contains(&x.pid));
+        let shown = if tray2 { tray2_idx() } else if own_tray { bar_idx() } else { Vec::new() };
+        (shown.iter().map(ask).collect(), own_tray && over_idx().iter().any(ask))
+    });
     let (time, date) = clock_texts();
     let (bat, ac) = BAT.get();
     let (vol, muted) = VOL.get();
@@ -166,9 +176,12 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         fit: i18n::style::FIT_CONTENT.get(),
         shrink: i18n::style::SHRINK_ICONS.get(),
         start_left: i18n::style::start_left(),
+        start: bar.main || i18n::style::SECOND_START.get(),
+        clock: bar.main || i18n::style::SECOND_CLOCK.get(),
         buttons,
         icon: i18n::style::app_icon(),
         recycle: i18n::style::SHOW_RECYCLE.get(),
+        hibernate: i18n::style::SHOW_HIBERNATE.get() && winrust_common::power::can_hibernate(),
         app_gap: f32::from(i18n::style::icon_gap()),
         tray_px: i18n::style::tray_icon_dips(),
         screen: (mon.w() as f32 / s, mon.h() as f32 / s),
@@ -197,8 +210,10 @@ unsafe fn build_view(bar: &bars::BarCx) -> barui::View {
         mon: if bar.main { load::segs(i18n::style::CPU_WIDGET.get(), i18n::style::RAM_WIDGET.get(), i18n::style::GPU_WIDGET.get(), i18n::style::NET_WIDGET.get()) } else { Vec::new() },
         mon_graph: i18n::style::LOAD_GRAPH.get(),
         tray2,
-        chevron: full && !over_idx().is_empty(),
+        chevron: own_tray && !over_idx().is_empty(),
         blink,
+        tray_dot,
+        chevron_dot,
     }
 }
 

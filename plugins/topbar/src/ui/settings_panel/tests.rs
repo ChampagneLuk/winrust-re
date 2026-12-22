@@ -16,12 +16,18 @@ pub(super) fn gfx() -> Gfx {
 fn pages_are_as_tall_as_the_mockups() {
     let mut g = gfx();
     // measured from the mockup's DOM: the pages whose height does not depend on a setting or on how a text wraps
-    for (page, themes, h) in [(Page::Main, 0, 643.0), (Page::Colors, 0, 532.0), (Page::Templates, 0, 240.0), (Page::Lang, 0, 326.0), (Page::Help, 0, 260.0), (Page::Reset, 0, 230.0), (Page::Rollback, 0, 230.0)] {
+    // (the templates page has one row the mockup does not: "Import templates from a file", 41)
+    for (page, themes, h) in [(Page::Main, 0, 643.0), (Page::Colors, 0, 532.0), (Page::Templates, 0, 281.0), (Page::Lang, 0, 326.0), (Page::Help, 0, 260.0), (Page::Reset, 0, 230.0), (Page::Rollback, 0, 230.0)] {
         assert_eq!(panel(page, themes).size(&mut g), (392.0, h), "{page:?}");
     }
     // two templates: rows of 48 with a gap replace the empty note (56 + 8), and "delete a template" joins the save row (41);
     // under them the "Follow Windows" group: its title (4 + 15 + 7) and a card of two rows (4 + 44 + 44 + 2)
-    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 240.0 - 64.0 + 97.0 + 41.0 + 26.0 + 94.0);
+    // and "rename" and "export" come with the templates (41 each)
+    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 281.0 - 64.0 + 97.0 + 3.0 * 41.0 + 26.0 + 94.0);
+    // a long list scrolls under the head, the panel no taller than its view
+    let mut p = panel(Page::Templates, 30);
+    assert_eq!(p.size(&mut g).1, 94.0 + shot_page::VIEW + PAD);
+    assert!(p.shot.over > 0.0 && p.hit(PAD + 10.0, PAD + 10.0) == Some(BACK));
 }
 
 #[test]
@@ -46,6 +52,25 @@ fn the_templates_page_offers_to_follow_windows_once_a_template_is_saved() {
     let mut p = panel(Page::Templates, 2).following("T1", "T0");
     p.del = true;
     assert!(rows(p) == [None, None, None]);
+}
+
+#[test]
+fn a_template_is_renamed_in_its_own_row() {
+    let mut g = gfx();
+    let mut p = panel(Page::Templates, 2);
+    let mut cx = Cx::default();
+    p.size(&mut g);
+    p.click(RENAME, Button::Left, &mut cx);
+    p.click(TEMPLATE + 1, Button::Left, &mut cx);
+    assert!(p.typing());
+    p.text('\u{7f}', &mut cx);
+    "Evening".chars().for_each(|ch| p.text(ch, &mut cx));
+    p.text('\u{8}', &mut cx);
+    p.size(&mut g);
+    assert!(p.items.iter().any(|it| it.id == NAME_FIELD && matches!(&it.k, K::Name(s) if s == "Evenin")));
+    // nothing to delete, export or import meanwhile; Esc drops what was typed, and the panel stays
+    assert!(p.items.iter().all(|it| ![DELETE, EXPORT, IMPORT].contains(&it.id)));
+    assert!(p.escape() && !p.typing() && p.themes[1].name == "T1");
 }
 
 #[test]
@@ -88,12 +113,12 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Displays, Page::AppButtons, Page::Glass]);
     let on = |page: Page| ids(&cats.iter().find(|c| c.page == page).unwrap().groups);
     // (a switch that the dock or a vertical bar greys out answers 0, so the count is what is asserted for those)
-    assert_eq!(on(Page::Layout).len(), 9); // position, size; hide, buttons left, Start left; the links to the buttons' page and the displays'; the glass and its page
+    assert_eq!(on(Page::Layout).len(), 10); // position, size; hide, no room from windows, buttons left, Start left; the links to the buttons' page and the displays'; the glass and its page
     for id in [SIDE, SIZE, AUTOHIDE, GO_BUTTONS, GO_DISPLAYS, GLASS_ON, GO_GLASS] {
         assert!(on(Page::Layout).contains(&id), "{id}");
     }
     // the displays page: all displays, apps on, other bars, then the other monitors' tray (and a switch per display, see below)
-    assert_eq!(on(Page::Displays), [SHOW_ALL, APPS_ON, OTHER_BARS, BEHAVIOR + 11]);
+    assert_eq!(on(Page::Displays), [SHOW_ALL, APPS_ON, OTHER_BARS, WIN_D, SECOND_START, SECOND_PINS, SECOND_CLOCK, BEHAVIOR + 11]);
     // auto-hide is a choice of three now (Off, Under windows, Always) in place of the switch
     let mut g = gfx();
     let mut p = panel(Page::Layout, 0);
@@ -103,13 +128,13 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     // and the page still fits a 900 px screen over its 54 px bar and the 12 px between them (16 more: the notes under the two
     // switches that a dock or a vertical bar greys out)
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
-    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT, SHRINK]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock, the bar's length, and the icons that shrink before "+N"
-    assert_eq!(on(Page::Widgets)[..10], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, GO_CAL, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph and the other monitors' tray
-    assert_eq!(on(Page::Widgets).len(), 11);
+    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([0, RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT, SHRINK]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock, the bar's length, and the icons that shrink before "+N"
+    assert_eq!(on(Page::Widgets)[..12], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_KEEP, ISLAND_DELAY, ISLAND_FULL, GO_CAL, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph
+    assert_eq!(on(Page::Widgets).len(), 13);
     assert_eq!(on(Page::Windows), [BEHAVIOR + 4, DRAG_SNAP, TILE, BEHAVIOR + 3, BEHAVIOR + 5, GO_APPBTN, ANIM]);
-    assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19]); // + 18: never combine, + 19: End process
+    assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, TRAY_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19, MIDDLE_NEW]); // + 18: never combine, + 19: End process
     assert_eq!(on(Page::Keys), [ALT_SPACE, 0, 0, 0, BEHAVIOR + 7, GO_SHOT]); // Ctrl+Shift+Esc and Win+V are the installer's, Win+. the bar's own; the capture keys are let go on the Screenshots page (#611)
-    assert_eq!(on(Page::System), [0; 4]);
+    assert_eq!(on(Page::System), [0, 0, WIN_I, 0, 0]); // what the installer set up, and what Win+I opens
     assert_eq!(on(Page::Help), [OPEN_LOG, RESTART, GO_RESET]);
     // every page with the rows of v0.8.4 still fits a 900 px screen
     // (the displays and the app buttons have pages of their own: with a switch for each of two displays, and the drag-snap
@@ -126,8 +151,8 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
 fn each_display_has_its_switch_once_there_are_two() {
     let two = || {
         vec![
-            Display { key: "a".into(), name: "1 · Main".into(), main: true, on: true },
-            Display { key: "b".into(), name: "2 · Side".into(), main: false, on: false },
+            Display { key: "a".into(), name: "1 · Main".into(), main: true, primary: true, number: 1, on: true },
+            Display { key: "b".into(), name: "2 · Side".into(), main: false, primary: false, number: 2, on: false },
         ]
     };
     let rows = |displays: fn() -> Vec<Display>| {
@@ -144,7 +169,9 @@ fn each_display_has_its_switch_once_there_are_two() {
     assert!(r[1] == (BAR_MON + 1, false) || r[1] == (0, false), "{r:?}");
     // a desk with four displays still has its page on a 900 px screen
     let mut p = panel(Page::Displays, 0);
-    p.displays = (0..4).map(|i| Display { key: i.to_string(), name: format!("{i} · Monitor · 2560×1440"), main: i == 0, on: true }).collect();
+    p.displays = (0..4).map(|i| Display { key: i.to_string(), name: format!("{i} · Monitor · 2560×1440"), main: i == 2, primary: i == 0, number: i + 1, on: true }).collect();
+    // the main bar's row: the primary display and the three others, the one that has the bar picked
+    assert!(matches!(p.host_row(), Some(R::Seg { opts, cur: 2, .. }) if opts.len() == 4));
     let h = p.size(&mut gfx()).1;
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
 }

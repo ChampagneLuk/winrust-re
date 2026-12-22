@@ -498,6 +498,34 @@ pub(crate) fn tray_icon_of(exe: &str) -> Option<(HWND, u32, u32, u32)> {
     TAPPS.with_borrow(|t| t.iter().find(|x| x.exe == exe && x.cb != 0).map(|x| (x.hwnd, x.uid, x.cb, x.ver)))
 }
 
+// ---------- a program that asks for attention with no button on the bar (#632) ----------
+
+/// The processes of the windows in `flash` that no button stands for: all the user can be shown of them is their tray icon.
+fn hidden_askers(flash: &[HWND], has_button: impl Fn(HWND) -> bool, pid_of: impl Fn(HWND) -> u32) -> Vec<u32> {
+    flash.iter().copied().filter(|&w| !has_button(w)).map(pid_of).filter(|&p| p != 0).collect()
+}
+
+fn has_button(w: HWND) -> bool {
+    BTNS.with_borrow(|b| b.iter().any(|b| b.wins.contains(&w)))
+}
+
+/// The processes whose tray icons wear the dot now; none while the switch is off.
+pub(crate) fn asking() -> Vec<u32> {
+    if !i18n::style::TRAY_DOT.get() {
+        return Vec::new();
+    }
+    // SAFETY: a plain query of a window.
+    FLASH.with_borrow(|f| hidden_askers(f, has_button, |w| unsafe { window_pid(w) }))
+}
+
+/// The user went to the program through its icon: it has been seen.
+unsafe fn calm(pid: u32) {
+    if asking().contains(&pid) {
+        FLASH.with_borrow_mut(|f| f.retain(|&w| has_button(w) || window_pid(w) != pid));
+        bars::invalidate_all();
+    }
+}
+
 /// Posts the same messages explorer would for a click on the icon; the app shows its own window or menu.
 pub(crate) unsafe fn tray_click(t: (HWND, u32, u32, u32), left: bool) {
     let (hwnd, uid, cb, ver) = t;
@@ -506,6 +534,9 @@ pub(crate) unsafe fn tray_click(t: (HWND, u32, u32, u32), left: bool) {
     }
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, &mut pid);
+    if left {
+        calm(pid);
+    }
     AllowSetForegroundWindow(pid); // so the app can bring its popup menu to the front
     let mut pt: POINT = zeroed();
     GetCursorPos(&mut pt);
@@ -540,7 +571,82 @@ pub(crate) unsafe fn tray_click(t: (HWND, u32, u32, u32), left: bool) {
 /// Indices into TAPPS of the icons kept on the bar; the rest live in the chevron flyout.
 pub(crate) fn bar_idx() -> Vec<usize> {
     let shown = SHOWN.with_borrow(|s| s.clone());
-    TAPPS.with_borrow(|t| t.iter().enumerate().filter(|(_, x)| !x.hidden && shown.as_ref().is_some_and(|s| s.contains(&x.key))).map(|(i, _)| i).collect())
+    TAPPS.with_borrow(|t| {
+        let mut v: Vec<usize> = t.iter().enumerate().filter(|(_, x)| !x.hidden && shown.as_ref().is_some_and(|s| s.contains(&x.key))).map(|(i, _)| i).collect();
+        in_order(&mut v, t);
+        v
+    })
+}
+
+// ---------- the order of the icons on the bar, as dragged (#821) ----------
+
+thread_local! {
+    /// The programs (exe names) in the order their icons were dragged into, `%APPDATA%\topbar-tray-order.txt`; empty: nothing was
+    /// ever dragged, and the icons stand in the order their programs registered them, as before.
+    static ORDERED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// The tray icon held with the left button: a click when it comes up without having moved.
+    pub(crate) static TRAY_DRAG: RefCell<Option<TrayDrag>> = const { RefCell::new(None) };
+}
+
+pub(crate) struct TrayDrag {
+    pub(crate) key: String,
+    pub(crate) start: (i32, i32),
+    pub(crate) moved: bool,
+}
+
+fn order_file() -> PathBuf {
+    appdata_file("topbar-tray-order.txt")
+}
+
+/// The saved order, at the start.
+pub(crate) fn load_order() {
+    ORDERED.set(std::fs::read_to_string(order_file()).unwrap_or_default().lines().map(str::to_string).collect());
+}
+
+/// Puts indices into `t` in the saved order. A program the order does not name comes after the named ones, in the order it
+/// registered; so a new one is always at the end.
+fn in_order(v: &mut [usize], t: &[TIcon]) {
+    ORDERED.with_borrow(|o| {
+        if !o.is_empty() {
+            v.sort_by_key(|&i| o.iter().position(|k| *k == t[i].key).unwrap_or(usize::MAX));
+        }
+    });
+}
+
+/// Moves `key` to where `target` stands: after it when it came from before it, before it when it came from behind.
+fn move_key(list: &mut Vec<String>, key: &str, target: &str) -> bool {
+    let at = |l: &[String], k: &str| l.iter().position(|x| x == k);
+    let (Some(from), Some(to)) = (at(list, key), at(list, target)) else { return false };
+    let k = list.remove(from);
+    list.insert(to, k);
+    from != to
+}
+
+/// The key of the program whose icon stands in slot `h` of a whole bar's tray; None for anything else (the arrow too).
+pub(crate) fn tray_key(h: i32) -> Option<String> {
+    let slot = usize::try_from(h - TAPP).ok().filter(|s| (1..100).contains(s))?;
+    bar_idx().get(slot - 1).and_then(|&i| TAPPS.with_borrow(|t| t.get(i).map(|x| x.key.clone())))
+}
+
+/// The icon of `key` was dragged onto the one of `target`: it takes its place. True when something moved.
+pub(crate) fn drag_icon(key: &str, target: &str) -> bool {
+    let shown: Vec<String> = TAPPS.with_borrow(|t| bar_idx().into_iter().map(|i| t[i].key.clone()).collect());
+    let mut order = ORDERED.with_borrow(Clone::clone);
+    for k in shown {
+        if !order.contains(&k) {
+            order.push(k);
+        }
+    }
+    let moved = move_key(&mut order, key, target);
+    if moved {
+        ORDERED.set(order);
+    }
+    moved
+}
+
+/// The drag is over: the order is kept for the next start.
+pub(crate) fn save_order() {
+    let _ = std::fs::write(order_file(), ORDERED.with_borrow(|o| o.join("\n")));
 }
 /// Indices into TAPPS of the icons only the flyout shows (everything not kept on the bar).
 pub(crate) fn over_idx() -> Vec<usize> {
@@ -552,6 +658,8 @@ pub(crate) fn over_idx() -> Vec<usize> {
 /// otherwise goes (after upstream #356).
 pub(crate) fn reset_shown() {
     forget_shown(&appdata_file("topbar-tray.txt"));
+    let _ = std::fs::remove_file(order_file());
+    ORDERED.set(Vec::new());
 }
 
 fn forget_shown(file: &std::path::Path) {
@@ -644,7 +752,12 @@ pub(crate) fn picks() -> Vec<(String, String)> {
 /// Indices into TAPPS of the icons a lighter bar shows: those of the chosen programs, four at most.
 pub(crate) fn tray2_idx() -> Vec<usize> {
     let picks = picks();
-    TAPPS.with_borrow(|t| t.iter().enumerate().filter(|(_, x)| !x.hidden && picks.iter().any(|p| p.0 == x.key)).map(|(i, _)| i).take(ui::tray_pick::MAX).collect())
+    TAPPS.with_borrow(|t| {
+        let mut v: Vec<usize> = t.iter().enumerate().filter(|(_, x)| !x.hidden && picks.iter().any(|p| p.0 == x.key)).map(|(i, _)| i).collect();
+        in_order(&mut v, t);
+        v.truncate(ui::tray_pick::MAX);
+        v
+    })
 }
 
 /// A row of the menu was clicked: the program's icons come to the lighter bars or leave them.
@@ -737,10 +850,10 @@ pub(crate) fn forget_click() {
 
 /// The icons the panel shows, read afresh while it is open (programs add and drop their icons any time).
 fn panel_cells() -> Vec<ui::tray_popup::Cell> {
-    let over = over_idx();
+    let (over, asking) = (over_idx(), asking());
     TAPPS.with_borrow(|t| {
         over.iter()
-            .map(|&i| ui::tray_popup::Cell { icon: wicon(t[i].icon), tip: t[i].tip.clone(), token: i })
+            .map(|&i| ui::tray_popup::Cell { icon: wicon(t[i].icon), tip: t[i].tip.clone(), token: i, dot: asking.contains(&t[i].pid) })
             .collect()
     })
 }
@@ -1035,6 +1148,34 @@ mod tests {
         assert!(!blinks([1000, 2000, 3000], 3100), "a meter that redraws itself every second");
         assert!(!blinks([0, 1500, 2000], 2100) && !blinks([0; 3], 5), "two changes are not a blink yet");
         assert!(blinks([u32::MAX - 600, u32::MAX - 100, 400], 900), "the tick count wraps");
+    }
+
+    #[test]
+    fn a_dragged_icon_takes_the_targets_place_and_a_new_program_goes_to_the_end() {
+        let icon = |key: &str| TIcon { hwnd: null_mut(), uid: 0, guid: [0; 16], pid: 0, icon: null_mut(), cb: 0, ver: 0, hidden: false, tip: String::new(), key: key.into(), exe: String::new(), changed: [0; 3] };
+        let keys = || bar_idx().into_iter().map(|i| TAPPS.with_borrow(|t| t[i].key.clone())).collect::<Vec<_>>();
+        TAPPS.set(["a", "b", "c"].into_iter().map(icon).collect());
+        SHOWN.set(Some(["c", "b", "a", "new"].map(String::from).to_vec()));
+        assert_eq!(keys(), ["a", "b", "c"], "nothing was dragged: the order the programs registered in, not the list's");
+        assert!(drag_icon("a", "c"));
+        assert_eq!(keys(), ["b", "c", "a"]);
+        assert!(drag_icon("a", "b"));
+        assert_eq!(keys(), ["a", "b", "c"]);
+        assert!(!drag_icon("a", "a") && !drag_icon("a", "gone"));
+        assert!(drag_icon("c", "a"));
+        TAPPS.with_borrow_mut(|t| t.insert(0, icon("new")));
+        assert_eq!(keys(), ["c", "a", "b", "new"], "what the order does not name comes after");
+        TAPPS.set(Vec::new());
+        SHOWN.set(None);
+        ORDERED.set(Vec::new());
+    }
+
+    #[test]
+    fn only_a_window_with_no_button_makes_its_tray_icon_ask() {
+        let (shown, hidden, gone) = (1 as HWND, 2 as HWND, 3 as HWND);
+        let pid = |w: HWND| if w == gone { 0 } else { w as u32 * 10 };
+        assert_eq!(hidden_askers(&[shown, hidden, gone], |w| w == shown, pid), [20]);
+        assert!(hidden_askers(&[], |_| false, pid).is_empty());
     }
 
     #[test]

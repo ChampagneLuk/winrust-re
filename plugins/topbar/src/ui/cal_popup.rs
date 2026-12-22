@@ -67,6 +67,17 @@ const CALENDAR: &str = "M3.5 5h17v15.5h-17zM3.5 10h17M8 3v4M16 3v4M15.5 15.5h.01
 const ROW: i32 = 1 << 30;
 /// The shortest the notification centre gets: its header.
 const CENTRE_MIN: f32 = 52.0;
+/// The calendar while the notifications are being worked with (`.calc.mini`): a smaller clock and date, and the picked day's
+/// week. The button that brings the whole calendar back is `EXPAND`, and so is the rest of the small card.
+const MINI_WEEK_Y: f32 = PAD + 2.0 + 24.0 + 2.0 + 16.0 + 10.0;
+const MINI_WEEK_H: f32 = 8.0 + 14.0 + 2.0 + MINI_CELL + 8.0;
+const MINI_CELL: f32 = 30.0;
+const MINI_H: f32 = MINI_WEEK_Y + MINI_WEEK_H + PAD;
+const EXPAND: i32 = 65;
+/// How long the calendar takes to fold and unfold (the mockup's `.38s`).
+const FOLD_MS: u32 = 380;
+const CHEVRON_UP: &str = "M6 15l6-6 6 6";
+const BELL: &str = "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0";
 
 const INK: Rgba = Rgba::css(236, 238, 244, 1.0);
 const DIM: Rgba = Rgba::css(163, 169, 184, 1.0);
@@ -271,6 +282,13 @@ pub struct CalPanel {
     /// Height of the calendar's card, and of the part of the list that shows.
     h: f32,
     list_h: f32,
+    /// The notifications have been touched: the calendar is folded to its week, and they have the room (until the calendar is
+    /// clicked). Whether it is folded now (there must be notifications), how tall the whole one would be, and the fold in
+    /// progress: since when, and from what height.
+    touched: bool,
+    mini: bool,
+    full_h: f32,
+    fold: Option<(u64, f32)>,
     /// The room the whole column has.
     room: f32,
     /// The picked day's reminders, and the days that have any; read before every frame.
@@ -322,6 +340,10 @@ impl CalPanel {
             centre_h: 0.0,
             h: H,
             list_h: 0.0,
+            touched: false,
+            mini: false,
+            full_h: H,
+            fold: None,
             room,
             rows: Vec::new(),
             marked: std::collections::HashSet::new(),
@@ -384,6 +406,7 @@ impl CalPanel {
                     self.start_edit(id);
                 }
             }
+            "compact" => self.touch(),
             "done" => {
                 if let Some(id) = self.rows.first().map(|r| r.id) {
                     reminders::with(|b| b.answer(id, None));
@@ -472,7 +495,7 @@ impl Content for CalPanel {
     }
 
     fn animating(&self, now: u64) -> bool {
-        self.month.is_none() && self.centre.animating(now)
+        self.month.is_none() && (self.centre.animating(now) || self.fold.is_some())
     }
 
     fn typing(&self) -> bool {
@@ -535,6 +558,9 @@ impl Content for CalPanel {
             return;
         }
         let y = y - self.centre_h - COLUMN_GAP;
+        if self.mini {
+            return;
+        }
         if self.chip().contains(x, y) {
             self.bump(if up { 15 } else { -15 });
         } else if self.list().contains(x, y) {
@@ -570,7 +596,11 @@ impl Content for CalPanel {
         }
         self.centre.draw(c, f, hover, now);
         let top = self.centre_h + COLUMN_GAP;
-        c.transformed(0.0, 0.0, 1.0, 0.0, top, |c| self.draw_calendar(c, f));
+        let h = self.h;
+        c.transformed(0.0, 0.0, 1.0, 0.0, top, |c| {
+            // (clipped: while it folds, the card is shorter than what is drawn on it)
+            c.clipped(Rect::new(0.0, 0.0, W, h), |c| if self.mini { self.draw_mini(c, f) } else { self.draw_calendar(c, f) });
+        });
         f.mo.hits.caret = f.mo.hits.caret.map(|r| r.shift(0.0, top));
     }
 
@@ -586,8 +616,16 @@ impl Content for CalPanel {
 
     fn click(&mut self, id: i32, b: Button, cx: &mut Cx) {
         if Self::of_centre(id) {
-            self.focus = false;
+            self.touch();
             self.centre.click(id - CENTRE, b, self.t, cx);
+        } else if self.mini {
+            // a click anywhere on the small card brings the whole calendar back; on a day, with that day picked
+            if b == Button::Left {
+                self.touched = false;
+                if id < 42 {
+                    self.pick_day(cell(self.view, id));
+                }
+            }
         } else {
             self.click_calendar(id, b, cx);
         }
@@ -634,7 +672,21 @@ impl CalPanel {
         let fixed = H + self.chips_h + if self.err.is_some() { ERR_H } else if self.edit.is_some() { KEYS_H } else { 0.0 };
         let spare = (self.room - COLUMN_GAP - CENTRE_MIN - fixed - 8.0).max(ROW_H);
         self.list_h = self.total().min(if self.evs.is_empty() { LIST_MAX } else { LIST_MAX_EV }).min(spare);
-        self.h = fixed + if self.order.is_empty() { 0.0 } else { self.list_h + 8.0 };
+        self.full_h = fixed + if self.order.is_empty() { 0.0 } else { self.list_h + 8.0 };
+        // folded while the notifications are worked with; when the last one goes the calendar unfolds by itself
+        let mini = self.touched && self.centre.any();
+        if mini != std::mem::replace(&mut self.mini, mini) {
+            self.fold = Some((now, self.h));
+        }
+        let target = if mini { MINI_H } else { self.full_h };
+        let ms = super::anim::timing(winrust_common::style::anim(), FOLD_MS, 0).0;
+        self.h = match self.fold {
+            Some((since, from)) if now.saturating_sub(since) < u64::from(ms) => from + (target - from) * SNAP.ease(now.saturating_sub(since) as f32 / ms as f32),
+            _ => {
+                self.fold = None;
+                target
+            }
+        };
         self.scroll_to(self.scroll.get());
         self.centre.set_room(self.room - COLUMN_GAP - self.h);
         self.centre_h = self.centre.relayout(g, now);
@@ -683,6 +735,69 @@ impl CalPanel {
     fn ev_row(&self, j: usize) -> Rect {
         let (l, (y, h)) = (self.list(), self.spot(true, j));
         Rect::new(l.x, l.y + y - self.scroll.get(), if self.total() > self.list_h + 0.5 { l.w - 8.0 } else { l.w }, h)
+    }
+
+    /// The notifications were clicked: the calendar folds, on the picked day's week.
+    fn touch(&mut self) {
+        if self.month.is_none() {
+            (self.touched, self.focus) = (true, false);
+            self.view = (self.sel.0, self.sel.1);
+        }
+    }
+
+    /// The days of the month grid that make up the picked day's week.
+    fn week(&self) -> std::ops::Range<i32> {
+        let start = (0..42).find(|&i| cell(self.view, i) == self.sel).unwrap_or(0) / 7 * 7;
+        start..start + 7
+    }
+
+    fn mini_day_rect(i: i32) -> Rect {
+        let w = (W - 2.0 * PAD - 12.0) / 7.0;
+        Rect::new(PAD + 6.0 + (i % 7) as f32 * w + (w - MINI_CELL) / 2.0, MINI_WEEK_Y + 8.0 + 14.0 + 2.0, MINI_CELL, MINI_CELL)
+    }
+
+    fn expand_button() -> Rect {
+        Rect::new(W - PAD - 32.0, PAD + 6.0, 32.0, 32.0)
+    }
+
+    fn draw_mini(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
+        let accent = Rgba::colorref(pal().accent);
+        let now = (self.now)();
+        let today = now.date;
+        c.text(&now.time, Rect::new(PAD + 6.0, PAD + 2.0, 160.0, 24.0), Font::new(24.0, 600).tracking(-0.03).tabular(), INK, Align::Start);
+        let date = locale::day_title(today);
+        c.text_fit(&date, Rect::new(PAD + 6.0, PAD + 28.0, 170.0, 16.0), Font::new(12.5, 400), DIM, Align::Start);
+        let b = Self::expand_button();
+        c.fill(b, 10.0, Rgba::white(0.07 + 0.05 * f.hover(EXPAND, 140, EASE)));
+        c.icon(CHEVRON_UP, (b.cx(), b.cy()), 14.0, 2.4, INK, 0.0);
+        // the next reminder, so that folding the calendar does not hide it
+        if let Some((time, text)) = crate::reminders::next_today() {
+            let (s, font) = (format!("{time} {text}"), Font::new(12.0, 500));
+            let w = (c.measure(&s, font).ceil() + 10.0 + 13.0 + 6.0 + 10.0).min(150.0);
+            let chip = Rect::new(b.x - 6.0 - w, b.y + 2.0, w, 28.0);
+            c.fill(chip, 14.0, Rgba::white(0.07));
+            c.icon(BELL, (chip.x + 10.0 + 6.5, chip.cy()), 13.0, 2.0, accent.accent_text(), 0.0);
+            c.text_fit(&s, Rect::new(chip.x + 29.0, chip.y, chip.w - 39.0, chip.h), font, INK, Align::Start);
+        }
+        let strip = Rect::new(PAD, MINI_WEEK_Y, W - 2.0 * PAD, MINI_WEEK_H);
+        c.fill(strip, 14.0, Rgba::white(0.07));
+        for i in self.week() {
+            let (d, r) = (cell(self.view, i), Self::mini_day_rect(i));
+            let is_today = d == today;
+            c.text(&self.weekdays[(i % 7) as usize], Rect::new(r.x - 8.0, MINI_WEEK_Y + 8.0, r.w + 16.0, 14.0), Font::new(11.0, 600), WEEKEND, Align::Center);
+            if is_today {
+                c.circle(r.cx(), r.cy(), MINI_CELL / 2.0, accent.accent_fill());
+            }
+            c.circle(r.cx(), r.cy(), MINI_CELL / 2.0, Rgba::white(0.12 * f.hover(i, 200, EASE)));
+            if d == self.sel && !is_today {
+                c.ring(r, MINI_CELL / 2.0, 2.0, accent);
+            }
+            let ink = if is_today { ON_ACCENT } else if i % 7 > 4 { DIM } else { INK };
+            c.text(&d.2.to_string(), r, Font::new(12.5, if is_today { 600 } else { 500 }).tabular(), ink, Align::Center);
+            if self.marked.contains(&day_no(d)) {
+                c.circle(r.cx(), r.y + r.h - 4.0, 2.0, if is_today { ON_ACCENT } else { accent });
+            }
+        }
     }
 
     fn gear(&self) -> Rect {
@@ -793,7 +908,7 @@ impl CalPanel {
     }
 
     fn draw_reminders(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, today: bool) {
-        let card = Rect::new(PAD, REM_Y, W - 2.0 * PAD, self.h - PAD - REM_Y);
+        let card = Rect::new(PAD, REM_Y, W - 2.0 * PAD, self.full_h - PAD - REM_Y);
         c.fill(card, 16.0, Rgba::white(0.07));
         let name = if today { t!("Сегодня", "Today", ja: "今日", pt: "Hoje", zh: "今天").to_string() } else { locale::day_title(self.sel) };
         let count = match (self.evs.len() + self.all_day.len(), self.rows.len()) {
@@ -1043,6 +1158,10 @@ impl CalPanel {
     }
 
     fn hit_calendar(&self, x: f32, y: f32) -> Option<i32> {
+        if self.mini {
+            let day = self.week().find(|&i| Self::mini_day_rect(i).contains(x, y));
+            return day.or(Rect::new(0.0, 0.0, W, self.h).contains(x, y).then_some(EXPAND));
+        }
         if let Some(id) = [TODAY, PREV, NEXT].into_iter().find(|&id| self.button(id).contains(x, y)) {
             return Some(id);
         }
@@ -1116,6 +1235,9 @@ impl CalPanel {
     }
 
     fn nav_calendar(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
+        if self.mini {
+            return Some(EXPAND); // Enter on it unfolds the calendar, and the keys walk it again
+        }
         let start = (0..42).find(|&i| cell(self.view, i) == self.sel).unwrap_or(0);
         // under the days: the rows of the list, then the line with the field
         let row = |i: usize| {
@@ -1197,6 +1319,24 @@ mod tests {
         let mut p = CalPanel::new(now, Side::Bottom, 822.0).pick((2026, 11), sel);
         p.read();
         p
+    }
+
+    #[test]
+    fn touching_the_notifications_folds_the_calendar_to_its_week_until_it_is_clicked() {
+        calendars::demo("none");
+        let mut p = panel((2026, 11, 26));
+        assert_eq!(p.week(), 28..35, "Monday 23 to Sunday 29 November 2026");
+        assert_eq!(p.week().map(|i| cell(p.view, i).2).collect::<Vec<_>>(), [23, 24, 25, 26, 27, 28, 29]);
+        p.touch();
+        p.mini = true; // (the layout sets this once there is a notification to work with)
+        p.h = MINI_H;
+        let day = CalPanel::mini_day_rect(28);
+        assert_eq!(p.hit_calendar(day.cx(), day.cy()), Some(28));
+        assert_eq!(p.hit_calendar(PAD + 40.0, PAD + 10.0), Some(EXPAND), "anywhere on the small card");
+        assert_eq!(p.hit_calendar(PAD + 40.0, MINI_H + 5.0), None);
+        let mut cx = Cx::default();
+        p.click(28, Button::Left, &mut cx);
+        assert!(!p.touched && p.sel == (2026, 11, 23), "the day is picked and the calendar unfolds");
     }
 
     #[test]

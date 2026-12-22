@@ -24,7 +24,7 @@ const LEAVE: usize = 2;
 const PEEK: usize = 3;
 const DWELL: usize = 4;
 
-/// Where it is: the primary monitor (left, top, width, height), how much of its top a bar takes there, and its scale.
+/// Where it is: the main bar's monitor (left, top, width, height), how much of its top a bar takes there, and its scale.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Spot {
     pub mon: (i32, i32, i32, i32),
@@ -95,32 +95,48 @@ unsafe fn facts() -> Facts {
         thin: style::ISLAND_THIN.get(),
         hidden: full_screen(),
         motion: if desks_slide::may_animate() { style::anim() } else { Anim::Off },
-        opacity: style::bar_opacity(),
+        opacity: style::bar_opacity().max(40), // a see-through bar (#1008) must not make the island vanish
         keep: style::ISLAND_KEEP.get(),
         max_line: max_line().unwrap_or(false),
     }
 }
 
-/// The settings say "Line" and a window with an app button is maximized (and shown) on the primary monitor. None while the
+/// The island's monitor: the main bar's (the primary one unless another is chosen, #1049).
+unsafe fn monitor() -> Option<bars::Mon> {
+    bars::main_of(&bars::monitors())
+}
+
+/// The settings say "Line" and a window with an app button is maximized (and shown) on the island's monitor. None while the
 /// buttons are being made again: asked again at the next tick.
 unsafe fn max_line() -> Option<bool> {
     if style::island_max() != style::IslandMax::Line {
         return Some(false);
     }
-    let Some(p) = bars::monitors().into_iter().find(|m| m.primary) else { return Some(false) };
+    let Some(p) = monitor() else { return Some(false) };
     BTNS.with(|b| {
         let b = b.try_borrow().ok()?;
         Some(b.iter().flat_map(|b| &b.wins).any(|&w| IsZoomed(w) != 0 && IsIconic(w) == 0 && IsWindowVisible(w) != 0 && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) as isize == p.id))
     })
 }
 
-/// A full-screen program has the primary monitor (as its bar sees it).
+/// A full-screen program has the island's monitor (as its bar sees it) and the island keeps out of its way.
 fn full_screen() -> bool {
-    bars::main_bar().is_some_and(|b| b.fs.get())
+    bars::main_bar().is_some_and(|b| b.fs.get()) && !style::ISLAND_FULL.get()
+}
+
+/// How long the pointer rests before the island opens: the design's own, or the choice (#1009). `line`: it is the thin line
+/// beside a maximized window, which asks for a little longer.
+fn dwell_ms(delay: style::IslandDelay, line: bool) -> u32 {
+    let own = if line { ui::island::DWELL_LINE_MS } else { ui::island::DWELL_MS };
+    match delay {
+        style::IslandDelay::Short => 80,
+        style::IslandDelay::Normal => own,
+        style::IslandDelay::Long => own * 2,
+    }
 }
 
 unsafe fn spot() -> Option<Spot> {
-    let m = bars::monitors().into_iter().find(|m| m.primary)?;
+    let m = monitor()?;
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
     // its own room beside maximized windows is not a bar above it: it stays at the top and the windows begin under it
@@ -330,7 +346,7 @@ impl Host {
         if self.ui.size() == Size::Open {
             return;
         }
-        let ms = if self.ui.facts().max_line { ui::island::DWELL_LINE_MS } else { ui::island::DWELL_MS };
+        let ms = dwell_ms(style::island_delay(), self.ui.facts().max_line);
         // SAFETY: a timer of our own window.
         unsafe { SetTimer(self.catch, DWELL, ms, None) };
     }
@@ -511,6 +527,13 @@ unsafe extern "system" fn catch_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delay_before_it_opens_is_the_designs_unless_chosen() {
+        use style::IslandDelay::{Long, Normal, Short};
+        assert_eq!([Short, Normal, Long].map(|d| dwell_ms(d, false)), [80, 360, 720]);
+        assert_eq!(dwell_ms(Normal, true), ui::island::DWELL_LINE_MS);
+    }
 
     #[test]
     fn it_stands_in_the_middle_of_the_primary_monitor_under_what_is_at_its_top() {

@@ -56,7 +56,7 @@ pub(super) fn demo_pick_rows() -> Vec<ui::tray_pick::Row> {
 }
 
 pub(super) fn demo_cells() -> Vec<ui::tray_popup::Cell> {
-    DEMO.with_borrow(|d| d.iter().map(|c| ui::tray_popup::Cell { icon: c.icon, tip: c.tip.clone(), token: c.token }).collect())
+    DEMO.with_borrow(|d| d.iter().map(|c| ui::tray_popup::Cell { icon: c.icon, tip: c.tip.clone(), token: c.token, dot: c.dot }).collect())
 }
 
 /// What the quick settings panel shows when it is drawn into a PNG: the mockup's state, not the machine's.

@@ -13,7 +13,7 @@ use crate::ui::tray_popup::{Cell, TrayPanel};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 fn cells() -> Vec<Cell> {
-    (0..6).map(|i| Cell { icon: HICON(std::ptr::null_mut()), tip: format!("icon {i}"), token: i }).collect()
+    (0..6).map(|i| Cell { icon: HICON(std::ptr::null_mut()), tip: format!("icon {i}"), token: i, dot: false }).collect()
 }
 
 #[test]

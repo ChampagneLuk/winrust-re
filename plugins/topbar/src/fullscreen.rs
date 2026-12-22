@@ -43,6 +43,10 @@ unsafe fn fullscreen_now(bar: &bars::BarCx) -> bool {
     if IsIconic(fg) != 0 {
         return fg as isize == fs_wnd(key);
     }
+    // under a bar that takes no room a maximized window covers the monitor too, and is still only maximized (#1098)
+    if i18n::style::BAR_OVER.get() && IsZoomed(fg) != 0 {
+        return false;
+    }
     let fs = window_covers_monitor(fg, mi.rcMonitor, IsZoomed(fg) != 0);
     // (the process asked only for a window that covers the monitor)
     if fs && snip_overlay("", &exe_of(fg)) {

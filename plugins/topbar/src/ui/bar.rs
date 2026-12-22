@@ -39,6 +39,8 @@ pub mod keys {
     pub const GEAR: i32 = -12;
     pub const POW_R: i32 = -15;
     pub const POW_S: i32 = -16;
+    /// Hibernate, between Restart and Shut down (#1046).
+    pub const POW_H: i32 = -19;
     /// The red button of a recording in progress, before the clock.
     pub const REC_I: i32 = -17;
     /// The alarms pill, before the clock (and the recording button).
@@ -76,14 +78,15 @@ pub struct Shape {
 }
 
 #[must_use]
-pub fn shape(style: Style, side: Side, size: u8) -> Shape {
-    let s = usize::from(size).min(2);
-    let (thick, inset, radius) = match style {
-        Style::Classic => ([46.0, 54.0, 62.0][s], 0.0, 0.0),
-        Style::Floating => ([46.0, 54.0, 62.0][s], 8.0, 16.0),
-        Style::Dock => ([56.0, 64.0, 72.0][s], 10.0, 22.0),
+pub fn shape(mode: Style, side: Side, size: u8) -> Shape {
+    let s = usize::from(size).min(3);
+    // (the last of each row is the very small bar, `style::TINY`)
+    let (thick, inset, radius) = match mode {
+        Style::Classic => ([46.0, 54.0, 62.0, 36.0][s], 0.0, 0.0),
+        Style::Floating => ([46.0, 54.0, 62.0, 36.0][s], 8.0, [16.0, 16.0, 16.0, 13.0][s]),
+        Style::Dock => ([56.0, 64.0, 72.0, 46.0][s], 10.0, [22.0, 22.0, 22.0, 18.0][s]),
     };
-    Shape { thick, inset, radius, dock: style == Style::Dock, vert: side != Side::Bottom, left: side == Side::Left }
+    Shape { thick, inset, radius, dock: mode == Style::Dock, vert: side != Side::Bottom, left: side == Side::Left }
 }
 
 impl Shape {
@@ -172,7 +175,8 @@ pub struct MonDim {
 #[must_use]
 pub const fn mon_dim(size: u8) -> MonDim {
     match size {
-        0 => MonDim { h: 32.0, ring: 18.0, graph: (32.0, 17.0), text: 28.0, num: 11.5, label: 9.0, gap: 7.0 },
+        // the very small bar has the small one's capsule
+        0 | style::TINY => MonDim { h: 32.0, ring: 18.0, graph: (32.0, 17.0), text: 28.0, num: 11.5, label: 9.0, gap: 7.0 },
         1 => MonDim { h: 36.0, ring: 22.0, graph: (38.0, 20.0), text: 31.0, num: 12.5, label: 9.5, gap: 8.0 },
         _ => MonDim { h: 42.0, ring: 26.0, graph: (46.0, 24.0), text: 36.0, num: 14.5, label: 10.5, gap: 10.0 },
     }
@@ -332,12 +336,17 @@ pub struct View {
     pub shrink: bool,
     /// Start stands at the far end of the bar, before the gear, instead of among the app buttons (#181).
     pub start_left: bool,
+    /// The Start button and the clock are there: the bars of other monitors may leave them out (#1329).
+    pub start: bool,
+    pub clock: bool,
     /// Visibility of gear, search, Task view, input language, restart and shutdown.
     pub buttons: [bool; 6],
     /// The size of the app icons, in dips (the "App icons" row); 0: the design's own, 30 and the dock's 40.
     pub icon: u8,
     /// The Recycle Bin button after Task view (#956).
     pub recycle: bool,
+    /// The Hibernate button between Restart and Shut down (#1046).
+    pub hibernate: bool,
     /// How many dips wider than the design's own the app buttons are (negative: closer together, #866).
     pub app_gap: f32,
     /// The side of a tray icon, dips (#615): the design's 18, or the one the "Tray icons" row picked.
@@ -383,6 +392,10 @@ pub struct View {
     pub chevron: bool,
     /// Which of `tray` are blinking (a lighter bar's: the icon flickers on a glow); shorter than `tray` = the rest are not.
     pub blink: Vec<bool>,
+    /// Which of `tray` wear a red dot (their program asks for attention), shorter than `tray` = the rest do not; and the arrow,
+    /// when an icon behind it does.
+    pub tray_dot: Vec<bool>,
+    pub chevron_dot: bool,
 }
 
 /// The pointer and the panels that are open.
@@ -437,6 +450,7 @@ pub enum Kind {
     Lang,
     Qs,
     Restart,
+    Hibernate,
     Power,
     /// The recording button (`recbar`): a pulsing dot and the time; it stops the recording.
     Rec,
@@ -530,20 +544,18 @@ fn start_left(v: &View, dock: bool) -> bool {
     v.start_left && !dock
 }
 
-/// The cells of the centre group that come before the app buttons: search, Task view, Start (unless it stands at the end) and
-/// the separator.
-fn mid_head(v: &View, dock: bool) -> usize {
-    usize::from(v.buttons[1]) + usize::from(v.buttons[2]) + usize::from(v.recycle) + if start_left(v, dock) { 1 } else { 2 }
-}
 
 /// The three groups of the bar (settings, centre, right), as flex boxes along its length.
 fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra: f32) -> [Vec<Cell>; 3] {
     let (vert, dock) = (sh.vert, sh.dock);
     let bw = sh.thick - 8.0; // a vertical bar's buttons are the bar less 4 px each side
     // an app button: 42 square, the dock's 52 by 56, the glass dock's as its icons ask
+    let tiny = v.size == style::TINY;
     let (app_w, app_h) = match v.glass {
         Some(g) if dock => (g.dock_app().0, g.dock_app().1),
+        _ if dock && tiny => (40.0, 42.0),
         _ if dock => (52.0, 56.0),
+        _ if tiny => (34.0, 32.0),
         _ => (42.0, 42.0),
     };
     // the "Space between icons" row (#866): the app buttons are wider or narrower along the bar, not across it
@@ -553,7 +565,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         if vert { Cell::btn(kind, key, idx, vh, bw) } else { Cell::btn(kind, key, idx, w, h) }
     };
     let mut left = Vec::new();
-    if start_left(v, dock) {
+    if start_left(v, dock) && v.start {
         left.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
     }
     if v.full && v.buttons[0] {
@@ -573,14 +585,16 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     }
     if v.buttons[2] { mid.push(b(Kind::TaskView, TASKVIEW, 0, 42.0, 42.0, 36.0)); }
     if v.recycle { mid.push(b(Kind::Trash, TRASH, 0, 42.0, 42.0, 36.0)); }
-    if !start_left(v, dock) {
+    if !start_left(v, dock) && v.start {
         mid.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
     }
-    mid.push(if vert { Cell::sep(24.0, 4.0, 4.0, 0.22, 0.25) } else { Cell::sep(22.0, 6.0, 6.0, 0.12, 0.0) });
+    if !mid.is_empty() {
+        mid.push(if vert { Cell::sep(24.0, 4.0, 4.0, 0.22, 0.25) } else { Cell::sep(22.0, 6.0, 6.0, 0.12, 0.0) });
+    }
     for i in 0..v.apps.len() {
         let key = i as i32 + 1;
         mid.push(if vert {
-            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { app_w - 8.0 } else { 38.0 } + gap), if dock { app_w } else { bw })
+            Cell::btn(Kind::App, key, i, app_main.unwrap_or(if dock { app_w - 8.0 } else if tiny { 32.0 } else { 38.0 } + gap), if dock { app_w } else { bw })
         } else {
             Cell::btn(Kind::App, key, i, app_main.unwrap_or(app_w + gap), app_h)
         });
@@ -635,8 +649,9 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         right.push(rsep());
         let qs_len = 24.0 + 18.0 * n_qs as f32 + 12.0 * (n_qs - 1) as f32;
         right.push(b(Kind::Qs, SYS_GRP, 0, qs_len, 40.0, 16.0 + 18.0 * n_qs as f32 + 8.0 * (n_qs - 1) as f32));
-        if v.buttons[4] || v.buttons[5] { right.push(rsep()); }
+        if v.buttons[4] || v.buttons[5] || v.hibernate { right.push(rsep()); }
         if v.buttons[4] { right.push(b(Kind::Restart, POW_R, 0, 38.0, 40.0, 36.0)); }
+        if v.hibernate { right.push(b(Kind::Hibernate, POW_H, 0, 38.0, 40.0, 36.0)); }
         if v.buttons[5] { right.push(b(Kind::Power, POW_S, 0, 38.0, 40.0, 36.0)); }
         right.push(rsep());
     }
@@ -660,7 +675,9 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     } else {
         (g.measure(&v.time, FONT_TIME).max(g.measure(&v.date, FONT_DATE)) + 20.0 + clock_extra, 44.0)
     };
-    right.push(b(Kind::Clock, CLOCK, 0, clock_w, clock_h, 16.0 + 2.0 * 16.0));
+    if v.clock {
+        right.push(b(Kind::Clock, CLOCK, 0, clock_w, clock_h, 16.0 + 2.0 * 16.0));
+    }
     // the show-desktop button (`.shd`): the bar's whole height and 20 wide, `margin: 0 -10px 0 2px` so that it reaches into the
     // bar's end padding; a vertical bar's is the bar's whole width and 18 high at the bottom, `margin: 4px 0 -2px`
     let mut shd = if vert { Cell::btn(Kind::ShowDesk, SHOWDESK, 0, 18.0, sh.thick) } else { Cell::btn(Kind::ShowDesk, SHOWDESK, 0, 20.0, sh.thick) };
@@ -699,7 +716,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     let room = if vert || v.align_left || v.fit || along <= 0.0 { left } else { left.min(along * SHARE[usize::from(dock)]) };
     let (mut small, mut hidden) = (false, 0);
     if n > 0 && l2 > room && !vert {
-        let head = mid_head(v, dock);
+        let head = gs[1].len() - n; // what stands before the app buttons
         let len = |main: f32, shown: usize, more: Option<f32>| group_len(&gs[1][..head], gap_mid) + shown as f32 * (gap_mid + main) + more.map_or(0.0, |w| gap_mid + w);
         let (own, less, cross) = (gs[1][head].main, (if dock { 44.0 } else { 36.0 } + v.app_gap).min(gs[1][head].main), gs[1][head].cross);
         small = v.shrink;
@@ -718,7 +735,7 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
         }
         l2 = group_len(&gs[1], gap_mid);
     } else if n > 0 && l2 > room {
-        let head = mid_head(v, dock);
+        let head = gs[1].len() - n;
         let cur = gs[1][head].main;
         let shrink = ((l2 - room) / n as f32).ceil();
         gs = groups(g, v, &sh, Some((cur - shrink).max(20.0)), clock_extra);
@@ -757,12 +774,15 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     };
 
     let mut lay = Layout::default();
+    // the very small bar is lower than most buttons are made: they are cut to it, 2 px from each side
+    let most = if v.size == style::TINY && v.glass.is_none_or(|_| !dock) { thick - 4.0 } else { f32::INFINITY };
     let place = |lay: &mut Layout, cells: &[Cell], start: f32, gap: f32| {
         let mut pos = start;
         for c in cells {
             pos += c.mb;
-            let off = (thick - c.cross) / 2.0;
-            let r = if vert { Rect::new(off, pos, c.cross, c.main) } else { Rect::new(pos, off, c.main, c.cross) };
+            let cross = c.cross.min(most);
+            let off = (thick - cross) / 2.0;
+            let r = if vert { Rect::new(off, pos, cross, c.main) } else { Rect::new(pos, off, c.main, cross) };
             if let Some((alpha, edge)) = c.line {
                 lay.lines.push(Line { rect: r, vertical: !vert, alpha, edge, group: false });
             } else if let Some(kind) = c.kind {
@@ -1128,6 +1148,8 @@ impl Bar {
         let first = self.seen.is_none();
         let m = &mut self.motion;
         let (edge, ring, shadow) = match v.style {
+            // a bar with no background at all (#1008) has no outline and no shadow either: the icons and the texts alone
+            _ if v.op <= 0.0 && v.glass.is_none() => (0.0, 0.0, 0.0),
             Style::Classic => (1.0, 0.0, if v.glass.is_some() { 1.0 } else { 0.0 }), // the flat glass casts a shadow up the screen
             _ => (0.0, 1.0, 1.0),
         };
@@ -1225,7 +1247,8 @@ impl Bar {
         // glass is painted in the ink of its tint, whatever the mode is: dark ink on light glass, light ink on dark
         let look = style::with_light(v.glass.map(|g| g.light()), || {
             let colors = Palette::on(v.glass);
-            let look = Look { bg: v.glass.map_or(colors.bg.alpha(op), |g| g.plate(Palette::now().bg)), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
+            // never quite clear: a layered window's clear pixels let clicks through, and an empty spot of the bar must take them
+            let look = Look { bg: v.glass.map_or(colors.bg.alpha(op.max(1.0 / 255.0)), |g| g.plate(Palette::now().bg)), radius: radius.min(bw_d.min(bh_d) / 2.0), edge, ring };
             let _ = self.gfx.paint(&mut self.surf, win_w, win_h, |c| {
                 paint(c, lay_ref, v, live, motion, &look, &colors, dock, vert);
                 if tab_k > 0.001 {

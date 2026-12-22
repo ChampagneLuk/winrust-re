@@ -46,11 +46,15 @@ impl Action {
     }
 }
 
+/// Hibernation is switched on and the PC supports it: what Windows' own power menus ask.
+pub fn can_hibernate() -> bool {
+    // SAFETY: a plain system query.
+    unsafe { windows_sys::Win32::System::Power::IsPwrHibernateAllowed() }
+}
+
 /// Windows' Fast Startup: `HiberbootEnabled`, which only counts while the PC can hibernate (`/hybrid` fails otherwise).
 fn fast_startup() -> bool {
-    // SAFETY: a plain system query.
-    let hibernates = unsafe { windows_sys::Win32::System::Power::IsPwrHibernateAllowed() };
-    hibernates && crate::reg::get_dword(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled") == Some(1)
+    can_hibernate() && crate::reg::get_dword(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled") == Some(1)
 }
 
 /// Sleep (S3 / modern standby), never hibernate. SetSuspendState needs the shutdown privilege switched on in our token.
