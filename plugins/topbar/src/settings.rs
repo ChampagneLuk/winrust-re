@@ -56,18 +56,22 @@ unsafe fn pick_folder() -> Option<String> {
     path
 }
 
-/// Windows' own "save as" or "open" window for a file of looks; `None` when it was closed without a choice.
-unsafe fn looks_file(save: bool) -> Option<PathBuf> {
+/// Windows' own "save as" (`save`: the name it offers) or "open" window for a file of looks; `None` when it was closed without a
+/// choice.
+unsafe fn looks_file(save: Option<&str>) -> Option<PathBuf> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FileOpenDialog, FileSaveDialog, IFileDialog, SIGDN_FILESYSPATH};
     use windows::core::w;
-    let d: IFileDialog = CoCreateInstance(if save { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
+    let d: IFileDialog = CoCreateInstance(if save.is_some() { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
     d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM).ok()?;
-    d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("*.txt"), pszSpec: w!("*.txt") }]).ok()?;
-    d.SetDefaultExtension(w!("txt")).ok()?;
-    if save {
-        d.SetFileName(w!("WinRust looks.txt")).ok()?;
+    // (.txt: what the list of all templates was saved as before each had its own button)
+    let (own, all) = (COMDLG_FILTERSPEC { pszName: w!("*.winrust-look"), pszSpec: w!("*.winrust-look") }, COMDLG_FILTERSPEC { pszName: w!("*.winrust-look, *.txt"), pszSpec: w!("*.winrust-look;*.txt") });
+    d.SetFileTypes(&[if save.is_some() { own } else { all }]).ok()?;
+    d.SetDefaultExtension(w!("winrust-look")).ok()?;
+    if let Some(name) = save {
+        let name: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+        d.SetFileName(&windows::core::HSTRING::from(format!("{name}.winrust-look"))).ok()?;
     }
     d.Show(None).ok()?;
     let name = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -76,11 +80,12 @@ unsafe fn looks_file(save: bool) -> Option<PathBuf> {
     path.map(PathBuf::from)
 }
 
-/// The saved looks into a file the user names; the note to show afterwards.
-unsafe fn export_looks() -> Option<String> {
-    let path = looks_file(true)?;
-    Some(match std::fs::write(path, i18n::style::export_looks(&i18n::style::themes())) {
-        Ok(()) => t!("Шаблоны сохранены в файл", "The templates were saved to the file", ja: "テンプレートをファイルに保存しました", pt: "Os modelos foram salvos no arquivo", zh: "模板已保存到文件").into(),
+/// Saved look `n` into a file the user names; the note to show afterwards.
+unsafe fn export_look(n: usize) -> Option<String> {
+    let look = i18n::style::themes().into_iter().nth(n)?;
+    let path = looks_file(Some(&look.name))?;
+    Some(match std::fs::write(path, i18n::style::export_looks(&[look])) {
+        Ok(()) => t!("Шаблон сохранён в файл", "The template was saved to the file", ja: "テンプレートをファイルに保存しました", pt: "O modelo foi salvo no arquivo", zh: "模板已保存到文件").into(),
         Err(_) => t!("Не удалось записать файл", "Could not write the file", ja: "ファイルに書き込めませんでした", pt: "Não foi possível gravar o arquivo", zh: "无法写入文件").into(),
     })
 }
@@ -89,7 +94,7 @@ unsafe fn export_looks() -> Option<String> {
 /// the limit, and nothing of it is taken unless all of it is looks.
 unsafe fn import_looks() -> Option<String> {
     use std::io::Read;
-    let path = looks_file(false)?;
+    let path = looks_file(None)?;
     let mut text = String::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(i18n::style::LOOKS_MAX_BYTES + 1).read_to_string(&mut text));
     if text.len() as u64 > i18n::style::LOOKS_MAX_BYTES {
@@ -245,8 +250,8 @@ fn act(a: Act) {
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = Command::new(winrust_common::proc::system_explorer()).arg(dir).spawn();
             }
-            Act::LooksExport => {
-                let msg = export_looks();
+            Act::LookExport(n) => {
+                let msg = export_look(n);
                 open_page(Page::Templates); // the file window took the focus, and the panel closed
                 if let Some(m) = msg {
                     say(&m);

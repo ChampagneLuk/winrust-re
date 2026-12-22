@@ -348,7 +348,7 @@ pub fn set_night_light(on: bool) -> bool {
 }
 
 /// The filter's strengths, light to strong: the steps of WinRust Settings' Display page (its 2500 K one is the strongest).
-pub const NIGHT_STEPS: [u32; 5] = [5500, 4800, 4200, 3600, 2500];
+pub const NIGHT_STEPS: [u32; crate::ui::quick_popup::NIGHT_N] = [5500, 4800, 4200, 3600, 2500];
 
 /// Whether the tile can pick a strength: only WinRust Settings' own filter has them, Windows' night light has one.
 pub fn night_strengths() -> bool {
@@ -358,6 +358,14 @@ pub fn night_strengths() -> bool {
 /// The own filter's strength in Kelvin, 0 when it is off.
 pub fn night_kelvin() -> u32 {
     winrust_common::reg::get_dword(OWN_NIGHT, "Kelvin").unwrap_or(0)
+}
+
+/// The strength it has, or comes back to when it is off (0: never chosen).
+pub fn night_strength() -> u32 {
+    match night_kelvin() {
+        0 => winrust_common::reg::get_dword(OWN_NIGHT, "Strength").unwrap_or(0),
+        k => k,
+    }
 }
 
 /// Turns the own filter on at `k` Kelvin, or off with 0 (WinRust Settings keeps the strength to come back to). The tile shows
@@ -450,6 +458,12 @@ pub fn media(cmd: u8) {
 // -2 not read yet, -1 no VPN to switch, 0 off, 1 on, 2 connecting
 static VPN: AtomicI8 = AtomicI8::new(-2);
 static VPN_BUSY: AtomicBool = AtomicBool::new(false);
+/// The last attempt did not connect.
+static VPN_FAILED: AtomicBool = AtomicBool::new(false);
+/// What the row calls it: the client, or the connection as Windows names it.
+static VPN_NAME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// When it was seen to come up; `None`: it was up before the bar looked, and since when is not known.
+static VPN_SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 fn program_files(rel: &str) -> Option<std::path::PathBuf> {
     let p = winrust_common::system::program_files().join(rel);
@@ -562,15 +576,30 @@ fn ras_up() -> Vec<String> {
 }
 
 fn read_vpn() {
+    let mut name = String::from("Mullvad VPN");
     let v = match mullvad() {
         // without its service the client has nothing to ask: off
         Some(m) => if running(MULLVAD_DAEMON) { quiet(&m, &["status"]).map_or(-1, |o| mullvad_state(&o)) } else { 0 },
         None => {
             let e = ras_entries();
-            if e.is_empty() { -1 } else { ras_up().iter().any(|n| e.contains(n)) as i8 }
+            let up = ras_up().into_iter().find(|n| e.contains(n));
+            let v = if e.is_empty() { -1 } else { up.is_some() as i8 };
+            // (with several set up and none connected no one of them is meant)
+            name = up.unwrap_or_else(|| if let [one] = &e[..] { one.clone() } else { "VPN".into() });
+            v
         }
     };
-    VPN.store(v, Relaxed);
+    let was = VPN.swap(v, Relaxed);
+    *VPN_NAME.lock().unwrap_or_else(|e| e.into_inner()) = name;
+    let mut since = VPN_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    match (v, was) {
+        (1, 0 | 2) => *since = Some(std::time::Instant::now()),
+        (1, _) => {}
+        _ => *since = None,
+    }
+    if v == 1 {
+        VPN_FAILED.store(false, Relaxed);
+    }
 }
 
 /// The VPN is on (or connecting); None when there is none to switch.
@@ -591,13 +620,31 @@ pub fn vpn_connecting() -> bool {
     VPN.load(Relaxed) == 2
 }
 
+pub fn vpn_failed() -> bool {
+    VPN_FAILED.load(Relaxed) && VPN.load(Relaxed) == 0
+}
+
+pub fn vpn_name() -> String {
+    VPN_NAME.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// How long it has been up, "12:40" or "3:05:10"; `None` when that is not known.
+pub fn vpn_time() -> Option<String> {
+    let s = (*VPN_SINCE.lock().unwrap_or_else(|e| e.into_inner()))?.elapsed().as_secs();
+    Some(duration(s))
+}
+
+fn duration(s: u64) -> String {
+    if s < 3600 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
+}
+
 /// Several connections set up in Windows and none up: which one is meant, only the user knows.
 fn which_unknown(mullvad: bool, on: bool, connections: usize) -> bool {
     !mullvad && !on && connections > 1
 }
 
 /// Connects or disconnects in a thread, then follows the state for a while. False: no VPN to switch, or several to choose from
-/// (open Settings). A connection Windows could not make or end opens that page too: it says why.
+/// (open Settings). One that could not be made is said on the row (`vpn_failed`).
 pub fn toggle_vpn() -> bool {
     let on = VPN.load(Relaxed) > 0;
     let m = mullvad();
@@ -608,7 +655,8 @@ pub fn toggle_vpn() -> bool {
     if VPN_BUSY.swap(true, Relaxed) {
         return true;
     }
-    VPN.store(if on { 0 } else { 2 }, Relaxed); // the tile answers at once
+    VPN.store(if on { 0 } else { 2 }, Relaxed); // the row answers at once
+    VPN_FAILED.store(false, Relaxed);
     std::thread::spawn(move || {
         match &m {
             Some(m) if on => _ = quiet(m, &["disconnect"]),
@@ -626,13 +674,10 @@ pub fn toggle_vpn() -> bool {
                 quiet(m, &["connect"]);
             }
             None => {
-                let done = match ras_up().iter().find(|n| entries.contains(n)) {
+                match ras_up().iter().find(|n| entries.contains(n)) {
                     Some(name) => rasdial(&[name, "/disconnect"]),
                     None => rasdial(&[&entries[0]]), // with the credentials Windows saved for it
                 };
-                if !done {
-                    winrust_common::settings::open("ms-settings:network-vpn");
-                }
             }
         }
         // Mullvad answers before the tunnel is up: watch it settle
@@ -642,6 +687,9 @@ pub fn toggle_vpn() -> bool {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        if !on && VPN.load(Relaxed) != 1 {
+            VPN_FAILED.store(true, Relaxed);
         }
         VPN_BUSY.store(false, Relaxed);
     });
@@ -665,6 +713,11 @@ mod tests {
         assert_eq!(mullvad_state("Reconnecting to se-got-wg-001...\n"), 2);
         assert_eq!(mullvad_state("Disconnected\n"), 0);
         assert_eq!(mullvad_state("Blocked: no relays\n"), 0);
+    }
+
+    #[test]
+    fn the_time_a_vpn_is_up_reads_as_a_clock() {
+        assert_eq!([0, 760, 3599, 11_110].map(super::duration), ["0:00", "12:40", "59:59", "3:05:10"]);
     }
 
     #[test]

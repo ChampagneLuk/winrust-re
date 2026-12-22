@@ -298,7 +298,7 @@ pub trait Content {
     fn resized(&mut self, _g: &mut Gfx, _now: u64) -> Option<(f32, f32)> {
         None
     }
-    /// The screen's size in DIPs, told before `size` to a content placed with [`Along::Fill`].
+    /// The screen's size in DIPs, told before `size`: what a content over the whole screen covers, and the room a tall one has.
     fn fit(&mut self, _screen: (f32, f32)) {}
     /// A dialog: the bar stays under it instead of being raised over it, and losing the focus does not close it.
     fn modal(&self) -> bool {
@@ -519,11 +519,9 @@ impl Popup {
         grab: &mut dyn FnMut(i32, i32, i32, i32) -> Option<Vec<u32>>,
     ) -> Self {
         let s = g.scale();
-        let (look, place) = (content.look(), content.place());
+        let look = content.look();
         let act = content.activates();
-        if place.along == Along::Fill {
-            content.fit((anchor.screen.0 as f32 / s, anchor.screen.1 as f32 / s));
-        }
+        content.fit((anchor.screen.0 as f32 / s, anchor.screen.1 as f32 / s));
         let modal = content.modal();
         let (w, h) = content.size(g);
         let place = content.place(); // asked again: a content that finds its place from its size (the switcher) knows it now

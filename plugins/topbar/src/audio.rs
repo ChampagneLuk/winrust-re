@@ -8,14 +8,14 @@ use windows::{
     Win32::{
         Foundation::PROPERTYKEY,
         Media::Audio::{
-            DEVICE_STATE_ACTIVE, EDataFlow, IDeviceTopology, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
+            AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IDeviceTopology, ISimpleAudioVolume, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
         },
         System::Com::{
             CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ,
             StructuredStorage::{PropVariantToStringAlloc, PropVariantToUInt32WithDefault},
         },
     },
-    core::{GUID, HRESULT, PCWSTR},
+    core::{GUID, HRESULT, Interface, PCWSTR},
 };
 
 use crate::ui::quick_popup::{Audio, Device, Kind};
@@ -156,6 +156,54 @@ fn devices(e: &IMMDeviceEnumerator, capture: bool) -> Vec<Device> {
 /// The active playback and recording devices, the default of each flagged.
 pub(crate) fn read() -> Audio {
     enumerator().map(|e| Audio { outputs: devices(&e, false), inputs: devices(&e, true) }).unwrap_or_default()
+}
+
+// ---- the volume mixer: a level for each program ----
+
+/// The sounds of the programs on the default playback device: the exe that plays each ("" for the system's own sounds) and its
+/// level. A program that has gone has none.
+fn sessions() -> Vec<(String, ISimpleAudioVolume)> {
+    // SAFETY: plain enumeration calls; every object is counted.
+    unsafe {
+        let Some(m) = enumerator().and_then(|e| e.GetDefaultAudioEndpoint(eRender, eConsole).ok()).and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).ok()) else { return Vec::new() };
+        let Ok(list) = m.GetSessionEnumerator() else { return Vec::new() };
+        (0..list.GetCount().unwrap_or(0))
+            .filter_map(|i| list.GetSession(i).ok()?.cast::<IAudioSessionControl2>().ok())
+            .filter(|s| s.GetState().is_ok_and(|st| st != AudioSessionStateExpired))
+            .filter_map(|s| {
+                let system = s.IsSystemSoundsSession().0 == 0; // S_OK: it is
+                let exe = if system { String::new() } else { crate::appid::exe_of_pid(s.GetProcessId().ok()?)? };
+                Some((exe, s.cast::<ISimpleAudioVolume>().ok()?))
+            })
+            .collect()
+    }
+}
+
+/// The programs with a sound of their own: the exe, its level in percent and whether it is muted (every sound of it).
+pub(crate) fn levels() -> Vec<(String, i32, bool)> {
+    let mut out: Vec<(String, i32, bool)> = Vec::new();
+    for (exe, v) in sessions() {
+        // SAFETY: reads of a live object.
+        let (vol, muted) = unsafe { ((v.GetMasterVolume().unwrap_or(1.0) * 100.0).round() as i32, v.GetMute().is_ok_and(|m| m.as_bool())) };
+        match out.iter_mut().find(|o| o.0 == exe) {
+            Some(o) => (o.1, o.2) = (o.1.max(vol), o.2 && muted),
+            None => out.push((exe, vol, muted)),
+        }
+    }
+    out
+}
+
+/// Every sound of `exe` at `percent` (and heard), or muted and not.
+pub(crate) fn set_level(exe: &str, percent: Option<i32>, mute: bool) {
+    for (_, v) in sessions().iter().filter(|s| s.0 == exe) {
+        // SAFETY: a live object of this thread.
+        unsafe {
+            if let Some(p) = percent {
+                let _ = v.SetMasterVolume(p.clamp(0, 100) as f32 / 100.0, std::ptr::null());
+            }
+            let _ = v.SetMute(mute, std::ptr::null());
+        }
+    }
 }
 
 // The system's own switch of the default device. It has no documented API: this is the COM class Windows' sound panel and every

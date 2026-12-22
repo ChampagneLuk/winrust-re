@@ -651,7 +651,40 @@ pub(crate) fn save_order() {
 /// Indices into TAPPS of the icons only the flyout shows (everything not kept on the bar).
 pub(crate) fn over_idx() -> Vec<usize> {
     let bar = bar_idx();
-    TAPPS.with_borrow(|t| (0..t.len()).filter(|i| !t[*i].hidden && !bar.contains(i)).collect())
+    TAPPS.with_borrow(|t| {
+        let mut v: Vec<usize> = (0..t.len()).filter(|i| !t[*i].hidden && !bar.contains(i)).collect();
+        in_order(&mut v, t);
+        v
+    })
+}
+
+/// `key` before `before` in the list, or at its end.
+fn put_before(list: &mut Vec<String>, key: &str, before: Option<&str>) {
+    list.retain(|k| k != key);
+    let at = before.and_then(|b| list.iter().position(|k| k == b)).unwrap_or(list.len());
+    list.insert(at, key.to_string());
+}
+
+/// The icon of the panel with this token was dropped before that one (`None`: at the end); the order is kept.
+fn panel_put(token: usize, before: Option<usize>) {
+    let mut shown = bar_idx();
+    shown.extend(over_idx());
+    let mut order = ORDERED.with_borrow(Clone::clone);
+    let (key, before) = TAPPS.with_borrow(|t| {
+        for k in shown.iter().map(|&i| &t[i].key) {
+            if !order.contains(k) {
+                order.push(k.clone());
+            }
+        }
+        let of = |i: usize| t.get(i).map(|x| x.key.clone());
+        (of(token), before.and_then(of))
+    });
+    if let Some(key) = key.filter(|k| Some(k) != before.as_ref()) {
+        put_before(&mut order, &key, before.as_deref());
+        ORDERED.set(order);
+        save_order();
+        ui::panel::refresh();
+    }
 }
 
 /// Back to the icons a fresh install keeps on the bar: none (every tray icon in the chevron flyout), and the file that says
@@ -890,7 +923,7 @@ fn panel_click(token: usize, b: ui::panel::Button, cell: (i32, i32, i32, i32)) {
 pub(crate) unsafe fn tray_toggle() {
     ui::panel::toggle(ui::panel::Id::Tray, || {
         let a = anchor(TAPP)?;
-        Some((Box::new(ui::tray_popup::TrayPanel::new(panel_cells, panel_click)), a))
+        Some((Box::new(ui::tray_popup::TrayPanel::new(panel_cells, panel_click, panel_put)), a))
     });
 }
 
@@ -922,6 +955,16 @@ mod tests {
             TAPPS.set(Vec::new());
             DestroyWindow(w);
         }
+    }
+
+    #[test]
+    fn a_dropped_icon_goes_before_the_other_or_to_the_end() {
+        let put = |key: &str, before: Option<&str>| {
+            let mut v = ["a", "b", "c", "d"].map(String::from).to_vec();
+            put_before(&mut v, key, before);
+            v.concat()
+        };
+        assert_eq!([put("d", Some("b")), put("a", Some("d")), put("b", None), put("c", Some("gone"))], ["adbc", "bcad", "acdb", "abdc"]);
     }
 
     fn query(sig: u32, corner: u32) -> Vec<u8> {

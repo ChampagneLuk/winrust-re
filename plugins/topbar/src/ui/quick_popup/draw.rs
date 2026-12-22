@@ -45,7 +45,7 @@ impl QuickPanel {
     }
 
     pub(super) fn geo(&self) -> Geo {
-        geo(self.sheet(), self.bright, self.device_w, self.lines().shown(), self.count())
+        geo(self.sheet(), self.bright, self.device_w, self.lines().shown(), self.st.vpn.is_some())
     }
 
     /// Whether tile `i` has a chevron in its corner: Wi-Fi's page and what the host gives a tile (`Tile::more`).
@@ -145,14 +145,18 @@ impl QuickPanel {
         c.faded(rest, |c| self.draw_cards(c, f, &g, accent));
     }
 
-    /// What stands under the tiles: the sound card, the player and the footer.
+    /// What stands under the tiles: the VPN's row, the sound card, the player and the footer.
     fn draw_cards(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, g: &Geo, accent: Rgba) {
+        self.draw_vpn(c, f, g.vpn, accent);
         // the sound card
         c.fill(g.sound, 16.0, Rgba::white(0.07));
         let list = self.lines();
         self.draw_list(c, f, g, &list, accent);
         let title_y = g.device.cy() - 13.0;
         c.text(t!("Звук", "Sound", ja: "サウンド", pt: "Som", zh: "声音"), Rect::new(g.sound.x + 12.0, title_y, 120.0, 26.0), Font::new(13.0, 600), INK, Align::Start);
+        let hot = f.hover(MIXER, 250, EASE);
+        c.fill(g.mixer, 8.0, Rgba::white(0.1 * hot));
+        c.icon(MIXER_ICON, (g.mixer.cx(), g.mixer.cy()), 16.0, 1.9, DIM.mix(INK, hot), 0.0);
         // the button: the icon of the output in use, its name, a chevron that turns over when the list is shown
         let open_t = f.tween(DEVICE, 1, f32::from(self.slide.open), 250, EASE);
         let hot = f.hover(DEVICE, 250, EASE);
@@ -172,9 +176,6 @@ impl QuickPanel {
         c.fill(g.mute, 8.0, Rgba::white(0.08 * hot));
         let icon = if shown == 0 { SPEAKER_0 } else if shown < 40 { SPEAKER_1 } else { SPEAKER_2 };
         c.icon(icon, (g.mute.cx(), g.mute.cy()), 19.0, 2.0, INK.mix(MUTED, mute_t), 0.0);
-        let hot = f.hover(MIXER, 300, EASE);
-        c.fill(g.mixer, 8.0, Rgba::white(0.08 * hot));
-        c.icon(MIXER_ICON, (g.mixer.cx(), g.mixer.cy()), 18.0, 2.0, DIM.mix(INK, hot), 0.0);
         let fill = accent.accent_fill().mix(Rgba::white(0.18), mute_t);
         slider(c, f, VOL, g.vol, shown as f32 / 100.0, fill);
         let num = if muted { t!("Выкл.", "Muted", ja: "ミュート", pt: "Mudo", zh: "静音").to_string() } else { format!("{vol}%") };

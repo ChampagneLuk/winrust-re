@@ -16,18 +16,25 @@ pub(super) fn gfx() -> Gfx {
 fn pages_are_as_tall_as_the_mockups() {
     let mut g = gfx();
     // measured from the mockup's DOM: the pages whose height does not depend on a setting or on how a text wraps
-    // (the templates page has one row the mockup does not: "Import templates from a file", 41)
-    for (page, themes, h) in [(Page::Main, 0, 643.0), (Page::Colors, 0, 532.0), (Page::Templates, 0, 281.0), (Page::Lang, 0, 326.0), (Page::Help, 0, 260.0), (Page::Reset, 0, 230.0), (Page::Rollback, 0, 230.0)] {
+    for (page, themes, h) in [(Page::Main, 0, 707.0), (Page::Colors, 0, 532.0), (Page::Templates, 0, 281.0), (Page::Lang, 0, 326.0), (Page::Help, 0, 260.0), (Page::Reset, 0, 230.0), (Page::Rollback, 0, 230.0)] {
         assert_eq!(panel(page, themes).size(&mut g), (392.0, h), "{page:?}");
     }
-    // two templates: rows of 48 with a gap replace the empty note (56 + 8), and "delete a template" joins the save row (41);
-    // under them the "Follow Windows" group: its title (4 + 15 + 7) and a card of two rows (4 + 44 + 44 + 2)
-    // and "rename" and "export" come with the templates (41 each)
-    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 281.0 - 64.0 + 97.0 + 3.0 * 41.0 + 26.0 + 94.0);
+    // two templates: rows of 48 with a gap replace the empty note (56 + 8); under them the "Follow Windows" group: its title
+    // (4 + 15 + 7) and a card of two rows (4 + 44 + 44 + 2)
+    assert_eq!(panel(Page::Templates, 2).size(&mut g).1, 281.0 - 64.0 + 97.0 + 26.0 + 94.0);
     // a long list scrolls under the head, the panel no taller than its view
     let mut p = panel(Page::Templates, 30);
     assert_eq!(p.size(&mut g).1, 94.0 + shot_page::VIEW + PAD);
     assert!(p.shot.over > 0.0 && p.hit(PAD + 10.0, PAD + 10.0) == Some(BACK));
+    // on a screen of 1080 at 150 % the main page scrolls under its search field, and every page ends above the top
+    for (page, top) in [(Page::Main, 110.0), (Page::Layout, shot_page::TOP)] {
+        let mut p = panel(page, 0);
+        p.fit((1280.0, 720.0));
+        assert_eq!(p.size(&mut g).1, 720.0 - AROUND, "{page:?}");
+        assert!(p.shot.over > 0.0 && p.hit(100.0, top + 1.0) != Some(CLEAR));
+        p.wheel(0.0, 0.0, false);
+        assert_eq!(p.shot.scroll, 64.0);
+    }
 }
 
 #[test]
@@ -48,10 +55,6 @@ fn the_templates_page_offers_to_follow_windows_once_a_template_is_saved() {
     // a row shows its template; one whose template was deleted asks to choose, like an empty one
     let [chosen, gone, fixed] = rows(panel(Page::Templates, 2).following("T1", "deleted"));
     assert!(chosen == Some(Val::Text("T1".into())) && gone == light && fixed == Some(Val::None));
-    // while templates are being deleted the page is the list alone
-    let mut p = panel(Page::Templates, 2).following("T1", "T0");
-    p.del = true;
-    assert!(rows(p) == [None, None, None]);
 }
 
 #[test]
@@ -60,17 +63,39 @@ fn a_template_is_renamed_in_its_own_row() {
     let mut p = panel(Page::Templates, 2);
     let mut cx = Cx::default();
     p.size(&mut g);
-    p.click(RENAME, Button::Left, &mut cx);
-    p.click(TEMPLATE + 1, Button::Left, &mut cx);
+    // the row's three buttons stand at its end; the rest of the row puts the look on
+    let r = Rect::new(PAD, 94.0 + 21.0 + 49.0, CW, 48.0);
+    let at = |k| (tpl_act(r, k).cx(), tpl_act(r, k).cy());
+    assert_eq!([at(0), at(1), at(2), (100.0, r.cy())].map(|(x, y)| p.hit(x, y)), [Some(TPL_ACT + 3), Some(TPL_ACT + 4), Some(TPL_ACT + 5), Some(TEMPLATE + 1)]);
+    assert_eq!(at(2).0, 384.0 - 8.0 - 14.0);
+    p.click(TPL_ACT + 3, Button::Left, &mut cx);
     assert!(p.typing());
     p.text('\u{7f}', &mut cx);
     "Evening".chars().for_each(|ch| p.text(ch, &mut cx));
     p.text('\u{8}', &mut cx);
     p.size(&mut g);
     assert!(p.items.iter().any(|it| it.id == NAME_FIELD && matches!(&it.k, K::Name(s) if s == "Evenin")));
-    // nothing to delete, export or import meanwhile; Esc drops what was typed, and the panel stays
-    assert!(p.items.iter().all(|it| ![DELETE, EXPORT, IMPORT].contains(&it.id)));
+    // Esc drops what was typed, and the panel stays
     assert!(p.escape() && !p.typing() && p.themes[1].name == "T1");
+}
+
+#[test]
+fn a_template_goes_with_the_second_click_on_its_bin() {
+    let mut p = panel(Page::Templates, 3);
+    let mut cx = Cx::default();
+    let bin = |n: i32| TPL_ACT + 3 * n + 2;
+    p.click(bin(1), Button::Left, &mut cx);
+    assert_eq!(p.arm, Some((1, None)));
+    assert!(p.tip(bin(1)).is_none(), "nothing is laid out yet");
+    p.size(&mut gfx());
+    assert_ne!(p.tip(bin(1)).map(|t| t.0), p.tip(bin(0)).map(|t| t.0), "it says what the next click does");
+    // another one's bin takes the question over, any other click and Esc drop it
+    p.click(bin(2), Button::Left, &mut cx);
+    assert_eq!(p.arm, Some((2, None)));
+    assert!(p.escape() && p.arm.is_none());
+    p.click(bin(2), Button::Left, &mut cx);
+    p.click(TPL_ACT, Button::Left, &mut cx); // renaming the first
+    assert!(p.arm.is_none() && p.themes.len() == 3);
 }
 
 #[test]
@@ -81,12 +106,26 @@ fn the_main_page_answers_hits_and_keys() {
     // the tiles: two columns of 183 with 6 between, rows of 58 with 6 between, from y 335; the first row is Colors, Templates
     assert_eq!([(11.0, 336.0), (192.0, 392.0), (200.0, 350.0)].map(|(x, y)| p.hit(x, y)), [Some(GO_COLORS), Some(GO_COLORS), Some(GO_TEMPLATES)]);
     assert_eq!(p.hit(196.0, 350.0), None); // between the columns
-    let grid = [[GO_COLORS, GO_TEMPLATES], [GO_LAYOUT, GO_WIDGETS], [GO_WINDOWS, GO_KEYS], [GO_SYSTEM, GO_LANG]];
+    let grid = [[GO_COLORS, GO_TEMPLATES], [GO_LAYOUT, GO_DISPLAYS], [GO_APPBTN, GO_WIDGETS], [GO_WINDOWS, GO_KEYS], [GO_SYSTEM, GO_LANG]];
     for (row, ids) in grid.into_iter().enumerate() {
         assert_eq!([100.0, 290.0].map(|x| p.hit(x, 360.0 + row as f32 * 64.0)), ids.map(Some), "row {row}");
     }
     // under them Updates and Troubleshooting share the row
-    assert_eq!([20.0, 370.0].map(|x| p.hit(x, 612.0)), [Some(GO_UPD), Some(GO_HELP)]);
+    assert_eq!([20.0, 370.0].map(|x| p.hit(x, 676.0)), [Some(GO_UPD), Some(GO_HELP)]);
+    // Displays and App buttons are links of other pages too: Back goes where the click was
+    let mut cx = Cx::default();
+    for (go, way) in [(GO_LAYOUT, false), (GO_DISPLAYS, true)] {
+        p.click(go, Button::Left, &mut cx);
+        if way {
+            p.click(BACK, Button::Left, &mut cx);
+            assert_eq!(p.page, Page::Layout);
+            p.click(BACK, Button::Left, &mut cx);
+        }
+    }
+    p.click(GO_DISPLAYS, Button::Left, &mut cx);
+    p.click(BACK, Button::Left, &mut cx);
+    assert_eq!(p.page, Page::Main);
+    p.size(&mut g);
     assert_eq!(p.hit(100.0, 150.0), Some(THEME)); // the first theme card
     assert_eq!(p.hit(100.0, 324.5), None); // the rule
     assert_eq!(p.hit(100.0, 86.0), None); // the search field: typing goes to it, a click does nothing
@@ -108,17 +147,20 @@ fn ids(groups: &[Grp]) -> Vec<i32> {
 
 #[test]
 fn every_setting_of_the_old_pages_is_on_a_page() {
-    let p = panel(Page::Main, 0);
+    let mut p = panel(Page::Main, 0);
+    p.displays = two();
     let cats = p.cats();
-    assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Displays, Page::AppButtons, Page::Glass]);
+    assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Displays, Page::AppButtons, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Glass]);
     let on = |page: Page| ids(&cats.iter().find(|c| c.page == page).unwrap().groups);
     // (a switch that the dock or a vertical bar greys out answers 0, so the count is what is asserted for those)
-    assert_eq!(on(Page::Layout).len(), 10); // position, size; hide, no room from windows, buttons left, Start left; the links to the buttons' page and the displays'; the glass and its page
+    assert_eq!(on(Page::Layout).len(), 12); // position, size; hide, no room from windows, buttons left, Start left; the links to the buttons' page and the displays'; the length, the icons that shrink; the glass and its page
     for id in [SIDE, SIZE, AUTOHIDE, GO_BUTTONS, GO_DISPLAYS, GLASS_ON, GO_GLASS] {
         assert!(on(Page::Layout).contains(&id), "{id}");
     }
-    // the displays page: all displays, apps on, other bars, then the other monitors' tray (and a switch per display, see below)
-    assert_eq!(on(Page::Displays), [SHOW_ALL, APPS_ON, OTHER_BARS, WIN_D, SECOND_START, SECOND_PINS, SECOND_CLOCK, BEHAVIOR + 11]);
+    // the displays page: where the main bar is, all displays, apps on, other bars, then what the other monitors have and a switch
+    // per display (the rows about the other bars are greyed while there is no other bar, so only what stands always is asserted)
+    let d = on(Page::Displays);
+    assert_eq!((d.len(), &d[..2], d[4]), (11, &[BAR_HOST, SHOW_ALL][..], WIN_D));
     // auto-hide is a choice of three now (Off, Under windows, Always) in place of the switch
     let mut g = gfx();
     let mut p = panel(Page::Layout, 0);
@@ -128,11 +170,11 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     // and the page still fits a 900 px screen over its 54 px bar and the 12 px between them (16 more: the notes under the two
     // switches that a dock or a vertical bar greys out)
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
-    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 18).chain([0, RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC, FIT, SHRINK]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock, the bar's length, and the icons that shrink before "+N"
+    assert_eq!(on(Page::Buttons), (BEHAVIOR + 12..BEHAVIOR + 15).chain([SHOW_TRAY]).chain(BEHAVIOR + 15..BEHAVIOR + 18).chain([0, RECYCLE, APP_ICON, ICON_GAP, TRAY_PX, CLOCK_SEC]).collect::<Vec<_>>()); // the buttons and the Recycle Bin, then the app icons' size, the space between them, the tray icons' size, seconds in the clock
     assert_eq!(on(Page::Widgets)[..14], [ISLAND, ISLAND_SHAPE, ISLAND_FOLD, ISLAND_MAX, ISLAND_PC, ISLAND_DELAY, ISLAND_FULL, ISLAND_KEEP, GO_CAL, DEV_BATTERY, BEHAVIOR + 8, BEHAVIOR + 9, GPU, NET]); // the island; processor, memory, graphics card, network; then the graph
     assert_eq!(on(Page::Widgets).len(), 15);
     assert_eq!(on(Page::Windows), [BEHAVIOR + 4, DRAG_SNAP, TILE, BEHAVIOR + 3, BEHAVIOR + 5, GO_APPBTN, ANIM]);
-    assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, TRAY_DOT, BEHAVIOR + 6, GROUP_CLICK, BEHAVIOR + 18, BEHAVIOR + 19, MIDDLE_NEW]); // + 18: never combine, + 19: End process
+    assert_eq!(on(Page::AppButtons), [MARK, DISCORD, ATT_DOT, TRAY_DOT, GROUP_CLICK, BEHAVIOR + 6, MIDDLE_NEW, BEHAVIOR + 18, BEHAVIOR + 19]); // + 18: never combine, + 19: End process
     assert_eq!(on(Page::Keys), [ALT_SPACE, 0, 0, 0, BEHAVIOR + 7, GO_SHOT]); // Ctrl+Shift+Esc and Win+V are the installer's, Win+. the bar's own; the capture keys are let go on the Screenshots page (#611)
     assert_eq!(on(Page::System), [0, 0, WIN_I, 0, 0]); // what the installer set up, and what Win+I opens
     assert_eq!(on(Page::Help), [OPEN_LOG, RESTART, GO_RESET]);
@@ -146,15 +188,16 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     }
 }
 
+fn two() -> Vec<Display> {
+    vec![
+        Display { key: "a".into(), name: "1 · Main".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true },
+        Display { key: "b".into(), name: "2 · Side".into(), main: false, primary: false, number: 2, size: (1920, 1080), on: false },
+    ]
+}
+
 /// The displays page has a switch for each display, once there are two; one display has none (#691).
 #[test]
 fn each_display_has_its_switch_once_there_are_two() {
-    let two = || {
-        vec![
-            Display { key: "a".into(), name: "1 · Main".into(), main: true, primary: true, number: 1, on: true },
-            Display { key: "b".into(), name: "2 · Side".into(), main: false, primary: false, number: 2, on: false },
-        ]
-    };
     let rows = |displays: fn() -> Vec<Display>| {
         let mut p = panel(Page::Displays, 0);
         p.displays = displays();
@@ -169,11 +212,15 @@ fn each_display_has_its_switch_once_there_are_two() {
     assert!(r[1] == (BAR_MON + 1, false) || r[1] == (0, false), "{r:?}");
     // a desk with four displays still has its page on a 900 px screen
     let mut p = panel(Page::Displays, 0);
-    p.displays = (0..4).map(|i| Display { key: i.to_string(), name: format!("{i} · Monitor · 2560×1440"), main: i == 2, primary: i == 0, number: i + 1, on: true }).collect();
+    p.displays = (0..4).map(|i| Display { key: i.to_string(), name: format!("{i} · Monitor · 2560×1440"), main: i == 2, primary: i == 0, number: i + 1, size: (2560, 1440), on: true }).collect();
     // the main bar's row: the primary display and the three others, the one that has the bar picked
     assert!(matches!(p.host_row(), Some(R::Seg { opts, cur: 2, .. }) if opts.len() == 4));
     let h = p.size(&mut gfx()).1;
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
+    // their pictures stand side by side in the card, the main bar's is not clicked, and the words under each one are its own too
+    let pics: Vec<&Item> = p.items.iter().filter(|it| matches!(it.k, K::Mon { .. })).collect();
+    assert_eq!(pics.iter().map(|it| it.id).collect::<Vec<_>>(), [MON_PIC, MON_PIC + 1, 0, MON_PIC + 3]);
+    assert!(pics.windows(2).all(|w| w[0].r.x + w[0].r.w <= w[1].r.x) && pics[0].r.x >= PAD && pics[3].r.x + pics[3].r.w <= PAD + CW);
 }
 
 #[test]
@@ -207,7 +254,7 @@ fn a_page_change_resizes_the_panel_and_keeps_its_bottom_against_the_bar() {
     let mut p = Popup::new(&mut g, Box::new(panel(Page::Main, 0)), anchor, 0, &mut grab);
     let shown = p.frame(&mut g, 0);
     let (x, y, w, h) = p.rect();
-    assert_eq!((w, h, y + h), (392, 643, 846 - 12)); // 12 above the bar, as the mockup's `bottom: var(--pb)`
+    assert_eq!((w, h, y + h), (392, 707, 846 - 12)); // 12 above the bar, as the mockup's `bottom: var(--pb)`
     assert_eq!(x, 12);
     // a click on the Colors tile (client coordinates: the room m around the box is in the window)
     p.button(x - shown.win.0 + 100, y - shown.win.1 + 360, Button::Left);
@@ -315,8 +362,8 @@ fn id_ranges() -> Vec<(&'static str, i32, usize)> {
         "GLASS_TINT" GLASS_TINT, style::GlassTint::ALL.len(); "DOCK_ICON" DOCK_ICON, style::DockIcon::ALL.len();
         "DOCK_SEARCH" DOCK_SEARCH, style::DockSearch::ALL.len(); "DOCK_FULL" DOCK_FULL, style::DockFull::ALL.len();
         "COLOR_ROW" COLOR_ROW, 7; "CHIP" CHIP, 140; "OPACITY" OPACITY, OPACITIES.len(); "RESET_COLORS" RESET_COLORS, 1;
-        "TEMPLATE" TEMPLATE, MAX_TEMPLATES; "SAVE" SAVE, 1; "DELETE" DELETE, 1; "FOLLOW" FOLLOW, 1; "FOLLOW_DARK" FOLLOW_DARK, 1;
-        "FIXED" FIXED, 1; "RENAME" RENAME, 1; "EXPORT" EXPORT, 1; "IMPORT" IMPORT, 1; "NAME_FIELD" NAME_FIELD, 1; "LANG" LANG, 5;
+        "TEMPLATE" TEMPLATE, MAX_TEMPLATES; "TPL_ACT" TPL_ACT, 3 * MAX_TEMPLATES; "SAVE" SAVE, 1; "FOLLOW" FOLLOW, 1; "FOLLOW_DARK" FOLLOW_DARK, 1;
+        "FIXED" FIXED, 1; "IMPORT" IMPORT, 1; "MON_PIC" MON_PIC, 8; "SHOW_TRAY" SHOW_TRAY, 1; "NAME_FIELD" NAME_FIELD, 1; "LANG" LANG, 5;
         "SIDE" SIDE, 3; "SIZE" SIZE, style::BAR_SIZES.len(); "APPEARANCE" APPEARANCE, ModePref::ALL.len();
         "BEHAVIOR" BEHAVIOR, SWITCHES as usize; "SHOW_ALL" SHOW_ALL, 1; "APPS_ON" APPS_ON, 2; "OTHER_BARS" OTHER_BARS, 2;
         "APP_ICON" APP_ICON, style::APP_ICON_SIZES.len(); "AUTOHIDE" AUTOHIDE, style::AutoHide::ALL.len(); "ISLAND" ISLAND, 1;
@@ -371,7 +418,7 @@ fn own(id: i32) -> &'static [&'static str] {
         (GLASS_ON, 2, &["glass.txt"]), (GLASS_FLAG, 1, &["glass-rim.txt"]), (GLASS_FLAG + 1, 1, &["glass-battery.txt"]),
         (GLASS_FLAG + 2, 1, &["dock-lift.txt"]), (GLASS_FLAG + 3, 1, &["dock-label.txt"]), (GLASS_DENSITY, 3, &["glass-density.txt"]),
         (GLASS_TINT, 3, &["glass-tint.txt"]), (DOCK_ICON, 4, &["dock-icon.txt"]), (DOCK_SEARCH, 3, &["dock-search.txt"]),
-        (DOCK_FULL, 3, &["dock-full.txt"]), (CHIP, 140, &["colors.txt"]), (OPACITY, 6, &["bar-opacity.txt"]),
+        (DOCK_FULL, 3, &["dock-full.txt"]), (CHIP, 140, &["colors.txt"]), (OPACITY, 7, &["bar-opacity.txt"]),
         (RESET_COLORS, 1, &["colors.txt", "bar-opacity.txt"]), (TEMPLATE, MAX_TEMPLATES, LOOK), (SAVE, 1, &["themes.txt"]),
         (FOLLOW, 2, LOOK), (FIXED, 1, LOOK), (LANG, 5, &["lang.txt"]), (SIDE, 3, &["side.txt"]), (SIZE, 4, &["bar-size.txt"]),
         (BEHAVIOR + 1, 1, &["align-left.txt"]), (BEHAVIOR + 2, 1, &["start-left.txt"]), (BEHAVIOR + 3, 1, &["alttab-monitor.txt"]),
@@ -393,6 +440,7 @@ fn own(id: i32) -> &'static [&'static str] {
         (WIN_D, 2, &["win-d-primary.txt"]), (SECOND_START, 1, &["second-start.txt"]), (SECOND_PINS, 1, &["second-pins.txt"]),
         (SECOND_CLOCK, 1, &["second-clock.txt"]), (TRAY_DOT, 1, &["tray-dot.txt"]), (ISLAND_DELAY, 3, &["island-delay.txt"]),
         (ISLAND_FULL, 1, &["island-full.txt"]), (ISLAND_PC, 1, &["island-pc.txt"]), (DEV_BATTERY, 3, &["device-battery.txt"]), (BAR_OVER, 1, &["bar-over.txt"]), (BAR_HOST, 6, &["topbar-bar-monitor.txt"]),
+        (MON_PIC, 8, &["topbar-hidden-monitors.txt"]), (SHOW_TRAY, 1, &["show-tray.txt"]),
     ];
     table.iter().find(|(first, n, _)| (*first..*first + *n as i32).contains(&id)).map_or(&[], |r| r.2)
 }
@@ -444,7 +492,7 @@ fn every_row_of_every_page_changes_only_its_own_setting() {
         act: |_| {},
         system: || System { shell: true, tray: Some(true), search_key: true, taskmgr_key: true, clipboard: true, hibernate: true, wsearch_off: Some(false), taskbar_hidden: false },
         wallpaper: String::new,
-        displays: || vec![Display { key: "a".into(), name: "1".into(), main: true, primary: true, number: 1, on: true }, Display { key: "b".into(), name: "2".into(), main: false, primary: false, number: 2, on: true }],
+        displays: || vec![Display { key: "a".into(), name: "1".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true }, Display { key: "b".into(), name: "2".into(), main: false, primary: false, number: 2, size: (1920, 1080), on: true }],
         glass: || None,
     };
     // what greys rows out or not: everything off, and then the glass, the island, the dock and the same bar everywhere
@@ -461,7 +509,7 @@ fn every_row_of_every_page_changes_only_its_own_setting() {
     let mut pages: Vec<(Page, Setup)> = [Page::Main, Page::Colors, Page::Templates, Page::Lang, Page::Layout, Page::Buttons, Page::Displays, Page::Glass, Page::Calendar, Page::AppButtons, Page::Widgets, Page::Windows, Page::Keys, Page::Shot, Page::System, Page::Help, Page::Reset, Page::Upd, Page::Rollback].map(|p| (p, plain)).into();
     pages.push((Page::Main, |p| p.typed("a")));
     pages.push((Page::Templates, |mut p| {
-        p.del = true;
+        p.arm = Some((1, None));
         p
     }));
     pages.push((Page::Templates, |p| p.renaming(0, "x")));
@@ -495,9 +543,13 @@ fn every_row_of_every_page_changes_only_its_own_setting() {
                 style::save_themes(&p.themes);
                 let themes = winrust_common::data_file("themes.txt").unwrap();
                 let saved = std::fs::read(&themes).unwrap();
-                let template = (TEMPLATE..TEMPLATE + MAX_TEMPLATES as i32).contains(&id);
-                // (a row of a template is picked for renaming or deleted, not worn, while one of those is on)
-                let own: &[&str] = if template && p.ren.is_some() { &[] } else if template && p.del { &["themes.txt", "follow-looks.txt"] } else { own(id) };
+                // (the bin of a template that was asked about deletes it)
+                let del = p.arm.is_some() && id == TPL_ACT + 3 + 2;
+                let own: &[&str] = if del { &["themes.txt", "follow-looks.txt"] } else { own(id) };
+                // (a field that loses the focus keeps what was typed)
+                if p.ren.is_some() && id != NAME_FIELD {
+                    continue;
+                }
                 p.click(id, Button::Left, &mut Cx::default());
                 let mut wrote = files(&dir, false);
                 wrote.retain(|f| f != "themes.txt" || std::fs::read(&themes).is_ok_and(|now| now != saved));

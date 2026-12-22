@@ -263,10 +263,12 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
         }
         K::Grp => c.fill(r, 14.0, Rgba::white(0.035)),
         K::Preview => draw_preview(c, f, r, d),
-        K::Template { name, sub, th, del } => {
-            let hot = f.hover(it.id, 140, SPRING);
-            let hov = if *del { Rgba::css(229, 72, 77, 0.14) } else { Rgba::white(0.09) };
-            c.fill(r, 10.0, hov.fade(hot));
+        K::Template { name, sub, th, arm } => {
+            // `.tplr`: the row is lit under the pointer, over its buttons too, and the buttons with it (.4 at rest)
+            let act = |k: i32| TPL_ACT + 3 * *th as i32 + k;
+            let over = [0, 1, 2].map(|k| f.hover(act(k), 140, EASE));
+            let hot = over.iter().fold(f.hover(it.id, 140, EASE), |a, &b| a.max(b)).max(f32::from(*arm));
+            c.fill(r, 10.0, Rgba::white(0.06 * hot));
             let thm = &d.themes[*th];
             let thumb = Rect::new(r.x + 10.0, r.cy() - 14.0, 44.0, 28.0);
             let bg = if thm.colors[0] != u32::MAX { thm.colors[0] } else { style::BASE.bg };
@@ -274,18 +276,59 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             wallpaper(c, thumb, 6.0, d.walls.and_then(|w| w.thumb.as_ref()), 0.6, true);
             c.clipped(Rect::new(thumb.x, thumb.y + 21.0, 44.0, 7.0), |c| c.fill(Rect::new(thumb.x, thumb.y + 8.0, 44.0, 20.0), 6.0, Rgba::colorref(bg)));
             c.fill(Rect::new(thumb.x + 19.0, thumb.y + 28.0 - 2.0 - 3.0, 6.0, 3.0), 1.0, Rgba::colorref(acc));
-            c.text(name, Rect::new(r.x + 66.0, r.y + 8.0, 250.0, 16.0), MEDIUM, INK, Align::Start);
-            c.text(sub, Rect::new(r.x + 66.0, r.y + 25.0, 250.0, 15.0), SMALL, DIM, Align::Start);
-            let (ic, col) = if *del { (CROSS, BAD) } else { (CHEVRON, DIM) };
-            c.icon(ic, (r.x + r.w - 10.0 - 8.0, r.cy()), 16.0, 2.0, col, 0.0);
+            let w = tpl_act(r, 0).x - 4.0 - (r.x + 66.0);
+            c.text_fit(name, Rect::new(r.x + 66.0, r.y + 8.0, w, 16.0), MEDIUM, INK, Align::Start);
+            c.text_fit(sub, Rect::new(r.x + 66.0, r.y + 25.0, w, 15.0), SMALL, DIM, Align::Start);
+            c.faded(0.4 + 0.6 * hot, |c| {
+                for (k, icon) in [PENCIL, TO_FILE, if *arm { CHECK } else { TRASH }].into_iter().enumerate() {
+                    let b = tpl_act(r, k as i32);
+                    if k == 2 && *arm {
+                        c.fill(b, 8.0, RED.alpha(0.2));
+                        c.icon(icon, (b.cx(), b.cy()), 15.0, 1.9, BAD, 0.0);
+                    } else {
+                        c.fill(b, 8.0, Rgba::white(0.1 * over[k]));
+                        c.icon(icon, (b.cx(), b.cy()), 15.0, 1.9, SOFT.mix(INK, over[k]), 0.0);
+                    }
+                }
+            });
+        }
+        K::MonCard => c.fill(r, 12.0, Rgba::white(0.04)),
+        K::Mon { number, main, bar } => {
+            // `.dspm`: the wallpaper at .8, the number in the corner, the bar with four buttons along the bottom
+            let s = Rect::new(r.x, r.y, r.w, r.h - 23.0);
+            let dark = Rgba::new(11.0 / 255.0, 13.0 / 255.0, 20.0 / 255.0, 1.0);
+            c.fill(s, 8.0, dark);
+            match d.walls.and_then(|w| w.card.as_ref()) {
+                Some(p) => c.picture_cover(p, s, 8.0, 0.8),
+                None => c.gradient(s, 8.0, Rgba::css(36, 48, 92, 0.6), Rgba::css(10, 12, 22, 0.6)),
+            }
+            if *bar {
+                let b = Rect::new(s.x, s.y + s.h - 9.0, s.w, 9.0);
+                c.clipped(b, |c| c.fill(Rect::new(b.x, b.y - 10.0, b.w, 19.0), 8.0, Rgba::new(18.0 / 255.0, 19.0 / 255.0, 26.0 / 255.0, 0.92)));
+                for k in 0..4 {
+                    let col = if *main && k == 0 { d.accent } else { Rgba::pure_white(0.6) };
+                    c.fill(Rect::new(b.cx() - 12.5 + 7.0 * k as f32, b.cy() - 2.0, 4.0, 4.0), 1.5, col);
+                }
+            }
+            let (n, f11) = (number.to_string(), Font::new(11.0, 600));
+            c.text(&n, Rect::new(s.x + 6.0, s.y + 6.0, 30.0, 14.0), f11, Rgba::new(0.0, 0.0, 0.0, 0.6), Align::Start);
+            c.text(&n, Rect::new(s.x + 6.0, s.y + 5.0, 30.0, 14.0), f11, Rgba::pure_white(1.0), Align::Start);
+            let hot = if *main { 0.0 } else { f.hover(it.id, 140, EASE) };
+            if *main {
+                c.ring(s.inset(-2.0), 10.0, 2.0, d.accent);
+            } else {
+                c.ring(s.inset(-1.0 - hot), 9.0 + hot, 1.0 + hot, Rgba::white(0.2 + 0.14 * hot));
+            }
+            c.text(mon_text(*main, *bar), Rect::new(r.cx() - 80.0, r.y + r.h - 15.0, 160.0, 15.0), Font::new(11.5, 400), if *main { INK } else { DIM.mix(INK, hot) }, Align::Center);
         }
         K::Name(text) => {
-            c.fill(r, 11.0, Rgba::white(0.08));
-            c.ring(r, 11.0, 1.5, d.accent.fade(0.65));
-            let tx = Rect::new(r.x + 14.0, r.y, r.w - 28.0, r.h);
-            let w = c.measure(text, BODY);
+            // `.tpli`
+            c.fill(r, 9.0, if style::light() { Rgba::white(0.05) } else { Rgba::new(0.0, 0.0, 0.0, 0.22) });
+            c.ring(r, 9.0, 1.5, d.accent);
+            let tx = Rect::new(r.x + 10.0, r.y, r.w - 20.0, r.h);
+            let w = c.measure(text, MEDIUM);
             let shown = Rect::new(tx.x - (w - tx.w + 2.0).max(0.0), tx.y, w.max(tx.w), tx.h);
-            c.clipped(tx, |c| c.text(text, shown, BODY, INK, Align::Start));
+            c.clipped(tx, |c| c.text(text, shown, MEDIUM, INK, Align::Start));
             if (d.now / 530).is_multiple_of(2) {
                 c.fill(Rect::new(tx.x + w.min(tx.w - 2.0) + 1.0, r.cy() - 8.0, 1.0, 16.0), 0.0, INK);
             }
@@ -298,7 +341,7 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             let hot = f.hover(it.id, 140, SPRING);
             let hov = if *ink == Tone::Bad { Rgba::css(229, 72, 77, 0.14) } else { Rgba::white(0.09) };
             c.fill(r, 10.0, hov.fade(hot));
-            c.icon(icon, (r.x + 19.0, r.y + h / 2.0), 18.0, 1.8, ink.rgba(d.accent), 0.0);
+            c.icon(icon, (r.x + 19.0, r.y + h / 2.0), 18.0, 1.8, if *ink == Tone::Ink { SOFT } else { ink.rgba(d.accent) }, 0.0);
             let (font, text) = if *ink == Tone::Accent { (MEDIUM, d.accent.accent_text()) } else { (BODY, ink.rgba(d.accent)) }; // the label is `aT`, the plus stays the accent
             c.text(label, Rect::new(r.x + 40.0, r.y, r.w - 50.0, *h), font, text, Align::Start);
         }

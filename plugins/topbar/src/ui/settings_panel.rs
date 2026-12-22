@@ -1,7 +1,7 @@
 //! The bar settings panel (the gear on the bar), drawn like the Obsidian mockup's `Bar settings`: a 392 px glass panel. Its
-//! first page is a hub: a search over every setting, the theme cards, accent dots and the Appearance control, eight tiles that
-//! each say in a line what their page holds, and Updates and Troubleshooting under them. The six pages of switches (bar layout,
-//! widgets and tray, windows, shortcuts, Windows integration, troubleshooting) are one list of categories ([`Cat`]): a page
+//! first page is a hub: a search over every setting, the theme cards, accent dots and the Appearance control, ten tiles that
+//! each say in a line what their page holds, and Updates and Troubleshooting under them. The pages of switches (bar layout,
+//! displays, app buttons, widgets and tray, windows, shortcuts, and so on) are one list of categories ([`Cat`]): a page
 //! draws its category's groups, and the search draws the rows it finds, grouped by page, which switch where they are found.
 //! Colours, templates, the language and the updates keep pages of their own.
 //!
@@ -33,7 +33,9 @@ const PAD: f32 = 8.0;
 /// The width of what sits inside the panel's padding.
 const CW: f32 = W - 2.0 * PAD;
 /// Height of the main page: the panel opens on it (the reveal's clip is measured from it).
-const MAIN_H: f32 = 643.0;
+const MAIN_H: f32 = 707.0;
+/// What the bar and the gaps around the panel take from the screen's height (54, and 12 above and below).
+const AROUND: f32 = 78.0;
 
 const INK: Rgba = Rgba::css(236, 238, 244, 1.0);
 const DIM: Rgba = Rgba::css(138, 144, 162, 1.0);
@@ -63,7 +65,8 @@ const WIDGETS: &str = "M3 17l4-6 4 3 4-7 6 8M3 20h18";
 const KEYS: &str = "M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8";
 const SYSTEM: &str = "M4 5l7-1v7H4zM13 3.7l7-1V11h-7zM4 13h7v7l-7-1zM13 13h7v8.3l-7-1z";
 const HELP: &str = "M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17v3h3l5.2-5.2a4 4 0 0 0 5.3-5.3L15 12l-3-3z";
-const DISPLAYS_ICON: &str = "M3 5h18v11H3zM8 20h8M12 16v4";
+const DISPLAYS_ICON: &str = "M3 5h11v9H3zM6 18h5M8.5 14v4M17 9h4v8h-6";
+const BUTTONS_ICON: &str = "M3 5h18v14H3zM7 15h.01M12 15h.01M17 15h.01";
 const SEARCH: &str = "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4";
 const DOWNLOAD: &str = "M12 4v11M7 10.5l5 5 5-5M5 20h14";
 const RESET: &str = "M3 12a9 9 0 1 0 3-6.7M3 4v5h5";
@@ -86,7 +89,7 @@ const NEWS_FOLDER: &str = "M3.5 7.5V18h17V9h-9l-2-2h-6z";
 
 /// The twelve chips of a colour row.
 const CHIPS: [u32; 12] = [0x14151b, 0x0b0d14, 0x1d1e24, 0x2a2b33, 0xeceef4, 0xffffff, 0xa3a9b8, 0x62a0ea, 0x5bc8af, 0xc0a5f5, 0xffa348, 0xf08aa6];
-const OPACITIES: [u8; 6] = [100, 85, 70, 55, 40, 0];
+const OPACITIES: [u8; 7] = [100, 85, 70, 55, 40, 20, 0];
 
 // ids of what can be hovered and clicked
 const BACK: i32 = 1;
@@ -126,17 +129,19 @@ const RESET_COLORS: i32 = 320;
 const TEMPLATE: i32 = 400; // + n, below MAX_TEMPLATES
 pub(crate) const MAX_TEMPLATES: usize = 50; // the ids from TEMPLATE to SAVE: more rows would answer to Save, Delete and the Language rows
 const SAVE: i32 = 450;
-const DELETE: i32 = 451;
 const FOLLOW: i32 = 460; // the light mode's template
 const FOLLOW_DARK: i32 = FOLLOW + 1;
 const FIXED: i32 = 462;
-const RENAME: i32 = 465;
-const EXPORT: i32 = 466;
 const IMPORT: i32 = 467;
 /// The field a template's name is typed in.
 const NAME_FIELD: i32 = 468;
+/// The three buttons of template n's row: + 3 n, and 0 rename, 1 save to a file, 2 delete.
+const TPL_ACT: i32 = 3000;
+/// How long "Click again to delete" waits for the second click, ms.
+const ARM_MS: u64 = 4000;
 const PENCIL: &str = "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4";
-const UPLOAD: &str = "M12 16V5M7 9.5l5-5 5 5M5 20h14";
+const TO_FILE: &str = "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14";
+const FROM_FILE: &str = "M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 11v5M9.5 13.5L12 11l2.5 2.5";
 const LANG: i32 = 500;
 const SIDE: i32 = 600;
 const SIZE: i32 = 610;
@@ -187,6 +192,8 @@ const ISLAND_PC: i32 = 1514; // the processor, the memory and the network in the
 const DEV_BATTERY: i32 = 1515; // + the place in `style::DeviceBattery::ALL`
 const BAR_OVER: i32 = 1520;
 const BAR_HOST: i32 = 1530; // + 0 the primary display, 1.. the others in the order of `SettingsPanel::displays`
+const MON_PIC: i32 = 1540; // + the display's place: its picture on the Displays page
+const SHOW_TRAY: i32 = 1550; // the arrow of the hidden tray icons
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -281,8 +288,8 @@ pub enum Act {
     ShotFolder,
     ShotOpenFolder,
     ShotEdit,
-    /// The saved looks to a file, and looks from a file (the bar shows the file window).
-    LooksExport,
+    /// The saved look at this place to a file, and looks from a file (the bar shows the file window).
+    LookExport(usize),
     LooksImport,
 }
 
@@ -316,6 +323,8 @@ pub struct Display {
     /// Windows' primary display, and its number.
     pub primary: bool,
     pub number: u32,
+    /// Pixels, for its picture.
+    pub size: (i32, i32),
     /// It has a bar.
     pub on: bool,
 }
@@ -363,6 +372,8 @@ enum Tone {
     Soft,
     Bad,
     Accent,
+    /// The label of a row that can not be changed now: the ink at the 45 % of a greyed switch.
+    Faint,
 }
 
 impl Tone {
@@ -373,6 +384,7 @@ impl Tone {
             Self::Soft => SOFT,
             Self::Bad => BAD,
             Self::Accent => accent,
+            Self::Faint => INK.fade(0.45),
         }
     }
 }
@@ -449,7 +461,12 @@ enum K {
     /// The card a group's rows stand on.
     Grp,
     Preview,
-    Template { name: String, sub: String, th: usize, del: bool },
+    /// `arm`: its trash button was pressed once and waits for the second click.
+    Template { name: String, sub: String, th: usize, arm: bool },
+    /// The card behind the pictures of the displays.
+    MonCard,
+    /// A display as a little screen with its number and its bar, and under it what stands there.
+    Mon { number: u32, main: bool, bar: bool },
     /// The name of a template being typed.
     Name(String),
     Note(String),
@@ -616,9 +633,15 @@ pub struct SettingsPanel {
     page_at: Option<u64>,
     open: Option<usize>,
     open_at: Option<u64>,
-    del: bool,
-    /// Renaming templates: which one is being typed (`None` while one is still to be chosen), and what has been typed.
-    ren: Option<(Option<usize>, String)>,
+    /// The template whose trash button was pressed once, and since when (`None` until the next frame stamps it).
+    arm: Option<(usize, Option<u64>)>,
+    /// The template being renamed, and what has been typed.
+    ren: Option<(usize, String)>,
+    /// The page was opened from the main one: Back returns there (Displays and App buttons are also links of other pages).
+    from_hub: bool,
+    /// The most the panel may take of the screen's height, and whether the main page is longer than that and scrolls.
+    room: f32,
+    tall: bool,
     themes: Vec<Theme>,
     /// The "Follow Windows" rows of the templates page.
     follow: style::Follow,
@@ -659,8 +682,11 @@ impl SettingsPanel {
             page_at: None,
             open: None,
             open_at: None,
-            del: false,
+            arm: None,
             ren: None,
+            from_hub: false,
+            room: 900.0 - AROUND,
+            tall: false,
             themes,
             follow: style::follow(),
             tiled: false,
@@ -691,13 +717,13 @@ impl SettingsPanel {
         self.open = open;
         self.upd = upd;
         self.tiled = tiled;
-        self.del = del;
+        self.arm = del.then_some((2, None));
     }
 
-    /// For the renderer: the templates page renaming, with `text` typed in place of template `n`.
+    /// For the renderer: the templates page with `text` typed in place of template `n`'s name.
     #[must_use]
     pub fn renaming(mut self, n: usize, text: &str) -> Self {
-        self.ren = Some((Some(n), text.to_string()));
+        self.ren = Some((n, text.to_string()));
         self
     }
 
@@ -736,12 +762,13 @@ impl SettingsPanel {
             self.shot.reload();
         }
         self.shot.scroll = 0.0;
+        self.from_hub = forward && self.page == Page::Main;
         self.page = page;
         self.query.clear();
         self.dir = Some(forward);
         self.page_at = None;
         self.open = None;
-        self.del = false;
+        self.arm = None;
         self.ren = None;
     }
 
@@ -864,7 +891,7 @@ impl SettingsPanel {
             (GO_COLORS, PALETTE, t!("Цвета", "Colors", ja: "色", pt: "Cores", zh: "颜色"), String::new()),
             (GO_TEMPLATES, GRID, t!("Шаблоны", "Templates", ja: "テンプレート", pt: "Modelos", zh: "模板"), saved),
         ];
-        tiles.extend(self.cats().into_iter().filter(|c| !matches!(c.page, Page::Help | Page::Buttons | Page::Displays | Page::AppButtons | Page::Glass)).map(|c| (c.go, c.icon, c.short, c.sum)));
+        tiles.extend(self.cats().into_iter().filter(|c| !matches!(c.page, Page::Help | Page::Buttons | Page::Glass)).map(|c| (c.go, c.icon, c.short, c.sum)));
         tiles.push((GO_LANG, GLOBE, t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言"), lang().name().to_string()));
         for (i, (id, icon, label, sum)) in tiles.into_iter().enumerate() {
             let r = Rect::new(10.0 + (i % 2) as f32 * 189.0, 335.0 + (i / 2) as f32 * 64.0, 183.0, 58.0);
@@ -872,7 +899,7 @@ impl SettingsPanel {
         }
         // Updates and Troubleshooting: each as wide as what it holds, and half of the room that is left (`flex: 1 1 auto`)
         b.stage = 8;
-        let y = 335.0 + 4.0 * 64.0 - 6.0 + 8.0;
+        let y = 335.0 + 5.0 * 64.0 - 6.0 + 8.0;
         let version = format!("v{}", self.info.version);
         let (upd, help) = (updates_name(), t!("Диагностика", "Troubleshooting", ja: "トラブル対応", pt: "Diagnóstico", zh: "疑难解答"));
         let w1 = 39.0 + m(upd, BODY) + 10.0 + 13.0 + m(&version, SMALL) + 12.0;
@@ -924,14 +951,7 @@ impl SettingsPanel {
     }
 
     fn templates_page(&self, b: &mut B, m: Measure<'_>) -> f32 {
-        let (title, sub) = if self.ren.is_some() {
-            (t!("Переименовать шаблон", "Rename a template", ja: "テンプレートの名前を変更", pt: "Renomear um modelo", zh: "重命名模板"), t!("Нажмите на шаблон, введите имя и Enter", "Click a template, type a name, press Enter", ja: "テンプレートをクリックし、名前を入力して Enter", pt: "Clique em um modelo, digite o nome e Enter", zh: "点击模板，输入名称后按 Enter"))
-        } else if self.del {
-            (t!("Удалить шаблон", "Delete a template", ja: "テンプレートを削除", pt: "Excluir um modelo", zh: "删除模板"), t!("Нажмите на шаблон, чтобы удалить", "Click a template to delete it", ja: "削除するテンプレートをクリック", pt: "Clique em um modelo para excluí-lo", zh: "点击模板即可删除"))
-        } else {
-            (t!("Шаблоны", "Templates", ja: "テンプレート", pt: "Modelos", zh: "模板"), t!("Свои наборы на любое настроение", "Your own looks for any mood", ja: "気分に合わせたオリジナルの外観", pt: "Suas próprias aparências para qualquer humor", zh: "随心保存自己的外观"))
-        };
-        let mut y = self.head(b, m, title, sub);
+        let mut y = self.head(b, m, t!("Шаблоны", "Templates", ja: "テンプレート", pt: "Modelos", zh: "模板"), t!("Свои наборы на любое настроение", "Your own looks for any mood", ja: "気分に合わせたオリジナルの外観", pt: "Suas próprias aparências para qualquer humor", zh: "随心保存自己的外观"));
         b.text(Rect::new(18.0, y, 356.0, 15.0), t!("Мои шаблоны", "My templates", ja: "マイ テンプレート", pt: "Meus modelos", zh: "我的模板"), LABEL, Tone::Dim);
         y += 21.0;
         if self.themes.is_empty() {
@@ -941,8 +961,15 @@ impl SettingsPanel {
         for (i, th) in self.themes.iter().enumerate().take(MAX_TEMPLATES) {
             let sub = format!("{} · {}%", style_name(th.style), th.opacity);
             match &self.ren {
-                Some((Some(n), text)) if *n == i => b.put(NAME_FIELD, Rect::new(PAD, y + 4.0, CW, 40.0), K::Name(text.clone())),
-                _ => b.put(TEMPLATE + i as i32, Rect::new(PAD, y, CW, 48.0), K::Template { name: th.name.clone(), sub, th: i, del: self.del }),
+                // `.tpli`: 36 high in the row, 8 px from its sides
+                Some((n, text)) if *n == i => b.put(NAME_FIELD, Rect::new(PAD + 8.0, y + 6.0, CW - 16.0, 36.0), K::Name(text.clone())),
+                _ => {
+                    b.put(TEMPLATE + i as i32, Rect::new(PAD, y, CW, 48.0), K::Template { name: th.name.clone(), sub, th: i, arm: self.arm.is_some_and(|a| a.0 == i) });
+                    // `.tpla`: rename, save to a file, delete; 28 square, 2 apart, 8 from the row's end
+                    for k in 0..3 {
+                        b.put(TPL_ACT + (i * 3) as i32 + k, tpl_act(Rect::new(PAD, y, CW, 48.0), k), K::Hit);
+                    }
+                }
             }
             y += 49.0;
         }
@@ -954,30 +981,11 @@ impl SettingsPanel {
         y += 7.0;
         let save = t!("Сохранить текущий вид как шаблон", "Save the current look as a template", ja: "現在の外観をテンプレートとして保存", pt: "Salvar a aparência atual como modelo", zh: "将当前外观保存为模板");
         b.put(SAVE, Rect::new(PAD, y, CW, 40.0), K::Action { icon: PLUS, label: save.to_string(), ink: Tone::Accent, h: 40.0 });
+        y += 41.0;
+        b.put(IMPORT, Rect::new(PAD, y, CW, 40.0), K::Action { icon: FROM_FILE, label: t!("Добавить из файла…", "Add from a file…", ja: "ファイルから追加…", pt: "Adicionar de um arquivo…", zh: "从文件添加…").to_string(), ink: Tone::Ink, h: 40.0 });
         y += 40.0;
-        let back = t!("Готово", "Done", ja: "完了", pt: "Concluir", zh: "完成");
-        let mut action = |id: i32, icon, label: &str, ink| {
-            b.put(id, Rect::new(PAD, y + 1.0, CW, 40.0), K::Action { icon, label: label.to_string(), ink, h: 40.0 });
-            y += 41.0;
-        };
-        let some = !self.themes.is_empty();
-        if some && !self.del {
-            let label = if self.ren.is_some() { back } else { t!("Переименовать шаблон…", "Rename a template…", ja: "テンプレートの名前を変更…", pt: "Renomear um modelo…", zh: "重命名模板…") };
-            action(RENAME, PENCIL, label, Tone::Ink);
-        }
-        if some && self.ren.is_none() {
-            let label = if self.del { back } else { t!("Удалить шаблон…", "Delete a template…", ja: "テンプレートを削除…", pt: "Excluir um modelo…", zh: "删除模板…") };
-            action(DELETE, TRASH, label, Tone::Bad);
-        }
-        let plain = !self.del && self.ren.is_none();
-        if some && plain {
-            action(EXPORT, UPLOAD, t!("Сохранить шаблоны в файл…", "Export templates to a file…", ja: "テンプレートをファイルに書き出す…", pt: "Exportar modelos para um arquivo…", zh: "将模板导出到文件…"), Tone::Ink);
-        }
-        if plain {
-            action(IMPORT, DOWNLOAD, t!("Добавить шаблоны из файла…", "Import templates from a file…", ja: "ファイルからテンプレートを読み込む…", pt: "Importar modelos de um arquivo…", zh: "从文件导入模板…"), Tone::Ink);
-        }
         // Follow Windows: a template for the light mode and one for the dark; with both chosen the bar wears the one of its mode
-        if some && plain {
+        if !self.themes.is_empty() {
             let val = |name: &str| {
                 let saved = self.themes.iter().any(|t| t.name == name);
                 Val::Text(if saved { name.to_string() } else { t!("Выбрать…", "Choose…", ja: "選択…", pt: "Escolher…", zh: "选择…").to_string() })
@@ -1034,8 +1042,11 @@ impl SettingsPanel {
                     rows: vec![
                         R::Seg { base: SIDE, label: t!("Положение", "Position", ja: "位置", pt: "Posição", zh: "位置"), opts: sides.iter().map(|&s| side_name(s)).collect(), cur: sides.iter().position(|&s| s == side).unwrap_or(0) },
                         R::Seg { base: SIZE, label: t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小"), opts: style::BAR_SIZES.map(size_name).to_vec(), cur: style::BAR_SIZES.iter().position(|&v| v == size).unwrap_or(2) },
-                        // three choices take 31 px more than the switch this was; the switches under it stand on this card too,
-                        // where they had one of their own, and that gives back 14: the page still fits a 900 px screen
+                    ],
+                },
+                Grp {
+                    title: "",
+                    rows: vec![
                         R::Seg {
                             base: AUTOHIDE,
                             label: t!("Скрывать автоматически", "Hide automatically", ja: "自動的に隠す", pt: "Ocultar automaticamente", zh: "自动隐藏"),
@@ -1045,14 +1056,27 @@ impl SettingsPanel {
                         // a bar that hides takes no room as it is
                         sw(
                             if style::autohide() { 0 } else { BAR_OVER },
-                            t!("Не отнимать место у окон", "Take no room from windows", ja: "ウィンドウの領域を取らない", pt: "Não tirar espaço das janelas", zh: "不占用窗口空间"),
-                            t!("Панель лежит поверх развёрнутых окон", "The bar lies over maximized windows", ja: "最大化したウィンドウの上にバーを重ねます", pt: "A barra fica sobre as janelas maximizadas", zh: "任务栏覆盖在最大化窗口上"),
+                            t!("Не отнимать место у окон", "Do not take space from windows", ja: "ウィンドウの領域を取らない", pt: "Não tirar espaço das janelas", zh: "不占用窗口空间"),
+                            t!("Панель лежит поверх развёрнутых окон", "The bar lies on top of maximized windows", ja: "最大化したウィンドウの上にバーを重ねます", pt: "A barra fica sobre as janelas maximizadas", zh: "任务栏覆盖在最大化窗口上"),
                             style::BAR_OVER.get() && !style::autohide(),
                         ),
                         sw(if left_off { 0 } else { BEHAVIOR + 1 }, t!("Кнопки слева, как в Windows 10", "Buttons on the left, like Windows 10", ja: "ボタンを左に配置 (Windows 10 風)", pt: "Botões à esquerda, como no Windows 10", zh: "按钮靠左，如同 Windows 10"), left_sub, style::align_left() && !left_off),
-                        R::Link(GO_BUTTONS, Row::new(BAR_ICON, t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮")).chevron()),
-                        R::Link(GO_DISPLAYS, Row::new(DISPLAYS_ICON, t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Monitores", zh: "显示器")).chevron()),
                         sw(if dock { 0 } else { BEHAVIOR + 2 }, t!("Кнопка «Пуск» слева", "Start button on the left", ja: "スタートボタンを左に配置", pt: "Botão Iniciar à esquerda", zh: "开始按钮靠左"), start_sub, style::start_left() && !dock),
+                        R::Link(GO_BUTTONS, Row::new(BUTTONS_ICON, t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮")).chevron()),
+                        R::Link(GO_DISPLAYS, Row::new(DISPLAYS_ICON, t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Monitores", zh: "显示器")).val(Val::Text(self.displays.len().max(1).to_string()))),
+                        // (a vertical bar has no "+N": its buttons shrink as they did)
+                        sw(
+                            if dock || side != Side::Bottom { 0 } else { FIT },
+                            t!("Длина по содержимому", "Fit width to content", ja: "コンテンツに合わせた幅", pt: "Largura pelo conteúdo", zh: "按内容调整宽度"),
+                            t!("Для классической и плавающей панели. Не уже 240 px", "For classic and floating bars. At least 240 px", ja: "クラシックとフローティング。最小 240 px", pt: "Barras clássica e flutuante. Mínimo 240 px", zh: "经典和浮动任务栏。至少 240 px"),
+                            style::FIT_CONTENT.get() && !dock && side == Side::Bottom,
+                        ),
+                        sw(
+                            if side != Side::Bottom { 0 } else { SHRINK },
+                            t!("Уменьшать значки, когда не помещаются", "Shrink icons when they do not fit", ja: "収まらないときはアイコンを縮小", pt: "Reduzir ícones quando não couberem", zh: "放不下时缩小图标"),
+                            t!("Что не влезло и после этого, уходит под «+N»", "Whatever still does not fit goes under +N", ja: "それでも収まらない分は「+N」へ", pt: "O que ainda não couber vai para +N", zh: "仍放不下的收进“+N”"),
+                            style::SHRINK_ICONS.get() && side == Side::Bottom,
+                        ),
                     ],
                 },
                 // the material, as the design has it under the rest: the switch, and the page with everything else about it
@@ -1076,66 +1100,73 @@ impl SettingsPanel {
         let any = cpu || ram || gpu;
         let shown: Vec<&str> = [style::ISLAND.get().then_some(t!("Остров", "Island", ja: "アイランド", pt: "Ilha", zh: "灵动岛")), cpu.then_some("CPU"), ram.then_some("RAM"), gpu.then_some("GPU"), tray.then_some(t!("трей", "tray", ja: "トレイ", pt: "bandeja", zh: "托盘"))].into_iter().flatten().collect();
         let same = style::other_bars() == style::OtherBars::Same;
-        // the displays page (#691): whether every display has a bar, where the app buttons are, what the other bars hold, and a switch for each display
+        // the displays page (#691): the pictures of the displays, which one has the main bar, whether every one has a bar, where the
+        // app buttons are, what the other bars hold, and a switch for each display. With one display there is nothing to choose
+        let (many, others) = (self.displays.len() > 1, self.displays.iter().filter(|d| !d.main && d.on).count());
+        // without another bar the rows about the other bars wait, greyed
+        let lone = !style::bar_on_all_displays() || others == 0;
+        let seg = |base: i32, label: &'static str, opts: Vec<&'static str>, cur: usize| if lone { R::SegOff { base, label, opts, cur } } else { R::Seg { base, label, opts, cur } };
+        let here = |id: i32| if lone { 0 } else { id };
         let displays = Cat {
             page: Page::Displays,
             go: GO_DISPLAYS,
             icon: DISPLAYS_ICON,
             short: t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Monitores", zh: "显示器"),
             title: t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Monitores", zh: "显示器"),
-            sub: t!("Панели на нескольких мониторах", "Bars on several monitors", ja: "複数モニターのバー", pt: "Barras em vários monitores", zh: "多显示器上的任务栏"),
-            sum: String::new(),
-            groups: vec![
-                // the monitors: where the main bar is, whether every one has a bar, where the app buttons are and what the
-                // other bars hold
+            sub: t!("Панели на нескольких мониторах", "Bars on more than one monitor", ja: "複数モニターのバー", pt: "Barras em mais de um monitor", zh: "多显示器上的任务栏"),
+            sum: match (many, lone, self.displays.len()) {
+                (false, ..) => t!("1 дисплей", "1 display", ja: "1 台のディスプレイ", pt: "1 monitor", zh: "1 台显示器").to_string(),
+                (_, true, _) => t!("Только основной", "Main only", ja: "メインのみ", pt: "Só no principal", zh: "仅主显示器").to_string(),
+                (_, _, 2) => t!("Панель на обоих", "Bar on both", ja: "両方にバー", pt: "Barra nos dois", zh: "两台均有任务栏").to_string(),
+                (_, _, n) => tf!("Панель на {} из {}", "Bar on {} of {}", ja: "{} / {} 台にバー", pt: "Barra em {} de {}", zh: "{} / {} 台有任务栏", others + 1, n),
+            },
+            groups: if many { vec![
                 Grp {
                     title: "",
                     rows: self.host_row().into_iter().chain([
-                        sw(SHOW_ALL, t!("Панель на всех дисплеях", "Show the bar on all displays", ja: "すべてのディスプレイにバーを表示", pt: "Mostrar a barra em todos os monitores", zh: "在所有显示器上显示任务栏"), "", style::bar_on_all_displays()),
-                        R::Seg {
-                            base: APPS_ON,
-                            label: t!("Кнопки приложений", "Apps on", ja: "アプリのボタン", pt: "Aplicativos em", zh: "应用按钮显示于"),
-                            opts: vec![t!("На всех панелях", "All bars", ja: "すべてのバー", pt: "Todas as barras", zh: "所有任务栏"), t!("Где окно", "Where the window is", ja: "ウィンドウのある画面", pt: "Onde a janela está", zh: "窗口所在的显示器")],
-                            cur: style::apps_on() as usize,
-                        },
-                        R::Seg {
-                            base: OTHER_BARS,
-                            label: t!("Остальные панели", "Other bars", ja: "ほかのバー", pt: "Outras barras", zh: "其他任务栏"),
-                            opts: vec![t!("Как в Windows 11", "Like Windows 11", ja: "Windows 11 と同じ", pt: "Como no Windows 11", zh: "如 Windows 11"), t!("Как главная", "Same as main", ja: "メインと同じ", pt: "Como a principal", zh: "与主任务栏相同")],
-                            cur: style::other_bars() as usize,
-                        },
+                        sw(SHOW_ALL, t!("Панель на всех дисплеях", "Bar on every display", ja: "すべてのディスプレイにバーを表示", pt: "Barra em todos os monitores", zh: "所有显示器都有任务栏"), "", style::bar_on_all_displays()),
+                        seg(
+                            APPS_ON,
+                            t!("Кнопки приложений", "App buttons", ja: "アプリのボタン", pt: "Botões de apps", zh: "应用按钮"),
+                            vec![t!("На всех панелях", "On every bar", ja: "すべてのバー", pt: "Em todas as barras", zh: "所有任务栏"), t!("Где окно", "Where the window is", ja: "ウィンドウのある画面", pt: "Onde a janela está", zh: "窗口所在的显示器")],
+                            style::apps_on() as usize,
+                        ),
+                        seg(
+                            OTHER_BARS,
+                            t!("Остальные панели", "Other bars", ja: "ほかのバー", pt: "Outras barras", zh: "其他任务栏"),
+                            vec![t!("Как в Windows 11", "As in Windows 11", ja: "Windows 11 と同じ", pt: "Como no Windows 11", zh: "如 Windows 11"), t!("Как главная", "Like the main one", ja: "メインと同じ", pt: "Como a principal", zh: "与主任务栏相同")],
+                            style::other_bars() as usize,
+                        ),
                         R::Seg {
                             base: WIN_D,
                             label: t!("Win+D сворачивает окна", "Win+D minimizes windows", ja: "Win+D で最小化するウィンドウ", pt: "Win+D minimiza janelas", zh: "Win+D 最小化窗口"),
-                            opts: vec![t!("Всех мониторов", "On every monitor", ja: "すべてのモニター", pt: "Em todos os monitores", zh: "所有显示器"), t!("Только основного", "On the primary one", ja: "メインのみ", pt: "Só no principal", zh: "仅主显示器")],
+                            opts: vec![t!("Всех мониторов", "On all monitors", ja: "すべてのモニター", pt: "Em todos os monitores", zh: "所有显示器"), t!("Только основного", "On the main one", ja: "メインのみ", pt: "Só no principal", zh: "仅主显示器")],
                             cur: usize::from(style::DESKTOP_PRIMARY.get()),
                         },
                     ]).collect(),
                 },
                 Grp {
-                    title: t!("Другие мониторы", "Other monitors", ja: "ほかのモニター", pt: "Outros monitores", zh: "其他显示器"),
-                    rows: [
-                        sw(SECOND_START, t!("Кнопка «Пуск»", "Start button", ja: "スタートボタン", pt: "Botão Iniciar", zh: "开始按钮"), "", style::SECOND_START.get()),
-                        sw(SECOND_PINS, t!("Закреплённые приложения без окон", "Pinned apps that are not running", ja: "起動していないピン留めアプリ", pt: "Apps fixados que não estão abertos", zh: "未运行的固定应用"), "", style::SECOND_PINS.get()),
-                        sw(SECOND_CLOCK, t!("Часы", "Clock", ja: "時計", pt: "Relógio", zh: "时钟"), "", style::SECOND_CLOCK.get()),
+                    title: t!("На других мониторах", "On the other monitors", ja: "ほかのモニター", pt: "Nos outros monitores", zh: "其他显示器上"),
+                    rows: vec![
+                        sw(here(SECOND_START), t!("Кнопка «Пуск»", "Start button", ja: "スタートボタン", pt: "Botão Iniciar", zh: "开始按钮"), "", style::SECOND_START.get()),
+                        sw(here(SECOND_PINS), t!("Закреплённые приложения без окон", "Pinned apps without windows", ja: "ウィンドウのないピン留めアプリ", pt: "Apps fixados sem janelas", zh: "没有窗口的固定应用"), "", style::SECOND_PINS.get()),
+                        sw(here(SECOND_CLOCK), t!("Часы", "Clock", ja: "時計", pt: "Relógio", zh: "时钟"), "", style::SECOND_CLOCK.get()),
                         // on bars that are the same as the main one the tray is there unless switched off; on the others it is
                         // the chosen icons, when switched on
                         if same {
-                            sw(BEHAVIOR + 11, t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"), "", style::SECOND_TRAY.get())
+                            sw(here(BEHAVIOR + 11), t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"), "", style::SECOND_TRAY.get())
                         } else {
                             sw(
-                                BEHAVIOR + 11,
+                                here(BEHAVIOR + 11),
                                 t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"),
                                 t!("Выбранные значки — в меню «⌃» на втором мониторе", "Pick the icons from the “⌃” menu on the second monitor", ja: "2 台目のモニターの「⌃」メニューで選択", pt: "Escolha os ícones no menu “⌃” do segundo monitor", zh: "在第二台显示器的“⌃”菜单中选择图标"),
                                 tray,
                             )
                         },
-                    ]
-                    .into_iter()
-                    .chain(self.display_rows())
-                    .collect(),
+                    ],
                 },
-            ],
+                Grp { title: t!("Панель на дисплее", "Bar on a display", ja: "ディスプレイごとのバー", pt: "Barra em um monitor", zh: "显示器上的任务栏"), rows: self.display_rows() },
+            ] } else { vec![Grp { title: "", rows: vec![R::Link(0, Row { sub: t!("Здесь появятся его настройки", "Its settings will show up here", ja: "その設定がここに表示されます", pt: "As configurações dele aparecem aqui", zh: "其设置将显示在这里"), ..Row::new(DISPLAYS_ICON, t!("Подключите второй монитор", "Connect a second monitor", ja: "2 台目のモニターを接続してください", pt: "Conecte um segundo monitor", zh: "请连接第二台显示器")) })] }] },
         };
         let widgets = Cat {
             page: Page::Widgets,
@@ -1257,11 +1288,15 @@ impl SettingsPanel {
             icon: GRID,
             short: t!("Кнопки приложений", "App buttons", ja: "アプリ ボタン", pt: "Botões de apps", zh: "应用按钮"),
             title: t!("Кнопки приложений", "App buttons", ja: "アプリ ボタン", pt: "Botões de apps", zh: "应用按钮"),
-            sub: t!("Метка, значки и клик по кнопке", "The indicator, badges and a click", ja: "インジケーター、バッジ、クリック", pt: "Indicador, selos e clique", zh: "指示、徽标与单击"),
-            sum: String::new(),
+            sub: t!("Метка, значки и клик по кнопке", "Indicator, badges and clicks", ja: "インジケーター、バッジ、クリック", pt: "Indicador, selos e cliques", zh: "指示、徽标与单击"),
+            sum: match style::mark() {
+                style::Mark::Pill => t!("Полоска", "Line", ja: "ライン", pt: "Linha", zh: "线条"),
+                style::Mark::Dot => t!("Точки", "Dots", ja: "ドット", pt: "Pontos", zh: "圆点"),
+                style::Mark::None => t!("Без метки", "No indicator", ja: "インジケーターなし", pt: "Sem indicador", zh: "无指示"),
+            }.to_string(),
             groups: vec![
                 Grp {
-                    title: "",
+                    title: t!("Метка и значки", "Indicator and badges", ja: "インジケーターとバッジ", pt: "Indicador e selos", zh: "指示和徽标"),
                     rows: vec![
                         R::Seg {
                             base: MARK,
@@ -1271,17 +1306,22 @@ impl SettingsPanel {
                         },
                         sw(DISCORD, t!("Число непрочитанных у Discord", "Discord unread count", ja: "Discord の未読数", pt: "Não lidas do Discord", zh: "Discord 未读数"), t!("Красный значок в углу кнопки", "A red badge in the corner of the button", ja: "ボタンの角に赤いバッジ", pt: "Selo vermelho no canto do botão", zh: "按钮角上的红色徽标"), style::DISCORD_COUNT.get()),
                         sw(ATT_DOT, t!("Точка, когда программа просит внимания", "Dot when an app needs attention", ja: "注意が必要なときにドット", pt: "Ponto quando um app pede atenção", zh: "应用需要注意时显示圆点"), t!("Вместо заливки всей кнопки", "Instead of filling the whole button", ja: "ボタン全体の塗りの代わりに", pt: "Em vez de preencher o botão", zh: "代替整个按钮高亮"), style::ATTENTION_DOT.get()),
-                        sw(TRAY_DOT, t!("Точка на значке в трее", "Dot on the tray icon", ja: "トレイ アイコンにもドット", pt: "Ponto no ícone da bandeja", zh: "在托盘图标上显示圆点"), t!("Для программ, у которых нет кнопки на панели", "For apps that have no button on the bar", ja: "バーにボタンがないアプリ向け", pt: "Para apps sem botão na barra", zh: "用于任务栏上没有按钮的应用"), style::TRAY_DOT.get()),
-                        sw(BEHAVIOR + 6, t!("Клик показывает превью, если окон несколько", "A click shows previews when an app has several windows", ja: "複数ウィンドウのときはクリックでプレビュー", pt: "Clique mostra prévias com várias janelas", zh: "有多个窗口时单击显示预览"), "", PREVIEW_ON_CLICK.get()),
+                        sw(TRAY_DOT, t!("Точка на значке в трее", "Dot on the tray icon", ja: "トレイ アイコンにもドット", pt: "Ponto no ícone da bandeja", zh: "在托盘图标上显示圆点"), t!("Для программ, у которых нет кнопки на панели", "For apps without a button on the bar", ja: "バーにボタンがないアプリ向け", pt: "Para apps sem botão na barra", zh: "用于任务栏上没有按钮的应用"), style::TRAY_DOT.get()),
+                    ],
+                },
+                Grp {
+                    title: t!("Клик по кнопке", "Clicking a button", ja: "ボタンのクリック", pt: "Clique no botão", zh: "单击按钮"),
+                    rows: vec![
                         R::Seg {
                             base: GROUP_CLICK,
-                            label: t!("Клик по кнопке с несколькими окнами", "Click on an app with several windows", ja: "複数ウィンドウのアプリをクリック", pt: "Clique em app com várias janelas", zh: "单击含多个窗口的应用"),
-                            opts: vec![t!("Выбор окна", "Pick one", ja: "選択", pt: "Escolher", zh: "选择"), t!("Свернуть", "Minimize", ja: "最小化", pt: "Minimizar", zh: "最小化"), t!("По кругу", "Cycle", ja: "順に切替", pt: "Alternar", zh: "循环")],
+                            label: t!("Если окон несколько", "When an app has several windows", ja: "ウィンドウが複数のとき", pt: "Quando o app tem várias janelas", zh: "应用有多个窗口时"),
+                            opts: vec![t!("Выбор окна", "Pick a window", ja: "ウィンドウを選択", pt: "Escolher janela", zh: "选择窗口"), t!("Свернуть", "Minimize", ja: "最小化", pt: "Minimizar", zh: "最小化"), t!("По кругу", "Next window", ja: "次のウィンドウ", pt: "Próxima janela", zh: "下一个窗口")],
                             cur: style::group_click() as usize,
                         },
-                        sw(BEHAVIOR + 18, t!("Никогда не объединять кнопки панели задач", "Never combine taskbar buttons", ja: "タスク バーのボタンを結合しない", pt: "Nunca combinar os botões da barra de tarefas", zh: "从不合并任务栏按钮"), t!("Своя кнопка у каждого окна", "Every window gets its own button", ja: "ウィンドウごとにボタンを表示", pt: "Um botão para cada janela", zh: "每个窗口都有自己的按钮"), style::NEVER_COMBINE.get()),
-                        sw(BEHAVIOR + 19, t!("«Завершить процесс» в меню приложения", "End process in the app's menu", ja: "アプリのメニューに「プロセスを終了」", pt: "Finalizar processo no menu do app", zh: "应用菜单中的“结束进程”"), "", style::SHOW_KILL.get()),
+                        sw(BEHAVIOR + 6, t!("Клик показывает превью, если окон несколько", "A click shows previews when an app has several windows", ja: "複数ウィンドウのときはクリックでプレビュー", pt: "Clique mostra prévias com várias janelas", zh: "有多个窗口时单击显示预览"), "", PREVIEW_ON_CLICK.get()),
                         sw(MIDDLE_NEW, t!("Средний клик открывает новое окно", "Middle click opens a new window", ja: "中クリックで新しいウィンドウ", pt: "Clique do meio abre nova janela", zh: "中键单击打开新窗口"), t!("Вместо закрытия окна", "Instead of closing the window", ja: "ウィンドウを閉じる代わりに", pt: "Em vez de fechar a janela", zh: "代替关闭窗口"), style::MIDDLE_NEW.get()),
+                        sw(BEHAVIOR + 18, t!("Своя кнопка у каждого окна", "A button for every window", ja: "ウィンドウごとにボタンを表示", pt: "Um botão para cada janela", zh: "每个窗口都有自己的按钮"), "", style::NEVER_COMBINE.get()),
+                        sw(BEHAVIOR + 19, t!("«Завершить процесс» в меню приложения", "“End process” in the app menu", ja: "アプリのメニューに「プロセスを終了」", pt: "Finalizar processo no menu do app", zh: "应用菜单中的“结束进程”"), "", style::SHOW_KILL.get()),
                     ],
                 },
             ],
@@ -1337,7 +1377,7 @@ impl SettingsPanel {
                         R::Seg {
                             base: WIN_I,
                             label: t!("Win+I открывает", "Win+I opens", ja: "Win+I で開くもの", pt: "Win+I abre", zh: "Win+I 打开"),
-                            opts: vec![t!("Параметры WinRust", "WinRust Settings", ja: "WinRust の設定", pt: "Config. do WinRust", zh: "WinRust 设置"), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Config. do Windows", zh: "Windows 设置")],
+                            opts: vec![t!("Настройки WinRust", "WinRust Settings", ja: "WinRust の設定", pt: "Config. do WinRust", zh: "WinRust 设置"), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Config. do Windows", zh: "Windows 设置")],
                             cur: usize::from(if cfg!(test) { style::WIN_I_WINDOWS.get() } else { winrust_common::keys::win_i_windows() }),
                         },
                     ],
@@ -1366,56 +1406,46 @@ impl SettingsPanel {
             ],
         };
         let buttons = Cat {
-            page: Page::Buttons, go: GO_BUTTONS, icon: BAR_ICON,
+            page: Page::Buttons, go: GO_BUTTONS, icon: BUTTONS_ICON,
             short: t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮"), title: t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮"),
-            sub: t!("Выберите видимые кнопки", "Choose which buttons are visible", ja: "表示するボタンを選択", pt: "Escolha os botões visíveis", zh: "选择显示的按钮"),
+            sub: t!("Что стоит на панели и какого размера", "What sits on the bar and how big it is", ja: "バーに置くものとその大きさ", pt: "O que fica na barra e o tamanho", zh: "任务栏上有什么以及大小"),
             sum: String::new(),
-            groups: vec![Grp { title: "", rows: vec![
-                sw(BEHAVIOR + 12, t!("Настройки панели", "Bar settings", ja: "バーの設定", pt: "Configurações da barra", zh: "任务栏设置"), "", style::SHOW_GEAR.get()),
-                sw(BEHAVIOR + 13, t!("Поиск", "Search", ja: "検索", pt: "Pesquisa", zh: "搜索"), "", style::SHOW_SEARCH.get()),
-                sw(BEHAVIOR + 14, t!("Представление задач", "Task View", ja: "タスク ビュー", pt: "Visão de tarefas", zh: "任务视图"), "", style::SHOW_TASKVIEW.get()),
-                sw(BEHAVIOR + 15, t!("Язык ввода", "Input language", ja: "入力言語", pt: "Idioma de entrada", zh: "输入语言"), "", style::SHOW_INPUT_LANGUAGE.get()),
-                sw(BEHAVIOR + 16, t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启"), "", style::SHOW_RESTART.get()),
-                sw(BEHAVIOR + 17, t!("Выключение", "Shutdown", ja: "シャットダウン", pt: "Desligar", zh: "关机"), "", style::SHOW_SHUTDOWN.get()),
-                sw(if s.hibernate { HIBERNATE } else { 0 }, t!("Гибернация", "Hibernate", ja: "休止状態", pt: "Hibernar", zh: "休眠"), if s.hibernate { "" } else { t!("На этом компьютере гибернация выключена", "Hibernation is off on this PC", ja: "この PC では休止状態がオフです", pt: "A hibernação está desativada neste PC", zh: "此电脑已关闭休眠") }, s.hibernate && style::SHOW_HIBERNATE.get()),
-                sw(RECYCLE, t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站"), "", style::SHOW_RECYCLE.get()),
-            ] }, Grp { title: "", rows: vec![R::Seg {
-                // here and not beside Size: the layout page is as tall as a 900 px screen lets it be
-                base: APP_ICON,
-                label: t!("Значки программ", "App icons", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标"),
-                opts: vec![t!("Авто", "Auto", ja: "自動", pt: "Auto", zh: "自动"), "16 px", "20 px", "24 px", "28 px", "32 px"],
-                cur: style::APP_ICON_SIZES.iter().position(|&s| s == style::app_icon()).unwrap_or(0),
-            },
-            R::Seg {
-                base: ICON_GAP,
-                label: t!("Расстояние между значками", "Space between icons", ja: "アイコンの間隔", pt: "Espaço entre ícones", zh: "图标间距"),
-                opts: vec![t!("Минимум", "Tightest", ja: "最小", pt: "Mínimo", zh: "最紧"), t!("Плотно", "Tight", ja: "狭い", pt: "Apertado", zh: "紧凑"), t!("Обычно", "Normal", ja: "標準", pt: "Normal", zh: "正常"), t!("Широко", "Wide", ja: "広い", pt: "Largo", zh: "宽"), t!("Максимум", "Widest", ja: "最大", pt: "Máximo", zh: "最宽")],
-                cur: style::ICON_GAPS.iter().position(|&g| g == style::icon_gap()).unwrap_or(2),
-            },
-            R::Seg {
-                base: TRAY_PX,
-                label: t!("Размер значков трея", "Tray icon size", ja: "トレイ アイコンのサイズ", pt: "Tamanho dos ícones da bandeja", zh: "托盘图标大小"),
-                opts: vec![t!("Авто", "Auto", ja: "自動", pt: "Auto", zh: "自动"), "16 px", "20 px", "22 px", "24 px"],
-                cur: style::TRAY_ICON_SIZES.iter().position(|&s| s == style::tray_icon()).unwrap_or(0),
-            },
-            sw(CLOCK_SEC, t!("Секунды в часах", "Seconds in the clock", ja: "時計に秒を表示", pt: "Segundos no relógio", zh: "时钟显示秒"), "", style::CLOCK_SECONDS.get()),
-            // the length of the bar: here too, beside the icons' size, for the same reason
-            sw(
-                if dock || side != Side::Bottom { 0 } else { FIT },
-                t!("Длина по содержимому", "Fit width to content", ja: "コンテンツに合わせた幅", pt: "Largura pelo conteúdo", zh: "按内容调整宽度"),
-                t!("Для классической и плавающей панели. Не уже 240 px", "For classic and floating bars. At least 240 px", ja: "クラシックとフローティング。最小 240 px", pt: "Barras clássica e flutuante. Mínimo 240 px", zh: "经典和浮动任务栏。至少 240 px"),
-                style::FIT_CONTENT.get() && !dock && side == Side::Bottom,
-            ),
-            // after "Fit width to content", as the design has it (a vertical bar has no "+N": its buttons shrink as they did)
-            sw(
-                if side != Side::Bottom { 0 } else { SHRINK },
-                t!("Уменьшать значки, когда не помещаются", "Shrink icons when they do not fit", ja: "収まらないときはアイコンを縮小", pt: "Reduzir ícones quando não couberem", zh: "放不下时缩小图标"),
-                t!("Что не влезло и после этого, уходит под «+N»", "Whatever still does not fit goes under +N", ja: "それでも収まらない分は「+N」へ", pt: "O que ainda não couber vai para +N", zh: "仍放不下的收进“+N”"),
-                style::SHRINK_ICONS.get() && side == Side::Bottom,
-            ),
-            ] }],
+            groups: vec![
+                Grp { title: t!("Показывать", "Show", ja: "表示", pt: "Mostrar", zh: "显示"), rows: vec![
+                    sw(BEHAVIOR + 12, t!("Настройки панели", "Bar settings", ja: "バーの設定", pt: "Configurações da barra", zh: "任务栏设置"), "", style::SHOW_GEAR.get()),
+                    sw(BEHAVIOR + 13, t!("Поиск", "Search", ja: "検索", pt: "Pesquisa", zh: "搜索"), "", style::SHOW_SEARCH.get()),
+                    sw(BEHAVIOR + 14, t!("Представление задач", "Task view", ja: "タスク ビュー", pt: "Visão de tarefas", zh: "任务视图"), "", style::SHOW_TASKVIEW.get()),
+                    sw(SHOW_TRAY, t!("Скрытые значки", "Hidden icons", ja: "隠れているアイコン", pt: "Ícones ocultos", zh: "隐藏的图标"), "", style::SHOW_TRAY.get()),
+                    sw(BEHAVIOR + 15, t!("Язык ввода", "Input language", ja: "入力言語", pt: "Idioma de entrada", zh: "输入语言"), "", style::SHOW_INPUT_LANGUAGE.get()),
+                    sw(BEHAVIOR + 16, t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启"), "", style::SHOW_RESTART.get()),
+                    sw(BEHAVIOR + 17, t!("Выключение", "Shut down", ja: "シャットダウン", pt: "Desligar", zh: "关机"), "", style::SHOW_SHUTDOWN.get()),
+                    sw(if s.hibernate { HIBERNATE } else { 0 }, t!("Гибернация", "Hibernate", ja: "休止状態", pt: "Hibernar", zh: "休眠"), if s.hibernate { "" } else { t!("На этом компьютере гибернация выключена", "Hibernation is off on this PC", ja: "この PC では休止状態がオフです", pt: "A hibernação está desativada neste PC", zh: "此电脑已关闭休眠") }, s.hibernate && style::SHOW_HIBERNATE.get()),
+                    sw(RECYCLE, t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站"), "", style::SHOW_RECYCLE.get()),
+                ] },
+                Grp { title: t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小"), rows: vec![
+                    R::Seg {
+                        base: APP_ICON,
+                        label: t!("Значки программ", "App icons", ja: "アプリのアイコン", pt: "Ícones dos aplicativos", zh: "应用图标"),
+                        opts: vec![t!("Авто", "Auto", ja: "自動", pt: "Auto", zh: "自动"), "16", "20", "24", "28", "32"],
+                        cur: style::APP_ICON_SIZES.iter().position(|&s| s == style::app_icon()).unwrap_or(0),
+                    },
+                    R::Seg {
+                        base: ICON_GAP,
+                        label: t!("Расстояние между значками", "Space between icons", ja: "アイコンの間隔", pt: "Espaço entre ícones", zh: "图标间距"),
+                        opts: vec![t!("Минимум", "Tightest", ja: "最小", pt: "Mínimo", zh: "最紧"), t!("Плотно", "Tight", ja: "狭い", pt: "Apertado", zh: "紧凑"), t!("Обычно", "Normal", ja: "標準", pt: "Normal", zh: "正常"), t!("Широко", "Wide", ja: "広い", pt: "Largo", zh: "宽"), t!("Максимум", "Widest", ja: "最大", pt: "Máximo", zh: "最宽")],
+                        cur: style::ICON_GAPS.iter().position(|&g| g == style::icon_gap()).unwrap_or(2),
+                    },
+                    R::Seg {
+                        base: TRAY_PX,
+                        label: t!("Значки трея", "Tray icons", ja: "トレイ アイコン", pt: "Ícones da bandeja", zh: "托盘图标"),
+                        opts: vec![t!("Авто", "Auto", ja: "自動", pt: "Auto", zh: "自动"), "16", "20", "22", "24"],
+                        cur: style::TRAY_ICON_SIZES.iter().position(|&s| s == style::tray_icon()).unwrap_or(0),
+                    },
+                ] },
+                Grp { title: t!("Часы", "Clock", ja: "時計", pt: "Relógio", zh: "时钟"), rows: vec![sw(CLOCK_SEC, t!("Секунды", "Seconds", ja: "秒", pt: "Segundos", zh: "秒"), "", style::CLOCK_SECONDS.get())] },
+            ],
         };
-        vec![layout, widgets, windows, keys, system, help, buttons, displays, apps, self.glass_cat()]
+        vec![layout, displays, apps, widgets, windows, keys, system, help, buttons, self.glass_cat()]
     }
 
     /// The "Glass and icons" page (under Layout): the material, the dock's icons, search and the full-screen tab, the battery.
@@ -1513,8 +1543,8 @@ impl SettingsPanel {
         if self.displays.len() < 2 {
             return None;
         }
-        let primary = t!("Основной", "Primary", ja: "メイン", pt: "Principal", zh: "主显示器");
-        let opts = std::iter::once(primary).chain(self.other_displays().take(5).map(|d| leak(&format!("{} {}", t!("Экран", "Display", ja: "画面", pt: "Tela", zh: "屏幕"), d.number)))).collect();
+        let primary = t!("Основной", "Main display", ja: "メイン", pt: "Principal", zh: "主显示器");
+        let opts = std::iter::once(primary).chain(self.other_displays().take(5).map(|d| leak(&format!("{} {}", display_word(), d.number)))).collect();
         let cur = self.other_displays().position(|d| d.main).map_or(0, |i| i + 1);
         Some(R::Seg { base: BAR_HOST, label: t!("Главная панель на дисплее", "Main bar on", ja: "メイン バーの表示先", pt: "Barra principal em", zh: "主任务栏所在显示器"), opts, cur })
     }
@@ -1532,11 +1562,11 @@ impl SettingsPanel {
             .take(8)
             .map(|(i, d)| R::Sw {
                 id: if d.main || !all { 0 } else { BAR_MON + i as i32 },
-                label: leak(&format!("{} {}", t!("Панель на", "Bar on", ja: "バー:", pt: "Barra em", zh: "任务栏："), d.name)),
+                label: leak(&format!("{} {}", display_word(), d.name)),
                 sub: if d.main {
-                    t!("Здесь главная панель: она есть всегда", "The main bar is here: it is always on", ja: "メイン バーはここ: 常に表示されます", pt: "A barra principal está aqui: sempre ligada", zh: "主任务栏在此：始终显示")
+                    t!("Здесь главная панель, она есть всегда", "The main bar is here, so it always stays", ja: "メイン バーはここ: 常に表示されます", pt: "A barra principal está aqui: sempre ligada", zh: "主任务栏在此：始终显示")
                 } else if !all {
-                    t!("Сначала включите «Панель на всех дисплеях»", "Turn on “Show the bar on all displays” first", ja: "先に「すべてのディスプレイにバーを表示」をオンに", pt: "Ative antes “Mostrar a barra em todos os monitores”", zh: "请先开启“在所有显示器上显示任务栏”")
+                    t!("Сначала включите «Панель на всех дисплеях»", "Turn on “Bar on every display” first", ja: "先に「すべてのディスプレイにバーを表示」をオンに", pt: "Ative antes “Mostrar a barra em todos os monitores”", zh: "请先开启“在所有显示器上显示任务栏”")
                 } else {
                     ""
                 },
@@ -1612,7 +1642,7 @@ impl SettingsPanel {
                         73.0
                     }
                     R::SegOff { base, label, opts, cur } => {
-                        b.text(Rect::new(x + 10.0, ry + 9.0, w - 20.0, 16.0), *label, BODY, Tone::Dim);
+                        b.text(Rect::new(x + 10.0, ry + 9.0, w - 20.0, 16.0), *label, BODY, Tone::Faint);
                         b.put(0, Rect::new(x + 7.0, ry + 32.0, w - 14.0, 34.0), K::Seg { labels: opts.iter().map(ToString::to_string).collect(), cur: *cur, base: -*base });
                         73.0
                     }
@@ -1641,6 +1671,9 @@ impl SettingsPanel {
             b.put(0, Rect::new(PAD, y, CW, 112.0), K::Preview);
             y += 112.0 + 4.0;
         }
+        if cat.page == Page::Displays {
+            y = self.pictures(b, y);
+        }
         if cat.page == Page::Glass {
             // the note when the machine can not show glass, then the preview (`.gpvbox`, 120 high)
             let (on, why) = (style::GLASS.get(), (self.info.glass)());
@@ -1652,6 +1685,31 @@ impl SettingsPanel {
             y += 120.0 + 4.0;
         }
         Self::groups(b, m, y, &cat.groups) + 2.0 + PAD
+    }
+
+    /// The displays as little screens side by side (`.dspb`, `.dspm`), the widest 132 px, and what stands on each: a click on one
+    /// that is not the main bar's gives it a bar or takes it. Returns the y under the card.
+    fn pictures(&self, b: &mut B, y: f32) -> f32 {
+        let list = &self.displays[..self.displays.len().min(6)];
+        let wide: f32 = list.iter().map(|d| d.size.0 as f32).sum();
+        let most = list.iter().map(|d| d.size.0).max().unwrap_or(0) as f32;
+        if most <= 0.0 {
+            return y;
+        }
+        let n = list.len() as f32;
+        let k = (132.0 / most).min((CW - 24.0 - 16.0 * (n - 1.0)) / wide);
+        let high = list.iter().map(|d| d.size.1 as f32 * k).fold(0.0, f32::max).round();
+        let card = Rect::new(PAD, y, CW, 16.0 + high + 8.0 + 15.0 + 12.0);
+        b.put(0, card, K::MonCard);
+        let mut x = card.cx() - (wide * k + 16.0 * (n - 1.0)) / 2.0;
+        let all = style::bar_on_all_displays();
+        for (i, d) in list.iter().enumerate() {
+            let (w, h) = ((d.size.0 as f32 * k).round(), (d.size.1 as f32 * k).round());
+            // the picture and the words under it are one button (the words may be wider than a narrow screen)
+            b.put(if d.main { 0 } else { MON_PIC + i as i32 }, Rect::new(x, y + 16.0 + high - h, w, h + 8.0 + 15.0), K::Mon { number: d.number, main: d.main, bar: d.main || all && d.on });
+            x += w + 16.0;
+        }
+        y + card.h + 4.0
     }
 
     fn confirm_page(&self, b: &mut B, m: Measure<'_>, icon: &'static str, reset: bool) -> f32 {
@@ -1722,6 +1780,24 @@ impl SettingsPanel {
             Upd::Idle => t!("Релизы на GitHub", "Releases on GitHub").to_string(),
         }
     }
+}
+
+fn display_word() -> &'static str {
+    t!("Дисплей", "Display", ja: "ディスプレイ", pt: "Monitor", zh: "显示器")
+}
+
+/// What stands on a display, under its picture.
+fn mon_text(main: bool, bar: bool) -> &'static str {
+    match (main, bar) {
+        (true, _) => t!("Главная панель", "Main bar", ja: "メイン バー", pt: "Barra principal", zh: "主任务栏"),
+        (_, true) => t!("Панель есть", "Has a bar", ja: "バーあり", pt: "Tem barra", zh: "有任务栏"),
+        _ => t!("Без панели", "No bar", ja: "バーなし", pt: "Sem barra", zh: "无任务栏"),
+    }
+}
+
+/// Button `k` of a template's row `r` (0 rename, 1 save to a file, 2 delete).
+fn tpl_act(r: Rect, k: i32) -> Rect {
+    Rect::new(r.x + r.w - 8.0 - 28.0 * (3 - k) as f32 - 2.0 * (2 - k) as f32, r.cy() - 14.0, 28.0, 28.0)
 }
 
 fn updates_name() -> &'static str {
@@ -1798,6 +1874,10 @@ impl Content for SettingsPanel {
         Exit::reveal(40.0, Inset::new(self.size.1 - 40.0, W - 44.0, 0.0, 4.0, 10.0), 0.5, 220)
     }
 
+    fn fit(&mut self, screen: (f32, f32)) {
+        self.room = screen.1 - AROUND;
+    }
+
     fn size(&mut self, g: &mut Gfx) -> (f32, f32) {
         let (items, h) = self.build(&mut |s, f| g.measure(s, f));
         let h = self.laid(items, h);
@@ -1813,7 +1893,7 @@ impl Content for SettingsPanel {
     /// The main page has the search field: what is typed goes to it. So does the name field of the Screenshots page, once
     /// it is clicked.
     fn typing(&self) -> bool {
-        matches!(self.ren, Some((Some(_), _))) || self.page == Page::Main || self.page == Page::Shot && self.shot.focus || self.page == Page::Calendar && self.cal.form.is_some()
+        self.ren.is_some() || self.page == Page::Main || self.page == Page::Shot && self.shot.focus || self.page == Page::Calendar && self.cal.form.is_some()
     }
 
     fn text(&mut self, ch: char, _cx: &mut Cx) {
@@ -1823,7 +1903,7 @@ impl Content for SettingsPanel {
         if self.page == Page::Calendar {
             return self.cal.typed(ch);
         }
-        if let Some((Some(_), text)) = &mut self.ren {
+        if let Some((_, text)) = &mut self.ren {
             match ch {
                 '\u{8}' => _ = text.pop(),
                 '\u{7f}' => text.clear(),
@@ -1835,6 +1915,7 @@ impl Content for SettingsPanel {
         if self.page != Page::Main {
             return;
         }
+        self.shot.scroll = 0.0; // what is found stands from the top
         match ch {
             '\u{8}' => _ = self.query.pop(),
             '\u{7f}' => {
@@ -1855,9 +1936,8 @@ impl Content for SettingsPanel {
         if self.page == Page::Calendar && self.cal.form.take().is_some() {
             return true; // Esc closes the form first, and what was typed in it is gone
         }
-        if let Some((pick @ Some(_), _)) = &mut self.ren {
-            *pick = None; // Esc drops the name being typed
-            return true;
+        if self.ren.take().is_some() || self.arm.take().is_some() {
+            return true; // Esc drops the name being typed, and a delete that waits for its second click
         }
         let used = self.page == Page::Main && !self.query.is_empty();
         self.query.clear();
@@ -1872,7 +1952,7 @@ impl Content for SettingsPanel {
         if self.page == Page::Calendar {
             return self.cal.pulse();
         }
-        if matches!(self.ren, Some((Some(_), _))) {
+        if self.ren.is_some() || self.arm.is_some() {
             return 106;
         }
         if self.page == Page::Main && !self.query.is_empty() { 106 } else { 0 }
@@ -1889,6 +1969,12 @@ impl Content for SettingsPanel {
         let text = match self.page {
             Page::Shot => shot_page::Shot::tip(id),
             Page::Calendar => self.cal.tip(id),
+            Page::Templates if (TPL_ACT..TPL_ACT + 3 * MAX_TEMPLATES as i32).contains(&id) => Some(match (id - TPL_ACT) % 3 {
+                0 => t!("Переименовать", "Rename", ja: "名前を変更", pt: "Renomear", zh: "重命名"),
+                1 => t!("Сохранить в файл", "Save to a file", ja: "ファイルに保存", pt: "Salvar em um arquivo", zh: "保存到文件"),
+                _ if self.arm.is_some_and(|a| a.0 as i32 == (id - TPL_ACT) / 3) => t!("Нажмите ещё раз, чтобы удалить", "Click again to delete", ja: "もう一度クリックすると削除", pt: "Clique de novo para excluir", zh: "再次单击以删除"),
+                _ => t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除"),
+            }.to_string()),
             _ => None,
         }?;
         self.items.iter().find(|it| it.id == id).map(|it| (text, it.r))
@@ -1896,17 +1982,8 @@ impl Content for SettingsPanel {
 
     /// The form of the Calendars page: Enter connects, Tab changes the field, Ctrl+V pastes.
     fn key(&mut self, vk: u32, cx: &mut Cx) -> bool {
-        if let Some((Some(n), text)) = &self.ren
-            && vk == 0x0D
-        {
-            // Enter: the typed name; an empty one leaves the old one
-            let (n, name) = (*n, style::look_name(text));
-            if style::rename_theme(&mut self.themes, n, &name) {
-                self.ren = Some((None, String::new()));
-                self.follow = style::follow();
-            } else {
-                self.say(cx, t!("Шаблон с таким именем уже есть", "There is a template with this name already", ja: "同じ名前のテンプレートがあります", pt: "Já existe um modelo com este nome", zh: "已有同名模板"));
-            }
+        if vk == 0x0D && self.ren.is_some() {
+            self.rename(cx);
             return true;
         }
         self.page == Page::Calendar && self.cal.key(vk, cx.mods.ctrl)
@@ -1933,6 +2010,7 @@ impl Content for SettingsPanel {
         }
         let page_at = *self.page_at.get_or_insert(now);
         let open_at = *self.open_at.get_or_insert(now);
+        self.arm = self.arm.map(|(n, at)| (n, Some(at.unwrap_or(now)))).filter(|(_, at)| at.is_some_and(|t| now < t + ARM_MS));
         match self.upd {
             Upd::Busy(None) => self.upd = Upd::Busy(Some(now)),
             Upd::Busy(Some(at)) if now.saturating_sub(at) >= 1600 => self.upd = Upd::Done(now),
@@ -2006,8 +2084,14 @@ impl Content for SettingsPanel {
             return;
         }
         let act = self.info.act;
+        if self.ren.is_some() && id != NAME_FIELD && !self.rename(cx) {
+            return; // (the field lost the focus: the name is kept, unless another template has it)
+        }
+        if id < TPL_ACT || id >= TPL_ACT + 3 * MAX_TEMPLATES as i32 {
+            self.arm = None;
+        }
         match id {
-            BACK => self.go(if self.page == Page::Shot { Page::Keys } else if self.page == Page::Calendar { Page::Widgets } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays | Page::Glass) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
+            BACK => self.go(if self.from_hub { Page::Main } else if self.page == Page::Shot { Page::Keys } else if self.page == Page::Calendar { Page::Widgets } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays | Page::Glass) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
             CLEAR => self.query.clear(),
             i if (THEME..THEME + 3).contains(&i) => {
                 style::set_style(style::ALL[(i - THEME) as usize]);
@@ -2089,7 +2173,7 @@ impl Content for SettingsPanel {
                 style::set_custom_color(row, CHIPS.get(k).map(|&h| colorref(chip(h))));
                 self.relook(cx);
             }
-            i if (OPACITY..OPACITY + 6).contains(&i) => {
+            i if (OPACITY..OPACITY + OPACITIES.len() as i32).contains(&i) => {
                 style::set_bar_opacity(OPACITIES[(i - OPACITY) as usize]);
                 self.relook(cx);
             }
@@ -2103,23 +2187,28 @@ impl Content for SettingsPanel {
                 if n >= self.themes.len() {
                     return;
                 }
-                if let Some(ren) = &mut self.ren {
-                    *ren = (Some(n), self.themes[n].name.clone());
-                    return;
-                }
-                if self.del {
-                    self.themes.remove(n);
-                    style::save_themes(&self.themes);
-                    self.del = !self.themes.is_empty();
-                    // one of the pair that follows Windows: the fixed look is back
-                    if style::follow_sync() {
-                        self.relook(cx);
-                    }
-                } else {
-                    self.themes[n].apply();
-                    self.relook(cx);
-                }
+                self.themes[n].apply();
+                self.relook(cx);
                 self.follow = style::follow();
+            }
+            i if (TPL_ACT..TPL_ACT + 3 * MAX_TEMPLATES as i32).contains(&i) => {
+                let n = ((i - TPL_ACT) / 3) as usize;
+                let armed = self.arm.take().is_some_and(|a| a.0 == n);
+                let Some(t) = self.themes.get(n) else { return };
+                match (i - TPL_ACT) % 3 {
+                    0 => self.ren = Some((n, t.name.clone())),
+                    1 => cx.run(move || act(Act::LookExport(n))),
+                    _ if !armed => self.arm = Some((n, None)),
+                    _ => {
+                        self.themes.remove(n);
+                        style::save_themes(&self.themes);
+                        // one of the pair that follows Windows: the fixed look is back
+                        if style::follow_sync() {
+                            self.relook(cx);
+                        }
+                        self.follow = style::follow();
+                    }
+                }
             }
             FOLLOW | FOLLOW_DARK => {
                 // the next saved template, round and round
@@ -2143,11 +2232,7 @@ impl Content for SettingsPanel {
                 let n = (1..).find(|&n| !self.themes.iter().any(|t| t.name == name(n))).unwrap_or(1);
                 self.themes.push(Theme::current(&name(n)));
                 style::save_themes(&self.themes);
-                self.del = false;
             }
-            DELETE => self.del = !self.del,
-            RENAME => self.ren = if self.ren.is_some() { None } else { Some((None, String::new())) },
-            EXPORT => cx.run(move || act(Act::LooksExport)),
             IMPORT => cx.run(move || act(Act::LooksImport)),
             i if (LANG..LANG + 5).contains(&i) => {
                 let l = [Lang::En, Lang::Ru, Lang::Ja, Lang::Pt, Lang::Zh][(i - LANG) as usize];
@@ -2219,8 +2304,23 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT | ISLAND_FULL | ISLAND_PC | BAR_OVER => {
+            i if (MON_PIC..MON_PIC + 8).contains(&i) => {
+                // its picture: with "Bar on every display" off the first click gives this display a bar, then it comes and goes
+                let first = !style::bar_on_all_displays();
+                if let Some(d) = self.displays.get_mut((i - MON_PIC) as usize).filter(|d| !d.main) {
+                    if first {
+                        style::set_bar_on_all_displays(true);
+                    }
+                    if !first || !d.on {
+                        d.on = !d.on;
+                        let _ = winrust_common::bar_displays::set_hidden(&d.key, !d.on);
+                    }
+                }
+                self.relook(cx);
+            }
+            SHOW_TRAY | ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT | ISLAND_FULL | ISLAND_PC | BAR_OVER => {
                 let f = match id {
+                    SHOW_TRAY => &style::SHOW_TRAY,
                     ISLAND => &style::ISLAND,
                     BAR_OVER => &style::BAR_OVER,
                     ISLAND_FULL => &style::ISLAND_FULL,
@@ -2367,27 +2467,33 @@ impl Content for SettingsPanel {
 impl SettingsPanel {
     /// The page is longer than the panel may be: what is under its head (Back and the title, `shot_page::FIXED` items down to
     /// `shot_page::TOP`) scrolls in a view of `shot_page::VIEW` at most. The Screenshots page; the glass, calendars, widgets and
-    /// layout, displays, buttons, app buttons and templates pages like it.
+    /// layout, displays, buttons, app buttons and templates pages like it; the main page on a screen it does not fit.
     fn scrolls(&self) -> bool {
-        matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets | Page::Layout | Page::Displays | Page::Buttons | Page::AppButtons | Page::Templates)
+        self.page == Page::Main && self.tall || matches!(self.page, Page::Shot | Page::Glass | Page::Calendar | Page::Widgets | Page::Layout | Page::Displays | Page::Buttons | Page::AppButtons | Page::Templates)
     }
 
     /// What stays of a scrolling page: how many items, and where the rest begins. The templates page has the plain head (Back,
-    /// title, subtitle), the others Back and a page head.
+    /// title, subtitle), the main one its header and the search field (and the field's cross), the others Back and a page head.
     fn head_of_scroll(&self) -> (usize, f32) {
-        if self.page == Page::Templates { (3, 94.0) } else { (shot_page::FIXED, shot_page::TOP) }
+        match self.page {
+            Page::Main => (2 + usize::from(!self.query.is_empty()), 110.0),
+            Page::Templates => (3, 94.0),
+            _ => (shot_page::FIXED, shot_page::TOP),
+        }
     }
 
     /// Keeps a new layout and returns the panel's height for it. The Screenshots page is taller than its view: what is under
     /// its head moves up by the scroll, and the panel is as tall as the head and the view.
     fn laid(&mut self, items: Vec<Item>, h: f32) -> f32 {
         self.items = items;
+        self.tall = self.page == Page::Main && h > self.room;
         if !self.scrolls() {
             return h;
         }
         let (fixed, top) = self.head_of_scroll();
         let all = h - top - PAD;
-        let view = all.min(shot_page::VIEW);
+        let most = self.room - top - PAD; // what the screen leaves
+        let view = all.min(if self.page == Page::Main { most } else { most.min(shot_page::VIEW) });
         self.shot.over = all - view;
         self.shot.scroll = self.shot.scroll.clamp(0.0, self.shot.over);
         for it in self.items.iter_mut().skip(fixed) {
@@ -2402,6 +2508,19 @@ impl SettingsPanel {
             }
         }
         top + view + PAD
+    }
+
+    /// The typed name becomes the template's (an empty one leaves the old one). False: another template has it, and the field
+    /// stays with a word about that.
+    fn rename(&mut self, cx: &mut Cx) -> bool {
+        let Some((n, text)) = &self.ren else { return true };
+        if !style::rename_theme(&mut self.themes, *n, &style::look_name(text)) {
+            self.say(cx, t!("Шаблон с таким именем уже есть", "There is a template with this name already", ja: "同じ名前のテンプレートがあります", pt: "Já existe um modelo com este nome", zh: "已有同名模板"));
+            return false;
+        }
+        self.ren = None;
+        self.follow = style::follow();
+        true
     }
 
     /// One of the switches of the pages (`BEHAVIOR + n`); the ones the bar shows at once say so in a toast.

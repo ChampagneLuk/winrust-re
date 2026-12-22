@@ -71,8 +71,11 @@ pub(super) struct Demo {
     order: ui::qs_order::Order,
     /// `hide=<tiles>`: tiles this pretended machine has nothing for.
     hidden: Vec<usize>,
-    /// `vpn`: this pretended machine has a VPN client (tile 9 is there; `on=9` is a connection).
-    vpn: bool,
+    /// `vpn=off|busy|on|err`: this pretended machine has a VPN in that state.
+    vpn: Option<String>,
+    /// `mute=<n>`: that program of the mixer is muted; `silent`: none makes a sound.
+    mute: Option<usize>,
+    silent: bool,
     /// `nightk=<kelvin>`: the night light is WinRust Settings' own filter at that strength (its tile has a chevron and says it).
     night_k: Option<u32>,
     /// `bt=<state>`: what the Bluetooth page shows; `noadapter`: this pretended machine has no Bluetooth.
@@ -94,7 +97,9 @@ impl Demo {
             // the tiles named come first, in that order; the rest follow as the design has them (what a saved file means)
             order: get("order").map_or(ui::qs_order::DEFAULT, |v| ui::qs_order::parse(&v.split(',').filter_map(|n| ui::qs_order::IDS.get(n.parse::<usize>().ok()?).copied()).collect::<Vec<_>>().join("\n"))),
             hidden: get("hide").map_or(Vec::new(), |v| v.split(',').filter_map(|n| n.parse().ok()).collect()),
-            vpn: args.iter().any(|a| a == "vpn"),
+            vpn: get("vpn").map(str::to_string),
+            mute: get("mute").and_then(|v| v.parse().ok()),
+            silent: args.iter().any(|a| a == "silent"),
             night_k: num("nightk").map(|k| k as u32),
             bt: get("bt").unwrap_or_default().to_string(),
             no_bt: args.iter().any(|a| a == "noadapter"),
@@ -106,15 +111,27 @@ impl qp::Host for Demo {
     fn tick(&mut self, _wifi_page: bool) {}
 
     fn state(&mut self) -> qp::State {
-        let status = ["Not connected", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Win+P", "Off"];
-        let night_text = self.night_k.map(|k| format!("{k} K"));
-        let on_text = ["Home network", "On", "On", "On", "On", "On", "On", "On", "Win+P", "Connected"].map(String::from);
+        let status = ["Not connected", "Off", "Off", "Off", "Off", "Off", "Off", "Off", "Win+P"];
+        let night_text = self.night_k.and_then(|k| crate::quick::NIGHT_STEPS.iter().position(|&s| s == k)).map(|i| format!("{}%", qp::percent(i)));
+        let on_text = ["Home network", "On", "On", "On", "On", "On", "On", "On", "Win+P"].map(String::from);
         let on_text: Vec<String> = on_text.into_iter().enumerate().map(|(i, t)| if i == 7 { night_text.clone().unwrap_or(t) } else { t }).collect();
         // Dark style is on while the mode is dark, whatever `on=` says
         let on = |i: usize| if i == 5 { !i18n::style::light() } else { self.on.contains(&i) };
-        let tiles = (0..10).map(|i| qp::Tile { on: on(i), status: if on(i) { on_text[i].clone() } else { status[i].into() }, hidden: self.hidden.contains(&i) || (i == 9 && !self.vpn), more: (i == 1 && !self.no_bt) || (i == 7 && self.night_k.is_some()) || i == 9 }).collect();
+        let say = |ru: &str, en: &str| if i18n::lang() == i18n::Lang::Ru { ru.to_string() } else { en.to_string() };
+        let vpn = self.vpn.as_deref().map(|s| {
+            use qp::VpnState::{Busy, Failed, Off, On};
+            let (state, status) = match s {
+                "busy" => (Busy, say("Подключение…", "Connecting…")),
+                "on" => (On, say("Подключён · 12:40", "Connected · 12:40")),
+                "err" => (Failed, say("Не удалось подключиться", "Could not connect")),
+                _ => (Off, say("Не подключён", "Not connected")),
+            };
+            qp::Vpn { name: "Work VPN".into(), status, state }
+        });
+        let tiles = (0..9).map(|i| qp::Tile { on: on(i), status: if on(i) { on_text[i].clone() } else { status[i].into() }, hidden: self.hidden.contains(&i), more: (i == 1 && !self.no_bt) || (i == 7 && self.night_k.is_some()) }).collect();
         qp::State {
             tiles,
+            vpn,
             vol: self.vol,
             bright: self.bright,
             media: self.media.then(|| qp::Media { title: "Midnight City".into(), artist: "M83".into(), playing: true }),
@@ -129,7 +146,20 @@ impl qp::Host for Demo {
     fn tile(&mut self, _i: usize, _cx: &mut ui::panel::Cx) {}
     fn volume(&mut self, _percent: i32) {}
     fn mute(&mut self) {}
-    fn mixer(&mut self, _cx: &mut ui::panel::Cx) {}
+    fn night(&mut self) -> qp::Night {
+        qp::Night { on: self.on.contains(&7), step: crate::quick::NIGHT_STEPS.iter().position(|&k| Some(k) == self.night_k).unwrap_or(2) }
+    }
+    fn mix(&mut self) -> Vec<qp::MixApp> {
+        if self.silent {
+            return Vec::new();
+        }
+        let sys = if i18n::lang() == i18n::Lang::Ru { "Системные звуки" } else { "System sounds" };
+        [("Microsoft Edge", winrust_common::glass::MAPS, 80), ("Spotify", winrust_common::glass::MUSIC, 64), ("Discord", winrust_common::glass::PEOPLE, 100), (sys, winrust_common::glass::SETTINGS, 40)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, art, vol))| qp::MixApp { key: name.into(), name: name.into(), icon: wicon(winrust_common::glass::hicon(art, 48) as HICON), vol, muted: self.mute == Some(i) })
+            .collect()
+    }
     fn audio_set(&mut self, _input: bool, _id: &str) {}
     fn brightness(&mut self, _percent: i32, _done: bool) {}
     fn media(&mut self, _cmd: u8) {}
@@ -382,7 +412,7 @@ pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, tas
     let name = ["Claude", "File manager", "Microsoft Edge", "Spotify", "Task Manager", "Outlook", "Discord", "Telegram"][(at.max(1) as usize - 1) % 8];
     let meta = if running { format!("Pinned \u{b7} {} window{}", wins.len(), if wins.len() == 1 { "" } else { "s" }) } else { "Pinned \u{b7} not running".into() };
     let act = |icon: &'static str, label: &str| Act { icon, label: label.into() };
-    let acts = vec![
+    let mut acts = vec![
         act("M4 5h16v14H4zM12 9v6M9 12h6", "New window"),
         act("M12 17v5M9 4h6l-1 5 3 3v2H7v-2l3-3zM3 3l18 18", "Unpin from the bar"),
         act("M15 6l-6 6 6 6", "Move left"),
@@ -397,6 +427,7 @@ pub(crate) fn demo_jump(side: Side, n_wins: usize, recent: bool, kill: bool, tas
     // `tasks`: the app's own jump list, a category and the tasks (a browser's), their icons the bar's own demo ones
     let task = |title: &str, n: usize| Task { title: title.into(), icon: demo_icon(icon, n) };
     let tasks = if tasks {
+        acts.remove(0); // the app's own tasks say it
         vec![
             Tasks { caption: "Recently closed".into(), items: vec![task("Lemxy/WinRust \u{b7} Releases", 0), task("Unslop \u{b7} GitHub", 0)] },
             Tasks { caption: "Tasks".into(), items: vec![task("New window", 1), task("New incognito window", 1)] },

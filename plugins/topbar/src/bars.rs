@@ -414,7 +414,7 @@ pub(crate) unsafe fn displays() -> Vec<ui::settings_panel::Display> {
             let n = display_number(&gdi).unwrap_or(0);
             let name = if name.is_empty() { format!("{n}") } else { format!("{n} · {name}") };
             let is_main = Some(m.id) == main;
-            Some((!is_main, n, ui::settings_panel::Display { on: is_main || !listed(&list, &key), main: is_main, primary: m.primary, number: n, name: format!("{name} · {}×{}", m.w(), m.h()), key }))
+            Some((!is_main, n, ui::settings_panel::Display { on: is_main || !listed(&list, &key), main: is_main, primary: m.primary, number: n, size: (m.w(), m.h()), name: format!("{name} · {}×{}", m.w(), m.h()), key }))
         })
         .collect();
     v.sort_by_key(|d| (d.0, d.1));
