@@ -779,6 +779,9 @@ impl Os for Demo {
     fn layouts(&self) -> Vec<Layout> {
         [("\u{420}\u{443}\u{441}\u{441}\u{43a}\u{438}\u{439}", "\u{419}\u{426}\u{423}\u{41a}\u{415}\u{41d}", "RU"), ("English (US)", "QWERTY", "EN")].map(|(name, sub, tag)| Layout { name: name.into(), sub: sub.into(), tag: tag.into() }).to_vec()
     }
+    fn date_pat(&self) -> String {
+        DATE_PATS[self.with(|s| s.opts.get("Date").copied().unwrap_or(0)).min(DATE_PATS.len() - 1)].into()
+    }
     fn clock_text(&self) -> String {
         let (h24, date) = self.with(|s| (s.opts.get("Clock").copied().unwrap_or(0) == 0, s.opts.get("Date").copied().unwrap_or(0)));
         format!("{}  \u{b7}  {}", if h24 { "09:14" } else { "9:14 AM" }, fmt_date(DATE_PATS[date.min(DATE_PATS.len() - 1)], 2026, 11, 27))

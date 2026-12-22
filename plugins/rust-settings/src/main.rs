@@ -224,6 +224,8 @@ pub enum Cmd {
     SecSettings,
     /// Reads the state and the threat history again.
     SecReload,
+    /// Scrolls to a detection of the history.
+    SecShow(String),
     /// The Privacy page's summary: opens the Security page.
     SecPage,
     SyncTime,

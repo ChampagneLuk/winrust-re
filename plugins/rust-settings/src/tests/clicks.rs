@@ -1,6 +1,7 @@
 //! A click on each kind of line reaches what it reached before.
 
 use super::*;
+use crate::app::Fid;
 
 #[test]
 fn every_list_row_opens_the_same_list_and_a_choice_reaches_choose() {
@@ -515,29 +516,35 @@ fn wifi_a_hidden_network_takes_its_name_and_an_empty_password_means_open() {
 #[test]
 fn wifi_a_hidden_name_that_is_saved_already_is_never_overwritten_unasked() {
     let other = |l: &Line| l.key == "wifi:other";
-    let typed = |password: &str| {
+    let typed = || {
         let (mut s, d) = win("network");
         press(&mut s, other, P_BODY_FOR_TEST);
         s.number_lines();
         s.fields.ssid.set_text("Home-5G");
-        s.fields.pass2.set_text(password);
-        press(&mut s, other, P_ACT);
-        s.number_lines();
         (s, d)
     };
-    // no password typed: there is nothing to replace with, the saved one connects
-    let (_, d) = typed("");
-    assert_eq!(d.log(), vec!["wifi_connect Home-5G"]);
-    // a password typed: nothing is saved until the person says which of the two
-    let (mut s, d) = typed("another-password");
-    assert!(d.log().is_empty(), "the saved profile is left alone: {:?}", d.log());
-    let line = &s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| other(l)).unwrap();
-    assert!(s.expansion(line).iter().any(|i| matches!(i, draw::ExpItem::Acts(a) if a.len() == 2)), "both ways are offered");
+    // the name is known: the saved password is what connects, and there is no field for another one
+    let (mut s, d) = typed();
+    let flat = s.flat_of(other).unwrap();
+    assert_eq!(s.fields_of(flat), [Fid::Ssid]);
+    let line = s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| other(l)).unwrap();
+    assert!(s.expansion(line).iter().any(|i| matches!(i, draw::ExpItem::Radios(w) if w.iter().map(|w| w.1).eq([true, false]))), "both ways are offered");
     press(&mut s, other, P_ACT);
-    assert_eq!(d.log(), vec!["wifi_connect Home-5G"], "the first keeps the saved one");
-    let (mut s, d) = typed("another-password");
-    press(&mut s, other, P_ACT + 1);
-    assert_eq!(d.log(), vec!["wifi_add_and_connect Home-5G Wpa2 { tkip: false } key_len=16 hidden=true"], "the second replaces it");
+    assert_eq!(d.log(), vec!["wifi_connect Home-5G"]);
+    // "Replace the password": it is asked for, and an empty one replaces nothing
+    let (mut s, d) = typed();
+    press(&mut s, other, P_SEG + 1);
+    assert_eq!(s.fields_of(flat), [Fid::Ssid, Fid::Pass2]);
+    press(&mut s, other, P_ACT);
+    assert!(d.log().is_empty() && s.field_bad == Some(Fid::Pass2), "the saved profile is left alone: {:?}", d.log());
+    s.fields.pass2.set_text("another-password");
+    press(&mut s, other, P_ACT);
+    assert_eq!(d.log(), vec!["wifi_add_and_connect Home-5G Wpa2 { tkip: false } key_len=16 hidden=true"]);
+    // another name is a new network again
+    let (mut s, _) = typed();
+    s.fields.ssid.set_text("Home-5");
+    assert_eq!(s.fields_of(flat), [Fid::Ssid, Fid::Pass2]);
+    assert!(!s.hidden_saved());
 }
 
 #[test]

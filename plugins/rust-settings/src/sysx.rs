@@ -191,6 +191,10 @@ fn date_pats() -> (Vec<String>, Option<usize>) {
     (pats, at)
 }
 
+pub fn date_pat() -> String {
+    sys::string(HKEY_CURRENT_USER, INTL, "sShortDate").filter(|c| !c.is_empty() && c.len() < 40).unwrap_or_else(|| DATE_PATS[3].into())
+}
+
 pub fn opt_list(o: Opt) -> (Vec<String>, Option<usize>) {
     let hkcu = HKEY_CURRENT_USER;
     match o {

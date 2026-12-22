@@ -71,6 +71,10 @@ fn tone_ink(t: Tone) -> Rgba {
 pub enum ExpItem {
     Fact(String, String),
     Field(Fid, &'static str),
+    /// Two short fields side by side.
+    Pair([(Fid, &'static str); 2]),
+    /// Ways of which one is chosen, one under the other.
+    Radios(Vec<(&'static str, bool)>),
     Err(String),
     Note(String),
     Acts(Vec<Act>),
@@ -99,7 +103,8 @@ impl ExpItem {
     fn height(&self) -> f32 {
         match self {
             ExpItem::Fact(..) | ExpItem::Err(_) | ExpItem::Note(_) => 15.0,
-            ExpItem::Field(..) => 32.0,
+            ExpItem::Field(..) | ExpItem::Pair(_) => 32.0,
+            ExpItem::Radios(l) => 32.0 * l.len() as f32,
             ExpItem::Acts(_) => 30.0,
         }
     }
@@ -214,19 +219,22 @@ impl Settings {
             }
             Row::Cycle(_, _, Op::Hidden) if open => {
                 v.push(ExpItem::Field(Fid::Ssid, t!("Имя сети", "Network name")));
-                v.push(ExpItem::Field(Fid::Pass2, t!("Пароль (пусто: открытая сеть)", "Password (leave empty for an open network)")));
-                err(&mut v);
-                let name = &self.fields.ssid.text;
-                if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() == Some(name.as_str()) {
-                    v.push(ExpItem::Note(tf!("Сеть «{}» уже сохранена на этом ПК.", "\"{}\" is already saved on this PC.", ja: "「{}」はこの PC に保存済みです。", pt: "\"{}\" já está salva neste PC.", zh: "“{}”已保存在此电脑上。", name)));
-                    v.push(ExpItem::Acts(vec![
-                        Act { label: t!("Подключить с сохранённым паролем", "Connect with the saved password", ja: "保存済みのパスワードで接続", pt: "Conectar com a senha salva", zh: "用已保存的密码连接").into(), kind: BKind::Primary, busy: false },
-                        Act { label: t!("Заменить пароль", "Replace the password", ja: "パスワードを置き換える", pt: "Substituir a senha", zh: "替换密码").into(), kind: BKind::Quiet, busy: false },
-                    ]));
-                } else {
-                    v.push(ExpItem::Acts(vec![Act { label: t!("Подключить", "Connect").into(), kind: BKind::Primary, busy: false }]));
+                let saved = self.hidden_saved();
+                if saved {
+                    v.push(ExpItem::Radios(vec![(t!("Подключить с сохранённым паролем", "Connect with the saved password", ja: "保存済みのパスワードで接続", pt: "Conectar com a senha salva", zh: "用已保存的密码连接"), !self.hidden_new), (t!("Заменить пароль", "Replace the password", ja: "パスワードを置き換える", pt: "Substituir a senha", zh: "替换密码"), self.hidden_new)]));
                 }
+                if !saved {
+                    v.push(ExpItem::Field(Fid::Pass2, t!("Пароль (пусто: открытая сеть)", "Password (leave empty for an open network)", ja: "パスワード (空欄: オープン ネットワーク)", pt: "Senha (vazio: rede aberta)", zh: "密码（留空表示开放网络）")));
+                } else if self.hidden_new {
+                    v.push(ExpItem::Field(Fid::Pass2, t!("Новый пароль", "New password", ja: "新しいパスワード", pt: "Nova senha", zh: "新密码")));
+                }
+                err(&mut v);
+                if saved {
+                    v.push(ExpItem::Note(t!("Этот ПК уже знает эту сеть", "This PC already knows this network", ja: "この PC はこのネットワークを登録済みです", pt: "Este PC já conhece esta rede", zh: "此电脑已保存该网络").into()));
+                }
+                v.push(ExpItem::Acts(vec![Act { label: t!("Подключить", "Connect", ja: "接続", pt: "Conectar", zh: "连接").into(), kind: BKind::Primary, busy: false }]));
             }
+            Row::Item(_, _, Cmd::SecRestore(_, path)) if self.is_armed(l) => v.push(ExpItem::Note(crate::security::back_to(path))),
             Row::Cycle(_, _, Op::Proxy) => {
                 v.push(ExpItem::Field(Fid::Proxy, "proxy.example.com:8080"));
                 err(&mut v);
@@ -242,10 +250,8 @@ impl Settings {
                 v.push(ExpItem::Acts(vec![Act { label: t!("Сохранить", "Save").into(), kind: BKind::Primary, busy: false }, Act { label: t!("Отмена", "Cancel").into(), kind: BKind::Quiet, busy: false }]));
             }
             Row::Item(_, _, Cmd::SetClock) if open => {
-                v.push(ExpItem::Field(Fid::Date, "2026-12-01"));
-                v.push(ExpItem::Field(Fid::Time, "14:30"));
+                v.push(ExpItem::Pair([(Fid::Date, t!("Дата", "Date", ja: "日付", pt: "Data", zh: "日期")), (Fid::Time, t!("Время", "Time", ja: "時刻", pt: "Hora", zh: "时间"))]));
                 err(&mut v);
-                v.push(ExpItem::Note(t!("Год-месяц-день и часы:минуты. Windows спросит права администратора.", "Year-month-day and hours:minutes. Windows asks for administrator rights.", ja: "年-月-日と時:分で入力します。管理者権限の確認が表示されます。", pt: "Ano-mês-dia e horas:minutos. O Windows pede direitos de administrador.", zh: "按 年-月-日 和 时:分 填写。Windows 会请求管理员权限。").into()));
                 v.push(ExpItem::Acts(vec![Act { label: t!("Установить", "Set", ja: "設定", pt: "Definir", zh: "设置").into(), kind: BKind::Primary, busy: false }, Act { label: t!("Отмена", "Cancel").into(), kind: BKind::Quiet, busy: false }]));
             }
             Row::Cycle(_, _, Op::ExName) => {
@@ -751,11 +757,9 @@ impl Settings {
             Row::Wifi(n, _) if self.connecting.as_ref().is_some_and(|c| c.0 == n.ssid) => Some(t!("Подключение…", "Connecting…", ja: "接続中…", pt: "Conectando…", zh: "正在连接…").into()),
             Row::Item(_, _, Cmd::BtPair(id)) => self.pair_row(id).map(|r| r.text),
             Row::Key(_, act, _) => self.key_sub(*act).map(|s| s.0),
-            // an armed Restore says where the file goes back to, and how long it still waits
-            Row::Item(_, _, Cmd::SecRestore(_, path)) if self.is_armed(l) => {
-                let left = self.armed_until.map_or(0, |t| t.saturating_sub(winrust_ui::anim::now_ms()).div_ceil(1000)) as u32;
-                Some(crate::security::armed_text(path, left))
-            }
+            Row::Item(_, _, Cmd::SecRestore(..)) if self.is_armed(l) => Some(crate::security::armed_text().into()),
+            // the clock's two fields are open: what Set will ask
+            Row::Item(_, _, Cmd::SetClock) if self.open.as_deref() == Some(l.key.as_str()) => Some(t!("Windows спросит права администратора", "Windows will ask for administrator rights", ja: "Windows が管理者権限を確認します", pt: "O Windows pedirá direitos de administrador", zh: "Windows 将请求管理员权限").into()),
             _ => None,
         }
     }
@@ -824,11 +828,15 @@ impl Settings {
                 Cmd::Sec(_) if l.busy => v.push(RItem::Spin(14.0)),
                 Cmd::Sec(_) => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: l.dis }])),
                 Cmd::SecRestore(..) => {
-                    let armed = self.is_armed(l);
-                    let label = if armed { t!("Всё равно вернуть", "Restore anyway", ja: "それでも復元", pt: "Restaurar assim mesmo", zh: "仍要还原").into() } else { l.val.clone() };
-                    v.push(RItem::Btns(vec![RBtn { label, kind: if armed { BKind::Danger } else { BKind::Quiet }, busy: false, dis: l.dis }]));
+                    let b = |label: &str, kind| RBtn { label: label.into(), kind, busy: false, dis: l.dis };
+                    v.push(RItem::Btns(if self.is_armed(l) {
+                        vec![b(t!("Оставить в карантине", "Keep in quarantine", ja: "検疫のまま", pt: "Manter em quarentena", zh: "保留隔离"), BKind::Quiet), b(t!("Всё равно вернуть", "Restore anyway", ja: "それでも復元", pt: "Restaurar assim mesmo", zh: "仍要还原"), BKind::Danger)]
+                    } else {
+                        vec![b(&l.val, BKind::Quiet)]
+                    }));
                 }
-                Cmd::Rename | Cmd::SetClock | Cmd::LiveEngine | Cmd::BarWin10 => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
+                Cmd::SetClock if self.open.as_deref() == Some(l.key.as_str()) => {} // its own Set and Cancel stand below
+                Cmd::Rename | Cmd::SetClock | Cmd::LiveEngine | Cmd::BarWin10 | Cmd::SecShow(_) => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
                 Cmd::SyncTime => v.push(RItem::Btns(vec![RBtn { label: if self.syncing { t!("Синхронизация", "Syncing").into() } else { l.val.clone() }, kind: BKind::Quiet, busy: self.syncing, dis: self.syncing }])),
                 Cmd::NotifyMode(..) => {}
                 Cmd::CleanTemp => {
@@ -1079,8 +1087,10 @@ impl Settings {
         let age = f.tween(row_id(flat, P_BODY) + 200_000, 7, 1.0, 240, SPRING);
         let key = self.pg.groups[gi].rows[ri].key.clone();
         let mut y = r.y;
-        let x = r.x + 58.0;
-        let w = r.w - 58.0 - 16.0;
+        // under the words of the line: past its tile, when it has one
+        let l = &self.pg.groups[gi].rows[ri];
+        let in_x = if l.tile == Tile::None && l.icon_src.is_empty() { 16.0 } else { 58.0 };
+        let (x, w) = (r.x + in_x, r.w - in_x - 16.0);
         let fields: Vec<Fid> = self.fields_of(flat);
         let mut fk = 0;
         c.faded(age, |c| {
@@ -1091,15 +1101,41 @@ impl Settings {
                         c.text_fit(k, Rect::new(x, y, 120.0, h), SMALL, T3, Align::Start);
                         c.text_fit(v, Rect::new(x + 132.0, y, w - 132.0, h), Font::new(11.5, 400), T2, Align::Start);
                     }
-                    ExpItem::Field(fid, ph) => {
-                        let id = row_id(flat, P_FIELD + fk as Id);
-                        let _ = fields.get(fk);
-                        fk += 1;
-                        let fr = Rect::new(x, y, w, 32.0);
-                        let st = winrust_ui::widgets::field::FieldStyle { radius: 8.0, ..winrust_ui::widgets::field::FieldStyle::INPUT };
-                        field_with(c, f, id, fr, self.fields.get(*fid), ph, &st);
-                        if !self.field_err.is_empty() && self.field_err_key == key && matches!(fid, Fid::Pass | Fid::Pass2 | Fid::Pc | Fid::Excl | Fid::Date | Fid::Time) {
-                            c.ring(fr, 8.0, 1.0, RED);
+                    ExpItem::Field(..) | ExpItem::Pair(_) => {
+                        let (list, fw): (&[(Fid, &'static str)], f32) = match it {
+                            ExpItem::Pair(p) => (p, 140.0),
+                            ExpItem::Field(fid, ph) => (&[(*fid, *ph)], w),
+                            _ => (&[], w),
+                        };
+                        for (k, (fid, ph)) in list.iter().enumerate() {
+                            let id = row_id(flat, P_FIELD + fk as Id);
+                            let _ = fields.get(fk);
+                            fk += 1;
+                            let fr = Rect::new(x + (fw + 8.0) * k as f32, y, fw, 32.0);
+                            let st = winrust_ui::widgets::field::FieldStyle { radius: 8.0, ..winrust_ui::widgets::field::FieldStyle::INPUT };
+                            field_with(c, f, id, fr, self.fields.get(*fid), ph, &st);
+                            if !self.field_err.is_empty() && self.field_err_key == key && self.field_bad.is_none_or(|b| b == *fid) && matches!(fid, Fid::Pass | Fid::Pass2 | Fid::Pc | Fid::Excl | Fid::Date | Fid::Time) {
+                                c.ring(fr, 8.0, 1.0, RED);
+                            }
+                        }
+                    }
+                    ExpItem::Radios(ways) => {
+                        for (k, (label, on)) in ways.iter().enumerate() {
+                            // the row is lit 8 px past the words, so the circle stands under the field's edge
+                            let rr = Rect::new(x - 8.0, y + 32.0 * k as f32, w + 16.0, 32.0);
+                            let hot = f.focusable(row_id(flat, P_SEG + k as Id), rr);
+                            f.hand();
+                            c.fill(rr, 8.0, ink(0.06 * hot.hover));
+                            let dot = Rect::new(x, rr.cy() - 8.0, 16.0, 16.0);
+                            if *on {
+                                c.ring(dot, 8.0, 5.0, acc().accent_fill());
+                            } else {
+                                c.ring(dot, 8.0, 1.5, ink(0.3));
+                            }
+                            c.text(label, Rect::new(x + 26.0, rr.y, w - 26.0, rr.h), BODY, T1, Align::Start);
+                            if hot.focus {
+                                c.ring(rr, 8.0, 2.0, winrust_ui::widgets::look::focus_ring().fade(0.9));
+                            }
                         }
                     }
                     ExpItem::Err(e) => c.text_fit(e, Rect::new(x, y, w, h), SMALL, RED, Align::Start),

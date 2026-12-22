@@ -241,6 +241,24 @@ pub fn parse_clock(date: &str, time: &str) -> Option<(u16, u16, u16, u16, u16)> 
     (d.next().is_none() && (2000..=2099).contains(&y) && (1..=days).contains(&day) && h < 24 && min < 60).then_some((y, m, day, h, min))
 }
 
+/// The date and the time as typed under "Date and time": the date in the order of the user's own pattern (`pat`), with any of
+/// `.` `/` `-` or a space between its parts, or year first; the time from 00:00 to 23:59. `Err(true)`: the date is wrong.
+pub fn typed_clock(pat: &str, date: &str, time: &str) -> Result<(u16, u16, u16, u16, u16), bool> {
+    let parts: Vec<&str> = date.trim().split(['.', '/', '-', ' ']).filter(|p| !p.is_empty()).collect();
+    let [a, b, c] = parts[..] else { return Err(true) };
+    let (y, m, d) = if a.len() == 4 { (a, b, c) } else if pat.find('M') < pat.find('d') && !pat.starts_with('y') { (c, a, b) } else { (c, b, a) };
+    let day = (y.len() == 4).then(|| parse_clock(&format!("{y}-{m}-{d}"), "00:00")).flatten().ok_or(true)?;
+    let at = parse_clock("2000-01-01", time).ok_or(false)?;
+    Ok((day.0, day.1, day.2, at.3, at.4))
+}
+
+/// The user's pattern with a year of four digits: how the field shows a date, and the example in the error.
+#[must_use]
+pub fn typed_date(pat: &str, y: u16, m: u16, d: u16) -> String {
+    let pat = if pat.contains("yyyy") { pat.to_string() } else { pat.replace("yy", "yyyy") };
+    fmt_date(&pat, y.into(), m.into(), d.into())
+}
+
 /// What the toast says after the clock was to be set.
 #[must_use]
 pub fn clock_set_text(ok: bool) -> String {
