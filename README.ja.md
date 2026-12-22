@@ -400,6 +400,7 @@ plugin-launcher install <プラグイン>... --dry-run --json   (install が行�
 plugin-launcher uninstall <プラグイン>
 plugin-launcher rollback --yes                (すべて削除)
 plugin-launcher autoupdate                    (今すぐ更新を 1 回確認)
+plugin-launcher autoupdate now                (自動更新がオフでも確認。インストール前に尋ねます)
 plugin-launcher autoupdate on|off            (自動更新のスイッチ)
 ```
 

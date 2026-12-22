@@ -400,6 +400,7 @@ plugin-launcher install <插件>... --dry-run --json   (install 将执行内容�
 plugin-launcher uninstall <插件>
 plugin-launcher rollback --yes                (全部移除)
 plugin-launcher autoupdate                    (立即检查一次更新)
+plugin-launcher autoupdate now                (自动更新关闭时也检查；安装前会询问)
 plugin-launcher autoupdate on|off            (自动更新的开关)
 ```
 

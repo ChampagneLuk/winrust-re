@@ -400,6 +400,7 @@ plugin-launcher install <плагин>... --dry-run --json   (JSON того, ч�
 plugin-launcher uninstall <плагин>
 plugin-launcher rollback --yes                (удалить всё)
 plugin-launcher autoupdate                    (одна проверка обновлений сейчас)
+plugin-launcher autoupdate now                (проверка и при выключенном автообновлении; спросит перед установкой)
 plugin-launcher autoupdate on|off            (переключатель автообновления)
 ```
 
