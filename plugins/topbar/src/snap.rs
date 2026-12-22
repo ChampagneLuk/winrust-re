@@ -17,7 +17,8 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
     }
     crate::ui::snap_hint::drag_ended(); // gone at once, before the window lands
     // a window dropped on the other monitor takes its button to that monitor's bar (with "only that monitor's windows")
-    if i18n::style::apps_on() == i18n::style::AppsOn::Here && !WIN_DIRTY.replace(true) {
+    // and one that was snapped or pulled out changes the groups (`snap_group`)
+    if !WIN_DIRTY.replace(true) {
         SetTimer(BAR.load(Relaxed) as HWND, 8, 30, None);
     }
     if IsWindowVisible(w) == 0 || IsZoomed(w) != 0 {

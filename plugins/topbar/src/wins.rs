@@ -154,8 +154,12 @@ pub(crate) unsafe fn preview_open(btn: i32, calm: bool, skip: isize) -> bool {
         None => bicon,
     };
     let ic = if ic.is_null() { wins.first().map_or(ic, |&w| icon_of(w)) } else { ic };
-    // as many cards as the screen has room for: the rest are in the jump list
-    let fit = (((a.screen.0 as f32 / SCALE.get()) - 24.0 - 16.0 + 8.0) / (preview::CARD_W + 8.0)).max(1.0) as usize;
+    // as many cards as the screen has room for: "+N" stands for the rest, and opens Task view. A group with the window that has
+    // just been closed is on its way out
+    let mut groups = snap_group::of(&wins);
+    groups.retain(|g| !g.has(skip));
+    let (n_groups, fit, more) = preview::fit(a.screen.0 as f32 / SCALE.get() - 24.0, groups.len(), wins.len());
+    groups.truncate(n_groups);
     let fg = GetForegroundWindow();
     let mut cards: Vec<Card> = wins
         .iter()
@@ -169,11 +173,14 @@ pub(crate) unsafe fn preview_open(btn: i32, calm: bool, skip: isize) -> bool {
         let at = crate::now_playing::now().and_then(|t| t.at(ui::anim::now_ms()));
         let progress = at.map_or(0.0, |(a, len)| a as f32 / len.max(1) as f32);
         let i = cards.iter().position(|c| c.title.contains(&m.title)).unwrap_or(0);
-        cards[i].media = Some(preview::CardMedia { title: m.title, artist: m.artist, playing: m.playing, progress });
+        if let Some(c) = cards.get_mut(i) {
+            c.media = Some(preview::CardMedia { title: m.title, artist: m.artist, playing: m.playing, progress });
+        }
     }
     PV_BTN.set(btn);
     PV_BAR.set(bars::cur().map_or(null_mut(), |b| b.hwnd));
     PV_AWAY.set(0);
+    let group_cards = groups.iter().map(|g| snap_group::card(g)).collect();
     let panel = PreviewPanel::new(cards, wicon(ic), icon_color(ic), calm, move |p| match p {
         preview::Pick::Window(w) => {
             PV_BTN.set(NONE);
@@ -183,7 +190,20 @@ pub(crate) unsafe fn preview_open(btn: i32, calm: bool, skip: isize) -> bool {
         // SAFETY: as above.
         preview::Pick::Close(w) => unsafe { closed(btn, w as HWND) },
         preview::Pick::Media(k) => crate::quick::media(k),
-    });
+        preview::Pick::Group(i) => {
+            PV_BTN.set(NONE);
+            if let Some(g) = groups.get(i) {
+                // SAFETY: as above.
+                unsafe { snap_group::bring(g) }
+            }
+        }
+        preview::Pick::More => {
+            PV_BTN.set(NONE);
+            // SAFETY: opens the bar's own panel, on its thread.
+            unsafe { taskview_again() }
+        }
+    })
+    .grouped(group_cards, more);
     panel::open(Box::new(panel), a);
     SetTimer(BAR.load(Relaxed) as HWND, 9, 80, None);
     true
@@ -261,7 +281,7 @@ pub(crate) unsafe fn taskview_toggle() {
     });
 }
 
-/// Task view again if it is not on the screen: after a desktop of Windows' was closed, which took it away.
+/// Task view if it is not on the screen: from "+N" of the previews, and after a desktop of Windows' was closed, which took it away.
 pub(crate) unsafe fn taskview_again() {
     if !panel::is_open(Id::Task) {
         taskview_toggle();

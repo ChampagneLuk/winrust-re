@@ -564,7 +564,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
 /// menu-app|menu-app-pinned|menu-hit|menu-hit-pinned|menu-folder|menu-tab|recent|recent-img|norecent|kb|many|notabs|toast>`, `q` what is typed, `desks` how many desktops;
 /// with `real` it shows this machine's apps and account instead. For `search`: `q` is what is typed; the apps and the recent
 /// files are the machine's; `state=all|long|load|icons|end|silent|cut|wait|none|text` is the long list of files (see `SearchPanel::demo`). `jumplist` and `preview` belong to app button `at`
-/// (`wins` windows, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`,
+/// (`wins` windows, `groups=half,three,quad,col,twin,rows,min` before the previews, `recent` files in the jump list, `nokill` with "End process" switched off), `menu` is the bar's context menu (`kind=ctx`,
 /// `state=undo|all|locked|locked-hidden|win10|one|nokeys|recording`), the clock's or Win+X, and
 /// `taskview` shows `wins` windows on `desks` desktops; the live thumbnails are faked here (there is no window to show).
 /// `bluetooth` is the Bluetooth page of quick settings: `bt=few|many|off|none|load|fail|note|up|down` (the board's states), `scroll=<px>`; `noadapter` (with
@@ -1231,7 +1231,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         } else if what == "jumplist" {
             demo_jump(side, n_wins, recent, !args.iter().any(|a| a == "nokill"), args.iter().any(|a| a == "tasks"), &icon, at)
         } else if what == "preview" {
-            demo_preview(n_wins, &icon, at, match fm_state { "playing" => Some(true), "paused" => Some(false), _ => None })
+            demo_preview(n_wins, &icon, at, fm_state, args.iter().find_map(|a| a.strip_prefix("groups=")).unwrap_or(""), sw as f32 / scale - 24.0)
         } else if what == "taskview" && args.iter().any(|a| a == "own") {
             // the bar's own demo desktops; `drag=<card>,<tile>`: a window card carried onto a desktop's tile
             let drag = args.iter().find_map(|a| a.strip_prefix("drag=")).and_then(|v| v.split_once(',')).and_then(|(c, t)| Some((c.parse().ok()?, t.parse().ok()?)));
