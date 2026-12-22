@@ -22,6 +22,15 @@ pub(crate) fn row_of(i: listing::Item) -> Row {
     Row { dir: i.is_dir(), size: i.size, time: i.write, name: i.name, icon: -1, hdr: false }
 }
 
+/// The size of what the link at `path` points to, as Explorer shows it. A link to a share is not followed: the listing runs on the
+/// window's thread, and the share may be away.
+fn link_size(path: &Path) -> Option<u64> {
+    let to = fs::read_link(path).ok()?;
+    let to = to.to_string_lossy();
+    let shared = to.strip_prefix(r"\\").is_some_and(|rest| !rest.starts_with(r"?\") || rest.starts_with(r"?\UNC\"));
+    if shared { None } else { fs::metadata(path).ok().map(|m| m.len()) }
+}
+
 /// Folders first (unless "Folders first" is off in the folder's menu, #162); inside each group by the column (0 name, 1 size, 2 modified), ties by name.
 pub(crate) fn sort_rows(rows: &mut [Row], col: usize, asc: bool) {
     let group = group_on();
@@ -179,7 +188,9 @@ pub(crate) fn rows_of(dir: &Path) -> Option<Vec<Row>> {
         // one pass over the folder gives names, attributes, sizes and times (listing.rs)
         let listed = listing::list_dir(d, |it| {
             if hide && it.hidden() { return; }
+            let link = it.is_file_link();
             let mut r = row_of(it);
+            if link && let Some(n) = link_size(&d.join(&r.name)) { r.size = n; }
             if n != 0 { r.name = d.join(&r.name).to_string_lossy().into_owned(); } // the public desktop's items carry their whole path
             rows.push(r);
         });
@@ -338,6 +349,21 @@ mod tests {
         assert_eq!(size_when_idle(&d, &busy, &|| false), Some(123));
         assert!(looks.get() > 4, "walked again after the copy");
         assert_eq!(size_when_idle(&d, &|| true, &|| true), None, "left: it does not wait for the copy");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_link_to_a_file_shows_the_size_of_what_it_points_to() {
+        let d = std::env::temp_dir().join(format!("rx-linksize-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("real"), [0u8; 4096]).unwrap();
+        // making a link needs the developer mode or admin rights: without them there is nothing to look at
+        if std::os::windows::fs::symlink_file(d.join("real"), d.join("link")).is_ok() {
+            let rows = rows_of(&d).unwrap();
+            assert_eq!(rows.iter().find(|r| r.name == "link").map(|r| (r.size, r.dir)), Some((4096, false)));
+        }
+        assert_eq!(link_size(&d.join("real")), None, "no link");
         let _ = fs::remove_dir_all(&d);
     }
 
