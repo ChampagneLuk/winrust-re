@@ -157,8 +157,8 @@ pub trait Os {
     /// Restarts the PC now (the user confirmed); false when Windows refused.
     fn restart_now(&self) -> bool;
     fn wu_check(&self, done: Ping);
-    /// Downloads and installs the updates with these ids.
-    fn wu_install(&self, ids: Vec<String>, done: Ping);
+    /// Downloads and installs the updates with these ids; `accepted`: those whose licence terms the person accepted.
+    fn wu_install(&self, ids: Vec<String>, accepted: Vec<String>, done: Ping);
     /// Stops a search or a download that is going on.
     fn wu_cancel(&self);
     /// Sets a restart for later (`shutdown /r /t`); false when Windows refused.
@@ -587,8 +587,8 @@ impl Os for Live {
     fn wu_check(&self, done: Ping) {
         wu::check(done);
     }
-    fn wu_install(&self, ids: Vec<String>, done: Ping) {
-        wu::install(ids, done);
+    fn wu_install(&self, ids: Vec<String>, accepted: Vec<String>, done: Ping) {
+        wu::install(ids, accepted, done);
     }
 
     fn menu_exts(&self) -> Option<Vec<menu::Entry>> {

@@ -415,8 +415,9 @@ impl Os for Demo {
         // the demo's search is over at once
         self.with(|s| s.wu.found = Some(demo_updates()));
     }
-    fn wu_install(&self, ids: Vec<String>, _done: Ping) {
-        self.note(format!("wu_install {}", ids.join(",")));
+    fn wu_install(&self, ids: Vec<String>, accepted: Vec<String>, _done: Ping) {
+        let yes = if accepted.is_empty() { String::new() } else { format!(" accepted={}", accepted.join(",")) };
+        self.note(format!("wu_install {}{yes}", ids.join(",")));
         self.with(|s| {
             let list: Vec<wu::Upd> = s.wu.found.clone().unwrap_or_default().into_iter().filter(|u| ids.contains(&u.id)).collect();
             s.wu_extra.restart |= list.iter().any(|u| u.restart);

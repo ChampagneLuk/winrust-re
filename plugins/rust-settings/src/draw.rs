@@ -17,7 +17,7 @@ use crate::{
     Box4, Cmd, Drive, Extra, Fill, Hero, Hue, Line, Op, Row, Tile, Tone, WU_PAGE, is_seg, wupage,
     pair::{self, Fail, Left, Stage},
     app::{
-        Fid, ID_FIRST_SELECT, ID_ARR, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_PROFILE, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
+        Fid, ID_FIRST_SELECT, ID_ARR, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_PROFILE, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, ID_EULA_SCRIM, ID_EULA_SCROLL, ID_EULA_SKIP, ID_EULA_YES, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
         style_search,
     },
     look::{self, AMBER, CARD, GREEN, RED, SIDE, T1, T2, T3, T4, WIN, acc, acc_at, ink},
@@ -350,6 +350,9 @@ impl Settings {
         }
         if self.rd.is_some() {
             self.paint_restart_dialog(c, f);
+        }
+        if self.terms.is_some() {
+            self.paint_terms(c, f);
         }
         if self.pair.is_some() {
             self.paint_pair(c, f);

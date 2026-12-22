@@ -227,6 +227,61 @@ impl Settings {
         }
     }
 
+    /// The licence terms of an update, before it is installed: the text scrolls, and nothing is accepted by a key.
+    pub(super) fn paint_terms(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
+        let Some(mut terms) = self.terms.take() else { return };
+        let (w, h) = f.size;
+        let win = Rect::new(0.0, 0.0, w, h);
+        let age = f.tween(ID_EULA_SCRIM + 300_000, 16, 1.0, 220, SPRING);
+        f.item(ID_EULA_SCRIM, win);
+        c.fill(win, 0.0, Rgba::css(0, 0, 0, 0.35 * age));
+        let dw: f32 = 540.0;
+        let text_h = (h - 260.0).clamp(160.0, 320.0);
+        let dh = 22.0 + 44.0 + 12.0 + text_h + 14.0 + 32.0 + 22.0;
+        let r = Rect::new(((w - dw) / 2.0).round(), ((h - dh) / 2.0).round(), dw, dh);
+        let u = &terms.ask[0];
+        c.faded(age, |c| {
+            c.outside(r, 16.0, |c| c.shadow(r, 16.0, 30.0, 80.0, Rgba::css(0, 0, 0, 0.5)));
+            c.fill(r, 16.0, winrust_ui::widgets::look::MENU);
+            c.ring(r.inset(-1.0), 17.0, 1.0, Rgba::css(0, 0, 0, 0.6));
+            c.ring(r, 16.0, 1.0, ink(0.09));
+            let mut y = r.y + 22.0;
+            let t = Rect::new(r.x + 22.0, y, 44.0, 44.0);
+            c.fill(t, 12.0, acc_at(0.18));
+            c.icon(look::SHIELD_INFO, (t.cx(), t.cy()), 22.0, 2.0, acc().accent_text(), 0.0);
+            c.text(t!("Условия лицензии", "Licence terms", ja: "ライセンス条項", pt: "Termos de licença", zh: "许可条款"), Rect::new(t.x + 58.0, y + 1.0, dw - 102.0, 20.0), Font::new(15.0, 600), T1, Align::Start);
+            c.text_fit(&u.title, Rect::new(t.x + 58.0, y + 24.0, dw - 102.0, 16.0), BODY, T3, Align::Start);
+            y += 44.0 + 12.0;
+            let area = Rect::new(r.x + 22.0, y, dw - 44.0, text_h);
+            c.fill(area, 10.0, look::ui::WELL);
+            let inner = Rect::new(area.x + 12.0, area.y + 8.0, area.w - 24.0, area.h - 16.0);
+            let body = u.eula.replace('\r', "");
+            let content = c.lines(&body, BODY, inner.w) as f32 * 19.5;
+            winrust_ui::widgets::scroll::scroll(c, f, ID_EULA_SCROLL, inner, &mut terms.scroll, content, |c, _, view| {
+                c.text_wrapped(&body, Rect::new(inner.x, view.at(0.0), inner.w - 8.0, content), BODY, T2, 19.5, 0);
+            });
+            y += text_h + 14.0;
+            let skip = t!("Пропустить это обновление", "Skip this update", ja: "この更新をスキップ", pt: "Ignorar esta atualização", zh: "跳过此更新");
+            let yes = t!("Принять и установить", "Accept and install", ja: "同意してインストール", pt: "Aceitar e instalar", zh: "接受并安装");
+            let (sw, yw) = (c.measure(skip, BODY_M).ceil() + 28.0, c.measure(yes, Font::new(13.0, 600)).ceil() + 28.0);
+            let yb = Rect::new(r.x + r.w - 22.0 - yw, y, yw, 32.0);
+            let sb = Rect::new(yb.x - 8.0 - sw, y, sw, 32.0);
+            for (id, b, label, primary) in [(ID_EULA_SKIP, sb, skip, false), (ID_EULA_YES, yb, yes, true)] {
+                let hot = f.focusable(id, b);
+                f.hand();
+                c.fill(b, 9.0, if primary { acc().accent_fill() } else { ink(0.08) });
+                if hot.hover > 0.0 {
+                    c.fill(b, 9.0, Rgba::pure_white(0.1 * hot.hover));
+                }
+                c.text(label, b, Font::new(13.0, if primary { 600 } else { 500 }), if primary { Rgba::pure_white(1.0) } else { T1 }, Align::Center);
+                if hot.focus {
+                    c.ring(b.inset(-3.0), 12.0, 2.0, winrust_ui::widgets::look::focus_ring().fade(0.9));
+                }
+            }
+        });
+        self.terms = Some(terms);
+    }
+
     /// "Restart now?": the apps that will close, and the two buttons.
     pub(super) fn paint_restart_dialog(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
         let Some(apps) = self.rd.clone() else { return };

@@ -109,6 +109,32 @@ fn the_ticks_the_buttons_and_the_links_of_the_update_page_reach_the_system() {
 }
 
 #[test]
+fn licence_terms_are_shown_and_accepted_by_the_person_before_an_update_with_them_is_installed() {
+    let nv = |l: &Line| l.key == "upd:nv";
+    let asked = || {
+        let (mut s, d) = win("wu-available-optional");
+        press(&mut s, nv, P_BODY); // the driver has terms of its own
+        click(&mut s, crate::draw::ID_WU);
+        (s, d)
+    };
+    let (mut s, d) = asked();
+    assert!(s.terms.as_ref().is_some_and(|t| t.ask.len() == 1 && t.ask[0].id == "nv"));
+    assert!(d.log().is_empty(), "nothing is downloaded before an answer");
+    click(&mut s, app::ID_EULA_YES);
+    assert!(s.terms.is_none());
+    assert_eq!(d.log(), vec!["wu_install cu,net,def,nv accepted=nv"]);
+    // Skip: the others are installed, this one is neither accepted nor asked for
+    let (mut s, d) = asked();
+    click(&mut s, app::ID_EULA_SKIP);
+    assert_eq!(d.log(), vec!["wu_install cu,net,def"]);
+    // Esc: nothing at all, and a press of a key accepts nothing
+    let (mut s, d) = asked();
+    assert!(s.key(0x0D, Mods::default(), &mut Cx::default()) && s.terms.is_some());
+    assert!(s.key(0x1B, Mods::default(), &mut Cx::default()) && s.terms.is_none());
+    assert!(d.log().is_empty());
+}
+
+#[test]
 fn a_restart_asks_first_and_can_be_scheduled_cancelled_and_retried() {
     let (mut s, d) = win("wu-restart");
     // Restart now opens the dialog that names the apps; nothing restarts yet

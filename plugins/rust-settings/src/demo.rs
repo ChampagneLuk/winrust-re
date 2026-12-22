@@ -26,7 +26,7 @@ use windows_sys::core::GUID;
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 108] = [
+pub const STATES: [&str; 109] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -37,7 +37,7 @@ pub const STATES: [&str; 108] = [
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
-    "security-other-av", "security-no-defender", "network-hidden-saved",
+    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license",
 ];
 
 /// The mockup's Security page: everything on, five detections of eight shown, two of them in quarantine.
@@ -224,9 +224,12 @@ fn demo_assoc(a: &Assoc) -> Option<(&'static str, &'static [&'static str])> {
     })
 }
 
+/// A paragraph of licence terms (the demo's driver has six: the dialog scrolls).
+const DEMO_TERMS: &str = "LICENSE FOR CUSTOMER USE OF THE DISPLAY DRIVER. This licence is a legal agreement between you and the maker of the driver. By installing or using the software you agree to be bound by its terms; if you do not agree, do not install it. You may install and use one copy of the software on a computer you own.\r\n\r\n";
+
 /// The design's updates: three required and three optional.
 fn demo_updates() -> Vec<wu::Upd> {
-    let u = |id: &str, title: &str, kb: &str, cat, mb, restart, optional| wu::Upd { id: id.into(), title: title.into(), kb: kb.into(), cat, mb, restart, optional };
+    let u = |id: &str, title: &str, kb: &str, cat, mb, restart, optional| wu::Upd { id: id.into(), title: title.into(), kb: kb.into(), cat, mb, restart, optional, eula: if id == "nv" { DEMO_TERMS.repeat(6) } else { String::new() } };
     use wu::Cat::*;
     vec![
         u("cu", "2026-11 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems", "KB5046617", Security, 612, true, false),
@@ -473,7 +476,7 @@ impl Demo {
             }
             "bt-needs-pin" => s.bt.nearby = vec![bt::Dev { id: "gb".into(), name: "Galaxy Buds2".into(), connected: false }],
             "bt-off" => s.bt.bt = Some(false),
-            "wu-available" | "wu-available-optional" => s.wu = wu::State { found: Some(demo_updates()), ..wu::State::default() },
+            "wu-available" | "wu-available-optional" | "wu-license" => s.wu = wu::State { found: Some(demo_updates()), ..wu::State::default() },
             "wu-stale" => {
                 s.wu = wu::State::default();
                 s.wu_extra.last_check = Some(when(1, 21, 40));
@@ -586,7 +589,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "network" | "net-wifi" | "net-ethernet" | "net-no-wifi-adapter" | "net-offline" | "net-airplane" | "wifi-password" | "wifi-connected-open" | "adapter-open" | "network-hidden" | "network-hidden-saved" | "proxy-on" => 3,
         "bluetooth" | "bt-paired" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" => 4,
         "apps" | "apps-many" | "apps-search" | "apps-none" => 5,
-        "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" => crate::WU_PAGE,
+        "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" | "wu-license" => crate::WU_PAGE,
         "excl" | "excl-dup" | "excl-old" | "excl-none" | "excl-many" | "excl-empty-name" => crate::SEARCH_PAGE,
         "menu" | "menu-saved" | "menu-search" | "menu-loading" | "menu-empty" => crate::MENU_PAGE,
         "defaults" | "defaults-lookup" | "defaults-none" => crate::DEFAULTS_PAGE,
@@ -662,6 +665,11 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "wu-failed" => crate::wupage::set_details(true),
         "wu-history" => crate::wupage::set_history_all(true),
         "wu-restart-dialog" => s.demo_restart_dialog(),
+        "wu-license" => {
+            crate::wupage::set_optional(true);
+            crate::wupage::toggle("nv", true);
+            s.demo_terms();
+        }
         "defaults-none" => s.demo_app_search(".xyz"),
         "excl-dup" => s.demo_excl_name("node_modules"), // the line is there already: the error stands under the field
         "excl-empty-name" => s.demo_excl_name(""),

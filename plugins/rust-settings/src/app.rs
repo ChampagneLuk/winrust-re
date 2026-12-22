@@ -50,6 +50,10 @@ pub const ID_SCROLL: Id = 40; // and 41, its bar
 pub const ID_RD_NO: Id = 33; // the "Restart now?" dialog's buttons, and 35, its scrim
 pub const ID_RD_OK: Id = 34;
 pub const ID_RD_SCRIM: Id = 35;
+pub const ID_EULA_YES: Id = 36; // the licence dialog: its two buttons, its scrim, and the scrolled text (and 43, its bar)
+pub const ID_EULA_SKIP: Id = 37;
+pub const ID_EULA_SCRIM: Id = 38;
+pub const ID_EULA_SCROLL: Id = 42;
 pub const ID_DLG_SCRIM: Id = 30;
 pub const ID_DLG_REVERT: Id = 31;
 pub const ID_DLG_KEEP: Id = 32;
@@ -150,6 +154,15 @@ pub struct Confirm {
     pub since: u64,
 }
 
+/// The licence terms to be answered before the updates are installed.
+pub struct Terms {
+    /// What Install was asked for, without the updates that were skipped.
+    pub ids: Vec<String>,
+    /// The updates still to be answered: the first is on show.
+    pub ask: Vec<crate::wu::Upd>,
+    pub scroll: Scroll,
+}
+
 pub struct Settings {
     pub page: usize,
     pub pg: Page,
@@ -216,6 +229,8 @@ pub struct Settings {
     give_up: Option<u64>,
     tick_at: Option<u64>,
     pub demo_clicks: Vec<Id>,
+    /// The licence dialog is up.
+    pub terms: Option<Terms>,
     /// The "Restart now?" dialog is up: the apps a restart would close.
     pub rd: Option<Vec<String>>,
     /// Where the "Pick a time" chip of the last frame is (the list opens under it).
@@ -289,6 +304,7 @@ impl Settings {
             give_up: None,
             tick_at: None,
             demo_clicks: Vec::new(),
+            terms: None,
             rd: None,
             wu_chip: None,
             wall_pics: Vec::new(),
@@ -835,7 +851,7 @@ impl Settings {
                 if ids.is_empty() {
                     self.say(t!("Выберите хотя бы одно обновление", "Pick at least one update"), cx);
                 } else {
-                    o.wu_install(ids, ping());
+                    self.wu_start(ids);
                 }
             }
             WuAct::RestartDlg => self.rd = Some(o.restart_apps()),
@@ -849,6 +865,45 @@ impl Settings {
                 }
             }
             WuAct::Details => crate::wupage::flip_details(),
+        }
+        self.read_page();
+        cx.invalidate();
+    }
+
+    /// Installs `ids`; licence terms nobody has accepted are shown first, one update at a time.
+    pub fn wu_start(&mut self, ids: Vec<String>) {
+        let st = os().wu_state();
+        let mut ask: Vec<crate::wu::Upd> = Vec::new();
+        for u in st.found.iter().flatten().chain(&st.run) {
+            if !u.eula.is_empty() && ids.contains(&u.id) && !crate::wupage::accepted(&u.id) && !ask.iter().any(|a| a.id == u.id) {
+                ask.push(u.clone());
+            }
+        }
+        if ask.is_empty() {
+            let accepted = ids.iter().filter(|i| crate::wupage::accepted(i)).cloned().collect();
+            os().wu_install(ids, accepted, ping());
+        } else {
+            self.terms = Some(Terms { ids, ask, scroll: Scroll::default() });
+        }
+    }
+
+    /// The answer to the terms on show: accepted, or this update is left out. After the last one the rest is installed.
+    pub fn terms_answer(&mut self, yes: bool, cx: &mut Cx) {
+        let Some(mut t) = self.terms.take() else { return };
+        let u = t.ask.remove(0);
+        if yes {
+            crate::wupage::accept(&u.id);
+        } else {
+            crate::wupage::toggle(&u.id, false);
+            t.ids.retain(|i| *i != u.id);
+        }
+        if !t.ask.is_empty() {
+            t.scroll = Scroll::default();
+            self.terms = Some(t);
+        } else if t.ids.is_empty() {
+            self.say(t!("Устанавливать нечего: обновление пропущено", "Nothing to install: the update was skipped", ja: "インストールするものがありません: 更新はスキップされました", pt: "Nada para instalar: a atualização foi ignorada", zh: "没有可安装的内容：已跳过该更新"), cx);
+        } else {
+            self.wu_start(t.ids);
         }
         self.read_page();
         cx.invalidate();

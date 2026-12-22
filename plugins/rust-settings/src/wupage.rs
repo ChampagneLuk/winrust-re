@@ -88,6 +88,19 @@ thread_local! {
     static HIST_ALL: Cell<bool> = const { Cell::new(false) };
     static CHIPS: Cell<bool> = const { Cell::new(false) };
     static ERR_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The updates whose licence terms the person accepted in this window.
+    static ACCEPTED: RefCell<std::collections::HashSet<String>> = RefCell::new(std::collections::HashSet::new());
+}
+
+#[must_use]
+pub fn accepted(id: &str) -> bool {
+    ACCEPTED.with_borrow(|a| a.contains(id))
+}
+
+pub fn accept(id: &str) {
+    ACCEPTED.with_borrow_mut(|a| {
+        a.insert(id.to_string());
+    });
 }
 
 /// Ticked: a pick of the user's, else the required ones.
@@ -111,6 +124,7 @@ pub fn set_required(ups: &[Upd], on: bool) {
 /// The page starts from its resting state (the window opens, or a state of the design is set).
 pub fn reset() {
     SEL.with_borrow_mut(HashMap::clear);
+    ACCEPTED.with_borrow_mut(std::collections::HashSet::clear);
     OPT_OPEN.set(false);
     HIST_ALL.set(false);
     CHIPS.set(false);

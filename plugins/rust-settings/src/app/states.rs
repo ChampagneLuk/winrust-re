@@ -13,6 +13,12 @@ impl Settings {
         self.rd = Some(os().restart_apps());
     }
 
+    /// The licence dialog, as a press on "Download and install" opens it.
+    pub fn demo_terms(&mut self) {
+        let ids = os().wu_state().found.unwrap_or_default().into_iter().filter(crate::wupage::selected).map(|u| u.id).collect();
+        self.wu_start(ids);
+    }
+
     /// The "Keep these display settings?" dialog, as the mockup's preview state opens it.
     pub fn demo_confirm(&mut self) {
         self.confirm = Some(Confirm { left: CONFIRM_SECS, what: tf!("Разрешение: {}", "Resolution: {}", "1920 \u{d7} 1200"), since: anim::now_ms() });
