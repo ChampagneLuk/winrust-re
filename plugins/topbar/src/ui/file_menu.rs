@@ -670,7 +670,7 @@ impl Content for FileMenu {
         };
         let (g, card) = (self.geo(more), self.card(more));
         let rows = self.rows(more);
-        let sw = swap.map_or(1.0, |t| EASE.ease((f.now.saturating_sub(t)) as f32 / 200.0));
+        let sw = swap.filter(|_| !f.still()).map_or(1.0, |t| EASE.ease((f.now.saturating_sub(t)) as f32 / 200.0));
         if sw < 1.0 {
             f.due(f.now + 16);
         }

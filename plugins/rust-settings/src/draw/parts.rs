@@ -308,7 +308,7 @@ pub(super) fn paint_radar(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, _on: b
     c.fill(Rect::new(r.x, r.y - 1.0, r.w, 1.0), 0.0, ink(0.06));
     let (cx, cy) = (r.x + 16.0 + 15.0, r.cy());
     for k in 0..2 {
-        let t = ((f.now + 1600 - 800 * k) % 1600) as f32 / 1600.0;
+        let t = ((if f.still() { 0 } else { f.now } + 1600 - 800 * k) % 1600) as f32 / 1600.0;
         let e = 1.0 - (1.0 - t).powi(3);
         let (s, op) = (0.4 + 1.8 * e, 0.8 * (1.0 - e));
         let rr = 8.0 * s;

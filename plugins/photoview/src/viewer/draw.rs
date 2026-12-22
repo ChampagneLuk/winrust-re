@@ -237,7 +237,9 @@ impl Viewer {
     /// The zoom in the middle of the stage: it comes in over 14 % of 1.1 s, stays, and goes.
     fn draw_hud(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, st: Rect) {
         let Some(h) = self.hud.as_mut() else { return };
+        // with nothing moving it stands until its timer takes it: the tween that times it would end at once, faded out
         let t = play(f, K_HUD + (h.shot % 2) as i32, h.fresh, HUD_MS as u32, LINEAR);
+        let t = if f.still() { 0.5 } else { t };
         h.fresh = false;
         let (op, k) = if t < 0.14 {
             let e = EASE.ease(t / 0.14);

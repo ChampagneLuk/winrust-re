@@ -436,12 +436,16 @@ pub fn video_badge(c: &mut Canvas<'_>, n: &Note, r: Rect) {
     c.text(len, chip, f, Rgba::pure_white(1.0), Align::Center);
 }
 
+/// 0..1 of the `ms` since `at`; 1 at once when nothing moves.
+fn passed(now: u64, at: u64, ms: f32) -> f32 {
+    if winrust_common::style::anim() == winrust_common::style::Anim::Off { 1.0 } else { (now.saturating_sub(at) as f32 / ms).min(1.0) }
+}
+
 /// `.ncr`: the field an answer is typed in, with the caret and the send button.
 #[allow(clippy::too_many_arguments)]
 pub fn reply_field(c: &mut Canvas<'_>, tw: &mut dyn Tween, hov: Option<Hit>, id: u64, n: &Note, text: &str, r: (Rect, Rect), pop: bool, since: u64, now: u64) {
     let (field, send) = r;
-    let k = (now.saturating_sub(since) as f32 / 240.0).min(1.0);
-    let e = SPRING.ease(k);
+    let e = SPRING.ease(passed(now, since, 240.0));
     c.faded(e, |c| {
         c.transformed(field.cx(), field.y, 1.0, 0.0, -4.0 * (1.0 - e), |c| {
             let radius = if pop { 11.0 } else { 10.0 };
@@ -998,7 +1002,7 @@ impl Centre {
             }
         }
         if let Some(s) = lay.dnd_strip {
-            let e = SPRING.ease((now.saturating_sub(self.dnd_since.unwrap_or(now)) as f32 / 260.0).min(1.0));
+            let e = SPRING.ease(passed(now, self.dnd_since.unwrap_or(now), 260.0));
             c.faded(e, |c| {
                 c.transformed(s.cx(), s.y, 1.0, 0.0, -4.0 * (1.0 - e), |c| {
                     c.fill(s, 12.0, Rgba::white(0.06));
@@ -1023,7 +1027,7 @@ impl Centre {
     }
 
     fn draw_empty(&self, c: &mut Canvas<'_>, tw: &mut dyn Tween, on: Option<Hit>, (lay, r): (&Layout, Rect), snap: &Snap, now: u64) {
-        let e = SPRING.ease((now.saturating_sub(self.empty_since.unwrap_or(now)) as f32 / 300.0).min(1.0));
+        let e = SPRING.ease(passed(now, self.empty_since.unwrap_or(now), 300.0));
         if r.h <= 0.0 {
             return;
         }
@@ -1115,7 +1119,7 @@ impl Centre {
         let fade = 1.0 - EASE.ease((it.away * 300.0 / 200.0).min(1.0));
         let slide = 28.0 * SPRING.ease(it.away);
         // `nciIn`: a note that is new comes down from above
-        let appear = if n.fresh { SPRING.ease((now.saturating_sub(opened.max(n.born)) as f32 / 400.0).min(1.0)) } else { 1.0 };
+        let appear = if n.fresh { SPRING.ease(passed(now, opened.max(n.born), 400.0)) } else { 1.0 };
         c.clipped(clip, |c| {
             c.faded(fade * appear, |c| {
                 c.transformed(card.cx(), card.cy(), lerp(0.98, 1.0, appear), slide, -8.0 * (1.0 - appear), |c| {

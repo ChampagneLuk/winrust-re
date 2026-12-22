@@ -592,7 +592,7 @@ fn draw_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, when: &str, d: &Dc<
     let tw = c.measure(chip_text, MEDIUM.with_size(12.0)).ceil();
     let cw = 10.0 + 12.0 + 6.0 + tw + 10.0;
     let chip = Rect::new(r.x + r.w - 18.0 - cw, r.y + 35.0, cw, 26.0);
-    let pulse = if let Upd::Done(at) = d.upd { SNAP.ease((d.now.saturating_sub(at) as f32 / 350.0).clamp(0.0, 1.0)) } else { 1.0 };
+    let pulse = if let Upd::Done(at) = d.upd && style::anim() != style::Anim::Off { SNAP.ease((d.now.saturating_sub(at) as f32 / 350.0).clamp(0.0, 1.0)) } else { 1.0 };
     let (bg, fg) = if busy { (Rgba::white(0.08), SOFT) } else { (GREEN.alpha(0.14), GREEN_INK) };
     c.transformed(chip.cx(), chip.cy(), anim::lerp(0.9, 1.0, pulse), 0.0, 0.0, |c| {
         c.faded(anim::lerp(0.4, 1.0, pulse), |c| {

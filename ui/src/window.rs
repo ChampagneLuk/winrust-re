@@ -1315,6 +1315,7 @@ pub fn run(app: Box<dyn App>, o: Options) -> i32 {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     style::follow_system();
+    style::follow_windows_animations();
     gfx::fast_start();
     let composed = gfx::compose_windows();
     let Some(hwnd) = create(app, &o, composed, None) else { return 1 };

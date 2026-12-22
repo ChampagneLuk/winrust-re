@@ -463,6 +463,12 @@ impl Frame<'_> {
         self.mo.go(id, HOVER, on, self.now, dur, ease)
     }
 
+    /// Nothing moves (the user's pick, or Windows' "Animation effects" off): what is timed by hand is drawn at its end.
+    #[must_use]
+    pub fn still(&self) -> bool {
+        self.mo.mode() == Anim::Off
+    }
+
     /// The window is maximized: a caption draws "restore" for "maximize".
     #[must_use]
     pub fn maximized(&self) -> bool {

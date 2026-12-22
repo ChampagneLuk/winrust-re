@@ -477,7 +477,7 @@ impl Overlays {
             || self.dialog.as_ref().is_some_and(|d| run(d.born, DIALOG_MS))
             || self.toast.as_ref().is_some_and(|t| {
                 let p = (now - t.born.min(now)) as f32 / TOAST_MS as f32;
-                p < 0.08 || (0.9..1.0).contains(&p)
+                mode != style::Anim::Off && (p < 0.08 || (0.9..1.0).contains(&p))
             })
             || self.tip.as_ref().is_some_and(|t| now >= t.since + TIP_DELAY && now < t.since + TIP_DELAY + 350)
     }
@@ -548,15 +548,7 @@ impl Overlays {
     fn draw_toast(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, win: Rect, now: u64) {
         let Some(t) = self.toast.as_ref() else { return };
         // `pv_toast`: in over the first 8 %, out over the last 10 % of 4.2 s, each leg with `ease`
-        let p = (now.saturating_sub(t.born)) as f32 / TOAST_MS as f32;
-        let (op, dy) = if p < 0.08 {
-            let k = EASE.ease(p / 0.08);
-            (k, 10.0 * (1.0 - k))
-        } else if p < 0.9 {
-            (1.0, 0.0)
-        } else {
-            (1.0 - EASE.ease(((p - 0.9) / 0.1).min(1.0)), 0.0)
-        };
+        let (op, dy) = toast_pose((now.saturating_sub(t.born)) as f32 / TOAST_MS as f32, f.mo.mode.unwrap_or(style::Anim::Full));
         let label = Font::new(13.0, 600);
         let text_w = c.measure(&t.text, BODY).ceil();
         let action = t.label().to_owned();
@@ -731,6 +723,19 @@ impl Overlays {
     }
 }
 
+/// The toast's opacity and drop at `p` (0..1) of its life. With animations off it stands in its place for all of it.
+fn toast_pose(p: f32, mode: style::Anim) -> (f32, f32) {
+    if mode == style::Anim::Off || (0.08..0.9).contains(&p) {
+        return (1.0, 0.0);
+    }
+    if p < 0.08 {
+        let k = EASE.ease(p / 0.08);
+        (k, 10.0 * (1.0 - k))
+    } else {
+        (1.0 - EASE.ease(((p - 0.9) / 0.1).min(1.0)), 0.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -835,6 +840,18 @@ mod tests {
         assert!(o.toast.is_none());
         o.show_toast("x".into(), Some(5), 18.0, 0);
         assert_eq!(o.click(TOAST_UNDO, 10), Some((5, 0)), "Undo comes back as a command");
+    }
+
+    #[test]
+    fn with_animations_off_a_toast_is_in_place_at_once_and_wants_no_frames() {
+        let mut o = Overlays::default();
+        o.show_toast("Moved".into(), None, 18.0, 1000);
+        assert!(!o.animating(1100, style::Anim::Off) && !o.animating(1000 + 4000, style::Anim::Off));
+        assert_eq!(o.deadline(1100), Some(1000 + 3780), "it still leaves on time");
+        for p in [0.0, 0.05, 0.5, 0.95] {
+            assert_eq!(toast_pose(p, style::Anim::Off), (1.0, 0.0));
+        }
+        assert_eq!(toast_pose(0.0, style::Anim::Full).0, 0.0);
     }
 
     #[test]
