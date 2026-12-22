@@ -152,6 +152,18 @@ fn bt_devs() -> Vec<crate::ui::devs::Dev> {
     vec![d("headset", Kind::Headphones, true, true), d("mouse", Kind::Mouse, true, false), d("speaker", Kind::Speaker, false, true), d("keyboard", Kind::Keyboard, false, false)]
 }
 
+#[test]
+fn the_focus_goes_with_its_device_when_the_bluetooth_list_reorders() {
+    let old = bt_devs();
+    let mut new = bt_devs();
+    new.swap(0, 2);
+    assert_eq!(bt::same_device(Some(BT_DEV + 2), &old, &new), Some(BT_DEV), "the speaker is the first now");
+    new.remove(0);
+    assert_eq!(bt::same_device(Some(BT_DEV + 2), &old, &new), None, "it left: Enter acts on nobody");
+    assert_eq!(bt::same_device(Some(BACK), &old, &new), Some(BACK));
+    assert_eq!(bt::same_device(None, &old, &new), None);
+}
+
 fn panel(order: Order, hidden: &[usize]) -> (QuickPanel, Rc<std::cell::RefCell<Log>>) {
     panel_of(order, hidden, false)
 }

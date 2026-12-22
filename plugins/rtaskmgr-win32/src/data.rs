@@ -100,6 +100,13 @@ pub fn push(q: &mut VecDeque<f32>, v: f32, secs: u32) {
     }
 }
 
+/// Of the time since the last look: what the counted bytes are divided by (the counters hold all of it, however long, as after
+/// "Paused"), and what the charts move on by (no more than 5 s at once).
+fn intervals(elapsed: f64) -> (f64, f64) {
+    let real = elapsed.max(0.3);
+    (real, real.min(5.0))
+}
+
 /// The last `n` points of a series.
 pub fn recent(q: &VecDeque<f32>, n: usize) -> impl Iterator<Item = f32> + '_ {
     q.iter().skip(q.len().saturating_sub(n)).copied()
@@ -329,11 +336,11 @@ impl Data {
 
     /// Один такт обновления. Возвращает сообщения от правил (их показывает интерфейс).
     pub fn refresh(&mut self) -> Vec<String> {
-        let dt = self.prev.elapsed().as_secs_f64().clamp(0.3, 5.0);
+        let (dt, seconds) = intervals(self.prev.elapsed().as_secs_f64());
         self.prev = Instant::now();
         // the whole seconds this tick completes: 1 or so while the window is shown, ~5 in the tray, 0 at every other look of the high
         // update speed (the charts, the rules and the history count seconds, not ticks)
-        self.over += dt;
+        self.over += seconds;
         let step = self.over as u32;
         self.over -= f64::from(step);
         self.ticks += 1;
@@ -682,6 +689,12 @@ fn quoted_cmd(sys: &System, pid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn after_a_pause_rates_are_of_the_whole_pause_and_the_charts_move_five_seconds() {
+        assert_eq!(intervals(120.0), (120.0, 5.0));
+        assert_eq!((intervals(1.0), intervals(0.01)), ((1.0, 1.0), (0.3, 0.3)));
+    }
 
     #[test]
     fn lowering_never_raises_a_low_process() {

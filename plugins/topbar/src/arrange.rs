@@ -100,13 +100,42 @@ pub(crate) unsafe fn undoable() -> Option<Item> {
 
 /// Every window of the last arrangement goes back to where it was, maximized again if it was; one that is gone is left out.
 pub(crate) unsafe fn undo() {
-    LAST.fetch_add(1, Relaxed);
-    for k in UNDO.take().map(|u| u.1).unwrap_or_default() {
-        if owner(k.w as HWND) == k.owner {
-            // (a busy program is asked too: the calls only post, and it goes back when it can)
-            busy::off_bar(k.w as HWND, move |w, _| unsafe { back(w, &k) });
-        }
+    let turn = LAST.fetch_add(1, Relaxed) + 1;
+    let mut kept = UNDO.take().map(|u| u.1).unwrap_or_default();
+    kept.retain(|k| owner(k.w as HWND) == k.owner);
+    let front = kept.first().map(|k| k.w as HWND);
+    let (max, rest) = maximized_apart(kept);
+    for k in rest {
+        // (a busy program is asked too: the calls only post, and it goes back when it can)
+        busy::off_bar(k.w as HWND, move |w, _| unsafe { back(w, &k) });
     }
+    // maximizing a window activates it: one after another on one thread, from the back, then the one that was in front again
+    let Some(front) = front.filter(|_| !max.is_empty()) else { return };
+    let request = bring_request(front);
+    busy::off_bar(front, move |front, answers| unsafe {
+        for k in max {
+            if LAST.load(Relaxed) != turn {
+                return;
+            }
+            back(k.w as HWND, &k);
+            busy::answers(k.w as HWND); // waits until it is done; a program that hangs holds the others up for 200 ms at most
+        }
+        switch_to(front, request, answers);
+    });
+}
+
+/// The windows of `kept` (front first) that were maximized, the one at the back first, and the others.
+fn maximized_apart(kept: Vec<Kept>) -> (Vec<Kept>, Vec<Kept>) {
+    let (mut max, rest): (Vec<_>, Vec<_>) = kept.into_iter().partition(|k| k.placement.showCmd == SW_SHOWMAXIMIZED as u32);
+    max.reverse();
+    (max, rest)
+}
+
+/// Enough of `r` is on a monitor to see the window and take hold of it. The invisible border alone, which reaches over onto the
+/// screen beside, does not count: the window's own screen may be the one that was unplugged.
+pub(crate) unsafe fn on_screen([l, t, r, b]: [i32; 4]) -> bool {
+    const IN: i32 = 32;
+    !MonitorFromRect(&RECT { left: l + IN, top: t + IN, right: r - IN, bottom: b - IN }, MONITOR_DEFAULTTONULL).is_null()
 }
 
 unsafe fn back(w: HWND, k: &Kept) {
@@ -116,7 +145,8 @@ unsafe fn back(w: HWND, k: &Kept) {
         p.showCmd = SW_SHOWNOACTIVATE as u32;
     }
     SetWindowPlacement(w, &p);
-    if normal {
+    // (a place on a screen that is gone is not gone back to: the placement alone brings the window onto one that is left)
+    if normal && on_screen(k.rect) {
         // the placement of a window that Windows snapped is the one from before the snap: its place on the screen is this
         let [l, t, r, b] = k.rect;
         SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
@@ -178,6 +208,31 @@ mod tests {
         assert_eq!(places(Item::Stack, WORK, 2, 32), [[-1920, 40, 0, 560], [-1920, 560, 0, 1080]], "one over the other");
         assert_eq!(places(Item::SideBySide, WORK, 2, 32), [[-1920, 40, -960, 1080], [-960, 40, 0, 1080]]);
         assert!(places(Item::SideBySide, WORK, 0, 32).is_empty());
+    }
+
+    #[test]
+    fn undo_maximizes_from_the_back_so_that_the_front_window_ends_on_top() {
+        let k = |w, cmd: i32| {
+            // SAFETY: a plain C struct, zeroes are a value of it.
+            let mut placement: WINDOWPLACEMENT = unsafe { zeroed() };
+            placement.showCmd = cmd as u32;
+            Kept { w, owner: (0, 0), placement, rect: [0; 4] }
+        };
+        let (max, rest) = maximized_apart(vec![k(1, SW_SHOWMAXIMIZED), k(2, SW_SHOWNORMAL), k(3, SW_SHOWMAXIMIZED)]);
+        let ids = |v: Vec<Kept>| v.iter().map(|k| k.w).collect::<Vec<_>>();
+        assert_eq!((ids(max), ids(rest)), (vec![3, 1], vec![2]));
+    }
+
+    #[test]
+    fn a_place_on_a_screen_that_is_gone_is_not_on_a_screen() {
+        // SAFETY: plain queries of the monitors.
+        unsafe {
+            assert!(on_screen([100, 100, 600, 500]));
+            assert!(!on_screen([100_000, 100, 100_500, 500]));
+            // the left half of a screen that was on the right: only the invisible border reaches over
+            let right = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            assert!(!on_screen([right - 7, 0, right + 960, 700]));
+        }
     }
 
     #[test]

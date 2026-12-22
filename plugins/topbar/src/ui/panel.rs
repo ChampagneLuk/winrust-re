@@ -1008,7 +1008,7 @@ impl Popup {
         let look = self.look;
         let age = now.saturating_sub(self.t0);
         let leaving = self.closing.map_or(0, |(tc, _)| now.saturating_sub(tc).max(1));
-        let (win, hover, press) = (self.win, self.hover, self.press);
+        let (win, mut hover, press) = (self.win, self.hover, self.press);
 
         // the shadow is painted once, at rest (again when the box changes its height); its opacity follows the panel's
         let cards = self.content.cards();
@@ -1108,8 +1108,10 @@ impl Popup {
                 }
                 c.transformed(0.0, 0.0, 1.0, mx, my, |c| c.transformed(ox, oy, pose.k, pose.dx, pose.dy, |c| content.overlay(c, &mut f)));
             });
+            hover = f.hover; // a content whose list came anew has moved the focus with its item
         }); }
 
+        self.hover = hover;
         self.posed = Some((pose, (ox, oy)));
         let shadow_k = if pose.clip.is_some() { open } else { pose.opacity };
         // standing still: the box (rounded), not the room around it that the motion needed; the window has no per-pixel hit test

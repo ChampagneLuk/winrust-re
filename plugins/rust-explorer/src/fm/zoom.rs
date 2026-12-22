@@ -70,6 +70,19 @@ pub fn decode(s: &str) -> Option<Option<usize>> {
     s.parse::<usize>().ok().filter(|&i| i < TILES.len()).map(Some)
 }
 
+/// The name the size is kept under. v0.8.13 kept it as [`OLD_KEY`], with other sizes behind the numbers: 84, 112, 168 and 252 wide.
+pub const KEY: &str = "view-step";
+pub const OLD_KEY: &str = "view-size";
+
+/// The size to open with: the one kept, or, when none was kept yet, the old one as the nearest of today's.
+#[must_use]
+pub fn kept(now: Option<&str>, old: Option<&str>) -> Option<Option<usize>> {
+    match now {
+        Some(s) => decode(s),
+        None => decode(old?).map(|at| at.map(|i| [1, 2, 3, 3][i])),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +107,14 @@ mod tests {
         assert_eq!(wheel_steps(&mut rest, 0.4), 1, "three small deltas make one notch");
         assert_eq!(wheel_steps(&mut rest, -0.2), 0, "turning back forgets the 0.2 that waited");
         assert_eq!(wheel_steps(&mut rest, -2.0), -2);
+    }
+
+    #[test]
+    fn a_size_kept_by_the_version_before_opens_as_the_nearest_of_todays() {
+        assert_eq!(["0", "1", "2", "3"].map(|old| kept(None, Some(old))), [1, 2, 3, 3].map(|i| Some(Some(i))));
+        assert_eq!(kept(None, Some("details")), Some(None));
+        assert_eq!(kept(Some("0"), Some("3")), Some(Some(0)), "the new name wins, and is read as it is");
+        assert_eq!((kept(None, None), kept(None, Some("17"))), (None, None));
     }
 
     #[test]

@@ -519,6 +519,12 @@ impl App for Fm {
         cx.invalidate();
     }
 
+    fn cancel(&mut self, id: Id, cx: &mut Cx) {
+        // the carried pin and tab go back to their places; the rest lets go as on a release
+        (self.pin_press, self.pin_gap, self.pin_moved, self.tab_drag, self.tab_out) = (None, None, false, None, false);
+        self.release(id, cx);
+    }
+
     fn click(&mut self, id: Id, b: Button, x: f32, y: f32, cx: &mut Cx) {
         if let Some(i) = self.row_at_id(id) {
             match b {

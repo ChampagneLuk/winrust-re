@@ -848,7 +848,9 @@ impl Content for QuickPanel {
         self.wifi = self.host.wifi();
         if self.page == Page::Bt {
             self.host.bt_tick();
-            self.bt = self.host.bt();
+            let bt = self.host.bt();
+            f.hover = bt::same_device(f.hover, &self.bt.paired, &bt.paired);
+            self.bt = bt;
         }
         // the search is stamped by its first frame and over after its time, or when the radio goes off
         let on = if self.page == Page::Bt { self.bt.on } else { self.wifi.on };
