@@ -124,12 +124,20 @@ fn running_in(session: u32, wanted: impl Fn(&str) -> bool) -> bool {
     winrust_common::proc::list().into_iter().any(|(pid, name)| wanted(&name) && session_of(pid) == Some(session))
 }
 
-/// Looks for such a tool every two seconds: it may start or close at any time.
+/// Whether PrtSc can be the bar's at all, so that it matters who else takes it: the capture keys are on, and Explorer is not there
+/// (which has PrtSc) or the bar takes PrtSc beside it (`always`, with no key of the user's own set).
+fn capture_list_needed(on: bool, explorer_up: bool, always: bool, set: u32) -> bool {
+    on && (!explorer_up || (always && (set == 0 || set == shotcfg::PRTSC)))
+}
+
+/// Looks for such a tool every two seconds while it matters (the list of all processes is not free): it may start or close at any
+/// time.
 pub(crate) fn watch_capture_tools() {
     std::thread::spawn(|| {
         let Some(session) = session_of(std::process::id()) else { return };
         loop {
-            OTHER_CAPTURE.store(running_in(session, takes_prtsc), Relaxed);
+            let needed = capture_list_needed(CAPTURE_ON.load(Relaxed), EXPLORER_UP.load(Relaxed), shot::ALWAYS.load(Relaxed), shot::KEY.load(Relaxed));
+            OTHER_CAPTURE.store(needed && running_in(session, takes_prtsc), Relaxed);
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
     });
@@ -609,6 +617,15 @@ mod tests {
         let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
         assert!(running_in(here, |n| n.eq_ignore_ascii_case(&me)));
         assert!(!running_in(here + 100, |n| n.eq_ignore_ascii_case(&me)), "another session's does not count");
+    }
+
+    #[test]
+    fn the_processes_are_listed_only_while_prtsc_can_be_ours() {
+        assert!(capture_list_needed(true, false, false, 0), "no Explorer: PrtSc is the bar's");
+        assert!(capture_list_needed(true, true, true, 0) && capture_list_needed(true, true, true, shotcfg::PRTSC), "PrtSc under Explorer too");
+        assert!(!capture_list_needed(false, false, true, 0), "the capture keys are off");
+        assert!(!capture_list_needed(true, true, false, 0), "Explorer has PrtSc");
+        assert!(!capture_list_needed(true, true, true, 0x72), "a key of the user's own: PrtSc stays Explorer's");
     }
 
     #[test]
