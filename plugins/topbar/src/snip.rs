@@ -223,6 +223,7 @@ impl Drop for View {
     fn drop(&mut self) {
         // SAFETY: our own window; the composition surface goes with `surf`.
         unsafe { DestroyWindow(self.hwnd) };
+        gfx::forget_window(ui::panel::whwnd(self.hwnd));
     }
 }
 

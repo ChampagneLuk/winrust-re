@@ -410,3 +410,17 @@ fn a_recording_takes_what_is_on_this_screen_only() {
     s.set_kind(Kind::Shot, 2);
     assert_eq!(n(&s), 8);
 }
+
+#[test]
+fn closing_stops_requesting_frames_after_fade_and_reports_closed() {
+    let mut s = picker(Mode::Region);
+    s.flash(1000);
+    assert!(!s.flash_done(1100));
+    assert!(s.flash_done(1320));
+    s.close(1330);
+    assert!(!s.flash_done(1400));
+    assert!(!s.closed(1400));
+    assert!(s.busy(1400));
+    assert!(s.closed(1490));
+    assert!(!s.busy(1490), "after the 160 ms fade, pacing must stop so WM_TIMER is never starved");
+}

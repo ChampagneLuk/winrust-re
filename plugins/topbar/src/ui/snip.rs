@@ -838,7 +838,19 @@ impl Snip {
             || (self.strip_up && early(self.strip_at, 280))
             || (self.opts_open && early(self.pop_at, 200))
             || self.flash.is_some_and(|a| early(a, 320))
-            || self.closing.is_some()
+            || self.closing.is_some_and(|a| early(a, 160))
+    }
+
+    /// The capture flash finished and the picker is ready to begin its close fade.
+    #[must_use]
+    pub fn flash_done(&self, now: u64) -> bool {
+        self.closing.is_none() && self.flash.is_some_and(|a| prog(a, now, 320) >= 1.0)
+    }
+
+    /// The close fade reached opacity 0: the overlay windows can be destroyed now.
+    #[must_use]
+    pub fn closed(&self, now: u64) -> bool {
+        self.closing.is_some_and(|a| prog(a, now, 160) >= 1.0)
     }
     // -----------------------------------------------------------------------------------------------------------------
     // layout

@@ -121,6 +121,7 @@ impl Host {
     /// Takes the picker away: with its fade (`animate`), or at once.
     unsafe fn end_pick(&mut self, animate: bool) {
         let Some(p) = &mut self.pick else { return };
+        ReleaseCapture();
         if animate && !p.hidden {
             p.busy = true;
             p.snip.close(now());
@@ -162,6 +163,25 @@ impl Host {
             && (p.snip.dirty || p.snip.busy(t))
         {
             self.paint_pick(t);
+        }
+        if let Some(p) = &mut self.pick
+            && p.busy
+            && p.snip.flash_done(t)
+        {
+            // Advance from flash to close fade even if high-refresh pacing delayed T_FLASH.
+            // SAFETY: our own timers on self.ctl.
+            unsafe {
+                KillTimer(self.ctl, T_FLASH);
+                p.snip.close(t);
+                SetTimer(self.ctl, T_END, 190, None);
+            }
+        }
+        if self.pick.as_ref().is_some_and(|p| p.snip.closed(t)) {
+            // The 160 ms fade reached opacity 0: tear down immediately instead of waiting on WM_TIMER (T_END).
+            // SAFETY: our own timer on self.ctl.
+            unsafe { KillTimer(self.ctl, T_END) };
+            self.pick = None;
+            gfx::trim();
         }
         if let Some(p) = &self.pick {
             busy |= p.snip.busy(t) || p.snip.dirty;
@@ -441,6 +461,7 @@ impl Host {
                 }
             }
         });
+        ReleaseCapture();
         p.busy = true;
         p.snip.flash(now());
         SetTimer(self.ctl, T_FLASH, 330, None);
@@ -475,6 +496,7 @@ impl Host {
         let Some(sel) = sel.intersect(mon) else { return };
         let (px, w, h) = crop(&p.frozen[mi], mon, sel);
         deliver(px, (w, h), p.snip.opts, copy_only);
+        ReleaseCapture();
         p.busy = true;
         p.snip.flash(now());
         SetTimer(self.ctl, T_FLASH, 330, None);
