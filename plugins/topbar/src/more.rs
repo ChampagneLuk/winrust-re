@@ -82,21 +82,6 @@ fn act(key: i32, b: ui::panel::Button) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ui::panel::Button;
-
-    #[test]
-    fn a_press_in_plus_n_is_the_press_on_the_button() {
-        assert_eq!(press_of(Button::Middle, false, true), Press::Instance, "the setting: a new window, not a closed one");
-        assert_eq!(press_of(Button::Middle, false, false), Press::Click);
-        assert_eq!(press_of(Button::Left, true, false), Press::Instance);
-        assert_eq!(press_of(Button::Left, false, true), Press::Click);
-        assert_eq!(press_of(Button::Right, false, true), Press::List);
-    }
-}
-
 /// "+N" was clicked: its popup opens, or closes.
 pub(crate) unsafe fn toggle() {
     ui::panel::toggle(ui::panel::Id::More, || {
@@ -127,5 +112,20 @@ pub(crate) fn drawn(hwnd: HWND, view: &barui::View, hidden: usize) {
     let sig = h.finish() | 1;
     if SHOWN.replace(sig) != sig {
         ui::panel::refresh();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ui::panel::Button;
+
+    #[test]
+    fn a_press_in_plus_n_is_the_press_on_the_button() {
+        assert_eq!(press_of(Button::Middle, false, true), Press::Instance, "the setting: a new window, not a closed one");
+        assert_eq!(press_of(Button::Middle, false, false), Press::Click);
+        assert_eq!(press_of(Button::Left, true, false), Press::Instance);
+        assert_eq!(press_of(Button::Left, false, true), Press::Click);
+        assert_eq!(press_of(Button::Right, false, true), Press::List);
     }
 }
