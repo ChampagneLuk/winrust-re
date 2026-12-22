@@ -520,10 +520,11 @@ fn draw_appearance(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect) {
     }
 }
 
-/// A switch: the 36×20 track and the 16 px knob (`.16s` colour, `.18s` slide).
+/// A switch: the 36×20 track and the 16 px knob (`.16s` colour, `.18s` slide). Key 0, a row that only shows what is, does not move:
+/// several rows of a page have it, and with one movement between them each showed the state of the last.
 pub(crate) fn switch(c: &mut Canvas<'_>, f: &mut Frame<'_>, key: i32, (x, y): (f32, f32), on: bool, accent: Rgba) {
-    let k = f.tween(key, 1, f32::from(on), 160, EASE);
-    let slide = f.tween(key, 2, f32::from(on), 180, SPRING);
+    let at = f32::from(on);
+    let (k, slide) = if key == 0 { (at, at) } else { (f.tween(key, 1, at, 160, EASE), f.tween(key, 2, at, 180, SPRING)) };
     c.fill(Rect::new(x, y, 36.0, 20.0), 10.0, Rgba::white(0.16).mix(accent, k));
     c.circle(x + 2.0 + 8.0 + 16.0 * slide, y + 10.0, 8.0, Rgba::pure_white(1.0));
 }
