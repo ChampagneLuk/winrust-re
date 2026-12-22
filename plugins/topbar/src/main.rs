@@ -895,6 +895,7 @@ fn run() {
         }
         SCALE.set(bars::monitors().iter().find(|m| m.primary).map_or(1.0, bars::Mon::scale));
         SHOWN.set(std::fs::read_to_string(appdata_file("topbar-tray.txt")).ok().map(|s| s.lines().map(str::to_string).collect()));
+        load_order();
         load_pins();
         fly::init(GetModuleHandleW(null()));
         apps::pinned_load();

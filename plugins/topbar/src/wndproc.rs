@@ -498,6 +498,21 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_MOUSEMOVE => {
             let Some(bar) = bars::of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
             let h = hit(&bar, (lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
+            // a tray icon is held: moved past a few pixels it takes the place of the icon the pointer is over
+            let held = TRAY_DRAG.with_borrow_mut(|d| {
+                let d = d.as_mut()?;
+                let (px, py) = ((lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
+                if (px - d.start.0).abs() >= bar.dp(4.0) || (py - d.start.1).abs() >= bar.dp(4.0) {
+                    d.moved = true;
+                }
+                Some((d.key.clone(), d.moved))
+            });
+            if let Some((key, moved)) = held {
+                if moved && tray_key(h).is_some_and(|target| drag_icon(&key, &target)) {
+                    bars::invalidate_all();
+                }
+                return 0;
+            }
             // a pinned button is being dragged: it follows the pointer over the other pinned buttons (a gap or another kind of
             // button leaves it where it is)
             let dragging = BUTTON_DRAG.with_borrow_mut(|d| {
@@ -581,6 +596,20 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let Some(bar) = bars::of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
             let (px, py) = ((lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
             let h = hit(&bar, px, py);
+            // a tray icon can be dragged to another place (#821): its click waits for the button to come up
+            if msg == WM_LBUTTONDOWN
+                && GetAsyncKeyState(VK_CONTROL as i32) >= 0
+                && let Some(key) = tray_key(h)
+            {
+                drag_hover::own_press();
+                hide_tip(hwnd);
+                hide_preview();
+                press(h);
+                TRAY_DRAG.set(Some(TrayDrag { key, start: (px, py), moved: false }));
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, null(), 0);
+                return 0;
+            }
             let (wx, wy, ..) = bar.win();
             let x = if vert() { py + wy } else { px + wx }; // screen position along the bar
             hide_tip(hwnd);
@@ -624,6 +653,18 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             InvalidateRect(hwnd, null(), 0);
         }
         WM_LBUTTONUP => {
+            if let Some(drag) = TRAY_DRAG.take() {
+                ReleaseCapture();
+                if drag.moved {
+                    save_order();
+                } else if let Some(bar) = bars::of(hwnd) {
+                    let h = hit(&bar, (lp & 0xffff) as i16 as i32, (lp >> 16) as i16 as i32);
+                    if tray_key(h).is_some_and(|k| k == drag.key) {
+                        click(h, true, false);
+                    }
+                }
+                InvalidateRect(hwnd, null(), 0);
+            }
             if let Some(drag) = BUTTON_DRAG.take() {
                 ReleaseCapture();
                 if drag.moved {
@@ -640,6 +681,9 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         // the capture went elsewhere (a menu, another window): a button that was moved keeps its place
         WM_CAPTURECHANGED => {
+            if TRAY_DRAG.take().is_some_and(|d| d.moved) {
+                save_order();
+            }
             if BUTTON_DRAG.take().is_some_and(|d| d.moved) {
                 save_pin_order();
             }
