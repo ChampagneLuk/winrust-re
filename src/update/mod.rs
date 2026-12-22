@@ -147,8 +147,35 @@ pub(crate) fn autoupdate() -> Result<String, String> {
             log(&format!("autoupdate: {name} was restarted on its new exe"));
         }
     }
+    // "Installed apps" kept the version of the first install
+    if let Some(v) = installed() {
+        let _ = run("reg", &["add", ARP, "/v", "DisplayVersion", "/t", "REG_SZ", "/d", &shown_version(Some(&v), current()), "/f"]);
+    }
     drop(one);
     combine_outcomes(r, own)
+}
+
+/// What "Installed apps" shows: the installed release (version.txt), or this build when it is newer. Without the `v`.
+fn shown_version(recorded: Option<&str>, own: &str) -> String {
+    recorded.map(str::trim).filter(|r| ver(r) > ver(own)).unwrap_or(own).trim_start_matches('v').to_string()
+}
+
+/// Puts this installer copy (`me`, the build `own`) where the task runs it from, in `home`, and moves version.txt forward. An
+/// older downloaded installer leaves the newer updater in place: version.txt would go on calling its exe current and nothing
+/// would replace it until the next release. plugins.txt goes, so that the newer copy puts back the plugins this one installed.
+fn place_updater(me: &Path, home: &Path, own: &str) -> Result<(), String> {
+    let (dst, marker) = (home.join("WinRust.exe"), home.join("version.txt"));
+    let recorded = fs::read_to_string(&marker).unwrap_or_default();
+    if dst.is_file() && marker_outdated(own, recorded.trim()) {
+        let _ = fs::remove_file(home.join("plugins.txt"));
+        return Ok(());
+    }
+    put(me, &dst)?;
+    // installed by hand over an older release: the old marker kept About on it (#836); from_self now brings the other plugins
+    if marker_outdated(&recorded, own) {
+        soft("version.txt", fs::write(&marker, own).map_err(|e| e.to_string()));
+    }
+    Ok(())
 }
 
 /// Stage 1 (the release) and stage 2 (the new copy's own plugins) in one answer: `Result::and` lost the other one's message.
@@ -354,16 +381,12 @@ fn enable() -> Result<(), String> {
     fs::create_dir_all(home()).map_err(|e| e.to_string())?;
     let same = me.canonicalize().ok().zip(self_exe().canonicalize().ok()).is_some_and(|(a, b)| a == b);
     if !same {
-        put(&me, &self_exe())?;
-        // installed by hand over an older release: the old marker kept About on it (#836); from_self now brings the other plugins
-        let marker = home().join("version.txt");
-        if fs::read_to_string(&marker).is_ok_and(|s| marker_outdated(&s, current())) {
-            soft("version.txt", fs::write(&marker, current()).map_err(|e| e.to_string()));
-        }
+        place_updater(&me, &home(), current())?;
     }
+    let version = shown_version(installed().as_deref(), current());
     let exe = self_exe().display().to_string();
     let uninstall = format!("\"{exe}\" rollback --yes");
-    let vals = [("DisplayName", "REG_SZ", "WinRust"), ("DisplayVersion", "REG_SZ", env!("CARGO_PKG_VERSION")), ("Publisher", "REG_SZ", "Lemxy"), ("DisplayIcon", "REG_SZ", &exe), ("UninstallString", "REG_SZ", &uninstall), ("NoModify", "REG_DWORD", "1"), ("NoRepair", "REG_DWORD", "1")];
+    let vals = [("DisplayName", "REG_SZ", "WinRust"), ("DisplayVersion", "REG_SZ", &version), ("Publisher", "REG_SZ", "Lemxy"), ("DisplayIcon", "REG_SZ", &exe), ("UninstallString", "REG_SZ", &uninstall), ("NoModify", "REG_DWORD", "1"), ("NoRepair", "REG_DWORD", "1")];
     for (name, kind, data) in vals {
         soft(t!("нет записи в «Установленных приложениях»", "no entry in Installed apps", ja: "インストール済みアプリに登録されませんでした", pt: "sem entrada em Aplicativos instalados", zh: "未添加到“已安装的应用”"), run("reg", &["add", ARP, "/v", name, "/t", kind, "/d", data, "/f"]));
     }
@@ -385,6 +408,38 @@ mod tests {
         for (name, _) in PAYLOAD {
             assert!(!targets(name).is_empty(), "{name} is in payload.txt but the updater would never replace an installed copy");
         }
+    }
+
+    #[test]
+    fn an_older_installer_leaves_the_newer_updater_in_place() {
+        let d = env::temp_dir().join(format!("winrust-place-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let (me, dst, marker, plugins) = (d.join("downloaded.exe"), d.join("WinRust.exe"), d.join("version.txt"), d.join("plugins.txt"));
+        let read = |p: &Path| fs::read_to_string(p).unwrap_or_default();
+        fs::write(&me, "downloaded").unwrap();
+        fs::write(&dst, "installed").unwrap();
+        fs::write(&marker, "v0.9.0\n").unwrap();
+        fs::write(&plugins, "v0.9.0").unwrap();
+        place_updater(&me, &d, "v0.8.12").unwrap();
+        assert_eq!((read(&dst), read(&marker)), ("installed".into(), "v0.9.0\n".into()));
+        assert!(!plugins.exists(), "the newer copy applies its plugins again");
+        // newer than what is there: replaced, and the marker follows
+        place_updater(&me, &d, "v0.10.0").unwrap();
+        assert_eq!((read(&dst), read(&marker)), ("downloaded".into(), "v0.10.0".into()));
+        // no updater there at all: any copy is better than none
+        fs::remove_file(&dst).unwrap();
+        place_updater(&me, &d, "v0.8.12").unwrap();
+        assert_eq!(read(&dst), "downloaded");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn installed_apps_shows_the_installed_release() {
+        assert_eq!(shown_version(Some("v0.9.0\n"), "v0.8.12"), "0.9.0", "an older installer run over a newer install");
+        assert_eq!(shown_version(Some("v0.8.0"), "v0.8.12"), "0.8.12");
+        assert_eq!(shown_version(None, "v0.8.12"), "0.8.12");
+        assert_eq!(shown_version(Some("junk"), "v0.8.12"), "0.8.12");
     }
 
     #[test]
