@@ -26,6 +26,7 @@ pub mod ifeo;
 pub mod journal;
 pub mod keys;
 pub mod launch;
+pub mod live_wallpaper;
 pub mod mem;
 pub mod mft;
 pub mod power;

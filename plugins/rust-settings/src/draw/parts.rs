@@ -285,7 +285,14 @@ pub(super) fn paint_drives(c: &mut Canvas<'_>, r: Rect, drives: &[Drive]) {
     }
 }
 
-pub(super) fn paint_walls(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, walls: &[crate::Wall], pics: &mut Vec<(usize, Picture)>) {
+pub(super) fn paint_fill(c: &mut Canvas<'_>, r: Rect, radius: f32, f: Fill) {
+    match f {
+        Fill::Solid(col) => c.fill(r, radius, look::rgb(col)),
+        Fill::Gradient(a, m, z, at) => c.gradient_angle(r, radius, 160.0, &[(0.0, look::rgb(a)), (at, look::rgb(m)), (1.0, look::rgb(z))]),
+    }
+}
+
+pub(super) fn paint_walls(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, walls: &[crate::Wall], pics: &mut super::live::Pictures) {
     let mut x = r.x + 14.0;
     let y = r.y + 14.0;
     for (i, w) in walls.iter().enumerate() {
@@ -294,25 +301,10 @@ pub(super) fn paint_walls(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, walls:
         f.hand();
         let lift = f.tween(ID_WALL + i as Id, 13, hot.hover, 200, SPRING);
         let b = b.shift(0.0, -2.0 * lift);
-        // the real wallpaper's thumbnail is made into a picture once (again after a lost device)
-        let pic = w.pic.as_ref().and_then(|t| {
-            let key = std::sync::Arc::as_ptr(t) as usize;
-            let at = pics.iter().position(|(k, p)| *k == key && c.is_current(p));
-            at.or_else(|| {
-                pics.retain(|(k, _)| *k != key);
-                c.pixels(&t.px, t.w as i32, t.h as i32).map(|p| {
-                    pics.push((key, p));
-                    pics.len() - 1
-                })
-            })
-        });
-        match w.fill {
-            _ if pic.is_some() => {
-                let p = &pics[pic.unwrap_or(0)].1;
-                c.masked(b, 9.0, Xf::NONE, |c| c.picture_in(p, b, 0.0, 1.0, Sample::Smooth));
-            }
-            Fill::Solid(col) => c.fill(b, 9.0, look::rgb(col)),
-            Fill::Gradient(a, m, z, at) => c.gradient_angle(b, 9.0, 160.0, &[(0.0, look::rgb(a)), (at, look::rgb(m)), (1.0, look::rgb(z))]),
+        // the real wallpaper's thumbnail
+        match w.pic.as_ref().and_then(|t| super::live::picture(c, pics, t)) {
+            Some(p) => c.masked(b, 9.0, Xf::NONE, |c| c.picture_in(p, b, 0.0, 1.0, Sample::Smooth)),
+            None => paint_fill(c, b, 9.0, w.fill),
         }
         if w.on {
             c.ring(b.inset(-2.0), 11.0, 2.0, CARD);

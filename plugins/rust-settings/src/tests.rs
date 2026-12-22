@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     more::{Cap, Flag, Gauge, Opt, Who},
     wupage,
-    app::{ID_ARR, ID_DLG_KEEP, ID_DLG_REVERT, ID_GACT, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_WALL, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, TAG_PICK, row_id},
+    app::{ID_ARR, ID_DLG_KEEP, ID_DLG_REVERT, ID_GACT, ID_HIT, ID_IDENTIFY, ID_LIVE_ADD, ID_LIVE_OFF, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_WALL, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, TAG_PICK, row_id},
     demo::{self, Demo},
 };
 use std::rc::Rc;
@@ -70,6 +70,7 @@ mod exclude;
 mod find;
 mod keys;
 mod links;
+mod live;
 mod menu;
 mod model;
 mod pairing;

@@ -35,6 +35,7 @@ pub(crate) fn targets(name: &str) -> Vec<PathBuf> {
         "rs.exe" | "rs-launcher.exe" => vec![prog_dir().join(name)],
         "Task manager.exe" => vec![tm_dir().join("rtaskmgr-win32.exe")],
         "rs-du.exe" => vec![tm_dir().join(name)],
+        "rs-wallpaper.exe" => vec![st_dir().join(name)], // Settings starts it, from its own folder
         "debloat.exe" => vec![tm_dir().join(name), db_dir().join(name)],
         "topbar.exe" | "reshell.exe" => vec![bar_dir().join(name)],
         "rust-explorer.exe" => vec![rx_dir().join(name), files_dir().join(FILES_EXE)], // and the copy that is the app alone
@@ -258,6 +259,13 @@ pub(crate) fn autoupdate_apply() -> Result<String, String> {
     r
 }
 
+/// Where `name` belongs when it is a new part of a program that is installed: the live wallpaper's player came with v0.8.14, and Settings of
+/// before that has none beside it. The updater adds nothing else (it replaces what is there).
+fn missing_part(name: &str) -> Option<PathBuf> {
+    let t = (name == winrust_common::live_wallpaper::PLAYER).then(|| st_dir().join(name))?;
+    (st_dir().join("rust-settings.exe").is_file() && !t.exists()).then_some(t)
+}
+
 /// A release may ship WinRust.exe alone (the plugins ride inside it). Once the auto-updater has put such a release in
 /// (version.txt is this copy's own version), this copy replaces installed plugins that differ from the ones it carries,
 /// once per version (plugins.txt). A plugin updated by hand afterwards (`update`, a dev build) is left alone.
@@ -297,10 +305,17 @@ fn from_self(work: &Path) -> Result<String, String> {
         let sha = sha256_hex(bytes);
         let (stale, unreadable) = stale_targets(name, &sha);
         errs.extend(unreadable);
+        let tmp = work.join(name);
+        if let Some(t) = missing_part(name) {
+            match fs::write(&tmp, bytes).map_err(|e| format!("{name}: {e}")).and_then(|_| put(&tmp, &t)) {
+                Ok(()) => done.push(*name),
+                Err(e) => errs.push(e),
+            }
+            continue;
+        }
         if stale.is_empty() {
             continue;
         }
-        let tmp = work.join(name);
         match fs::write(&tmp, bytes).map_err(|e| format!("{name}: {e}")).and_then(|_| swap_all(&tmp, &stale)) {
             Ok(()) => done.push(*name),
             Err(e) => errs.push(e),
@@ -610,5 +625,11 @@ mod tests {
     #[test]
     fn the_video_player_is_updated_where_the_installer_puts_it() {
         assert_eq!(targets("videoview.exe"), [vv_dir().join("videoview.exe")]);
+    }
+
+    #[test]
+    fn the_wallpaper_player_belongs_beside_settings_and_is_the_only_part_an_update_adds() {
+        assert_eq!(targets("rs-wallpaper.exe"), [st_dir().join("rs-wallpaper.exe")]);
+        assert!(PAYLOAD.iter().all(|(n, _)| *n == winrust_common::live_wallpaper::PLAYER || missing_part(n).is_none()));
     }
 }

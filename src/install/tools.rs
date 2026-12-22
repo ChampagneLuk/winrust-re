@@ -1,6 +1,6 @@
 //! winrust-disk, photoview, videoview, rust-settings, the old rs-term, debloat, purge: small stand-alone tools, one exe each in its own Program Files folder.
 use crate::*;
-use winrust_common::disk;
+use winrust_common::{disk, live_wallpaper::PLAYER};
 
 // ---------- winrust-disk, photoview, videoview, rs-term, debloat: small stand-alone tools, one exe each in its own Program Files folder ----------
 
@@ -78,7 +78,7 @@ pub(crate) fn wz_installed() -> bool {
 }
 
 pub(crate) fn st_install() -> Result<(), String> {
-    let r = tool_install("rust-settings.exe", &st_dir(), Some("WinRust Settings"));
+    let r = tool_install("rust-settings.exe", &st_dir(), Some("WinRust Settings")).and_then(|()| player_install());
     // replacing the exe ended the night-light helper (same exe), and the filter then went away for good at the next game or
     // sleep. Only while it is on: a helper started with the filter off puts neutral colours over a calibrated screen
     // (#797, after upstream v0.8.7). With the desktop user's token, not this elevated one.
@@ -92,7 +92,33 @@ pub(crate) fn st_install() -> Result<(), String> {
     r
 }
 
+/// The live wallpaper's player, beside Settings, which starts it. One that plays is asked to end (it puts the picture back), replaced, and started
+/// again with the desktop user's token.
+fn player_install() -> Result<(), String> {
+    with_payload(&[PLAYER], |d| {
+        let played = !winrust_common::proc::pids(PLAYER).is_empty();
+        player_stop();
+        let dst = st_dir().join(PLAYER);
+        put(&d.join(PLAYER), &dst)?;
+        if played && !winrust_common::launch::start_as_session_user(&format!("\"{}\"", dst.display())) {
+            let _ = Command::new(&dst).spawn(); // not elevated: this token is the user's
+        }
+        Ok(())
+    })
+}
+
+fn player_stop() {
+    winrust_common::live_wallpaper::stop_player(3000);
+    let _ = run("taskkill", &["/f", "/im", PLAYER]);
+}
+
 pub(crate) fn st_uninstall() -> Result<(), String> {
+    // the live wallpaper goes first: its player lies in the same folder
+    player_stop();
+    let _ = run("reg", &["delete", RUN_KEY, "/v", winrust_common::live_wallpaper::RUN_NAME, "/f"]);
+    if let Some(f) = winrust_common::live_wallpaper::file() {
+        let _ = fs::remove_file(f); // the choice only: the videos are the user's own files
+    }
     let removed = tool_remove("rust-settings.exe", &st_dir(), Some("WinRust Settings")); // also ends the night-light helper (same exe)
     // what the night-light switch left for the user: its autostart value and its setting
     let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WinRustNightLight", "/f"]);

@@ -13,12 +13,12 @@ use windows::{
     Win32::{
         Foundation::GENERIC_READ,
         Graphics::Imaging::{
-            CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+            CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
             WICDecodeMetadataCacheOnDemand, WICRect,
         },
         System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
     },
-    core::HSTRING,
+    core::{HSTRING, Interface},
 };
 use windows_sys::Win32::{System::Registry::HKEY_CURRENT_USER, UI::WindowsAndMessaging::*};
 
@@ -127,23 +127,56 @@ pub fn write_png(path: &std::path::Path, w: u32, h: u32, px: &[u32]) -> bool {
     go().is_some()
 }
 
-/// The picture at `path` cut to cover a `THUMB` box from its middle (WIC scales while it decodes).
-fn decode_thumb(path: &str) -> Option<Thumb> {
+/// The picture at `path`, a file of any sort (a wallpaper of the Workshop comes with somebody else's), cut to cover a box of `size` from its
+/// middle (WIC scales while it decodes). Of a video: the frame Windows shows for it in a folder.
+pub fn decode(path: &std::path::Path, size: (u32, u32)) -> Option<Thumb> {
     let f = factory()?;
+    if winrust_common::live_wallpaper::is_video(path) {
+        return cover(&f, &video_frame(&f, path, size.0.max(size.1) as i32)?, size);
+    }
+    if std::fs::metadata(path).ok()?.len() > 64 << 20 {
+        return None; // no picture: it would be read whole
+    }
     // SAFETY: WIC objects made and used on this thread.
     unsafe {
-        let dec = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
-        let frame = dec.GetFrame(0).ok()?;
+        let dec = f.CreateDecoderFromFilename(&HSTRING::from(path.as_os_str()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
+        cover(&f, &dec.GetFrame(0).ok()?.cast().ok()?, size)
+    }
+}
+
+/// The frame the shell has for the video at `path` (its own cache, or its thumbnail handler in another process).
+fn video_frame(f: &IWICImagingFactory, path: &std::path::Path, side: i32) -> Option<IWICBitmapSource> {
+    use windows::Win32::{
+        Foundation::SIZE,
+        Graphics::{
+            Gdi::{DeleteObject, HPALETTE},
+            Imaging::WICBitmapIgnoreAlpha,
+        },
+        UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY},
+    };
+    // SAFETY: COM objects made and used on this thread; WIC copies the bitmap, which is freed here.
+    unsafe {
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        let bmp = item.GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY).ok()?;
+        let b = f.CreateBitmapFromHBITMAP(bmp, HPALETTE::default(), WICBitmapIgnoreAlpha);
+        let _ = DeleteObject(bmp.into());
+        b.ok()?.cast().ok()
+    }
+}
+
+fn cover(f: &IWICImagingFactory, src: &IWICBitmapSource, (tw, th): (u32, u32)) -> Option<Thumb> {
+    // SAFETY: WIC objects made and used on this thread.
+    unsafe {
         let (mut iw, mut ih) = (0u32, 0u32);
-        frame.GetSize(&mut iw, &mut ih).ok()?;
-        if iw == 0 || ih == 0 {
+        src.GetSize(&mut iw, &mut ih).ok()?;
+        // a small file can say it is enormous, and a strip one pixel high would be scaled to one
+        if iw == 0 || ih == 0 || u64::from(iw) * u64::from(ih) > 200_000_000 || iw / ih > 50 || ih / iw > 50 {
             return None;
         }
-        let (tw, th) = THUMB;
         let k = (tw as f32 / iw as f32).max(th as f32 / ih as f32);
         let (sw, sh) = (((iw as f32 * k).ceil() as u32).max(tw), ((ih as f32 * k).ceil() as u32).max(th));
         let scaler = f.CreateBitmapScaler().ok()?;
-        scaler.Initialize(&frame, sw, sh, WICBitmapInterpolationModeFant).ok()?;
+        scaler.Initialize(src, sw, sh, WICBitmapInterpolationModeFant).ok()?;
         let conv = f.CreateFormatConverter().ok()?;
         conv.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
         let rect = WICRect { X: ((sw - tw) / 2) as i32, Y: ((sh - th) / 2) as i32, Width: tw as i32, Height: th as i32 };
@@ -256,7 +289,7 @@ pub fn prepare(done: Ping) {
         return;
     }
     std::thread::spawn(move || {
-        let t = decode_thumb(&p).map(Arc::new);
+        let t = decode(std::path::Path::new(&p), THUMB).map(Arc::new);
         if let Ok(mut c) = cache().lock() {
             c.retain(|k, _| !k.starts_with(&p)); // an older picture of the same file goes
             c.insert(key, t);
@@ -282,6 +315,7 @@ fn set_wallpaper(file: &str) -> bool {
 /// Picks tile `k` of `walls()`: a preset is drawn (once) and set; the user's own picture is set again (it is kept when a preset
 /// replaces it).
 pub fn select(k: usize, done: Note) {
+    crate::live::off(); // it would stay hidden behind a video, also the one that is set already
     let cur = current_path();
     let tile = picture_tile(cur.as_deref());
     if let Some((p, on)) = &tile {
@@ -336,6 +370,26 @@ mod tests {
         // 160 degrees points down and a little to the right: the top right is darker than the bottom left only by a little, both mid-way
         let mid = |p: u32| (p & 255) as i32;
         assert!((mid(px[39]) - mid(px[760])).abs() < 90, "the line is mostly vertical");
+    }
+
+    #[test]
+    fn a_picture_covers_its_box_and_what_is_no_picture_is_refused() {
+        let dir = std::env::temp_dir().join(format!("winrust-settings-decode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = |name: &str, w: u32, h: u32| {
+            let f = dir.join(name);
+            // the left half red, the right half blue
+            assert!(write_png(&f, w, h, &(0..w * h).map(|i| if i % w < w / 2 { 0xffff_0000 } else { 0xff00_00ff }).collect::<Vec<u32>>()));
+            f
+        };
+        let t = decode(&png("a.png", 200, 200), (64, 36)).unwrap();
+        assert_eq!((t.w, t.h, t.px.len()), (64, 36, 64 * 36));
+        assert_eq!((t.px[2], t.px[61]), (0xffff_0000, 0xff00_00ff));
+        assert!(decode(&png("strip.png", 4000, 2), (64, 36)).is_none(), "a strip would be scaled to a giant");
+        std::fs::write(dir.join("junk.jpg"), [1u8; 100]).unwrap();
+        std::fs::write(dir.join("junk.mp4"), [1u8; 100]).unwrap();
+        assert!(decode(&dir.join("junk.jpg"), (64, 36)).is_none() && decode(&dir.join("junk.mp4"), (64, 36)).is_none() && decode(&dir.join("none.png"), (64, 36)).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

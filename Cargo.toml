@@ -74,6 +74,7 @@ members = [
     "plugins/rs-diskmgmt",
     "plugins/rs-regedit",
     "plugins/rs-mmc",
+    "plugins/rs-wallpaper",
     "plugins/debloat",
     "plugins/purge",
     "plugins/rust-settings",

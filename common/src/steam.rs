@@ -109,15 +109,14 @@ pub fn libraries(root: &Path) -> Vec<PathBuf> {
         if p.is_dir() && seen.insert(key) { out.push(p); }
     };
     add(root.to_path_buf());
-    let doc = read(&root.join("steamapps").join("libraryfolders.vdf"));
-    if let Some(folders) = block(&doc, "libraryfolders") {
-        for (key, value) in folders {
-            if key.parse::<u32>().is_err() { continue; }
-            let path = match value { Value::Text(s) => Some(s.as_str()), Value::Block(v) => text(v, "path") };
-            if let Some(p) = path { add(PathBuf::from(p)); }
-        }
-    }
+    listed(root).into_iter().for_each(add);
     out
+}
+/// The library folders the list in `root` names, as they are written there: nothing is looked at yet.
+pub fn listed(root: &Path) -> Vec<PathBuf> {
+    let doc = read(&root.join("steamapps").join("libraryfolders.vdf"));
+    let folders = block(&doc, "libraryfolders").unwrap_or_default().iter().filter(|(key, _)| key.parse::<u32>().is_ok());
+    folders.filter_map(|(_, v)| match v { Value::Text(s) => Some(s.as_str()), Value::Block(v) => text(v, "path") }).map(PathBuf::from).collect()
 }
 /// Installed games from the registered Steam root.
 pub fn games() -> Vec<Game> { root().map_or_else(Vec::new, |r| games_in(&r)) }

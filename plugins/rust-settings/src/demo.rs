@@ -22,12 +22,12 @@ use crate::{
     pair::{Dialog, Fail, Left},
 };
 use windows_sys::core::GUID;
-use winrust_common::keys::{self, Act};
+use winrust_common::{keys::{self, Act}, live_wallpaper::Now};
 
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 124] = [
+pub const STATES: [&str; 142] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -40,7 +40,53 @@ pub const STATES: [&str; 124] = [
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
     "keys", "keys-rows", "keys-rows-end", "keys-record", "keys-refused", "keys-taken", "keys-reset-all", "keys-reset-taken", "keys-win-i", "keys-search", "keys-none",
     "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto", "display-night-limited",
+    "live-none", "live-videos", "live-plays", "live-second", "live-paused", "live-saver", "live-failed", "live-adding", "live-volume-list",
+    "live-we", "live-we-displays", "live-we-plays", "live-we-all", "live-we-starting", "live-we-silent", "live-we-reading", "live-we-empty", "live-we-long",
 ];
+
+/// The board's videos ("Your videos"), and what plays on its two displays.
+const MINE: [&str; 3] = ["Northern lights over the bay", "Slow waves", "Bloom macro 4K"];
+
+fn demo_live(names: &[&str], on: [Option<&str>; 2]) -> crate::live::State {
+    use crate::live::{Disp, State, Video};
+    let path = |n: &str| format!(r"C:\Users\Lime\Videos\WinRust Wallpapers\{n}.mp4");
+    State {
+        displays: vec![Disp { w: 2560, h: 1440, main: true }, Disp { w: 1920, h: 1080, main: false }],
+        own: names.iter().map(|n| Video { id: path(n), name: (*n).into(), kind: format!("{} \u{b7} mp4", t!("Видео", "Video", ja: "動画", pt: "Vídeo", zh: "视频")), pic: Some(path(n).into()) }).collect(),
+        now: on.iter().map(|o| o.map(|_| Now::Playing)).collect(),
+        on: on.iter().map(|o| o.map(path)).collect(),
+        ..State::default()
+    }
+}
+
+/// The same with Wallpaper Engine on the PC: the board's subscriptions (`long`: 28 more), by whose names `on` may say what plays.
+fn demo_engine(on: [Option<&str>; 2], long: bool) -> crate::live::State {
+    use crate::live::{Subs, Video};
+    let (scene, video, web) = (t!("Сцена", "Scene", ja: "シーン", pt: "Cena", zh: "场景"), t!("Видео", "Video", ja: "動画", pt: "Vídeo", zh: "视频"), t!("Веб", "Web"));
+    let id = |n: &str| format!(r"D:\SteamLibrary\steamapps\workshop\content\431960\{n}\project.json");
+    let one = |n: &str, kind: &str| Video { id: id(n), name: n.into(), kind: kind.into(), pic: Some(id(n).into()) };
+    let mut subs = vec![one("Rainy window, Kadıköy", scene), one("Mountain hut at dusk", video), one("Audio visualizer \u{b7} minimal bars", web), one("Koi pond with ripples that follow the pointer and change with the time of day", scene), one("Neon alley loop", video)];
+    if long {
+        let names = ["Forest path", "Night train", "Desert wind", "City from above", "Paper boats", "Deep field", "Tea steam"];
+        subs.extend((0..28).map(|i| one(&format!("{} {}", names[i % 7], i / 7 + 1), [scene, video, web][i % 3])));
+    }
+    let mut s = demo_live(&MINE, on);
+    for o in s.on.iter_mut().flatten() {
+        if let Some(v) = subs.iter().find(|v| o.ends_with(&format!(r"\{}.mp4", v.name))) {
+            o.clone_from(&v.id);
+        }
+    }
+    (s.engine, s.by_engine) = (Some(Subs::List(subs)), true);
+    s
+}
+
+/// A picture for a file of the demo: a gradient of its own, by its name.
+fn demo_picture((file, card): &crate::live::Want) -> Option<std::sync::Arc<crate::wall::Thumb>> {
+    const STOPS: [[(f32, u32); 3]; 4] = [[(0.0, 0x12263f), (0.6, 0x2f6f8f), (1.0, 0xb7e0d8)], [(0.0, 0x2b1531), (0.6, 0x8a3b62), (1.0, 0xf0b27a)], [(0.0, 0x0e1f17), (0.6, 0x2c6b4a), (1.0, 0xc9e6a1)], [(0.0, 0x1a1a22), (0.6, 0x4b4f63), (1.0, 0xc8cfe0)]];
+    let (w, h) = if *card { (464, 290) } else { (128, 72) };
+    let n = file.to_string_lossy().bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b.into()));
+    Some(std::sync::Arc::new(crate::wall::Thumb { w, h, px: crate::wall::gradient_pixels(w, h, &STOPS[n % 4]) }))
+}
 
 /// The mockup's Security page: everything on, five detections of eight shown, two of them in quarantine.
 fn demo_sec() -> crate::security::Sec {
@@ -111,6 +157,9 @@ struct State {
     wu_extra: WuExtra,
     walls: Vec<(String, Fill)>,
     wall: usize,
+    lw: crate::live::State,
+    /// Wallpaper Engine does not start.
+    lw_silent: bool,
     lang: winrust_common::Lang,
     /// The new pages: the entry each list is on, the gauges, the flags that are not one registry value, the apps.
     opts: std::collections::HashMap<String, usize>,
@@ -402,6 +451,8 @@ impl Demo {
                 ("Graphite".into(), Fill::Solid(0x2a2c33)),
             ],
             wall: 0,
+            lw: demo_live(&[], [None, None]),
+            lw_silent: false,
             lang: winrust_common::Lang::En,
             opts: [("Wheel", 1), ("Zone", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             gauges: [0.33, 0.70, 0.50, 0.80],
@@ -435,6 +486,16 @@ impl Demo {
     #[cfg(test)]
     pub fn set_levels(&self, levels: Vec<(audio::Src, f32)>) {
         self.with(|s| s.levels = levels);
+    }
+
+    /// The second display is gone.
+    #[cfg(test)]
+    pub fn unplug_second(&self) {
+        self.with(|s| {
+            s.lw.displays.truncate(1);
+            s.lw.on.truncate(1);
+            s.lw.now.truncate(1);
+        });
     }
 
     /// The person chose app `i` for a group of types on Windows' own page.
@@ -620,8 +681,41 @@ impl Demo {
             "excl-none" => s.excl = "# nothing yet\r\n".into(),
             // thirty-four rules: the page scrolls
             "excl-many" => s.excl = DEMO_EXCL.replace('\n', "\r\n") + &(1..=29).map(|i| format!("E:\\Projects\\client-{i:02}\\build\r\n")).collect::<String>(),
-            "menu-loading" => s.menu = None,
-            "menu-empty" => s.menu = Some(Vec::new()),
+            "live-none" => {
+                s.lw.displays.truncate(1);
+                (s.lw.on, s.lw.now) = (vec![None], vec![None]);
+            }
+            "live-videos" | "live-volume-list" => s.lw = demo_live(&MINE, [None, None]),
+            "live-plays" | "live-second" => s.lw = demo_live(&MINE, [Some(MINE[0]), Some(MINE[1])]),
+            "live-paused" | "live-saver" | "live-failed" => {
+                s.lw = demo_live(&MINE, [Some(MINE[0]), None]);
+                s.lw.now[0] = Some(match name {
+                    "live-paused" => Now::Window,
+                    "live-saver" => Now::Saver,
+                    _ => Now::Failed,
+                });
+            }
+            "live-we" | "live-we-silent" => (s.lw, s.lw_silent) = (demo_engine([None, None], false), name == "live-we-silent"),
+            "live-we-displays" => s.lw = demo_engine([Some("Mountain hut at dusk"), None], false),
+            "live-we-plays" | "live-we-all" => s.lw = demo_engine([Some("Mountain hut at dusk"), Some(MINE[1])], false),
+            "live-we-starting" => {
+                s.lw = demo_engine([None, None], false);
+                s.lw.starting = Some(r"D:\SteamLibrary\steamapps\workshop\content\431960\Rainy window, Kadıköy\project.json".into());
+            }
+            "live-we-reading" => {
+                s.lw = demo_engine([None, None], false);
+                s.lw.engine = Some(crate::live::Subs::Reading);
+            }
+            "live-we-empty" => {
+                s.lw = demo_engine([None, None], false);
+                s.lw.engine = Some(crate::live::Subs::List(Vec::new()));
+            }
+            "live-we-long" => s.lw = demo_engine([None, None], true),
+            "live-adding" => {
+                s.lw = demo_live(&MINE, [None, None]);
+                s.lw.adding = true;
+            }
+            "menu-loading" => s.menu = None,            "menu-empty" => s.menu = Some(Vec::new()),
             // "After hiding one" of the design: Dropbox is hidden too
             "menu-saved" => s.menu.iter_mut().flatten().filter(|e| e.name == "Dropbox").for_each(|e| e.on = false),
             "proxy-on" => {
@@ -653,6 +747,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
     crate::wupage::reset();
     crate::more::set_pv_tab(Cap::Mic); // and the Privacy page's tab is the design's first one
     crate::menupage::set_tab(menu::Target::File); // as is the Right-click menu page's
+    crate::live::pick(match name { "live-second" => 1, "live-we-all" => 2, _ => 0 }); // the live wallpapers' group acts on the first display
     let page = match name {
         "sound" | "sound-muted" => 1,
         "power" | "battery-charging" | "battery-on-battery" | "battery-low" | "battery-none" | "power-plans-many" => 2,
@@ -665,6 +760,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "defaults" | "defaults-lookup" | "defaults-none" => crate::DEFAULTS_PAGE,
         "notify" | "notify-open" | "notify-off" => crate::NOTIFY_PAGE,
         "personal" | "appearance-dark" | "appearance-light" | "personal-light" => crate::PERSONAL_PAGE,
+        n if n.starts_with("live-") => crate::PERSONAL_PAGE,
         "privacy" | "privacy-camera-off" | "privacy-location" => crate::PRIVACY_PAGE,
         n if n.starts_with("security") => crate::SECURITY_PAGE,
         n if n.starts_with("keys") => crate::KEYS_PAGE,
@@ -731,6 +827,9 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "bt-pair-cancelled" => s.pair_note = Some(("px".into(), Left::Cancelled)),
         "bt-pair-unsupported" => s.pair_note = Some(("jvc".into(), Left::Unsupported)),
         "bt-pair-row-failed" => s.pair_note = Some(("px".into(), Left::Failed(Fail::TimedOut))),
+        "live-volume-list" => s.demo_clicks.extend(s.flat_of(|l| l.key == "live-Volume").map(|f| crate::app::row_id(f, crate::app::P_CTL))),
+        "live-we-displays" => s.demo_clicks.push(crate::app::ID_FIRST_SELECT),
+        "live-we-silent" => s.demo_clicks.extend(s.flat_of(|l| l.key == "live-engine").map(|f| crate::app::row_id(f, crate::app::P_CTL))),
         "dropdown" => s.demo_clicks.push(crate::app::ID_FIRST_SELECT), // the Resolution line
         "apps-search" => s.demo_app_search("micro"),
         "apps-none" => s.demo_app_search("photoshop"),

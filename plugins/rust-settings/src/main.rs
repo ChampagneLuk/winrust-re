@@ -16,7 +16,8 @@
 // `page` is a name or an ms-settings: address; anything unknown opens the first page. Ctrl+Up/Down change the page, Ctrl+F searches.
 // A new resolution or refresh rate is temporary until confirmed: Enter keeps it, Esc or 15 s without a key goes back.
 // Safety: only documented Win32/WinRT calls (the one undocumented piece is the default-device switch of the sound panel, see audio.rs);
-// written are the HKCU values in `pages()`, the proxy values, the display mode and layout, the audio volume/mute/default device,
+// written are the HKCU values in `pages()`, the proxy values, the display mode and layout, the audio volume/mute/default device, the live
+// wallpapers' %APPDATA%\WinRust\wallpaper.txt, the player's value of the user's Run key and copies of added videos in Videos\WinRust Wallpapers,
 // Wi-Fi profiles through the WLAN API (a password typed here goes only into the profile Windows stores), the night-light setting; for the
 // Search page: the lines of %APPDATA%\WinRust\search-exclude.txt (the other lines stay); for the Shortcuts page: the lines of
 // %APPDATA%\WinRust\shortcuts.txt (while a line there waits for a combination, and only then, this window reads the keyboard with a hook); for the
@@ -53,6 +54,7 @@ mod folders;
 mod identify;
 mod keyrec;
 mod keyspage;
+mod live;
 mod look;
 mod menu;
 mod menupage;
@@ -106,6 +108,8 @@ pub enum Row {
     Flag(String, more::Flag),
     /// An extension of the right-click menu (its name, its CLSID, who decides): a click on the line or its switch hides or shows it.
     Ext(String, String, menu::Lock),
+    /// A video of the live wallpapers' list: a click plays it.
+    Video(Box<live::Item>),
     /// An action of the Shortcuts page (`opts`: its caps, `cur`: its combination, `on`: not the default).
     Key(String, winrust_common::keys::Act, keyspage::Look),
 }
@@ -118,6 +122,7 @@ impl Row {
             Row::Upd(u) => &u.upd.title,
             Row::Adapter(a, _) => &a.name,
             Row::Wifi(n, _) => &n.ssid,
+            Row::Video(i) => &i.v.name,
         }
     }
 }
@@ -171,6 +176,9 @@ pub enum Op {
     ExName,
     /// The Shortcuts page: whose Settings Win+I opens.
     WinI,
+    /// The live wallpapers: a value picked from a list, and the switch of the pause.
+    Live(live::Set),
+    LivePause,
 }
 
 /// The languages the drop-down offers, in the order it shows them.
@@ -228,6 +236,8 @@ pub enum Cmd {
     ExFolder,
     /// The Search page: the rule (as listed) is back in search.
     ExRemove(String),
+    /// The live wallpapers: Wallpaper Engine's own window.
+    LiveEngine,
 }
 
 pub const CONFIRM_SECS: u32 = 15;
@@ -331,7 +341,7 @@ impl Line {
                 l.val = value();
                 if is_seg(*op) || *op == Op::Night {
                     (l.opts, l.cur) = choices(*op).unwrap_or_default(); // Night: the step its slider stands on
-                } else if matches!(op, Op::Opt(_) | Op::Def(_) | Op::DefExt | Op::AppSort) {
+                } else if matches!(op, Op::Opt(_) | Op::Def(_) | Op::DefExt | Op::AppSort | Op::Live(_)) {
                     l.val = choices(*op).and_then(|(v, c)| c.and_then(|c| v.get(c).cloned())).unwrap_or_else(|| "?".into());
                 }
             }
@@ -345,7 +355,7 @@ impl Line {
             Row::Toggle { key, name, on_when, default, .. } => l.on = Some(is_on(os().reg_dword(key, name), *on_when, *default)),
             Row::Slider(_, src) => l.vol = os().audio_volume(*src),
             Row::Item(_, value, _) | Row::Info(_, value) => l.val = value.clone(),
-            Row::Adapter(..) | Row::Wifi(..) | Row::Ext(..) | Row::Key(..) => {}
+            Row::Adapter(..) | Row::Wifi(..) | Row::Ext(..) | Row::Key(..) | Row::Video(_) => {}
         }
         l
     }
@@ -408,6 +418,8 @@ pub enum Extra {
     Search(String),
     /// The Windows Update page's status card.
     WuCard(Box<wupage::WuCard>),
+    /// The live wallpapers' card: what plays, and its two buttons.
+    Live(Box<live::Card>),
     /// The Right-click menu page's card: what the page says and the picture of a menu.
     Menu(Box<menupage::MenuCard>),
 }
@@ -652,7 +664,7 @@ fn orient_names() -> [&'static str; 4] {
 
 /// Rows whose value is picked from a list (the others act on a click). Screen modes need a second screen.
 pub fn listed(op: Op) -> bool {
-    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::Screen | Op::Sleep | Op::OutDev | Op::InDev | Op::Night | Op::UiLang | Op::Opt(_) | Op::PvTab | Op::Def(_) | Op::DefExt | Op::AppSort | Op::WuTime | Op::ExDrive)
+    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::Screen | Op::Sleep | Op::OutDev | Op::InDev | Op::Night | Op::UiLang | Op::Opt(_) | Op::PvTab | Op::Def(_) | Op::DefExt | Op::AppSort | Op::WuTime | Op::ExDrive | Op::Live(_))
         || (matches!(op, Op::Topology) && os().display_connected() > 1)
 }
 
@@ -668,7 +680,7 @@ pub fn def_assoc(op: Op) -> Option<more::Assoc> {
 
 /// Rows drawn as a segmented control whenever they have a list (a click on a segment picks it).
 pub fn is_seg(op: Op) -> bool {
-    matches!(op, Op::Topology | Op::Plan | Op::PvTab | Op::Accent | Op::WinI) || matches!(op, Op::Opt(o) if o.segmented())
+    matches!(op, Op::Topology | Op::Plan | Op::PvTab | Op::Accent | Op::WinI | Op::Live(live::Set::Fit)) || matches!(op, Op::Opt(o) if o.segmented())
 }
 
 /// The values a list offers and the index of the current one. None when there is nothing to choose.
@@ -714,6 +726,7 @@ pub fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
             vec![t!("Параметры WinRust", "WinRust Settings", ja: "WinRust の設定", pt: "Configurações do WinRust", zh: "WinRust 设置").into(), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Configurações do Windows", zh: "Windows 设置").into()],
             Some(usize::from(keyspage::win_i_windows())),
         ),
+        Op::Live(s) => live::choices(s),
         Op::PvTab => (more::Cap::ALL.iter().map(|c| c.name().to_string()).collect(), more::Cap::ALL.iter().position(|&c| c == more::pv_tab())),
         Op::Plan => o.power_plans(),
         Op::Screen => o.power_timeouts(power::Timeout::Screen),
@@ -784,6 +797,11 @@ pub fn choose(op: Op, i: usize) -> Done {
             }
         }
         (Op::Accent, _) => o.accent_set(i),
+        (Op::Live(s), _) => {
+            if !live::choose(s, i) {
+                done = Done::Denied;
+            }
+        }
         (Op::WuTime, _) => {
             if let Some((h, m)) = WU_TIMES.get(i).and_then(|t| t.split_once(':')).and_then(|(h, m)| Some((h.parse().ok()?, m.parse().ok()?))) {
                 o.wu_schedule(wu::Sched::At(h, m));

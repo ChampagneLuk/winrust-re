@@ -250,7 +250,7 @@ fn the_microphone_list_shows_discord_once_and_names_the_webview_properly() {
 #[test]
 fn the_accent_swatches_reach_the_accent_and_show_the_current_one() {
     let (mut s, d) = win("personal");
-    let line = |s: &Settings| s.pg.groups[1].rows.iter().find(|l| l.key == "accent").map(|l| (l.opts.len(), l.cur)).unwrap();
+    let line = |s: &Settings| s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == "accent").map(|l| (l.opts.len(), l.cur)).unwrap();
     assert_eq!(line(&s), (winrust_common::style::Accent::ALL.len(), Some(0)), "the demo's accent is the first");
     press(&mut s, |l| matches!(&l.row, Row::Cycle(_, _, Op::Accent)), P_SEG + 3);
     assert_eq!(d.log(), vec!["accent_set 3"]);

@@ -103,6 +103,11 @@ impl Rig {
         self.gfx.paint(&mut self.surf, 1000, 744, |c| core.draw(c, t)).expect("a frame");
     }
 
+    /// What Tab goes through.
+    pub(super) fn focusable(&self) -> Vec<Id> {
+        self.core.hits().tab_order().collect()
+    }
+
     pub(super) fn centre(&self, id: Id) -> (f32, f32) {
         let r = self.core.hits().get(id).unwrap_or_else(|| panic!("item {id} was named")).r;
         (r.cx(), r.cy())

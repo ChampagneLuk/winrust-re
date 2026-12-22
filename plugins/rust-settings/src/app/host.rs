@@ -20,6 +20,10 @@ impl App for Settings {
     fn draw(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
         self.win = f.size;
         self.paint(c, f);
+        // the pictures of videos that came into view are made off this thread
+        if !self.live_want.is_empty() {
+            os().live_thumbs(std::mem::take(&mut self.live_want), ping());
+        }
     }
 
     fn start(&mut self, hwnd: isize) {
@@ -221,6 +225,8 @@ impl App for Settings {
                     self.run_cmd("", "", cmd, cx);
                 }
             }
+            ID_LIVE_ADD => os().live_add(self.hwnd, crate::live::target(&os().live_state()), ping(), note(), ping()),
+            ID_LIVE_OFF => self.live_play(None, cx),
             i if (ID_GACT..ID_GACT + 16).contains(&i) => self.group_act((i - ID_GACT) as usize, cx),
             i if (ID_MENU_TAB..ID_MENU_TAB + 4).contains(&i) => {
                 // only the picture changes: the list below is always whole
@@ -573,6 +579,9 @@ impl Settings {
             }
             if self.page == crate::NOTIFY_PAGE {
                 o.notify_count(ping());
+            }
+            if self.page == crate::PERSONAL_PAGE {
+                o.live_refresh(false, ping()); // a video put into the folder by hand, another wallpaper picked in Wallpaper Engine
             }
             if self.page == 0 {
                 o.brightness_read(ping()); // the keys of a laptop change it too

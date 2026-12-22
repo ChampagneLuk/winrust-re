@@ -628,7 +628,36 @@ impl Os for Demo {
         self.with(|s| s.wall = k.min(s.walls.len() - 1));
     }
     fn wall_prepare(&self, _done: Ping) {}
-    fn accent(&self) -> usize {
+    fn live_state(&self) -> crate::live::State {
+        self.with(|s| s.lw.clone())
+    }
+    fn live_refresh(&self, _opened: bool, _done: Ping) {}
+    fn live_open_engine(&self) -> bool {
+        self.note("live_open_engine");
+        !self.with(|s| s.lw_silent)
+    }
+    fn live_play(&self, on: Option<usize>, id: Option<&str>, _said: Note, _done: Ping) {
+        self.note(format!("live_play {on:?} {id:?}"));
+        self.with(|s| {
+            let to = id.map(str::to_string);
+            let now = id.map(|_| Now::Playing);
+            for i in (0..s.lw.on.len()).filter(|i| on.is_none_or(|o| o == *i)) {
+                (s.lw.on[i], s.lw.now[i]) = (to.clone(), now);
+            }
+        });
+    }
+    fn live_set(&self, l: winrust_common::live_wallpaper::Live) -> bool {
+        self.note(format!("live_set volume={} speed={} fit={} pause={}", l.volume, l.speed, l.fit, l.pause));
+        self.with(|s| s.lw.live = l);
+        true
+    }
+    fn live_add(&self, _owner: isize, on: Option<usize>, _started: Ping, _said: Note, _done: Ping) {
+        self.note(format!("live_add {on:?}"));
+    }
+    fn live_thumb(&self, w: &crate::live::Want) -> Result<Option<std::sync::Arc<crate::wall::Thumb>>, ()> {
+        Ok(demo_picture(w))
+    }
+    fn live_thumbs(&self, _want: Vec<crate::live::Want>, _done: Ping) {}    fn accent(&self) -> usize {
         self.with(|s| s.accent)
     }
     fn accent_set(&self, i: usize) {
