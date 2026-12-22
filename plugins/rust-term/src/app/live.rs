@@ -35,13 +35,11 @@ impl Probe for Machine {
             }
         }
         // the installer's own place, for a PowerShell 7 that registered nothing
-        let pf = std::env::var_os("ProgramFiles")?;
-        Some(Path::new(&pf).join("PowerShell").join("7").join(exe)).filter(|p| p.is_file())
+        Some(winrust_common::system::program_files().join("PowerShell").join("7").join(exe)).filter(|p| p.is_file())
     }
 
     fn system_dir(&self) -> PathBuf {
-        let root = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir")).unwrap_or_else(|| r"C:\Windows".into());
-        Path::new(&root).join("System32")
+        winrust_common::system::system32()
     }
 
     fn exists(&self, p: &Path) -> bool {

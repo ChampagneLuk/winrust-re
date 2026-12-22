@@ -61,7 +61,7 @@ pub fn wait_for_predecessor(args: &[String]) {
 }
 
 fn system32() -> String {
-    format!(r"{}\System32", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+    winrust_common::system::system32().display().to_string()
 }
 
 /// The real mmc with `args`, through the shell (mmc.exe is not redirected; rs-mmc stands in for the `.msc` files). True when it runs.

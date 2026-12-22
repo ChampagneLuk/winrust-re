@@ -382,7 +382,7 @@ impl Data {
         let titles = if self.ticks % 2 == 1 { Some(sys::window_titles()) } else { None };
 
         // ---- подозрительность ----
-        let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+        let windir = winrust_common::system::windows_dir().display().to_string();
         let windir_lc = windir.to_lowercase();
         let mut reasons: HashMap<u32, Vec<suspect::Reason>> = HashMap::new();
         for p in self.sys.processes().values() {

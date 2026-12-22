@@ -136,7 +136,7 @@ fn main() {
         println!("rs-mmc {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     let system32 = format!(r"{root}\System32");
     let mmc = format!(r"{system32}\mmc.exe");
     let mmc_line = with_mmc(args, &mmc);

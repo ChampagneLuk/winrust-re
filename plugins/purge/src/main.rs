@@ -112,7 +112,7 @@ fn onedrive_setup() -> Option<PathBuf> {
 }
 
 fn edge_setup() -> Option<PathBuf> {
-    let base = PathBuf::from(env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into())).join(r"Microsoft\Edge\Application");
+    let base = winrust_common::system::program_files_x86().join(r"Microsoft\Edge\Application");
     let mut vs: Vec<PathBuf> = fs::read_dir(base).ok()?.flatten().map(|e| e.path().join(r"Installer\setup.exe")).filter(|p| p.is_file()).collect();
     vs.sort();
     vs.pop()

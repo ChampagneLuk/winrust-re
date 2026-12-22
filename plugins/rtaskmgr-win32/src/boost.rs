@@ -103,7 +103,7 @@ pub fn take_done() -> Vec<String> {
 }
 
 fn program_files() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into()))
+    winrust_common::system::program_files()
 }
 
 fn program_data() -> PathBuf {
@@ -398,7 +398,7 @@ const IFEO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Exe
 
 /// Вместо процесса Windows запускает systray.exe: он ничего не показывает и сразу завершается.
 fn noop_debugger() -> String {
-    format!(r"{}\System32\systray.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+    format!(r"{}\System32\systray.exe", winrust_common::system::windows_dir().display().to_string())
 }
 
 use winrust_common::wide as w;

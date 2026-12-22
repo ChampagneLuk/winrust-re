@@ -186,7 +186,7 @@ fn launch() -> i32 {
         return 1;
     }
     let exe = dir.join("where-copy.exe");
-    let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let system = winrust_common::system::windows_dir();
     if std::fs::copy(system.join(r"System32\where.exe"), &exe).is_err() {
         return 1;
     }

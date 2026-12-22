@@ -117,7 +117,7 @@ fn class_title(guid: &GUID, cache: &mut HashMap<u128, String>) -> String {
 /// Where the system drive lies: the disks under it and every devnode from each up to the root, by instance ID. None when it could
 /// not be found out; the caller then guards more widely.
 fn system_path() -> Option<Vec<String>> {
-    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let drive = winrust_common::system::windows_dir().components().next()?.as_os_str().to_string_lossy().into_owned(); // "C:"
     let disks = disk_numbers(&format!(r"\\.\{drive}"))?;
     let mut ids = Vec::new();
     // SAFETY: an interface set of ours; every buffer is passed with its length; handles are closed once.

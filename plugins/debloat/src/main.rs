@@ -277,9 +277,7 @@ fn defender_paths() -> Vec<String> {
         v.push(la.join(r"Yarn\Cache"));
         v.push(la.join(r"pnpm\store"));
     }
-    if let Some(pf) = env::var_os("ProgramFiles").map(PathBuf::from) {
-        v.push(pf.join("Epic Games"));
-    }
+    v.push(winrust_common::system::program_files().join("Epic Games"));
     v.extend(steam_libraries());
     // SteamPath is stored with forward slashes and in lower case: one spelling per folder
     let mut seen = std::collections::HashSet::new();

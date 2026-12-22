@@ -133,7 +133,7 @@ unsafe fn ctx_act(a: Act) {
             relook();
         }
         // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH
-        Act::TaskManager => open(&wide(&format!(r"{}\System32\taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))),
+        Act::TaskManager => open(&wide(&winrust_common::system::tool_path("taskmgr").to_string_lossy())),
         Act::Terminal => open_terminal(None),
         Act::Disk => open_disk(),
         Act::Cleaner => open_cleaner(),
@@ -354,7 +354,7 @@ unsafe fn act(what: Do) {
         Do::Restart => power_click(POW_R), // asks first, like the bar's own button
         Do::Shutdown => power_click(POW_S),
         // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH
-        Do::TaskManager => open(&wide(&format!(r"{}\System32\taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))),
+        Do::TaskManager => open(&wide(&winrust_common::system::tool_path("taskmgr").to_string_lossy())),
         Do::Explorer => open(&wide("shell:MyComputerFolder")),
         Do::Nothing => {}
     }

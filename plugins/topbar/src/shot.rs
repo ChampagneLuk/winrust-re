@@ -106,7 +106,7 @@ pub(crate) fn edit_cfg() {
     if !file.is_file() || foreign(&file) {
         write(cfg_text());
     }
-    let notepad = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\notepad.exe");
+    let notepad = winrust_common::system::tool_path("notepad");
     // an argument list, not a command line: the file's path is one argument
     let _ = std::process::Command::new(notepad).arg(file).spawn();
 }

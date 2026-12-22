@@ -186,7 +186,7 @@ fn ask_text(q: String, gen_: u32) {
                 super::panel::refresh();
             }
         };
-        let rs = std::path::PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join(r"rs-search\rs.exe");
+        let rs = winrust_common::system::program_files().join(r"rs-search\rs.exe");
         let mut cmd = Command::new(&rs);
         // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: the user keeps working while it reads
         cmd.arg(&q).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000 | 0x0000_4000);
@@ -899,7 +899,7 @@ fn run_command(cmd: &str, admin: bool) {
             // not a program the system can start by itself (a script, a document): through `cmd /c start`, still as the user.
             // When neither can be given the user's token, nothing starts: never with the bar's own.
             if spawn_as_user(std::path::Path::new(&target), &argv).is_err() {
-                let cmd = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\cmd.exe");
+                let cmd = winrust_common::system::tool_path("cmd");
                 let line: Vec<String> = ["/c", "start", ""].into_iter().map(str::to_string).chain([target]).chain(argv).collect();
                 let _ = spawn_as_user(&cmd, &line);
             }

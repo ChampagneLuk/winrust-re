@@ -121,7 +121,7 @@ fn dir() -> PathBuf { std::env::current_exe().ok().and_then(|e| e.parent().map(|
 fn find_exe(name: &str) -> PathBuf {
     let own = dir().join(name);
     if own.exists() { return own; }
-    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into())).join("topbar").join(name)
+    winrust_common::system::program_files().join("topbar").join(name)
 }
 
 /// The bar's window exists and answers (see `proc::bar_responsive`): a hung bar has hidden the taskbar and does nothing, so

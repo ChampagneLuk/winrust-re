@@ -78,15 +78,14 @@ fn shell_path(id: &str) -> Option<String> {
     }
     let Some(rest) = id.strip_prefix('{') else { return Some(id.to_string()) };
     let (guid, tail) = rest.split_once("}\\")?;
-    let var = |n: &str| std::env::var(n).ok();
     let base = match guid.to_ascii_uppercase().as_str() {
-        "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E" => var("ProgramFiles(x86)").or_else(|| var("ProgramFiles")),
-        "6D809377-6AF0-444B-8957-A3773F02200E" => var("ProgramW6432").or_else(|| var("ProgramFiles")),
-        "F38BF404-1D43-42F2-9305-67DE0B28FC23" => var("windir"),
-        "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7" => var("windir").map(|w| format!(r"{w}\System32")),
-        _ => None,
-    }?;
-    Some(format!(r"{base}\{tail}"))
+        "7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E" => winrust_common::system::program_files_x86(),
+        "6D809377-6AF0-444B-8957-A3773F02200E" => winrust_common::system::program_files(),
+        "F38BF404-1D43-42F2-9305-67DE0B28FC23" => winrust_common::system::windows_dir(),
+        "1AC14E77-02E7-4E5D-B744-2EB1AE5198B7" => winrust_common::system::system32(),
+        _ => return None,
+    };
+    Some(format!(r"{}\{tail}", base.display()))
 }
 
 // ---- Store apps ----
@@ -449,7 +448,7 @@ mod tests {
 
     #[test]
     fn known_folder_ids_of_the_apps_folder_are_written_out() {
-        let pf = std::env::var("ProgramFiles(x86)").or_else(|_| std::env::var("ProgramFiles")).unwrap();
+        let pf = winrust_common::system::program_files_x86().display().to_string();
         assert_eq!(shell_path(r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\Foo\foo.exe"), Some(format!(r"{pf}\Foo\foo.exe")));
         assert_eq!(shell_path(r"{00000000-0000-0000-0000-000000000000}\Foo\foo.exe"), None);
         assert_eq!(shell_path(r"C:\a\b.exe"), Some(r"C:\a\b.exe".into()));

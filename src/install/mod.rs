@@ -151,7 +151,11 @@ pub(crate) fn with_payload<T>(need: &[&str], f: impl FnOnce(&Path) -> Result<T, 
 }
 
 pub(crate) fn program_files() -> PathBuf {
-    PathBuf::from(env::var("ProgramFiles").unwrap_or(r"C:\Program Files".into()))
+    #[cfg(test)]
+    if let Some(p) = env::var_os("WINRUST_TEST_PROGRAM_FILES") {
+        return p.into();
+    }
+    winrust_common::system::program_files()
 }
 
 // shortcut: Windows makes at most one restore point per 24 h and it needs System Protection on; failures are ignored.

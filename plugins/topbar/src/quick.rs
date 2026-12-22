@@ -452,7 +452,7 @@ static VPN: AtomicI8 = AtomicI8::new(-2);
 static VPN_BUSY: AtomicBool = AtomicBool::new(false);
 
 fn program_files(rel: &str) -> Option<std::path::PathBuf> {
-    let p = std::path::PathBuf::from(std::env::var_os("ProgramFiles")?).join(rel);
+    let p = winrust_common::system::program_files().join(rel);
     p.is_file().then_some(p)
 }
 
@@ -465,7 +465,7 @@ const MULLVAD_SERVICE: &str = "MullvadVPN";
 const MULLVAD_DAEMON: &str = "mullvad-daemon.exe";
 
 fn system32(exe: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(exe)
+    winrust_common::system::system32().join(exe)
 }
 
 /// Mullvad's window, for the tile's corner button (its service is started first when it is not up: the window waits for it).

@@ -280,8 +280,8 @@ unsafe fn check_update() {
 unsafe fn set_auto_update(on: bool) {
     // through the installer, which also writes the choice where a later install or update reads it (a bare schtasks /disable was
     // undone by the next install)
-    let exe = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"WinRust\WinRust.exe"));
-    let done = exe.is_some_and(|e| Command::new(e).args(["autoupdate", if on { "on" } else { "off" }]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success()));
+    let exe = winrust_common::system::program_files().join(r"WinRust\WinRust.exe");
+    let done = Command::new(exe).args(["autoupdate", if on { "on" } else { "off" }]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
     if done {
         AUTO.store(if on { 1 } else { 2 }, Relaxed);
     } else {

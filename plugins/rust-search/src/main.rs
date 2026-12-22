@@ -771,7 +771,7 @@ fn ps(script: &str) -> Result<String, String> {
 }
 
 fn install_dir() -> std::path::PathBuf {
-    std::path::Path::new(&env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into())).join("rs-search")
+    winrust_common::system::program_files().join("rs-search")
 }
 
 /// Registers and starts one boot task per drive. A drive whose task was disabled (Task Scheduler, `Disable-ScheduledTask`)
@@ -833,7 +833,7 @@ fn uninstall() -> Result<(), String> {
     ps(&format!("Get-ScheduledTask -TaskName '{TASK}*' -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-ScheduledTask -InputObject $_; Unregister-ScheduledTask -InputObject $_ -Confirm:$false }}; Start-Sleep 1"))?;
     let _ = std::fs::remove_dir_all(install_dir());
     // the service's saved indexes live in SYSTEM's profile
-    let _ = std::fs::remove_dir_all(PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\config\systemprofile\AppData\Local\rs-search"));
+    let _ = std::fs::remove_dir_all(winrust_common::system::windows_dir().join(r"System32\config\systemprofile\AppData\Local\rs-search"));
     println!("uninstalled");
     Ok(())
 }

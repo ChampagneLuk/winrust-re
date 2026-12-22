@@ -447,7 +447,7 @@ mod tests {
     /// else, not elevated, it is a plain start that runs and is waited for; elevated with no such parent it is an error.
     #[test]
     fn a_process_started_as_the_user_runs_with_normal_rights() {
-        let cmd = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
+        let cmd = crate::system::tool_path("cmd");
         let normal_parent = super::normal_parent().is_some();
         let started = super::spawn_as_user(&cmd, &["/c".into(), "ping -n 3 127.0.0.1 >nul".into()]);
         if super::elevated() && !normal_parent {
@@ -468,7 +468,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("winrust-kill-exe-{id}"));
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
-        let ping = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\PING.EXE");
+        let ping = crate::system::tool_path("ping");
         let mine = dir.join(format!("wr-kill-{id}.exe"));
         std::fs::copy(&ping, &mine).unwrap();
         let mut child = std::process::Command::new(&mine).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();

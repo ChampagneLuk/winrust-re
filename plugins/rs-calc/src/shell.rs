@@ -60,7 +60,7 @@ fn spawn_past_ifeo(exe: &str, args: &[String]) -> bool {
 
 /// Windows' own calculator, with the arguments it was asked for.
 pub fn windows_calculator(args: &[String]) -> bool {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     spawn_past_ifeo(&format!(r"{root}\System32\calc.exe"), args)
 }
 

@@ -66,9 +66,13 @@ pub(crate) fn protected(p: &str) -> bool {
     if !l.contains('\\') {
         return true; // "c:"
     }
-    let var = |k: &str| std::env::var(k).ok().map(|v| v.trim_end_matches('\\').to_lowercase());
-    let win = var("SystemRoot");
-    if win.as_ref().is_some_and(|w| l == *w || l.starts_with(&format!("{w}\\"))) {
+    let low = |v: &str| v.trim_end_matches('\\').to_lowercase();
+    let var = |k: &str| std::env::var(k).ok().map(|v| low(&v));
+    // Windows' own folders are asked of Windows: a changed variable must not lift their protection
+    let folder = |p: std::path::PathBuf| low(&p.to_string_lossy());
+    let win = folder(winrust_common::system::windows_dir());
+    let pf = folder(winrust_common::system::program_files());
+    if l == win || l.starts_with(&format!("{win}\\")) {
         return true;
     }
     let profile = var("USERPROFILE");
@@ -83,10 +87,10 @@ pub(crate) fn protected(p: &str) -> bool {
     if homes.iter().flatten().any(|h| l.strip_prefix(h.as_str()).and_then(|r| r.strip_prefix('\\')).is_some_and(|r| OWN.contains(&r))) {
         return true;
     }
-    if var("ProgramFiles").is_some_and(|p| l == format!("{p}\\windowsapps")) {
+    if l == format!("{pf}\\windowsapps") {
         return true;
     }
-    ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "OneDrive", "PUBLIC"].iter().filter_map(|k| var(k)).chain(profile).chain(users).any(|x| l == x)
+    ["ProgramData", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "OneDrive", "PUBLIC"].iter().filter_map(|k| var(k)).chain([pf, folder(winrust_common::system::program_files_x86())]).chain(profile).chain(users).any(|x| l == x)
 }
 
 // The menu is drawn inside the card (no system popup: that one is light-themed and its modal loop

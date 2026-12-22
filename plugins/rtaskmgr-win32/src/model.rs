@@ -562,7 +562,7 @@ pub fn exe_from_command(cmd: &str) -> Option<String> {
         let end = l.find(".exe").map(|i| i + 4).unwrap_or(c.len());
         c[..end].to_string()
     };
-    let path = path.replace("%windir%", &std::env::var("WINDIR").unwrap_or_default());
+    let path = path.replace("%windir%", &winrust_common::system::windows_dir().to_string_lossy());
     (!path.is_empty() && path.contains('\\')).then_some(path)
 }
 

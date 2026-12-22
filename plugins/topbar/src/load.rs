@@ -555,7 +555,7 @@ pub(crate) unsafe fn card_open(key: i32) {
 /// that page. Windows' own cannot be started this way (it wants the rights the shell gives it): it is opened as the bar's menu
 /// opens it, on the page it was left on.
 pub(crate) unsafe fn open_perf() {
-    let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\taskmgr.exe");
+    let exe = winrust_common::system::tool_path("taskmgr");
     if winrust_common::proc::spawn_as_user(&exe, &["/performance".to_string()]).is_err() {
         open(&wide(&exe.to_string_lossy()));
     }

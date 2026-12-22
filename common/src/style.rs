@@ -1479,7 +1479,7 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
 }
 
 fn font_file(name: &str) -> bool {
-    std::env::var_os("WINDIR").is_some_and(|w| PathBuf::from(w).join("Fonts").join(name).is_file())
+    crate::system::windows_dir().join("Fonts").join(name).is_file()
 }
 
 /// The proportional UI font: Windows 11's Segoe UI Variable where it is installed, else Segoe UI.

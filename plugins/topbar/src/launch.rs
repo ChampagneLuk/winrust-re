@@ -313,10 +313,8 @@ pub(crate) fn purge_installed() -> bool {
 }
 
 pub(crate) unsafe fn open_purge() {
-    if let Some(pf) = std::env::var_os("ProgramFiles") {
-        let exe = PathBuf::from(pf).join(r"purge\purge.exe");
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);
-    }
+    let exe = winrust_common::system::program_files().join(r"purge\purge.exe");
+    ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("--ask").as_ptr(), null(), SW_SHOWNORMAL);
 }
 
 /// WinRust's terminal, once the installer has put it in Program Files: the menus offer it only then (`winrust_common::terminal`).
@@ -326,7 +324,7 @@ pub(crate) fn terminal_exe() -> Option<PathBuf> {
 
 /// WinRust Disk, or the copy still installed under its old name until the next update moves it (`winrust_common::disk`).
 pub(crate) fn disk_exe() -> Option<PathBuf> {
-    winrust_common::disk::exe_in(&PathBuf::from(std::env::var_os("ProgramFiles")?))
+    winrust_common::disk::exe_in(&winrust_common::system::program_files())
 }
 
 /// Opens the terminal, in `dir` when one is given. The bar may run elevated: the terminal gets the user's normal token, and
@@ -358,8 +356,7 @@ pub(crate) fn desktop_dir() -> Option<PathBuf> {
 
 /// Starts the disk cleaner (rs-du, installed next to the task manager) elevated: it reads the raw volume.
 pub(crate) unsafe fn open_cleaner() {
-    let Some(pf) = std::env::var_os("ProgramFiles") else { return };
-    let exe = PathBuf::from(pf).join(r"rtaskmgr\rs-du.exe");
+    let exe = winrust_common::system::program_files().join(r"rtaskmgr\rs-du.exe");
     if exe.is_file() {
         ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("C: --clean --ask").as_ptr(), null(), SW_SHOWNORMAL);
     }

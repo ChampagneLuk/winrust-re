@@ -30,7 +30,7 @@ pub fn relaunch_as_admin() -> bool {
 /// Windows' own Disk Management: what runs when this PC cannot draw our window. mmc.exe is not redirected, so the shell starts it
 /// (and Windows asks for administrator rights where it wants them).
 pub fn start_windows_disk_management() -> bool {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     let mmc = format!(r"{root}\System32\mmc.exe");
     match winrust_common::ifeo::shell_start(&mmc, &format!("\"{root}\\System32\\diskmgmt.msc\"")) {
         Ok(h) => {
@@ -85,7 +85,7 @@ pub fn volume_of(path: &str) -> String {
 
 /// The volumes of the Windows folder and of this exe.
 pub fn windows_and_here() -> (String, String) {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let root = winrust_common::system::windows_dir().display().to_string();
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     (volume_of(&root), if exe.is_empty() { String::new() } else { volume_of(&exe) })
 }

@@ -250,8 +250,8 @@ mod tests {
         let pf = env::temp_dir().join(format!("winrust-wt-pf-{}", std::process::id()));
         let _ = fs::remove_dir_all(&pf);
         fs::create_dir_all(&pf).unwrap();
-        // SAFETY: this test is the only one that reads ProgramFiles while it runs (run it on its own, as above)
-        unsafe { env::set_var("ProgramFiles", &pf) };
+        // SAFETY: this test is the only one that reads the variable while it runs (run it on its own, as above)
+        unsafe { env::set_var("WINRUST_TEST_PROGRAM_FILES", &pf) };
         let tag = latest_tag().unwrap();
         install_release(&tag).unwrap();
         assert!(wt_installed() && installed_tag() == tag);

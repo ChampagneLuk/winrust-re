@@ -528,7 +528,7 @@ impl qp::Host for Live {
 
     fn mixer(&mut self, cx: &mut ui::panel::Cx) {
         // the mixer starts with the desktop user's token like any program (the bar may be elevated)
-        let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\SndVol.exe");
+        let exe = winrust_common::system::tool_path("SndVol");
         winrust_common::launch::program(&exe.to_string_lossy());
         cx.close();
     }
