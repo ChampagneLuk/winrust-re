@@ -153,6 +153,11 @@ fn extra_height(e: &Extra, vw: f32) -> f32 {
     }
 }
 
+/// How many lines the words of an empty group take (at 13 px, about 90 letters a line; a Chinese or Japanese one is as wide as two).
+fn empty_lines(s: &str) -> usize {
+    s.chars().map(|c| if c >= '\u{3000}' { 2 } else { 1 }).sum::<usize>().div_ceil(90).max(1)
+}
+
 /// The height of a line's own row.
 fn row_height(l: &Line) -> f32 {
     if let Some(h) = l.h {
@@ -308,7 +313,7 @@ impl Settings {
             });
             let empty_y = (!g.empty.is_empty()).then(|| {
                 let v = cy;
-                cy += 48.0;
+                cy += 32.0 + 16.0 * empty_lines(&g.empty) as f32;
                 v
             });
             let card_h = cy;
@@ -570,7 +575,9 @@ impl Settings {
                     paint_radar(c, f, Rect::new(card.x, card.y + ry, card.w, 58.0), ry > 0.0);
                 }
                 if let Some(ey) = gl.empty_y {
-                    c.text(&me.pg.groups[gi].empty, Rect::new(card.x + 16.0, card.y + ey + 16.0, card.w - 32.0, 16.0), BODY, T3, Align::Start);
+                    let words = &me.pg.groups[gi].empty;
+                    let n = empty_lines(words);
+                    c.text_wrapped(words, Rect::new(card.x + 16.0, card.y + ey + 16.0, card.w - 32.0, 16.0 * n as f32), BODY, T3, 16.0, n);
                 }
             });
         };
@@ -810,7 +817,7 @@ impl Settings {
                     let label = if armed { t!("Всё равно вернуть", "Restore anyway", ja: "それでも復元", pt: "Restaurar assim mesmo", zh: "仍要还原").into() } else { l.val.clone() };
                     v.push(RItem::Btns(vec![RBtn { label, kind: if armed { BKind::Danger } else { BKind::Quiet }, busy: false, dis: l.dis }]));
                 }
-                Cmd::Rename | Cmd::SetClock => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
+                Cmd::Rename | Cmd::SetClock | Cmd::LiveEngine => v.push(RItem::Btns(vec![RBtn { label: l.val.clone(), kind: BKind::Quiet, busy: false, dis: false }])),
                 Cmd::SyncTime => v.push(RItem::Btns(vec![RBtn { label: if self.syncing { t!("Синхронизация", "Syncing").into() } else { l.val.clone() }, kind: BKind::Quiet, busy: self.syncing, dis: self.syncing }])),
                 Cmd::NotifyMode(..) => {}
                 Cmd::CleanTemp => {

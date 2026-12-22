@@ -264,10 +264,12 @@ pub trait Os {
 
     // ---- live wallpapers
     fn live_state(&self) -> crate::live::State;
-    /// Reads the videos again off the window's thread; `done` says they are read.
-    fn live_refresh(&self, done: Ping);
-    /// Plays the video `id` on display `on` (None: all), or takes away what plays there. Err: why not.
-    fn live_play(&self, on: Option<usize>, id: Option<&str>) -> Result<(), String>;
+    /// Reads the videos again off the window's thread (`opened`: the subscriptions of Wallpaper Engine too); `done` says they are read.
+    fn live_refresh(&self, opened: bool, done: Ping);
+    /// Plays the video `id` on display `on` (None: all), or takes away what plays there; `said` has why not.
+    fn live_play(&self, on: Option<usize>, id: Option<&str>, said: Note, done: Ping);
+    /// Wallpaper Engine's own window. False when it could not be started.
+    fn live_open_engine(&self) -> bool;
     /// How the videos play. False when it could not be saved.
     fn live_set(&self, l: winrust_common::live_wallpaper::Live) -> bool;
     /// "Add video…": asks for a file, copies it (`started`), plays it on `on` (`done`), or says why not.
@@ -827,11 +829,14 @@ impl Os for Live {
     fn live_state(&self) -> crate::live::State {
         crate::live::state()
     }
-    fn live_refresh(&self, done: Ping) {
-        crate::live::refresh(done);
+    fn live_refresh(&self, opened: bool, done: Ping) {
+        crate::live::refresh(opened, done);
     }
-    fn live_play(&self, on: Option<usize>, id: Option<&str>) -> Result<(), String> {
-        crate::live::play(on, id)
+    fn live_play(&self, on: Option<usize>, id: Option<&str>, said: Note, done: Ping) {
+        crate::live::play(on, id, said, done);
+    }
+    fn live_open_engine(&self) -> bool {
+        crate::live::open_engine()
     }
     fn live_set(&self, l: winrust_common::live_wallpaper::Live) -> bool {
         crate::live::set(&l)

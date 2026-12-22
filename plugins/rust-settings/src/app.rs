@@ -444,7 +444,7 @@ impl Settings {
             crate::PRIVACY_PAGE => o.sec_read(ping()),
             crate::PERSONAL_PAGE => {
                 o.wall_prepare(ping());
-                o.live_refresh(ping());
+                o.live_refresh(true, ping());
             }
             BT_PAGE => o.bt_refresh(ping()),
             SEARCH_PAGE => o.search_probe(ping()),
@@ -631,9 +631,7 @@ impl Settings {
     /// Plays the video `id` on the display the live wallpapers' group acts on, or turns off what plays there.
     fn live_play(&mut self, id: Option<String>, cx: &mut Cx) {
         let o = os();
-        if let Err(e) = o.live_play(crate::live::target(&o.live_state()), id.as_deref()) {
-            self.say(e, cx);
-        }
+        o.live_play(crate::live::target(&o.live_state()), id.as_deref(), note(), ping());
         self.follow = Some(anim::now_ms() + FOLLOW_MS); // the player has something to say by then
         self.read_page();
         cx.invalidate();
@@ -787,6 +785,10 @@ impl Settings {
                         if !open {
                             self.fields.pc.set_text(&o.computer_name());
                         }
+                    }
+                    Cmd::LiveEngine => {
+                        let m = if o.live_open_engine() { t!("Открываем Wallpaper Engine…", "Opening Wallpaper Engine…", ja: "Wallpaper Engine を開いています…", pt: "Abrindo o Wallpaper Engine…", zh: "正在打开 Wallpaper Engine…").to_string() } else { crate::live::silent() };
+                        self.say(m, cx);
                     }
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
@@ -1191,6 +1193,7 @@ impl Settings {
             (Row::Item(_, _, cmd), P_CTL) if (!line.busy || matches!(cmd, Cmd::SecStop)) && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
             (Row::Key(_, act, _), p) if p >= P_CTL => Do::Key(*act, (p - P_CTL) as usize),
+            (Row::Video(_), P_BODY) if os().live_state().starting.is_some() => Do::Nothing, // Wallpaper Engine is still coming up for the last one
             // the one that plays here already: nothing to do (on "All displays" it may play on one of them only)
             (Row::Video(i), P_BODY) if i.on && crate::live::target(&os().live_state()).is_some() => Do::Nothing,
             (Row::Video(i), P_BODY) => Do::Play(i.v.id.clone()),
@@ -1415,7 +1418,7 @@ pub fn page_sig(pg: &Page) -> String {
                 s.push('i'); // a program's icon arrived
             }
             if let Row::Video(i) = &l.row {
-                let _ = write!(s, "|{}{}", i.on, i.elsewhere);
+                let _ = write!(s, "|{}{}{}", i.on, i.elsewhere, i.starting);
             }
             if let Row::Adapter(a, open) = &l.row {
                 let _ = write!(s, "|{}{open}", a.summary());

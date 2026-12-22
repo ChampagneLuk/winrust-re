@@ -105,7 +105,13 @@ impl Settings {
             c.icon(look::CHECK, (right - 8.0, r.cy()), 16.0, 2.4, acc(), 0.0);
             right -= 16.0 + 12.0;
         }
-        if !it.elsewhere.is_empty() {
+        if it.starting {
+            let text = t!("Запускаем Wallpaper Engine…", "Starting Wallpaper Engine…", ja: "Wallpaper Engine を起動しています…", pt: "Iniciando o Wallpaper Engine…", zh: "正在启动 Wallpaper Engine…");
+            let w = c.measure(text, SMALL).ceil();
+            c.text(text, Rect::new(right - w, r.y, w, r.h), SMALL, T2, Align::End);
+            spinner(c, f, (right - w - 8.0 - 6.5, r.cy()), 13.0, acc());
+            right -= w + 8.0 + 13.0 + 12.0;
+        } else if !it.elsewhere.is_empty() {
             let w = c.measure(&it.elsewhere, SMALL).ceil();
             c.text(&it.elsewhere, Rect::new(right - w, r.y, w, r.h), SMALL, T3, Align::End);
             right -= w + 12.0;

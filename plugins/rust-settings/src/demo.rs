@@ -27,7 +27,7 @@ use winrust_common::{keys::{self, Act}, live_wallpaper::Now};
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 133] = [
+pub const STATES: [&str; 142] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -41,6 +41,7 @@ pub const STATES: [&str; 133] = [
     "keys", "keys-rows", "keys-rows-end", "keys-record", "keys-refused", "keys-taken", "keys-reset-all", "keys-reset-taken", "keys-win-i", "keys-search", "keys-none",
     "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto", "display-night-limited",
     "live-none", "live-videos", "live-plays", "live-second", "live-paused", "live-saver", "live-failed", "live-adding", "live-volume-list",
+    "live-we", "live-we-displays", "live-we-plays", "live-we-all", "live-we-starting", "live-we-silent", "live-we-reading", "live-we-empty", "live-we-long",
 ];
 
 /// The board's videos ("Your videos"), and what plays on its two displays.
@@ -56,6 +57,27 @@ fn demo_live(names: &[&str], on: [Option<&str>; 2]) -> crate::live::State {
         on: on.iter().map(|o| o.map(path)).collect(),
         ..State::default()
     }
+}
+
+/// The same with Wallpaper Engine on the PC: the board's subscriptions (`long`: 28 more), by whose names `on` may say what plays.
+fn demo_engine(on: [Option<&str>; 2], long: bool) -> crate::live::State {
+    use crate::live::{Subs, Video};
+    let (scene, video, web) = (t!("Сцена", "Scene", ja: "シーン", pt: "Cena", zh: "场景"), t!("Видео", "Video", ja: "動画", pt: "Vídeo", zh: "视频"), t!("Веб", "Web"));
+    let id = |n: &str| format!(r"D:\SteamLibrary\steamapps\workshop\content\431960\{n}\project.json");
+    let one = |n: &str, kind: &str| Video { id: id(n), name: n.into(), kind: kind.into(), pic: Some(id(n).into()) };
+    let mut subs = vec![one("Rainy window, Kadıköy", scene), one("Mountain hut at dusk", video), one("Audio visualizer \u{b7} minimal bars", web), one("Koi pond with ripples that follow the pointer and change with the time of day", scene), one("Neon alley loop", video)];
+    if long {
+        let names = ["Forest path", "Night train", "Desert wind", "City from above", "Paper boats", "Deep field", "Tea steam"];
+        subs.extend((0..28).map(|i| one(&format!("{} {}", names[i % 7], i / 7 + 1), [scene, video, web][i % 3])));
+    }
+    let mut s = demo_live(&MINE, on);
+    for o in s.on.iter_mut().flatten() {
+        if let Some(v) = subs.iter().find(|v| o.ends_with(&format!(r"\{}.mp4", v.name))) {
+            o.clone_from(&v.id);
+        }
+    }
+    (s.engine, s.by_engine) = (Some(Subs::List(subs)), true);
+    s
 }
 
 /// A picture for a file of the demo: a gradient of its own, by its name.
@@ -136,6 +158,8 @@ struct State {
     walls: Vec<(String, Fill)>,
     wall: usize,
     lw: crate::live::State,
+    /// Wallpaper Engine does not start.
+    lw_silent: bool,
     lang: winrust_common::Lang,
     /// The new pages: the entry each list is on, the gauges, the flags that are not one registry value, the apps.
     opts: std::collections::HashMap<String, usize>,
@@ -428,6 +452,7 @@ impl Demo {
             ],
             wall: 0,
             lw: demo_live(&[], [None, None]),
+            lw_silent: false,
             lang: winrust_common::Lang::En,
             opts: [("Wheel", 1), ("Zone", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             gauges: [0.33, 0.70, 0.50, 0.80],
@@ -670,6 +695,22 @@ impl Demo {
                     _ => Now::Failed,
                 });
             }
+            "live-we" | "live-we-silent" => (s.lw, s.lw_silent) = (demo_engine([None, None], false), name == "live-we-silent"),
+            "live-we-displays" => s.lw = demo_engine([Some("Mountain hut at dusk"), None], false),
+            "live-we-plays" | "live-we-all" => s.lw = demo_engine([Some("Mountain hut at dusk"), Some(MINE[1])], false),
+            "live-we-starting" => {
+                s.lw = demo_engine([None, None], false);
+                s.lw.starting = Some(r"D:\SteamLibrary\steamapps\workshop\content\431960\Rainy window, Kadıköy\project.json".into());
+            }
+            "live-we-reading" => {
+                s.lw = demo_engine([None, None], false);
+                s.lw.engine = Some(crate::live::Subs::Reading);
+            }
+            "live-we-empty" => {
+                s.lw = demo_engine([None, None], false);
+                s.lw.engine = Some(crate::live::Subs::List(Vec::new()));
+            }
+            "live-we-long" => s.lw = demo_engine([None, None], true),
             "live-adding" => {
                 s.lw = demo_live(&MINE, [None, None]);
                 s.lw.adding = true;
@@ -706,7 +747,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
     crate::wupage::reset();
     crate::more::set_pv_tab(Cap::Mic); // and the Privacy page's tab is the design's first one
     crate::menupage::set_tab(menu::Target::File); // as is the Right-click menu page's
-    crate::live::pick(usize::from(name == "live-second")); // the live wallpapers' group acts on the first display
+    crate::live::pick(match name { "live-second" => 1, "live-we-all" => 2, _ => 0 }); // the live wallpapers' group acts on the first display
     let page = match name {
         "sound" | "sound-muted" => 1,
         "power" | "battery-charging" | "battery-on-battery" | "battery-low" | "battery-none" | "power-plans-many" => 2,
@@ -787,6 +828,8 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         "bt-pair-unsupported" => s.pair_note = Some(("jvc".into(), Left::Unsupported)),
         "bt-pair-row-failed" => s.pair_note = Some(("px".into(), Left::Failed(Fail::TimedOut))),
         "live-volume-list" => s.demo_clicks.extend(s.flat_of(|l| l.key == "live-Volume").map(|f| crate::app::row_id(f, crate::app::P_CTL))),
+        "live-we-displays" => s.demo_clicks.push(crate::app::ID_FIRST_SELECT),
+        "live-we-silent" => s.demo_clicks.extend(s.flat_of(|l| l.key == "live-engine").map(|f| crate::app::row_id(f, crate::app::P_CTL))),
         "dropdown" => s.demo_clicks.push(crate::app::ID_FIRST_SELECT), // the Resolution line
         "apps-search" => s.demo_app_search("micro"),
         "apps-none" => s.demo_app_search("photoshop"),

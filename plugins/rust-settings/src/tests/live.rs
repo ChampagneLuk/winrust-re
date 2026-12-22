@@ -110,3 +110,47 @@ fn drawn_for_real_the_cards_buttons_and_the_lines_take_clicks_and_the_focus() {
     let line = row_id(5, P_BODY); // after the five settings of the group
     assert!(hits.contains(&ID_LIVE_ADD) && hits.contains(&line), "{hits:?}");
 }
+
+#[test]
+fn with_wallpaper_engine_it_plays_everything_and_has_the_settings_of_how() {
+    let (mut s, d) = win("live-we");
+    for key in ["live-Fit", "live-Volume", "live-Speed", "live-pause"] {
+        assert!(s.flat_of(|l| l.key == key).is_none(), "{key} is set in the program itself");
+    }
+    assert_eq!(list(&s).len(), 3 + 5, "the user's videos, then the subscriptions");
+    assert!(s.pg.groups[1].note.is_empty(), "nothing plays");
+    press(&mut s, |l| l.key == "live-engine", P_CTL);
+    press(&mut s, named("Neon alley loop"), P_BODY);
+    press(&mut s, named("Slow waves"), P_BODY);
+    assert_eq!(d.log(), vec!["live_open_engine", r#"live_play Some(0) Some("D:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\Neon alley loop\\project.json")"#, r#"live_play Some(0) Some("C:\\Users\\Lime\\Videos\\WinRust Wallpapers\\Slow waves.mp4")"#]);
+    assert!(s.pg.groups[1].note.contains("Wallpaper Engine"));
+    // on all displays every wallpaper that is on one of them is marked
+    let (s, _d) = win("live-we-all");
+    assert_eq!(list(&s).iter().filter(|v| v.1).map(|v| v.0.as_str()).collect::<Vec<_>>(), ["Slow waves", "Mountain hut at dusk"]);
+}
+
+#[test]
+fn while_wallpaper_engine_starts_another_click_waits_and_one_that_does_not_start_is_told_of() {
+    let (mut s, d) = win("live-we-starting");
+    let starting = |s: &Settings| s.pg.groups.iter().flat_map(|g| &g.rows).filter(|l| matches!(&l.row, Row::Video(i) if i.starting)).count();
+    assert_eq!(starting(&s), 1);
+    press(&mut s, named("Neon alley loop"), P_BODY);
+    assert!(d.log().is_empty());
+    let (mut s, _d) = win("live-we-silent");
+    let cx = press(&mut s, |l| l.key == "live-engine", P_CTL);
+    assert_eq!(toasts(&cx), vec![crate::live::silent()]);
+}
+
+#[test]
+fn a_pc_without_wallpaper_engine_does_not_hear_of_it() {
+    for state in ["live-none", "live-videos", "live-plays"] {
+        let (s, _d) = win(state);
+        assert!(s.pg.groups.iter().all(|g| !g.title.contains("Engine") && !g.note.contains("Engine") && g.rows.iter().all(|l| l.key != "live-engine")), "{state}");
+    }
+    // it is there and its list is being read, or there is nothing in it: the words stand in its section
+    for state in ["live-we-reading", "live-we-empty"] {
+        let (s, _d) = win(state);
+        let g = s.pg.groups.iter().find(|g| g.title == "Wallpaper Engine").unwrap();
+        assert!(g.rows.is_empty() && !g.empty.is_empty(), "{state}");
+    }
+}

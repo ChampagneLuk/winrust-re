@@ -236,6 +236,8 @@ pub enum Cmd {
     ExFolder,
     /// The Search page: the rule (as listed) is back in search.
     ExRemove(String),
+    /// The live wallpapers: Wallpaper Engine's own window.
+    LiveEngine,
 }
 
 pub const CONFIRM_SECS: u32 = 15;

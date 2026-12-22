@@ -4,6 +4,9 @@
 //!
 //! The first half is the page, made of a [`State`] that comes through `os()` (so the renders and the tests have their own); the second is the
 //! real system. Folders and pictures are read on worker threads.
+//!
+//! With Wallpaper Engine on the PC it plays everything instead (engine.rs), and has the settings of how: the rows for them are gone, and its
+//! subscriptions are a second list.
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -17,13 +20,15 @@ use std::{
 use winrust_common::live_wallpaper::{self, EXTS, Live, Now};
 
 use crate::{
-    Extra, Fill, Group, Line, Op, Row,
+    Cmd, Extra, Fill, Group, Line, Op, Row,
     os::{Note, Ping, os},
     sys,
     wall::{self, Thumb},
 };
 
-/// A video of the list. `id` is its path.
+mod engine;
+
+/// A video of the list. `id` is its path (a wallpaper of Wallpaper Engine's: of its project.json).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Video {
     pub id: String,
@@ -51,6 +56,28 @@ pub struct State {
     pub now: Vec<Option<Now>>,
     /// A video is being copied into the folder.
     pub adding: bool,
+    /// The subscriptions of Wallpaper Engine; None: it is not installed.
+    pub engine: Option<Subs>,
+    /// Wallpaper Engine shows what `on` says (else rs-wallpaper does).
+    pub by_engine: bool,
+    /// What Wallpaper Engine shows and neither list has (its own examples, a folder of the user's).
+    pub others: Vec<Video>,
+    /// Wallpaper Engine is being started to play this.
+    pub starting: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Subs {
+    Reading,
+    List(Vec<Video>),
+}
+
+impl State {
+    /// Every video there is to pick.
+    fn all(&self) -> impl Iterator<Item = &Video> {
+        let subs = if let Some(Subs::List(v)) = &self.engine { v.as_slice() } else { &[] };
+        self.own.iter().chain(subs)
+    }
 }
 
 /// A setting of the group.
@@ -162,6 +189,8 @@ pub struct Item {
     pub on: bool,
     /// The displays that show it when the one picked does not ("Display 2").
     pub elsewhere: String,
+    /// Wallpaper Engine is being started for it.
+    pub starting: bool,
 }
 
 fn pause_text(n: Now) -> &'static str {
@@ -189,7 +218,7 @@ pub fn rows() -> Vec<Group> {
         None => st.on.iter().flatten().next(),
     };
     // a video whose file is gone from the folder still plays, or is what the file asks for: named after the file
-    let cur = cur.map(|id| st.own.iter().find(|v| same(&v.id, id)).cloned().unwrap_or_else(|| video(Path::new(id))));
+    let cur = cur.map(|id| st.all().chain(&st.others).find(|v| same(&v.id, id)).cloned().unwrap_or_else(|| video(Path::new(id))));
     let now = cur.as_ref().and_then(|c| st.on.iter().zip(&st.now).enumerate().find(|(i, (on, _))| pick.is_none_or(|p| p == *i) && on.as_ref().is_some_and(|o| same(o, &c.id))).and_then(|(_, (_, n))| *n));
     let place = match pick {
         None => t!("на всех экранах", "on all displays", ja: "すべてのディスプレイ", pt: "em todas as telas", zh: "所有显示器").to_string(),
@@ -198,7 +227,7 @@ pub fn rows() -> Vec<Group> {
     let (title, sub) = match &cur {
         Some(v) if now == Some(Now::Failed) => (v.name.clone(), t!("Windows не может воспроизвести этот файл: на экране обычная картинка", "Windows cannot play this file: the display shows its picture", ja: "Windows はこのファイルを再生できません。ディスプレイには画像が表示されています", pt: "O Windows não consegue reproduzir este arquivo: a tela mostra a imagem", zh: "Windows 无法播放此文件：显示器显示的是图片").into()),
         Some(v) => (v.name.clone(), format!("{} \u{b7} {place}", v.kind)),
-        None if st.own.is_empty() => (
+        None if st.all().next().is_none() => (
             t!("Видео за значками рабочего стола", "Video behind the desktop icons", ja: "デスクトップ アイコンの後ろの動画", pt: "Vídeo atrás dos ícones da área de trabalho", zh: "桌面图标后面的视频").into(),
             t!("Добавьте файл mp4, m4v, mov или wmv. Он идёт по кругу без звука и встаёт на паузу под развёрнутым окном", "Add an mp4, m4v, mov or wmv file. It loops silently and pauses under a maximized window", ja: "mp4、m4v、mov、wmv ファイルを追加してください。音を出さずに繰り返し再生され、最大化したウィンドウの下では一時停止します", pt: "Adicione um arquivo mp4, m4v, mov ou wmv. Ele se repete sem som e pausa sob uma janela maximizada", zh: "添加 mp4、m4v、mov 或 wmv 文件。它会静音循环播放，并在最大化的窗口下暂停").into(),
         ),
@@ -214,22 +243,35 @@ pub fn rows() -> Vec<Group> {
     let card = Card { pic: cur.as_ref().and_then(|v| v.pic.clone()), still, title, sub, pause: now.map_or("", pause_text).into(), off: cur.is_some(), adding: st.adding };
 
     let mut rows = Vec::new();
-    if !st.own.is_empty() {
-        let row = |label: &str, s: Set| Line::new(Row::Cycle(label.into(), String::new, Op::Live(s))).key(format!("live-{s:?}"));
-        if !one {
-            rows.push(row(display_word(), Set::Screen));
-        }
+    let row = |label: &str, s: Set| Line::new(Row::Cycle(label.into(), String::new, Op::Live(s))).key(format!("live-{s:?}"));
+    if !one && st.all().next().is_some() {
+        rows.push(row(display_word(), Set::Screen));
+    }
+    if st.engine.is_some() {
+        let open = t!("Открыть Wallpaper Engine", "Open Wallpaper Engine", ja: "Wallpaper Engine を開く", pt: "Abrir o Wallpaper Engine", zh: "打开 Wallpaper Engine");
+        rows.push(Line::new(Row::Item(t!("Громкость, скорость и размер", "Volume, speed and size", ja: "音量、速度、サイズ", pt: "Volume, velocidade e tamanho", zh: "音量、速度和大小").into(), open.into(), Cmd::LiveEngine)).key("live-engine").subtitle(t!("Настраиваются в самом Wallpaper Engine", "Set in Wallpaper Engine itself", ja: "Wallpaper Engine 側で設定します", pt: "Definidos no próprio Wallpaper Engine", zh: "在 Wallpaper Engine 中设置")));
+    } else if !st.own.is_empty() {
         rows.push(row(t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小"), Set::Fit));
         rows.push(row(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量"), Set::Volume));
         rows.push(row(t!("Скорость", "Speed", ja: "速度", pt: "Velocidade", zh: "速度"), Set::Speed));
         rows.push(Line::new(Row::Switch(t!("Пауза в играх и полноэкранных приложениях", "Pause in games and full-screen apps", ja: "ゲームと全画面アプリでは一時停止", pt: "Pausar em jogos e apps em tela cheia", zh: "在游戏和全屏应用中暂停").into(), pause_on, Op::LivePause)).key("live-pause"));
     }
     let plays = st.on.iter().zip(&st.now).any(|(on, now)| on.is_some() && now.is_some_and(|n| n != Now::Failed));
-    let note = if plays { t!("Играет WinRust", "WinRust is playing", ja: "WinRust が再生中", pt: "O WinRust está reproduzindo", zh: "WinRust 正在播放") } else { "" };
+    let note = match (plays, st.by_engine) {
+        (false, _) => "",
+        (true, true) => t!("Играет Wallpaper Engine", "Wallpaper Engine is playing", ja: "Wallpaper Engine が再生中", pt: "O Wallpaper Engine está reproduzindo", zh: "Wallpaper Engine 正在播放"),
+        (true, false) => t!("Играет WinRust", "WinRust is playing", ja: "WinRust が再生中", pt: "O WinRust está reproduzindo", zh: "WinRust 正在播放"),
+    };
     let mut gs = vec![Group::new(t!("Живые обои", "Live wallpapers", ja: "ライブ壁紙", pt: "Planos de fundo animados", zh: "动态壁纸")).note(note).extra(Extra::Live(Box::new(card))).rows(rows)];
     if !st.own.is_empty() {
         gs.push(Group::new(t!("Ваши видео", "Your videos", ja: "自分の動画", pt: "Seus vídeos", zh: "你的视频")).note(st.own.len().to_string()).rows(lines(&st, &st.own)));
     }
+    let g = Group::new("Wallpaper Engine");
+    gs.extend(st.engine.as_ref().map(|subs| match subs {
+        Subs::Reading => g.empty(t!("Ищем обои Wallpaper Engine…", "Looking for Wallpaper Engine wallpapers…", ja: "Wallpaper Engine の壁紙を探しています…", pt: "Procurando papéis de parede do Wallpaper Engine…", zh: "正在查找 Wallpaper Engine 壁纸…")),
+        Subs::List(v) if v.is_empty() => g.empty(t!("Здесь пока пусто. Подпишитесь на обои в Мастерской Steam, и они появятся в этом списке", "Nothing here yet. Subscribe to wallpapers in the Steam Workshop and they show up in this list", ja: "まだ何もありません。Steam ワークショップで壁紙をサブスクライブすると、この一覧に表示されます", pt: "Nada aqui ainda. Assine papéis de parede na Oficina Steam e eles aparecem nesta lista", zh: "这里还没有内容。在 Steam 创意工坊订阅壁纸后，它们会显示在此列表中")),
+        Subs::List(v) => g.note(tf!("подписок: {}", "{} subscribed", ja: "{} 件をサブスクライブ中", pt: "{} assinados", zh: "已订阅 {} 个", v.len())).rows(lines(&st, v)),
+    }));
     gs
 }
 
@@ -240,7 +282,8 @@ fn lines(st: &State, all: &[Video]) -> Vec<Line> {
             let at: Vec<usize> = st.on.iter().enumerate().filter(|(_, o)| o.as_ref().is_some_and(|o| same(o, &v.id))).map(|(i, _)| i).collect();
             let on = target(st).map_or(!at.is_empty(), |i| at.contains(&i));
             let elsewhere = if on { String::new() } else { at.iter().map(|i| format!("{} {}", display_word(), i + 1)).collect::<Vec<_>>().join(", ") };
-            let mut l = Line::new(Row::Video(Box::new(Item { v: v.clone(), on, elsewhere }))).key(format!("live:{}", v.id)).subtitle(v.kind.clone());
+            let starting = st.starting.as_ref().is_some_and(|s| same(s, &v.id));
+            let mut l = Line::new(Row::Video(Box::new(Item { v: v.clone(), on, elsewhere, starting }))).key(format!("live:{}", v.id)).subtitle(v.kind.clone());
             l.h = Some(56.0);
             l
         })
@@ -303,16 +346,25 @@ pub fn thumbs(want: Vec<Want>, done: Ping) {
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-/// What the worker read last.
-#[derive(Default)]
+/// What the workers read and do.
 struct Seen {
     own: Vec<Video>,
+    /// Wallpaper Engine's program, and its subscriptions once they have been read.
+    engine: Option<PathBuf>,
+    subs: Option<Vec<Video>>,
+    /// What it shows on each of its displays.
+    shows: Vec<Option<Video>>,
+    starting: Option<String>,
 }
 
-static SEEN: Mutex<Seen> = Mutex::new(Seen { own: Vec::new() });
+static SEEN: Mutex<Seen> = Mutex::new(Seen { own: Vec::new(), engine: None, subs: None, shows: Vec::new(), starting: None });
 static READING: AtomicBool = AtomicBool::new(false);
 static ADDING: AtomicBool = AtomicBool::new(false);
 
+/// `f` on what the workers know.
+fn seen<R>(f: impl FnOnce(&mut Seen) -> R) -> R {
+    f(&mut SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
 /// `Videos\WinRust Wallpapers`, wherever the user keeps Videos.
 fn own_dir() -> Option<PathBuf> {
     use windows::Win32::{
@@ -339,32 +391,58 @@ fn own(dir: &Path) -> Vec<Video> {
 pub fn state() -> State {
     let displays = live_wallpaper::displays();
     let live = Live::load();
-    let says = live_wallpaper::status().unwrap_or_default();
-    State {
-        on: displays.iter().map(|d| live.video_for(&d.key).map(str::to_string)).collect(),
-        now: displays.iter().map(|d| says.iter().find(|s| s.0 == d.key).map(|s| s.1)).collect(),
-        displays: displays.iter().map(|d| Disp { w: d.rect.2 - d.rect.0, h: d.rect.3 - d.rect.1, main: d.primary }).collect(),
-        own: SEEN.lock().map(|s| s.own.clone()).unwrap_or_default(),
-        live,
-        adding: ADDING.load(Relaxed),
-    }
+    seen(|s| {
+        let mut st = State {
+            displays: displays.iter().map(|d| Disp { w: d.rect.2 - d.rect.0, h: d.rect.3 - d.rect.1, main: d.primary }).collect(),
+            own: s.own.clone(),
+            engine: s.engine.as_ref().map(|_| s.subs.clone().map_or(Subs::Reading, Subs::List)),
+            starting: s.starting.clone(),
+            adding: ADDING.load(Relaxed),
+            ..State::default()
+        };
+        // our player may still play what was chosen before Wallpaper Engine was installed
+        if s.engine.is_some() && !live.active() {
+            let on: Vec<Option<Video>> = displays.iter().map(|d| s.shows.get(d.nth).cloned().flatten()).collect();
+            st.by_engine = true;
+            st.on = on.iter().map(|v| v.as_ref().map(|v| v.id.clone())).collect();
+            st.now = on.iter().map(|v| v.as_ref().map(|_| Now::Playing)).collect();
+            st.others = on.into_iter().flatten().collect();
+        } else {
+            let says = live_wallpaper::status().unwrap_or_default();
+            st.on = displays.iter().map(|d| live.video_for(&d.key).map(str::to_string)).collect();
+            st.now = displays.iter().map(|d| says.iter().find(|s| s.0 == d.key).map(|s| s.1)).collect();
+        }
+        st.live = live;
+        st
+    })
 }
 
-/// Reads the folder of videos again off the window's thread; `done` says it is read. One reading at a time.
-pub fn refresh(done: Ping) {
+/// Reads again off the window's thread; `done` says there is something to show. The page has opened (`opened`): the subscriptions too, else only
+/// what changes by itself: the folder of videos, and what Wallpaper Engine shows. One reading at a time.
+pub fn refresh(opened: bool, done: Ping) {
     if READING.swap(true, Relaxed) {
         return;
     }
     std::thread::spawn(move || {
+        // SAFETY: COM for this thread's JSON parser (WinRT); it ends with the thread.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let v = own_dir().map(|d| own(&d)).unwrap_or_default();
-        if let Ok(mut s) = SEEN.lock() {
-            s.own = v;
+        seen(|s| s.own = v);
+        if opened {
+            let libs = winrust_common::steam::root().map(|r| engine::libraries(&r)).unwrap_or_default();
+            let exe = engine::find(&libs);
+            seen(|s| s.engine.clone_from(&exe)); // "Looking for…" from here on, until the list is there
+            let subs = exe.map(|e| engine::subscriptions(&libs, &e));
+            seen(|s| s.subs = subs);
+        }
+        if let Some(exe) = seen(|s| s.engine.clone()) {
+            let shows = engine::shows(&exe);
+            seen(|s| s.shows = shows);
         }
         READING.store(false, Relaxed);
         done();
     });
 }
-
 /// Saves `l`, and keeps the player's autostart as long as something is chosen.
 fn save(l: &Live) -> bool {
     let run = player().filter(|_| l.active()).map(|p| format!("\"{}\"", p.display())).unwrap_or_default();
@@ -382,8 +460,55 @@ fn player() -> Option<PathBuf> {
     std::env::current_exe().ok().map(|e| e.with_file_name(live_wallpaper::PLAYER)).filter(|p| p.is_file())
 }
 
-/// Plays the video `id` on the display `on` (None: on all of them), or takes away what plays there (`id` None). Err: why not.
-pub fn play(on: Option<usize>, id: Option<&str>) -> Result<(), String> {
+/// Plays the video `id` on the display `on` (None: on all of them), or takes away what plays there (`id` None). `done` runs when it is so, `said`
+/// has why not. Wallpaper Engine is asked on a worker thread: it may have to be started first.
+pub fn play(on: Option<usize>, id: Option<&str>, said: Note, done: Ping) {
+    match seen(|s| s.engine.clone()) {
+        // what our player still plays is ours to turn off
+        Some(exe) if id.is_some() || !Live::load().active() => ask_engine(exe, on, id, said, done),
+        _ => match ours(on, id) {
+            Ok(()) => done(),
+            Err(e) => said(e),
+        },
+    }
+}
+fn ask_engine(exe: PathBuf, on: Option<usize>, id: Option<&str>, said: Note, done: Ping) {
+    let v = id.map(|id| seen(|s| s.own.iter().chain(s.subs.iter().flatten()).find(|v| same(&v.id, id)).cloned()).unwrap_or_else(|| video(Path::new(id))));
+    let busy = seen(|s| {
+        let busy = s.starting.is_some();
+        if !busy {
+            s.starting = v.as_ref().map(|v| v.id.clone());
+        }
+        busy
+    });
+    if busy {
+        return; // it is being started: one wish at a time
+    }
+    let to: Vec<usize> = live_wallpaper::displays().iter().enumerate().filter(|(i, _)| on.is_none_or(|o| o == *i)).map(|(_, d)| d.nth).collect();
+    std::thread::spawn(move || {
+        // SAFETY: as in `refresh`.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let ok = engine::play(&exe, &to, v.as_ref());
+        if ok {
+            off(); // our own player steps aside, only now that the other one plays
+        }
+        let shows = engine::shows(&exe);
+        seen(|s| (s.starting, s.shows) = (None, shows));
+        if ok { done() } else { said(silent()) }
+    });
+}
+
+#[must_use]
+pub fn silent() -> String {
+    t!("Wallpaper Engine не отвечает", "Wallpaper Engine does not respond", ja: "Wallpaper Engine が応答しません", pt: "O Wallpaper Engine não responde", zh: "Wallpaper Engine 没有响应").into()
+}
+
+/// Wallpaper Engine's own window. False when it could not be started.
+pub fn open_engine() -> bool {
+    seen(|s| s.engine.clone()).is_some_and(|e| engine::open(&e))
+}
+/// The same through our own player.
+fn ours(on: Option<usize>, id: Option<&str>) -> Result<(), String> {
     let player = player();
     if id.is_some() && player.is_none() {
         return Err(t!("Нет rs-wallpaper.exe: переустановите «Параметры» через WinRust", "rs-wallpaper.exe is missing: reinstall Settings with WinRust", ja: "rs-wallpaper.exe がありません。WinRust で設定を再インストールしてください", pt: "Falta rs-wallpaper.exe: reinstale as Configurações pelo WinRust", zh: "缺少 rs-wallpaper.exe：请用 WinRust 重新安装“设置”").into());
@@ -464,28 +589,31 @@ fn keep(src: &Path, dir: &Path) -> std::io::Result<PathBuf> {
 /// `said` has what went wrong; `done` runs when there is something else to show.
 pub fn add(owner: isize, on: Option<usize>, started: Ping, said: Note, done: Ping) {
     let filter = format!("{}\0*.mp4;*.m4v;*.mov;*.wmv\0\0", t!("Видео", "Video", ja: "動画", pt: "Vídeo", zh: "视频"));
-    let Some(src) = sys::open_file(owner as _, &filter) else { return };
-    if ADDING.swap(true, Relaxed) {
-        return;
+    if ADDING.load(Relaxed) {
+        return; // one at a time: the button says so
     }
+    let Some(src) = sys::open_file(owner as _, &filter) else { return };
+    ADDING.store(true, Relaxed);
     started();
     std::thread::spawn(move || {
-        let r = add_file(Path::new(&src), on);
+        let r = add_file(Path::new(&src));
         ADDING.store(false, Relaxed);
         match r {
-            Ok(()) => refresh(done),
+            Ok(file) => {
+                let v = own_dir().map(|d| own(&d)).unwrap_or_default();
+                seen(|s| s.own = v);
+                play(on, Some(&file.to_string_lossy()), said, done);
+            }
             Err(e) => said(e),
         }
     });
 }
-
-fn add_file(src: &Path, on: Option<usize>) -> Result<(), String> {
+fn add_file(src: &Path) -> Result<PathBuf, String> {
     if !live_wallpaper::is_video(src) {
         return Err(tf!("Нужно видео: {}", "A video is needed: {}", ja: "動画が必要です: {}", pt: "É preciso um vídeo: {}", zh: "需要视频文件：{}", EXTS.join(", ")));
     }
     let dir = own_dir().ok_or_else(|| t!("Папка «Видео» не найдена", "The Videos folder was not found", ja: "ビデオ フォルダーが見つかりません", pt: "A pasta Vídeos não foi encontrada", zh: "找不到“视频”文件夹").to_string())?;
-    let dst = keep(src, &dir).map_err(|e| tf!("Видео не скопировано: {}", "The video was not copied: {}", ja: "動画をコピーできませんでした: {}", pt: "O vídeo não foi copiado: {}", zh: "视频未能复制：{}", e))?;
-    play(on, Some(&dst.to_string_lossy()))
+    keep(src, &dir).map_err(|e| tf!("Видео не скопировано: {}", "The video was not copied: {}", ja: "動画をコピーできませんでした: {}", pt: "O vídeo não foi copiado: {}", zh: "视频未能复制：{}", e))
 }
 
 #[cfg(test)]

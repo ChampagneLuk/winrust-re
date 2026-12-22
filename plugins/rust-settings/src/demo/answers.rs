@@ -631,8 +631,12 @@ impl Os for Demo {
     fn live_state(&self) -> crate::live::State {
         self.with(|s| s.lw.clone())
     }
-    fn live_refresh(&self, _done: Ping) {}
-    fn live_play(&self, on: Option<usize>, id: Option<&str>) -> Result<(), String> {
+    fn live_refresh(&self, _opened: bool, _done: Ping) {}
+    fn live_open_engine(&self) -> bool {
+        self.note("live_open_engine");
+        !self.with(|s| s.lw_silent)
+    }
+    fn live_play(&self, on: Option<usize>, id: Option<&str>, _said: Note, _done: Ping) {
         self.note(format!("live_play {on:?} {id:?}"));
         self.with(|s| {
             let to = id.map(str::to_string);
@@ -641,7 +645,6 @@ impl Os for Demo {
                 (s.lw.on[i], s.lw.now[i]) = (to.clone(), now);
             }
         });
-        Ok(())
     }
     fn live_set(&self, l: winrust_common::live_wallpaper::Live) -> bool {
         self.note(format!("live_set volume={} speed={} fit={} pause={}", l.volume, l.speed, l.fit, l.pause));

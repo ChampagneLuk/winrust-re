@@ -581,7 +581,7 @@ impl Settings {
                 o.notify_count(ping());
             }
             if self.page == crate::PERSONAL_PAGE {
-                o.live_refresh(ping()); // a video put into the folder by hand
+                o.live_refresh(false, ping()); // a video put into the folder by hand, another wallpaper picked in Wallpaper Engine
             }
             if self.page == 0 {
                 o.brightness_read(ping()); // the keys of a laptop change it too
