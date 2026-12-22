@@ -67,10 +67,28 @@ pub fn remembered() -> Vec<isize> {
     HIDDEN.lock().unwrap().clone()
 }
 
-/// A window belongs in the shell's lists (bar buttons, Alt+Tab, Win+D) with a title, or without one when it asks for a taskbar button:
-/// apps that draw their own title bar (GPUI) leave it empty, and dropping them looked like a crash (#566).
-pub fn listed(title: bool, ex: u32) -> bool {
-    title || ex & WS_EX_APPWINDOW != 0
+/// A window belongs in the shell's lists (bar buttons, Alt+Tab, Win+D) with a title, or without one when it asks for a taskbar
+/// button (apps that draw their own title bar, GPUI, leave it empty: dropping them looked like a crash, #566) or has an app's
+/// frame, a system menu and a minimize box (a wxWidgets slicer's untitled main window: minimized, it had no button to come
+/// back from, upstream #1007). As Windows' own taskbar lists it.
+pub fn listed(title: bool, ex: u32, style: u32) -> bool {
+    const APP_FRAME: u32 = WS_SYSMENU | WS_MINIMIZEBOX;
+    title || ex & WS_EX_APPWINDOW != 0 || style & APP_FRAME == APP_FRAME
+}
+
+/// An owned window (a dialog) gets no button unless it asks for one, as on Windows' taskbar: VB6 and Delphi programs own their
+/// main window by a hidden one (upstream #996).
+pub fn owner_allows(owned: bool, ex: u32) -> bool {
+    !owned || ex & WS_EX_APPWINDOW != 0
+}
+
+/// Extended styles of a window that belongs in the lists: not a tool window unless it asks for a button (WS_EX_APPWINDOW), and
+/// never a tool window that cannot be activated: that is an overlay (a full-screen layer of a tray app), even with
+/// WS_EX_APPWINDOW. Such apps also call ITaskbarList::DeleteTab, but one that did it before the bar started is only caught
+/// here (#482). Win+D goes by the same rule as the bar (upstream #1145).
+pub fn app_style(ex: u32) -> bool {
+    let overlay = ex & WS_EX_TOOLWINDOW != 0 && ex & WS_EX_NOACTIVATE != 0;
+    (ex & WS_EX_TOOLWINDOW == 0 || ex & WS_EX_APPWINDOW != 0) && !overlay
 }
 
 unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> BOOL {
@@ -78,8 +96,9 @@ unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> BOOL {
         let mut cloaked = 0u32; // DWMWA_CLOAKED: UWP ghosts that are "visible" but not on screen
         DwmGetWindowAttribute(h, 14, &mut cloaked as *mut _ as _, 4);
         let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-        let tool = ex & WS_EX_TOOLWINDOW != 0; // topbar, desktop, tray hosts
-        if IsWindowVisible(h) != 0 && IsIconic(h) == 0 && !tool && cloaked == 0 && GetWindow(h, GW_OWNER).is_null() && listed(GetWindowTextLengthW(h) > 0, ex) && !is_desktop(h) {
+        let owned = !GetWindow(h, GW_OWNER).is_null();
+        // app_style leaves out the tool windows: topbar, desktop, tray hosts
+        if IsWindowVisible(h) != 0 && IsIconic(h) == 0 && app_style(ex) && cloaked == 0 && owner_allows(owned, ex) && listed(GetWindowTextLengthW(h) > 0, ex, GetWindowLongW(h, GWL_STYLE) as u32) && !is_desktop(h) {
             (*(lp as *mut Vec<isize>)).push(h as isize);
         }
         1
@@ -99,12 +118,26 @@ fn is_desktop_class(c: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Plan, plan, listed};
+    use super::{Plan, app_style, listed, owner_allows, plan};
+
+    const APPWINDOW: u32 = 0x0004_0000;
+    const TOOL: u32 = 0x80;
 
     #[test]
-    fn an_untitled_window_is_listed_only_when_it_asks_for_a_button() {
-        assert!(listed(true, 0) && listed(false, 0x0004_0000), "WS_EX_APPWINDOW without a title (#566)");
-        assert!(!listed(false, 0) && !listed(false, 0x80), "helpers, splashes, tool windows");
+    fn an_untitled_window_is_listed_when_it_asks_for_a_button_or_has_an_apps_frame() {
+        assert!(listed(true, 0, 0) && listed(false, APPWINDOW, 0), "WS_EX_APPWINDOW without a title (#566)");
+        // a wxWidgets main window: WS_POPUP | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+        assert!(listed(false, 0x100, 0x860f_0000));
+        assert!(!listed(false, 0, 0) && !listed(false, TOOL, 0), "helpers, splashes, tool windows");
+        assert!(!listed(false, 0, 0x8000_0000), "a bare popup");
+        assert!(!listed(false, 0, 0x0008_0000), "a system menu alone: a dialog-like helper");
+    }
+
+    #[test]
+    fn an_owned_or_tool_window_gets_a_button_only_when_it_asks() {
+        assert!(owner_allows(false, 0) && owner_allows(true, APPWINDOW) && !owner_allows(true, 0));
+        assert!(app_style(0) && app_style(TOOL | APPWINDOW) && !app_style(TOOL));
+        assert!(!app_style(TOOL | APPWINDOW | 0x0800_0000), "a layer that cannot be activated");
     }
 
     #[test]

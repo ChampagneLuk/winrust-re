@@ -38,19 +38,15 @@ pub(crate) unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> i32 {
     let ours = matches!(String::from_utf16_lossy(&cls[..n]).as_str(), "topbar" | "topbar_extra");
     let skipped = SKIP.with_borrow(|s| s.contains(&h));
     // a Store app's frame parked (minimized) on another of the bar's own desktops is still in Windows' lists: not here
-    if IsWindowVisible(h) != 0 && GetWindow(h, GW_OWNER).is_null() && cloaked == 0 && !ours && winrust_common::desktop::listed(GetWindowTextLengthW(h) > 0, ex) && app_style(ex) && !skipped && !desks_win::elsewhere(h) {
+    let owned = !GetWindow(h, GW_OWNER).is_null();
+    let listed = winrust_common::desktop::listed(GetWindowTextLengthW(h) > 0, ex, GetWindowLongW(h, GWL_STYLE) as u32);
+    if IsWindowVisible(h) != 0 && winrust_common::desktop::owner_allows(owned, ex) && cloaked == 0 && !ours && listed && app_style(ex) && !skipped && !desks_win::elsewhere(h) {
         (*(lp as *mut Vec<HWND>)).push(h);
     }
     1
 }
 
-/// Extended styles of a window that gets a button: not a tool window unless it asks for one (WS_EX_APPWINDOW), and never a tool
-/// window that cannot be activated: that is an overlay (a full-screen layer of a tray app), even with WS_EX_APPWINDOW. Such apps
-/// also call ITaskbarList::DeleteTab (SKIP), but one that did it before the bar started is only caught here (#482).
-pub(crate) fn app_style(ex: u32) -> bool {
-    let overlay = ex & WS_EX_TOOLWINDOW != 0 && ex & WS_EX_NOACTIVATE != 0;
-    (ex & WS_EX_TOOLWINDOW == 0 || ex & WS_EX_APPWINDOW != 0) && !overlay
-}
+pub(crate) use winrust_common::desktop::app_style;
 
 /// The pin a window belongs to, by the exes it may be known by (the app's, then its own): pins of one exe (two browser profiles,
 /// #132) tell their windows apart by AppUserModelID `id`; a pin or window without one takes any window of its exe.
@@ -273,6 +269,7 @@ pub(crate) fn refresh_windows() {
 
 /// Everything polled once a second: battery, volume, wifi, explorer, dead tray icons.
 pub(crate) fn refresh_status() {
+    read_hook_switches();
     apps::prune_icons();
     unsafe { badges::refresh() };
     let n = TICK.get();
@@ -364,6 +361,7 @@ pub(crate) unsafe extern "system" fn win_event(_: windows_sys::Win32::UI::Access
     let top = || GetAncestor(w, GA_PARENT) == GetDesktopWindow();
     let relevant = match ev {
         0x0003 => {
+            guard_start(w); // Windows' Start over ours after a Win it could not be kept from (#664)
             desks_win::focused(w); // the bar's own desktop gives the focus back to this window when the user returns to it
             remaximize_lost(w); // in front now: a window under the bar's strip that lost its maximized state is put right
             fs_update(bar); // EVENT_SYSTEM_FOREGROUND: the active button and fullscreen may change

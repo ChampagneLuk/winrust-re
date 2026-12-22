@@ -22,9 +22,11 @@ pub enum Action {
 }
 
 impl Action {
-    /// What `shutdown.exe` is given; None: not its job (sleep).
-    fn shutdown_args(self) -> Option<&'static [&'static str]> {
+    /// What `shutdown.exe` is given; None: not its job (sleep). `fast`: Fast Startup is on, then shut down keeps the kernel
+    /// session (`/hybrid`), as Windows' own Shut down does (upstream #1038).
+    fn shutdown_args(self, fast: bool) -> Option<&'static [&'static str]> {
         match self {
+            Action::ShutDown if fast => Some(&["/s", "/hybrid", "/t", "0"]),
             Action::ShutDown => Some(&["/s", "/t", "0"]),
             Action::Restart => Some(&["/r", "/t", "0"]),
             Action::SignOut => Some(&["/l"]),
@@ -34,7 +36,7 @@ impl Action {
 
     /// Does it. Sleep returns only after wake-up: call from a thread that may block.
     pub fn run(self) -> io::Result<()> {
-        match self.shutdown_args() {
+        match self.shutdown_args(self == Action::ShutDown && fast_startup()) {
             Some(args) => Command::new("shutdown.exe").args(args).creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop),
             None => {
                 sleep_now();
@@ -42,6 +44,13 @@ impl Action {
             }
         }
     }
+}
+
+/// Windows' Fast Startup: `HiberbootEnabled`, which only counts while the PC can hibernate (`/hybrid` fails otherwise).
+fn fast_startup() -> bool {
+    // SAFETY: a plain system query.
+    let hibernates = unsafe { windows_sys::Win32::System::Power::IsPwrHibernateAllowed() };
+    hibernates && crate::reg::get_dword(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled") == Some(1)
 }
 
 /// Sleep (S3 / modern standby), never hibernate. SetSuspendState needs the shutdown privilege switched on in our token.
@@ -81,9 +90,10 @@ mod tests {
 
     #[test]
     fn each_action_asks_for_the_right_thing() {
-        assert_eq!(Action::ShutDown.shutdown_args(), Some(&["/s", "/t", "0"][..]));
-        assert_eq!(Action::Restart.shutdown_args(), Some(&["/r", "/t", "0"][..]));
-        assert_eq!(Action::SignOut.shutdown_args(), Some(&["/l"][..]));
-        assert_eq!(Action::Sleep.shutdown_args(), None);
+        assert_eq!(Action::ShutDown.shutdown_args(false), Some(&["/s", "/t", "0"][..]));
+        assert_eq!(Action::ShutDown.shutdown_args(true), Some(&["/s", "/hybrid", "/t", "0"][..]));
+        assert_eq!(Action::Restart.shutdown_args(true), Some(&["/r", "/t", "0"][..]));
+        assert_eq!(Action::SignOut.shutdown_args(false), Some(&["/l"][..]));
+        assert_eq!(Action::Sleep.shutdown_args(false), None);
     }
 }

@@ -16,7 +16,7 @@ unsafe fn win_num(n: usize) {
     let w = i.map_or(wins[0], |i| wins[(i + 1) % wins.len()]);
     if wins.len() == 1 && i.is_some() {
         new_request(w); // a delayed restore of this window must not undo the minimize
-        ShowWindow(w, SW_MINIMIZE);
+        ShowWindowAsync(w, SW_MINIMIZE); // async, here and below: a busy program must not hold the bar
     } else {
         bring(w);
     }
@@ -28,12 +28,20 @@ pub(crate) unsafe fn tile_windows() {
     if wins.is_empty() {
         return;
     }
-    let mut wa: RECT = zeroed();
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut wa as *mut _ as *mut _, 0);
-    for &w in &wins {
-        ShowWindow(w, SW_RESTORE); // a maximized window ignores tiling
-    }
-    TileWindows(null_mut(), MDITILE_VERTICAL, &wa, wins.len() as u32, wins.as_ptr());
+    // restoring and tiling wait for each window's program: on a thread of their own, busy ones left out
+    let wins: Vec<isize> = wins.into_iter().map(|w| w as isize).collect();
+    std::thread::spawn(move || unsafe {
+        let wins: Vec<HWND> = wins.into_iter().map(|w| w as HWND).filter(|&w| busy::answers(w)).collect();
+        if wins.is_empty() {
+            return;
+        }
+        let mut wa: RECT = zeroed();
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut wa as *mut _ as *mut _, 0);
+        for &w in &wins {
+            ShowWindow(w, SW_RESTORE); // a maximized window ignores tiling
+        }
+        TileWindows(null_mut(), MDITILE_VERTICAL, &wa, wins.len() as u32, wins.as_ptr());
+    });
 }
 
 pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
@@ -121,7 +129,7 @@ pub(crate) unsafe fn click(h: i32, left: bool, mid: bool) {
                     let fg = GetForegroundWindow();
                     if wins.contains(&fg) && IsIconic(fg) == 0 {
                         new_request(fg);
-                        ShowWindow(fg, SW_MINIMIZE);
+                        ShowWindowAsync(fg, SW_MINIMIZE);
                     } else {
                         bring(w);
                     }
@@ -392,10 +400,13 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 PostMessageW(app_window(), WM_INPUTLANGCHANGEREQUEST, 0, next as isize);
             } else if GetKeyboardLayout(tid) as usize == before {
                 let w = app_window();
-                if GetForegroundWindow() != w {
-                    force_fg(w); // Win+Space switches the window in front: put the app back there first
+                // the app ignored the request: the system switcher always works (with explorer)
+                if GetForegroundWindow() == w {
+                    keys(&[VK_LWIN, VK_SPACE]);
+                } else {
+                    // Win+Space switches the window in front: put the app back there first
+                    force_fg_then(w, || unsafe { keys(&[VK_LWIN, VK_SPACE]) });
                 }
-                keys(&[VK_LWIN, VK_SPACE]); // the app ignored the request: the system switcher always works (with explorer)
             }
             InvalidateRect(hwnd, null(), 0); // the label shows the new language right away
         }
@@ -409,6 +420,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WIN_ARROW => win_arrow(wp, lp == 1),
         WIN_MIN => min_windows(wp),
         WIN_X => start_menu(),
+        WIN_RUN => run_box(),
         WIN_V => {
             ui::panel::forget_deact(); // pressed right after the card closed by losing the focus: it must open again
             hist::toggle();
@@ -418,6 +430,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             emoji::toggle();
         }
         0x031D => hist::on_update(hwnd), // WM_CLIPBOARDUPDATE
+        hist::READ => hist::read_done(),
         ALT_SPACE => {
             ui::panel::forget_deact(); // pressed right after the search closed by losing the focus: it must open again
             search_toggle();

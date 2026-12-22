@@ -7,7 +7,10 @@
 //! by the limit and not taken by "Clear all"; a picture is at most 24 MiB and all pictures together 64 MiB (the oldest unpinned
 //! ones leave first), a text at most 1 MiB.
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering::SeqCst},
+};
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
@@ -225,12 +228,57 @@ unsafe fn data(fmt: u32, most: usize) -> Option<Vec<u8>> {
     Some(v)
 }
 
-/// WM_CLIPBOARDUPDATE: keeps the new text or picture, unless the copying app asked clipboard history not to keep it.
+/// Posted to the bar when the reader has a copy for it ([`read_done`]).
+pub(crate) const READ: u32 = WM_APP + 50;
+static READING: AtomicBool = AtomicBool::new(false);
+static AGAIN: AtomicBool = AtomicBool::new(false);
+static READ_OUT: Mutex<Vec<Body>> = Mutex::new(Vec::new());
+
+/// Runs `read` on a thread of its own, one run at a time: calls made while it runs make it run once more.
+fn in_turn(reading: &'static AtomicBool, again: &'static AtomicBool, read: impl Fn() + Send + 'static) {
+    again.store(true, SeqCst);
+    if reading.swap(true, SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        while again.swap(false, SeqCst) {
+            read();
+        }
+        reading.store(false, SeqCst);
+        // a call that came between the last look and here
+        if !again.load(SeqCst) || reading.swap(true, SeqCst) {
+            break;
+        }
+    });
+}
+
+/// WM_CLIPBOARDUPDATE. Asking for the data waits for the program that copied it (it may make it only when asked), so the
+/// clipboard is read off the bar's thread (upstream #1201).
 pub unsafe fn on_update(bar: HWND) {
+    let bar = bar as isize;
+    in_turn(&READING, &AGAIN, move || {
+        // SAFETY: the clipboard is opened and closed on this thread; the post goes to the bar's window.
+        unsafe {
+            if let Some(body) = read() {
+                READ_OUT.lock().unwrap_or_else(|e| e.into_inner()).push(body);
+                PostMessageW(bar as HWND, READ, 0, 0);
+            }
+        }
+    });
+}
+
+/// What the reader has read goes into the history, on the bar's thread.
+pub(crate) fn read_done() {
+    let fresh = std::mem::take(&mut *READ_OUT.lock().unwrap_or_else(|e| e.into_inner()));
+    HIST.with_borrow_mut(|h| fresh.into_iter().for_each(|b| _ = h.push(b, now())));
+}
+
+/// The new text or picture, unless the copying app asked clipboard history not to keep it.
+unsafe fn read() -> Option<Body> {
     let has = |f: u32| IsClipboardFormatAvailable(f) != 0;
     let (exclude, ignore, can) = (has(format("ExcludeClipboardContentFromMonitorProcessing")), has(format("Clipboard Viewer Ignore")), format("CanIncludeInClipboardHistory"));
-    if exclude || ignore || !(has(CF_UNICODETEXT) || has(CF_DIB)) || OpenClipboard(bar) == 0 {
-        return;
+    if exclude || ignore || !(has(CF_UNICODETEXT) || has(CF_DIB)) || !open_clipboard(std::ptr::null_mut()) {
+        return None;
     }
     let can = if has(can) { data(can, 64) } else { None };
     let body = if private(exclude, ignore, can.as_deref()) {
@@ -244,9 +292,17 @@ pub unsafe fn on_update(bar: HWND) {
         data(CF_DIB, IMAGE_MAX).and_then(image).map(|i| Body::Image(Arc::new(i)))
     };
     CloseClipboard();
-    if let Some(b) = body {
-        HIST.with_borrow_mut(|h| h.push(b, now()));
-    }
+    body
+}
+
+/// Opens the clipboard for `owner`: another program, or the history's reader, may have it open for a moment.
+pub(crate) unsafe fn open_clipboard(owner: HWND) -> bool {
+    (0..5).any(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        OpenClipboard(owner) != 0
+    })
 }
 
 /// Puts `bytes` on the clipboard as format `fmt`, in place of what is there.
@@ -262,7 +318,7 @@ unsafe fn set_data(bar: HWND, fmt: u32, bytes: &[u8]) -> bool {
     }
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
     GlobalUnlock(g);
-    if OpenClipboard(bar) == 0 {
+    if !open_clipboard(bar) {
         GlobalFree(g);
         return false;
     }
@@ -319,8 +375,7 @@ pub(crate) unsafe fn paste(target: isize, body: &Body) {
     if crate::emoji::blocked(w) {
         return crate::alarms_live::say(admin_text());
     }
-    crate::force_fg(w);
-    crate::keys(&[VK_CONTROL, b'V' as u16]);
+    crate::force_fg_then(w, || unsafe { crate::keys(&[VK_CONTROL, b'V' as u16]) });
 }
 
 /// What the toast says when the pick is for a window that runs as administrator.
@@ -362,6 +417,32 @@ mod tests {
         }
         d.extend(std::iter::repeat_n(0, extra));
         d
+    }
+
+    #[test]
+    fn a_reader_held_up_by_a_busy_program_holds_up_nobody_and_runs_once_more() {
+        static READING: AtomicBool = AtomicBool::new(false);
+        static AGAIN: AtomicBool = AtomicBool::new(false);
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let (ran, runs) = std::sync::mpsc::channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        let call = || {
+            let (held, ran) = (held.clone(), ran.clone());
+            in_turn(&READING, &AGAIN, move || {
+                ran.send(()).unwrap();
+                let _ = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5));
+            });
+        };
+        let t = std::time::Instant::now();
+        call();
+        runs.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        call();
+        call();
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "the caller does not wait");
+        go.send(()).unwrap();
+        runs.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        go.send(()).unwrap();
+        assert!(runs.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "the calls made meanwhile are one run");
     }
 
     #[test]

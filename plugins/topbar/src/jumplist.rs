@@ -33,6 +33,13 @@ unsafe fn exe_path(h: HWND) -> String {
     if ok == 0 { String::new() } else { String::from_utf16_lossy(&b[..n as usize]) }
 }
 
+/// taskkill's arguments for "End process" when the bar may not end it itself. With everything it started (`/T`), except for
+/// the shell and the file managers: what they started is the user's other programs (upstream #1265).
+fn taskkill_args(pid: u32, exe: &str, shell: u32) -> String {
+    let tree = pid != shell && !["explorer.exe", "rust-explorer.exe"].iter().any(|f| exe.eq_ignore_ascii_case(f));
+    format!("/F {}/PID {pid}", if tree { "/T " } else { "" })
+}
+
 /// Right click on an app button: its jump list (`ui::jump`). The app on top, its windows, its recent files when Windows keeps
 /// a list for it, then open / pin / move / Start, and below close and end process in red.
 pub(crate) unsafe fn jump_list(h: i32) {
@@ -244,7 +251,10 @@ pub(crate) unsafe fn jump_list(h: i32) {
                 for pid in pids {
                     let p = OpenProcess(1, 0, pid); // PROCESS_TERMINATE; works on elevated apps when the bar itself runs elevated
                     if p.is_null() || TerminateProcess(p, 1) == 0 {
-                        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide("taskkill.exe").as_ptr(), wide(&format!("/F /T /PID {pid}")).as_ptr(), null(), SW_HIDE);
+                        let mut shell = 0u32;
+                        GetWindowThreadProcessId(GetShellWindow(), &mut shell);
+                        let args = taskkill_args(pid, &winrust_common::proc::exe_name(pid).unwrap_or_default(), shell);
+                        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide("taskkill.exe").as_ptr(), wide(&args).as_ptr(), null(), SW_HIDE);
                     }
                     if !p.is_null() {
                         CloseHandle(p);
@@ -256,4 +266,17 @@ pub(crate) unsafe fn jump_list(h: i32) {
     };
     JL_KEY.set(Some(h));
     ui::panel::open(Box::new(JumpPanel::new(data, anchor.side, pick)), anchor);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::taskkill_args;
+
+    #[test]
+    fn ending_the_shell_or_a_file_manager_leaves_what_it_started() {
+        assert_eq!(taskkill_args(7, "chrome.exe", 3), "/F /T /PID 7");
+        assert_eq!(taskkill_args(7, "Explorer.EXE", 3), "/F /PID 7");
+        assert_eq!(taskkill_args(7, "rust-explorer.exe", 3), "/F /PID 7");
+        assert_eq!(taskkill_args(3, "someshell.exe", 3), "/F /PID 3", "whatever the shell is");
+    }
 }

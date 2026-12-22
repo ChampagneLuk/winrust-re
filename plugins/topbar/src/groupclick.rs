@@ -49,7 +49,7 @@ pub(crate) unsafe fn click_group(wins: &[HWND]) -> bool {
         GroupAction::List => return false,
         GroupAction::Minimize(w) => {
             new_request(w);
-            ShowWindow(w, SW_MINIMIZE);
+            ShowWindowAsync(w, SW_MINIMIZE); // never wait for the app
         }
         GroupAction::Raise(w) => bring(w),
     }

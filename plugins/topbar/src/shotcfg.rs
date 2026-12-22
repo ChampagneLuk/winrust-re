@@ -253,10 +253,14 @@ pub(crate) enum Snip {
 
 /// Whether a key press is a capture key of the bar's. `explorer_up`: Explorer's taskbar runs, so it has PrtSc, unless
 /// `always`. `set`: the user's hotkey (0: PrtSc); a key of their own is taken under Explorer too. `down`: the key went down
-/// (the hotkey is taken on both, its release included). `mods`: the modifier bits above.
-pub(crate) fn owned(explorer_up: bool, always: bool, set: u32, vk: u32, down: bool, mods: u32) -> Option<Snip> {
+/// (the hotkey is taken on both, its release included). `mods`: the modifier bits above. `other_tool`: a screenshot tool
+/// that takes PrtSc is running (`run::watch_capture_tools`): PrtSc is left to it (upstream #1079, #1165).
+pub(crate) fn owned(explorer_up: bool, always: bool, other_tool: bool, set: u32, vk: u32, down: bool, mods: u32) -> Option<Snip> {
     if vk == u32::from(b'S') && mods & (WIN | SHIFT) == WIN | SHIFT {
         return down.then_some(Snip::Region);
+    }
+    if other_tool && vk == PRTSC {
+        return None;
     }
     let prtsc = set == 0 || set == PRTSC;
     let window = |alt: bool| if alt { Snip::Window } else { Snip::Screen };
@@ -573,22 +577,30 @@ mod tests {
     #[test]
     fn the_bar_takes_only_its_own_capture_keys() {
         let s = u32::from(b'S');
-        assert_eq!(owned(true, false, 0, s, true, WIN | SHIFT), Some(Snip::Region), "Win+Shift+S, under Explorer too");
-        assert_eq!(owned(true, false, 0, s, false, WIN | SHIFT), None, "its release is not taken");
-        assert_eq!(owned(true, false, 0, s, true, WIN), None);
+        assert_eq!(owned(true, false, false, 0, s, true, WIN | SHIFT), Some(Snip::Region), "Win+Shift+S, under Explorer too");
+        assert_eq!(owned(true, false, false, 0, s, false, WIN | SHIFT), None, "its release is not taken");
+        assert_eq!(owned(true, false, false, 0, s, true, WIN), None);
         // PrtSc: ours without Explorer, Explorer's with it unless "always"
-        assert_eq!(owned(false, false, 0, PRTSC, true, 0), Some(Snip::Screen));
-        assert_eq!(owned(false, false, 0, PRTSC, true, ALT), Some(Snip::Window));
-        assert_eq!(owned(false, false, 0, PRTSC, false, 0), Some(Snip::Screen), "the release too, so nobody else sees half a key");
-        assert_eq!(owned(true, false, 0, PRTSC, true, 0), None);
-        assert_eq!(owned(true, true, 0, PRTSC, true, 0), Some(Snip::Screen));
-        assert_eq!(owned(true, true, 0, PRTSC, true, ALT), Some(Snip::Window));
+        assert_eq!(owned(false, false, false, 0, PRTSC, true, 0), Some(Snip::Screen));
+        assert_eq!(owned(false, false, false, 0, PRTSC, true, ALT), Some(Snip::Window));
+        assert_eq!(owned(false, false, false, 0, PRTSC, false, 0), Some(Snip::Screen), "the release too, so nobody else sees half a key");
+        assert_eq!(owned(true, false, false, 0, PRTSC, true, 0), None);
+        assert_eq!(owned(true, true, false, 0, PRTSC, true, 0), Some(Snip::Screen));
+        assert_eq!(owned(true, true, false, 0, PRTSC, true, ALT), Some(Snip::Window));
         // a key of the user's own is taken under Explorer too, and PrtSc is left alone then
         let f9 = CTRL | ALT | 0x78;
-        assert_eq!(owned(true, false, f9, 0x78, true, CTRL | ALT), Some(Snip::Screen));
-        assert_eq!(owned(true, false, f9, 0x78, true, CTRL), None);
-        assert_eq!(owned(true, false, f9, PRTSC, true, 0), None);
-        assert_eq!(owned(true, false, CTRL | 0x41, 0x41, true, CTRL | ALT), Some(Snip::Window));
+        assert_eq!(owned(true, false, false, f9, 0x78, true, CTRL | ALT), Some(Snip::Screen));
+        assert_eq!(owned(true, false, false, f9, 0x78, true, CTRL), None);
+        assert_eq!(owned(true, false, false, f9, PRTSC, true, 0), None);
+        assert_eq!(owned(true, false, false, CTRL | 0x41, 0x41, true, CTRL | ALT), Some(Snip::Window));
+        // a screenshot tool that runs has PrtSc, whatever is held; the other keys stay ours
+        for mods in [0, ALT, CTRL] {
+            assert_eq!(owned(false, false, true, 0, PRTSC, true, mods), None);
+            assert_eq!(owned(false, false, true, 0, PRTSC, false, mods), None);
+        }
+        assert_eq!(owned(true, true, true, 0, PRTSC, true, 0), None);
+        assert_eq!(owned(false, false, true, 0, s, true, WIN | SHIFT), Some(Snip::Region));
+        assert_eq!(owned(true, false, true, f9, 0x78, true, CTRL | ALT), Some(Snip::Screen));
     }
 
     #[test]

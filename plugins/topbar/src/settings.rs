@@ -6,8 +6,6 @@ use std::sync::atomic::{AtomicU64, AtomicU8};
 use ui::settings_panel::{Act, Info, Page, SettingsPanel, System};
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 
-/// The updater's scheduled task (`src/update`: SYSTEM, at boot and once a day).
-const UPDATE_TASK: &str = "WinRust-update";
 
 /// 0 not read yet, 1 on, 2 off, 3 there is no task.
 static AUTO: AtomicU8 = AtomicU8::new(0);
@@ -115,6 +113,11 @@ fn alt_space_file() -> Option<PathBuf> {
 
 static ALT_SPACE_ON: AtomicU8 = AtomicU8::new(0); // 0 not read yet, 1 on, 2 off
 static ALT_SPACE_AT: AtomicU64 = AtomicU64::new(0);
+
+/// What [`alt_space`] said last, without reading anything: for the keyboard hook.
+pub(crate) fn alt_space_on() -> bool {
+    ALT_SPACE_ON.load(Relaxed) != 2
+}
 
 pub(crate) fn alt_space() -> bool {
     // SAFETY: a plain clock read.
@@ -262,16 +265,12 @@ unsafe fn remove_plugins() {
     }
 }
 
-/// "Check now": runs the updater's scheduled task (it checks the signed manifest and swaps the files that changed). The task is
-/// SYSTEM's, so a user who is not an administrator is refused: then the installer's `autoupdate` runs through the UAC prompt.
+/// "Check now": the installer's `autoupdate now`, a person's check that answers in message boxes whether the daily task is on
+/// or off (running the disabled task did nothing). It installs into Program Files, hence the UAC prompt.
 unsafe fn check_update() {
-    let run = Command::new("schtasks.exe").args(["/run", "/tn", UPDATE_TASK]).creation_flags(NO_WINDOW).output();
-    if run.is_ok_and(|o| o.status.success()) {
-        return;
-    }
     match winrust_common::installed(r"WinRust\WinRust.exe") {
         Some(exe) => {
-            ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("autoupdate").as_ptr(), null(), SW_HIDE);
+            ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&exe.to_string_lossy()).as_ptr(), wide("autoupdate now").as_ptr(), null(), SW_HIDE);
         }
         None => say(t!("Установщик WinRust не найден", "The WinRust installer was not found", ja: "WinRust インストーラーが見つかりません", pt: "O instalador do WinRust não foi encontrado", zh: "未找到 WinRust 安装程序")),
     }

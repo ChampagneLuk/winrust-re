@@ -542,29 +542,43 @@ unsafe fn sw_list() -> (Vec<HWND>, RECT, bool, bool) {
 }
 
 /// The windows the switcher lists (the active one first, then the one before it) and the monitor they are shown on. With the
-/// per-monitor setting on, only those of the active window's monitor, when there is another window there to switch to.
+/// per-monitor setting on, only those of one monitor (see `per_monitor`).
 unsafe fn sw_windows() -> (Vec<HWND>, RECT, bool) {
     let mut v: Vec<HWND> = Vec::new();
     EnumWindows(Some(collect), &mut v as *mut _ as LPARAM); // z-order: the active window first, then the one before it
     let tiers: Vec<(HWND, bool)> = v.iter().map(|&w| (w, GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0)).collect();
-    v = switcher_order(&tiers, GetForegroundWindow());
+    let front = GetForegroundWindow();
+    v = switcher_order(&tiers, front);
     let mut mon = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
     let mut per = false;
-    if i18n::style::alttab_per_monitor() && !v.is_empty() {
+    if i18n::style::alttab_per_monitor() {
         let of = |w: HWND| MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
-        let m0 = of(v[0]);
+        let pointer = || {
+            let mut p: POINT = zeroed();
+            GetCursorPos(&mut p);
+            MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)
+        };
+        let (same, m) = per_monitor(&v, front, of, pointer);
         let mut mi: MONITORINFO = zeroed();
         mi.cbSize = size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(m0, &mut mi) != 0 {
-            let same: Vec<HWND> = v.iter().copied().filter(|&w| of(w) == m0).collect();
-            if same.len() > 1 {
-                v = same;
-                mon = mi.rcMonitor;
-                per = true;
-            }
+        if let Some(m) = m
+            && GetMonitorInfoW(m, &mut mi) != 0
+        {
+            v = same;
+            mon = mi.rcMonitor;
+            per = true;
         }
     }
     (v, mon, per)
+}
+
+/// Per-monitor Alt+Tab: the windows of `wins` to list and the monitor they are on: the monitor of the window in front `front`
+/// when it is listed, else (the desktop or the bar has the focus) the pointer's; only that monitor's windows, also when it is
+/// one (upstream #1328). No monitor when it has none: all of them are listed then.
+fn per_monitor<W: Copy + PartialEq, M: Copy + PartialEq>(wins: &[W], front: W, monitor_of: impl Fn(W) -> M, pointer: impl FnOnce() -> M) -> (Vec<W>, Option<M>) {
+    let target = if wins.contains(&front) { monitor_of(front) } else { pointer() };
+    let same: Vec<W> = wins.iter().copied().filter(|&w| monitor_of(w) == target).collect();
+    if same.is_empty() { (wins.to_vec(), None) } else { (same, Some(target)) }
 }
 
 /// The scope button: flips the setting and lists the windows again, the chosen one staying chosen if it is still there.
@@ -705,6 +719,17 @@ pub(crate) unsafe fn sw_back(bar: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_monitor_alt_tab_stays_on_the_monitor_of_the_window_in_front_or_the_pointers() {
+        // windows 1, 3 on monitor 'a', 2 on 'b'
+        let of = |w: u32| if w == 2 { 'b' } else { 'a' };
+        let pick = |front, pointer| per_monitor(&[1, 2, 3], front, of, || pointer);
+        assert_eq!(pick(1, 'b'), (vec![1, 3], Some('a')), "the window in front, wherever the pointer is");
+        assert_eq!(pick(2, 'a'), (vec![2], Some('b')), "a monitor with one window stays its own");
+        assert_eq!(pick(99, 'b'), (vec![2], Some('b')), "the desktop in front: the pointer's monitor, not the first window's");
+        assert_eq!(pick(99, 'c'), (vec![1, 2, 3], None), "no window there: all of them");
+    }
 
     #[test]
     fn an_always_on_top_overlay_does_not_take_alt_tabs_first_pick() {

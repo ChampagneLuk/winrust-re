@@ -3,7 +3,7 @@
 use super::*;
 
 /// A window dropped with the pointer on the screen edge snaps (Windows 11 style): left / right edge = that half of the monitor's
-/// work area, top edge = maximized. Only resizable windows; without Explorer nothing else does this.
+/// work area, a corner = that quarter, top edge = maximized. Only resizable windows; without Explorer nothing else does this.
 pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK, ev: u32, w: HWND, id: i32, _: i32, _: u32, _: u32) {
     if id != 0 || w.is_null() {
         return;
@@ -39,20 +39,22 @@ pub(crate) unsafe extern "system" fn snap_proc(_: windows_sys::Win32::UI::Access
         OnDrop::Nothing => return,
         OnDrop::Snap => {}
     }
-    // the same target the hint showed while the window was dragged (`snap_target` is what both ask)
+    // the same target the hint showed while the window was dragged (`snap_target` is what both ask). Async: a program that
+    // hangs right after the drag must not hold the bar
     match snap {
-        Some(t) if t.edge == Edge::Top => _ = ShowWindow(w, SW_MAXIMIZE),
-        Some(Target { rect: [l, t, r, b], .. }) => _ = SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE),
+        Some(t) if t.edge == Edge::Top => _ = ShowWindowAsync(w, SW_MAXIMIZE),
+        Some(Target { rect: [l, t, r, b], .. }) => _ = SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS),
         None => {}
     }
 }
 
-/// The screen edge the pointer is on.
+/// The screen edge or corner the pointer is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Edge {
     Top,
     Left,
     Right,
+    Corner(crate::winkeys::Slot),
 }
 
 /// Where a window dropped now goes: the monitor's work area (the top edge: maximized) or a half of it, device pixels.
@@ -65,15 +67,28 @@ pub(crate) struct Target {
     pub dpi: u32,
 }
 
-/// The edge of monitor `mon` the pointer `pt` is on and what a drop there fills of the work area `work` (all left, top, right,
-/// bottom): the top edge the whole of it, the left and right edges that half. In a corner the top wins.
+/// The edge or corner of monitor `mon` the pointer `pt` is on and what a drop there fills of the work area `work` (all left,
+/// top, right, bottom): a corner that quarter, as Windows 11 and the Win+arrow keys do (upstream #1129), else the top edge the
+/// whole of it and the left and right edges that half.
 pub(crate) fn edge_target(pt: (i32, i32), mon: [i32; 4], work: [i32; 4]) -> Option<(Edge, [i32; 4])> {
+    use crate::winkeys::{Slot, slot_rect};
     let half = (work[2] - work[0]) / 2;
-    if pt.1 <= mon[1] + 1 {
+    let (left, right) = (pt.0 <= mon[0] + 1, pt.0 >= mon[2] - 2);
+    let (top, bottom) = (pt.1 <= mon[1] + 1, pt.1 >= mon[3] - 2);
+    let corner = match (left, right, top, bottom) {
+        (true, _, true, _) => Some(Slot::TopLeft),
+        (_, true, true, _) => Some(Slot::TopRight),
+        (true, _, _, true) => Some(Slot::BottomLeft),
+        (_, true, _, true) => Some(Slot::BottomRight),
+        _ => None,
+    };
+    if let Some(slot) = corner {
+        Some((Edge::Corner(slot), slot_rect(slot, work)))
+    } else if top {
         Some((Edge::Top, work))
-    } else if pt.0 <= mon[0] + 1 {
+    } else if left {
         Some((Edge::Left, [work[0], work[1], work[0] + half, work[3]]))
-    } else if pt.0 >= mon[2] - 2 {
+    } else if right {
         Some((Edge::Right, [work[0] + half, work[1], work[0] + 2 * half, work[3]]))
     } else {
         None
@@ -206,14 +221,20 @@ unsafe fn magnet_window(w: HWND, r: RECT) {
     if (dx, dy) != (0, 0) {
         let mut wr: RECT = zeroed();
         GetWindowRect(w, &mut wr);
-        SetWindowPos(w, null_mut(), wr.left + dx, wr.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(w, null_mut(), wr.left + dx, wr.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 }
 
 // ---------- Win+arrow keys, Win+M, Win+Shift+M, Win+Home without Explorer (Explorer's shell does these itself, #907) ----------
 
+/// A window's rectangle before Win+arrow snapped or maximized it (window, left top right bottom).
+static BEFORE_SNAP: Mutex<Vec<(isize, [i32; 4])>> = Mutex::new(Vec::new());
+
+fn before_snap() -> std::sync::MutexGuard<'static, Vec<(isize, [i32; 4])>> {
+    BEFORE_SNAP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 thread_local! {
-    static BEFORE_SNAP: RefCell<Vec<(HWND, RECT)>> = const { RefCell::new(Vec::new()) }; // a window's rectangle before Win+arrow snapped or maximized it
     static MINIMIZED_ALL: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) }; // what Win+M minimized, front first (Win+Shift+M)
     static MINIMIZED_OTHERS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) }; // what Win+Home minimized (its second press)
 }
@@ -274,28 +295,39 @@ unsafe fn place_frame(w: HWND, target: [i32; 4]) {
 unsafe fn remember(w: HWND) {
     let mut r: RECT = zeroed();
     GetWindowRect(w, &mut r);
-    BEFORE_SNAP.with_borrow_mut(|v| {
-        v.retain(|&(x, _)| IsWindow(x) != 0 && x != w);
-        v.push((w, r));
-    });
+    let mut v = before_snap();
+    v.retain(|&(x, _)| IsWindow(x as HWND) != 0 && x != w as isize);
+    v.push((w as isize, arr(r)));
 }
 
 /// A minimize of ours: a restore still on its way for the window (`bring`) must not undo it.
 unsafe fn minimize(w: HWND, cmd: i32) {
     new_request(w);
-    ShowWindow(w, cmd);
+    ShowWindowAsync(w, cmd);
 }
 
 /// Win+Left/Right/Up/Down (`key` 0..3), with Shift: Left/Right move the window to the next monitor.
 /// Only the window in front, and only one that has a button on a bar.
 pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
-    // (the bar is per-monitor DPI aware: every rectangle here is in real pixels of its monitor)
-    use crate::winkeys::{Arrow, State, Step, neighbour, slot_rect, state_of};
+    use crate::winkeys::Arrow;
     let Some(key) = [Arrow::Left, Arrow::Right, Arrow::Up, Arrow::Down].get(key).copied() else { return };
     let w = GetForegroundWindow();
     if w.is_null() || IsIconic(w) != 0 || !app_windows().contains(&w) {
         return;
     }
+    // moving the window waits for its program: off the bar's thread; a busy one is left where it is
+    crate::busy::off_bar(w, move |w, answers| {
+        if answers {
+            // SAFETY: calls on a window that the system checks.
+            unsafe { arrow(w, key, shift) }
+        }
+    });
+}
+
+/// What one Win+arrow press does to window `w`.
+unsafe fn arrow(w: HWND, key: crate::winkeys::Arrow, shift: bool) {
+    // (the bar is per-monitor DPI aware: every rectangle here is in real pixels of its monitor)
+    use crate::winkeys::{State, Step, neighbour, slot_rect, state_of};
     let Some((work, all)) = work_areas_of(w) else { return };
     let style = GetWindowLongW(w, GWL_STYLE) as u32;
     let sizable = style & WS_THICKFRAME != 0;
@@ -319,7 +351,7 @@ pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
         Step::Snap(s) if sizable => {
             if state == State::Maximized {
                 ShowWindow(w, SW_RESTORE); // its normal rectangle is the way back, unless an earlier snap left one
-                if BEFORE_SNAP.with_borrow(|v| !v.iter().any(|&(x, _)| x == w)) {
+                if !before_snap().iter().any(|&(x, _)| x == w as isize) {
                     remember(w);
                 }
             } else if state == State::Normal {
@@ -341,8 +373,14 @@ pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
         Step::Restore => {
             if state == State::Maximized {
                 ShowWindow(w, SW_RESTORE);
-            } else if let Some((_, r)) = BEFORE_SNAP.with_borrow_mut(|v| v.iter().position(|&(x, _)| x == w).map(|i| v.swap_remove(i))) {
-                SetWindowPos(w, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            } else {
+                let had = {
+                    let mut v = before_snap();
+                    v.iter().position(|&(x, _)| x == w as isize).map(|i| v.swap_remove(i).1)
+                };
+                if let Some([l, t, r, b]) = had {
+                    SetWindowPos(w, null_mut(), l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
             }
         }
         Step::Minimize if style & WS_MINIMIZEBOX != 0 => minimize(w, SW_MINIMIZE),
@@ -354,13 +392,19 @@ pub(crate) unsafe fn win_arrow(key: usize, shift: bool) {
 /// 2: Win+Home minimizes all but the window in front; pressed again it brings them back.
 pub(crate) unsafe fn min_windows(what: usize) {
     let restore = |list: Vec<HWND>| {
-        // back to front, so the window that was in front ends up in front again
-        for &w in list.iter().rev() {
-            if IsWindow(w) != 0 && IsIconic(w) != 0 {
-                new_request(w);
-                ShowWindow(w, SW_RESTORE);
+        // back to front, so the window that was in front ends up in front again; one after the other on a thread of their own,
+        // a busy program is only asked (it comes back when it can)
+        let list: Vec<isize> = list.into_iter().filter(|&w| IsWindow(w) != 0 && IsIconic(w) != 0).map(|w| w as isize).collect();
+        list.iter().for_each(|&w| _ = new_request(w as HWND));
+        std::thread::spawn(move || unsafe {
+            for w in list.into_iter().rev().map(|w| w as HWND) {
+                if crate::busy::answers(w) {
+                    ShowWindow(w, SW_RESTORE);
+                } else {
+                    ShowWindowAsync(w, SW_RESTORE);
+                }
             }
-        }
+        });
     };
     let minimize_all = |list: &[HWND]| list.iter().for_each(|&w| minimize(w, SW_SHOWMINNOACTIVE));
     match what {
@@ -399,6 +443,7 @@ mod tests {
     #[test]
     fn the_edge_under_the_pointer_gives_the_whole_work_area_or_a_half() {
         use super::{Edge::*, edge_target as t};
+        use crate::winkeys::Slot;
         let (mon, work) = ([0, 0, 1920, 1080], [0, 0, 1920, 1040]);
         assert_eq!(t((0, 500), mon, work), Some((Left, [0, 0, 960, 1040])));
         assert_eq!(t((1, 500), mon, work), Some((Left, [0, 0, 960, 1040])));
@@ -406,11 +451,17 @@ mod tests {
         assert_eq!(t((1918, 500), mon, work), Some((Right, [960, 0, 1920, 1040])));
         assert_eq!(t((1917, 500), mon, work), None);
         assert_eq!(t((700, 1), mon, work), Some((Top, work)), "the top edge maximizes: the whole work area, not the bar's strip");
-        assert_eq!(t((0, 0), mon, work), Some((Top, work)), "in a corner the top wins");
-        assert_eq!(t((1919, 1), mon, work), Some((Top, work)));
+        // a corner: that quarter of the work area, on all four
+        assert_eq!(t((0, 0), mon, work), Some((Corner(Slot::TopLeft), [0, 0, 960, 520])));
+        assert_eq!(t((1919, 1), mon, work), Some((Corner(Slot::TopRight), [960, 0, 1920, 520])));
+        assert_eq!(t((1, 1079), mon, work), Some((Corner(Slot::BottomLeft), [0, 520, 960, 1040])));
+        assert_eq!(t((1918, 1078), mon, work), Some((Corner(Slot::BottomRight), [960, 520, 1920, 1040])));
+        assert_eq!(t((700, 1079), mon, work), None, "the bottom edge alone does nothing");
+        assert_eq!(t((0, 2), mon, work), Some((Left, [0, 0, 960, 1040])), "beside the corner: the half");
         assert_eq!(t((700, 500), mon, work), None);
         // a portrait monitor to the left, at negative coordinates, with a bar on its left side and an odd width
         let (mon, work) = ([-1080, -400, 0, 1520], [-1026, -400, 0, 1520]);
+        assert_eq!(t((-1080, -400), mon, work), Some((Corner(Slot::TopLeft), [-1026, -400, -513, 560])));
         assert_eq!(t((-1080, 0), mon, work), Some((Left, [-1026, -400, -513, 1520])));
         assert_eq!(t((-2, 0), mon, work), Some((Right, [-513, -400, 0, 1520])));
         assert_eq!(t((-500, -399), mon, work), Some((Top, work)));

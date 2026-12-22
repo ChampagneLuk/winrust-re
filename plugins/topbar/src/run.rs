@@ -1,6 +1,160 @@
 //! topbar: run (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
+/// What the hook has another thread send. Never sent from the hook itself: SendInput there waits on the other programs'
+/// keyboard hooks, which may be waiting on this one (upstream #1069).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Synth {
+    /// An unassigned key (0xE8) down and up.
+    Tap,
+    /// The same, then the up of a key whose real release the hook swallowed.
+    Release(u16),
+}
+
+static SYNTH: std::sync::OnceLock<std::sync::mpsc::Sender<Synth>> = std::sync::OnceLock::new();
+
+/// Windows refuses our input to the window in front: a program of higher rights than ours, or one that protects itself (an
+/// anti-cheat). Read on the bar's thread (`update_remote_fg`), used by the hook.
+static BLOCKED: AtomicBool = AtomicBool::new(false);
+
+/// Starts the sending thread; before the hook is set.
+pub(crate) fn start_synth() {
+    SYNTH.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+            // SAFETY: this thread's own priority; SendInput of our own events.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+            for what in rx {
+                match what {
+                    Synth::Tap => unsafe { keys(&[0xE8]) },
+                    Synth::Release(vk) => {
+                        // refused after all (the window in front changed): once more, or the key stays held (#308)
+                        if !unsafe { win_release(vk) } {
+                            std::thread::sleep(std::time::Duration::from_millis(30));
+                            if !unsafe { win_release(vk) } {
+                                BLOCKED.store(true, Relaxed);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        tx
+    });
+}
+
+/// false: there is no sending thread, nothing was sent.
+fn synth(what: Synth) -> bool {
+    SYNTH.get().is_some_and(|tx| tx.send(what).is_ok())
+}
+
+/// A key between Win (or Alt) down and up, so Windows does not open Start (the window's menu) on the release.
+fn tap() {
+    synth(Synth::Tap);
+}
+
+/// What the release of a Win key is.
+#[derive(Debug, PartialEq)]
+enum WinUp {
+    /// Win was used with another key: nothing of ours.
+    Chord,
+    /// Win alone: our Start; the real release is swallowed and sent again after a masking key, so Windows' Start stays shut.
+    Swallow,
+    /// Win alone while Windows refuses our input: our Start, and the real release gets through, or Win stays held (#308).
+    Pass,
+}
+
+fn win_up(alone: bool, blocked: bool) -> WinUp {
+    match (alone, blocked) {
+        (false, _) => WinUp::Chord,
+        (true, false) => WinUp::Swallow,
+        (true, true) => WinUp::Pass,
+    }
+}
+
+/// Until when (`now_ms`) a Windows Start that comes to the front answers a lone Win of ours, which it could not be kept
+/// from (a game in front that refuses our input, #664).
+static STOCK_GUARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const GUARD_MS: u64 = 1200;
+
+/// A window of `exe` (its path) that came to the front at `now` is Windows' Start answering the Win we took.
+fn stock_start(exe: &str, now: u64, guard: u64) -> bool {
+    now <= guard && exe.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("startmenuexperiencehost.exe"))
+}
+
+/// Window `w` came to the front: if it is Windows' Start and we just took Win for ours, ours goes back over it.
+pub(crate) unsafe fn guard_start(w: HWND) {
+    let guard = STOCK_GUARD.load(Relaxed);
+    if guard == 0 || !stock_start(&exe_of(w), now_ms(), guard) {
+        return;
+    }
+    STOCK_GUARD.store(0, Relaxed); // once
+    if ui::panel::is_open(ui::panel::Id::Start) {
+        force_fg(ui::panel::hwnd());
+    } else {
+        PostMessageW(BAR.load(Relaxed) as HWND, WIN_START, 0, 0); // ours closed as it lost the focus
+    }
+}
+
+/// The capture keys' switch as the hook reads it: a file read is no work for the hook (`read_hook_switches`).
+static CAPTURE_ON: AtomicBool = AtomicBool::new(true);
+
+/// The switches the hook asks for, read from their files; on the bar's thread, at start and with every tick.
+pub(crate) fn read_hook_switches() {
+    CAPTURE_ON.store(winrust_common::style::CAPTURE_KEYS.get(), Relaxed);
+    alt_space();
+}
+
+/// A screenshot tool that takes PrtSc for itself runs in this session; kept by a thread, the hook only reads it.
+static OTHER_CAPTURE: AtomicBool = AtomicBool::new(false);
+
+fn takes_prtsc(exe: &str) -> bool {
+    ["ShareX.exe", "Greenshot.exe", "Snipaste.exe", "PicPick.exe"].iter().any(|t| exe.eq_ignore_ascii_case(t))
+}
+
+fn session_of(pid: u32) -> Option<u32> {
+    let mut session = 0;
+    // SAFETY: a plain query into a local.
+    (unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
+}
+
+/// Whether a process of session `session` has an exe name `wanted` picks.
+fn running_in(session: u32, wanted: impl Fn(&str) -> bool) -> bool {
+    winrust_common::proc::list().into_iter().any(|(pid, name)| wanted(&name) && session_of(pid) == Some(session))
+}
+
+/// Looks for such a tool every two seconds: it may start or close at any time.
+pub(crate) fn watch_capture_tools() {
+    std::thread::spawn(|| {
+        let Some(session) = session_of(std::process::id()) else { return };
+        loop {
+            OTHER_CAPTURE.store(running_in(session, takes_prtsc), Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+}
+
+/// The window in front refuses our input.
+unsafe fn blocks_input(w: HWND, pid: u32) -> bool {
+    if crate::emoji::blocked(w) {
+        return true;
+    }
+    // a protected program's token may not even be looked at
+    let p = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+    if p.is_null() {
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    }
+    let mut token: HANDLE = null_mut();
+    let ok = windows_sys::Win32::System::Threading::OpenProcessToken(p, 0x0008, &mut token) != 0; // TOKEN_QUERY
+    let denied = !ok && GetLastError() == ERROR_ACCESS_DENIED;
+    CloseHandle(p);
+    if ok {
+        CloseHandle(token);
+    }
+    denied
+}
+
 /// The Windows "Run" box. `rundll32 shell32.dll,#61` cannot do it: ordinal 61 is RunFileDlg(hwnd, icon, dir, title,
 /// prompt, flags) and rundll32 passes other arguments. Its own thread: the box runs a modal loop until closed.
 pub(crate) fn run_dialog() {
@@ -56,8 +210,10 @@ pub(crate) unsafe fn update_remote_fg(fg: HWND) {
     }
     if fg.is_null() || IsWindowVisible(fg) == 0 || IsIconic(fg) != 0 || pid == std::process::id() {
         REMOTE_FG.store(false, Relaxed);
+        BLOCKED.store(false, Relaxed);
         return;
     }
+    BLOCKED.store(blocks_input(fg, pid), Relaxed);
     let mut cls = [0u16; 64];
     let n = GetClassNameW(fg, cls.as_mut_ptr(), 64).max(0) as usize;
     let exe = exe_of(fg);
@@ -176,7 +332,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 1;
             }
-            if k.vkCode == VK_SNAPSHOT as u32 && k.flags & LLKHF_INJECTED != 0 && winrust_common::style::CAPTURE_KEYS.get() {
+            if k.vkCode == VK_SNAPSHOT as u32 && k.flags & LLKHF_INJECTED != 0 && CAPTURE_ON.load(Relaxed) && !OTHER_CAPTURE.load(Relaxed) {
                 if down0 {
                     PostMessageW(BAR.load(Relaxed) as HWND, SNIP, snip_wp(true, GetAsyncKeyState(VK_MENU as i32) < 0), 0);
                 }
@@ -216,13 +372,12 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             }
             let mods = [(VK_CONTROL, shotcfg::CTRL), (VK_SHIFT, shotcfg::SHIFT), (VK_MENU, shotcfg::ALT), (VK_LWIN, shotcfg::WIN), (VK_RWIN, shotcfg::WIN)].into_iter().filter(|&(vk, _)| held(vk)).fold(0, |m, (_, bit)| m | bit);
             // the capture key is PrtSc or the one set on the Screenshots page; with Alt it takes the window in front
-            let capture = shotcfg::owned(EXPLORER_UP.load(Relaxed), shot::ALWAYS.load(Relaxed), shot::KEY.load(Relaxed), k.vkCode, down0, mods);
+            let capture = shotcfg::owned(EXPLORER_UP.load(Relaxed), shot::ALWAYS.load(Relaxed), OTHER_CAPTURE.load(Relaxed), shot::KEY.load(Relaxed), k.vkCode, down0, mods);
             // Win+Shift+R is the screen recording: starts the picker for one, or stops the one in progress
             let win_shift_r = k.vkCode == b'R' as u32 && down0 && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU);
             if win_shift_r {
                 WIN_ALONE.store(false, Relaxed);
-                keybd_event(0xE8, 0, 0, 0); // a key between Win down and up, so Windows does not open its Start menu on the release
-                keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                tap(); // a key between Win down and up, so Windows does not open its Start menu on the release
                 PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 3, 0);
                 return 1;
             }
@@ -230,17 +385,15 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if k.vkCode == VK_ESCAPE as u32 && down0 && snip::COUNTING.load(Relaxed) {
                 snip::cancel();
             }
-            // (the switch is read last: a file read, at most once a second, only for these two keys)
             if let Some(what) = capture
-                && winrust_common::style::CAPTURE_KEYS.get()
+                && CAPTURE_ON.load(Relaxed)
             {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
                     if mods & (shotcfg::WIN | shotcfg::ALT) != 0 {
                         // a key between Win (or Alt) down and up: no Start menu on the release, and the window does not take the
                         // lone Alt as "open the menu bar"
-                        keybd_event(0xE8, 0, 0, 0);
-                        keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                        tap();
                     }
                     let wp = match what {
                         shotcfg::Snip::Region => 0, // Win+Shift+S
@@ -264,8 +417,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     }
                 } else if !once || !DESK_KEY_DOWN.swap(true, Relaxed) {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, DESK_KEY, wp, 0);
                 }
                 return 1;
@@ -274,8 +426,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if (0x31..=0x39).contains(&k.vkCode) && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, WIN_NUM, k.vkCode as usize - 0x31, 0);
                 }
                 return 1;
@@ -286,8 +437,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if (!system_switcher() || own_foreground()) && k.vkCode == VK_SPACE as u32 && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);
                 }
                 return 1;
@@ -296,9 +446,8 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if k.vkCode == b'R' as u32 && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
-                    run_box();
+                    tap(); // a key between Win down and up: no Start menu on release
+                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_RUN, 0, 0); // looking for rs-launcher's window is the bar's work
                 }
                 return 1;
             }
@@ -306,8 +455,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if win_i_ours(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     std::thread::spawn(|| winrust_common::settings::open("ms-settings:")); // the hook must not wait for it
                 }
                 return 1;
@@ -320,18 +468,16 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if let Some((msg, wp, lp)) = win_nav_key(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) {
                 if down0 && WIN_NAV_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, msg, wp, lp);
                 }
                 return 1;
             }
             // Win+Q: our search panel (see `win_q_ours`); the switch of the search key on the advanced page turns it off, as for Alt+Space
-            if win_q_ours(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) && alt_space() {
+            if win_q_ours(EXPLORER_UP.load(Relaxed), k.vkCode, held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)) && alt_space_on() {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, ALT_SPACE, 0, 0);
                 }
                 return 1;
@@ -340,8 +486,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if !EXPLORER_UP.load(Relaxed) && k.vkCode == b'V' as u32 && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, WIN_V, 0, 0);
                 }
                 return 1;
@@ -350,8 +495,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if !EXPLORER_UP.load(Relaxed) && (k.vkCode == VK_OEM_PERIOD as u32 || k.vkCode == VK_OEM_1 as u32) && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, WIN_EMOJI, 0, 0);
                 }
                 return 1;
@@ -360,8 +504,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if k.vkCode == b'X' as u32 && (held(VK_LWIN) || held(VK_RWIN)) && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
                 if down0 {
                     WIN_ALONE.store(false, Relaxed);
-                    keybd_event(0xE8, 0, 0, 0); // a key between Win down and up: no Start menu on release
-                    keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0);
+                    tap(); // a key between Win down and up: no Start menu on release
                     PostMessageW(BAR.load(Relaxed) as HWND, WIN_X, 0, 0);
                 }
                 return 1;
@@ -373,9 +516,9 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
             if k.vkCode == VK_SPACE as u32 && !down {
                 ALT_SPACE_HELD.store(false, Relaxed); // Alt may come up before the space does: any release ends the hold
             }
-            if k.vkCode == VK_SPACE as u32 && k.flags & LLKHF_ALTDOWN != 0 && !held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_LWIN) && !held(VK_RWIN) && alt_space() {
+            if k.vkCode == VK_SPACE as u32 && k.flags & LLKHF_ALTDOWN != 0 && !held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_LWIN) && !held(VK_RWIN) && alt_space_on() {
                 if down && !ALT_SPACE_HELD.swap(true, Relaxed) { // key repeat sends more downs: only the first one counts
-                    keys(&[0xE8]); // a key between Alt down and up: the program in front does not take the lone Alt as "open the menu bar"
+                    tap(); // a key between Alt down and up: the program in front does not take the lone Alt as "open the menu bar"
                     PostMessageW(bar, ALT_SPACE, 0, 0);
                 }
                 return 1;
@@ -406,7 +549,7 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                                 // Enter: switch now; the Alt release afterwards must not open the menu bar
                                 SWITCHING.store(false, Relaxed);
                                 PostMessageW(bar, ALT_UP, 0, 0);
-                                keys(&[0xE8]);
+                                tap();
                             }
                         }
                     }
@@ -414,27 +557,30 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 }
                 if matches!(k.vkCode as u16, VK_LMENU | VK_RMENU | VK_MENU) && !down {
                     SWITCHING.store(false, Relaxed);
-                    keys(&[0xE8]); // the target app must not take the lone Alt release as "open the menu bar"
                     PostMessageW(bar, ALT_UP, 0, 0);
+                    // the target app must not take the lone Alt release as "open the menu bar": the release is sent again
+                    // after a masking key (when Windows refuses our input, the real one gets through)
+                    if !BLOCKED.load(Relaxed) && synth(Synth::Release(k.vkCode as u16)) {
+                        return 1;
+                    }
                 }
             }
             if k.vkCode == VK_LWIN as u32 || k.vkCode == VK_RWIN as u32 {
                 if down {
                     WIN_ALONE.store(true, Relaxed);
-                } else if WIN_ALONE.swap(false, Relaxed) {
-                    // A lone Win *release* is what opens Windows' own Start. An E8 sent from here used to be queued behind
-                    // the release already being dispatched, so the shell sometimes saw no other key in time and opened its
-                    // Start on top of ours. Swallow the real release and hand the shell an E8 and then a synthetic Win-up:
-                    // it sees a key between down and up (so no Start), and the synthetic up still clears the Win key for
-                    // everything else (our own hook skips it: injected). A Win+key chord never reaches here: the key down
-                    // clears WIN_ALONE before the release.
-                    let sent = win_release(k.vkCode as u16);
-                    PostMessageW(BAR.load(Relaxed) as HWND, WIN_START, 0, 0);
-                    if sent {
-                        return 1;
+                } else {
+                    // A lone Win *release* is what opens Windows' own Start: the real one is swallowed and the shell gets
+                    // an E8 and then a synthetic Win-up (`win_release`), so it sees a key between down and up (no Start)
+                    // and the Win key is still cleared for everything else (our own hook skips it: injected). A Win+key
+                    // chord is never alone: the key down clears WIN_ALONE before the release.
+                    let up = win_up(WIN_ALONE.swap(false, Relaxed), BLOCKED.load(Relaxed));
+                    if up != WinUp::Chord {
+                        STOCK_GUARD.store(now_ms() + GUARD_MS, Relaxed);
+                        PostMessageW(BAR.load(Relaxed) as HWND, WIN_START, 0, 0);
+                        if up == WinUp::Swallow && synth(Synth::Release(k.vkCode as u16)) {
+                            return 1;
+                        }
                     }
-                    // not sent (an elevated window in front, the secure desktop): the real release must get through,
-                    // or Win stays held for everything typed after it (#308)
                 }
             } else if down {
                 WIN_ALONE.store(false, Relaxed); // Win+something else: a shortcut, not a Start press
@@ -449,6 +595,35 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screenshot_tool_is_known_by_its_exe_and_session() {
+        assert!(takes_prtsc("sHaReX.EXE") && takes_prtsc("Greenshot.exe") && takes_prtsc("Snipaste.exe") && takes_prtsc("picpick.exe"));
+        assert!(!takes_prtsc("ShareX-helper.exe") && !takes_prtsc("SnippingTool.exe"));
+        let here = session_of(std::process::id()).unwrap();
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(running_in(here, |n| n.eq_ignore_ascii_case(&me)));
+        assert!(!running_in(here + 100, |n| n.eq_ignore_ascii_case(&me)), "another session's does not count");
+    }
+
+    #[test]
+    fn a_lone_win_is_swallowed_only_when_it_can_be_sent_again() {
+        assert_eq!(win_up(false, false), WinUp::Chord);
+        assert_eq!(win_up(false, true), WinUp::Chord);
+        assert_eq!(win_up(true, false), WinUp::Swallow);
+        assert_eq!(win_up(true, true), WinUp::Pass, "a swallowed release that cannot be sent leaves Win held");
+        assert!(!synth(Synth::Release(VK_LWIN)), "no sending thread: the caller lets the real release through");
+    }
+
+    #[test]
+    fn windows_start_is_pushed_back_only_right_after_our_win() {
+        let start = r"c:\windows\systemapps\x\startmenuexperiencehost.exe";
+        assert!(stock_start(start, 5000, 5000 + GUARD_MS));
+        assert!(stock_start(r"C:\X\StartMenuExperienceHost.exe", 5000, 5000));
+        assert!(!stock_start(start, 6201, 5000 + GUARD_MS), "a Start opened later is the user's");
+        assert!(!stock_start(start, 5000, 0));
+        assert!(!stock_start(r"c:\games\game.exe", 5000, 5000 + GUARD_MS));
+    }
 
     #[test]
     fn ctrl_alt_t_is_the_terminal_and_ctrl_alt_w_the_tiling() {
