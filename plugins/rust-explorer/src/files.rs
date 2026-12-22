@@ -306,14 +306,40 @@ pub(crate) fn zip_names(paths: &[PathBuf]) -> Option<(PathBuf, Vec<String>)> {
 pub(crate) fn materialize(arc: &Path, names: &[String]) -> Result<Vec<PathBuf>, String> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let root = env::temp_dir().join("WinRust-zip");
-    for e in fs::read_dir(&root).into_iter().flatten().flatten() {
-        if e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > std::time::Duration::from_secs(86_400)) {
+    sweep_taken_out(&root, std::time::Duration::from_secs(86_400));
+    // never into a folder an earlier run left behind under the same process id
+    let out = loop {
+        let out = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
+        if !out.exists() { break out; }
+    };
+    zipx::extract_some(arc, names, &out)?;
+    let _ = fs::write(out.with_extension("done"), ""); // newer than anything just taken out
+    Ok(names.iter().map(|n| out.join(n.rsplit('/').next().unwrap_or(n))).collect())
+}
+
+/// Removes the folders under `root` that are older than `older`, except those somebody has worked in since: a file opened out of an
+/// archive and edited exists nowhere else.
+fn sweep_taken_out(root: &Path, older: std::time::Duration) {
+    for e in fs::read_dir(root).into_iter().flatten().flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_dir() || !m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > older) { continue; }
+        let marker = e.path().with_extension("done");
+        // a folder of an older version has no marker: what was written a minute after it was made is the user's
+        let since = fs::metadata(&marker).and_then(|m| m.modified()).or_else(|_| m.created().map(|t| t + std::time::Duration::from_secs(60)));
+        if since.is_ok_and(|since| !changed_after(&e.path(), since)) {
             let _ = fs::remove_dir_all(e.path());
+            let _ = fs::remove_file(marker);
         }
     }
-    let out = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, Relaxed)));
-    zipx::extract_some(arc, names, &out)?;
-    Ok(names.iter().map(|n| out.join(n.rsplit('/').next().unwrap_or(n))).collect())
+}
+
+/// Some file under `dir` was written after `since` (or cannot be looked at).
+fn changed_after(dir: &Path, since: std::time::SystemTime) -> bool {
+    fs::read_dir(dir).map_or(true, |mut it| it.any(|e| match e.and_then(|e| Ok((e.metadata()?, e.path()))) {
+        Ok((m, p)) if m.is_dir() => changed_after(&p, since),
+        Ok((m, _)) => m.modified().map_or(true, |t| t > since),
+        Err(_) => true,
+    }))
 }
 
 /// `paths` as files on disk: unchanged, or taken out of the archive they are in first.
@@ -518,6 +544,25 @@ mod tests {
         assert_eq!(new_entry_named(&d, "Dir", true).as_deref(), Some("Dir"));
         assert_eq!(new_entry_named(&d, "Dir", true).as_deref(), Some("Dir (2)"));
         assert_eq!(fs::read_to_string(d.join("New.txt")).unwrap(), "theirs");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_was_taken_out_of_an_archive_and_edited_is_not_swept_away() {
+        let d = std::env::temp_dir().join(format!("rx-sweep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (edited, untouched) = (d.join("1-0"), d.join("1-1"));
+        for out in [&edited, &untouched] {
+            fs::create_dir_all(out.join("sub")).unwrap();
+            fs::write(out.join("sub/a.txt"), "as unpacked").unwrap();
+            // the marker is written after the unpacking, and everything unpacked is older than it
+            fs::write(out.with_extension("done"), "").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        fs::write(edited.join("sub/a.txt"), "the user's own words").unwrap();
+        sweep_taken_out(&d, std::time::Duration::ZERO);
+        assert_eq!(fs::read_to_string(edited.join("sub/a.txt")).unwrap(), "the user's own words");
+        assert!(!untouched.exists() && !untouched.with_extension("done").exists());
         let _ = fs::remove_dir_all(&d);
     }
 
