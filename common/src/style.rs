@@ -132,7 +132,7 @@ impl Choice {
             let _ = std::fs::create_dir_all(f.parent().unwrap());
             let _ = std::fs::write(f, name);
         }
-        unsafe { PostMessageW(HWND_BROADCAST, msg(), 0, 0) };
+        tell_windows();
     }
     /// The next `get` reads the file.
     fn forget(&self) {
@@ -704,7 +704,7 @@ fn put_style(s: Style) {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
         let _ = std::fs::write(f, s.name());
     }
-    unsafe { PostMessageW(HWND_BROADCAST, msg(), 0, 0) };
+    tell_windows();
 }
 
 fn autohide_file() -> Option<PathBuf> {
@@ -873,6 +873,22 @@ pub fn set_side(s: Side) {
     if let Some(f) = side_file() {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
         let _ = std::fs::write(f, s.name());
+    }
+}
+
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// The settings are written as always, the other windows are not told: for a test that clicks every row.
+#[doc(hidden)]
+pub fn quiet() {
+    QUIET.store(true, Relaxed);
+}
+
+/// Tells the other WinRust windows that a setting changed.
+fn tell_windows() {
+    if !QUIET.load(Relaxed) {
+        // SAFETY: a broadcast of a registered message with no data.
+        unsafe { PostMessageW(HWND_BROADCAST, msg(), 0, 0) };
     }
 }
 
@@ -1213,7 +1229,7 @@ fn save_colors(c: [u32; 7]) {
     }
     *COLORS.lock().unwrap() = c;
     COLORS_AT.store(now_ms(), Relaxed);
-    unsafe { PostMessageW(HWND_BROADCAST, msg(), 0, 0) };
+    tell_windows();
 }
 
 fn opacity_file() -> Option<PathBuf> {

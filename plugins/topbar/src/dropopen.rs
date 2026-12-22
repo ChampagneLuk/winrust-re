@@ -1,5 +1,5 @@
 //! What dropping files on an app's button of the bar does: the app opens them, as on Windows' own taskbar (after upstream
-//! #908). Pure, so it is tested on the host.
+//! #908); programs and shortcuts among them are pinned to the bar instead. Pure, so it is tested on the host.
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Plan {
@@ -9,6 +9,11 @@ pub(crate) enum Plan {
     Folders,
     /// A button whose app cannot be started from a path (Store app, frame host, unknown): the drop does nothing.
     Nothing,
+}
+
+/// Of the files dropped on an app's button: those that are pinned (programs and shortcuts), and those the app is to open.
+pub(crate) fn split(files: &[String]) -> (Vec<String>, Vec<String>) {
+    files.iter().cloned().partition(|f| std::path::Path::new(f).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("lnk")))
 }
 
 /// `exe` is the button's program (a pin's target or the exe of its window, "" when unknown).
@@ -41,6 +46,14 @@ mod tests {
         assert_eq!(plan(r"c:\program files\rust-explorer\rust-explorer.exe", false), Plan::Folders);
         assert_eq!(plan(r"c:\windows\explorer.exe", false), Plan::Folders);
         assert_eq!(plan("", true), Plan::Folders);
+    }
+
+    #[test]
+    fn programs_and_shortcuts_are_for_the_bar_the_rest_for_the_app() {
+        let files = [r"C:\a\Tool.EXE", r"C:\a\notes.txt", r"C:\a\App.lnk", r"C:\a\folder", r"C:\a.exe\report.pdf"].map(String::from);
+        let (pin, open) = split(&files);
+        assert_eq!(pin, [r"C:\a\Tool.EXE", r"C:\a\App.lnk"]);
+        assert_eq!(open, [r"C:\a\notes.txt", r"C:\a\folder", r"C:\a.exe\report.pdf"]);
     }
 
     #[test]

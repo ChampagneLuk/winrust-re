@@ -352,9 +352,8 @@ unsafe fn set_auto_update(on: bool) {
     // undone by the next install)
     let exe = winrust_common::system::program_files().join(r"WinRust\WinRust.exe");
     let done = Command::new(exe).args(["autoupdate", if on { "on" } else { "off" }]).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
-    if done {
-        AUTO.store(if on { 1 } else { 2 }, Relaxed);
-    } else {
-        say(t!("Нужны права администратора", "Administrator rights are needed", ja: "管理者権限が必要です", pt: "São necessários direitos de administrador", zh: "需要管理员权限"));
+    auto_update_read(); // what the installer left: off where Windows refused the task
+    if !done {
+        say(t!("Не удалось переключить автообновление", "Automatic updates could not be switched", ja: "自動更新を切り替えられませんでした", pt: "Não foi possível alternar as atualizações automáticas", zh: "无法切换自动更新"));
     }
 }

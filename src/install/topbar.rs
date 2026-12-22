@@ -190,6 +190,17 @@ pub(crate) fn profile_install() -> Result<(), String> {
 pub(crate) fn profile_uninstall() -> Result<(), String> {
     profiles(false)
 }
+/// Waits up to 10 s until no process runs `exe`: `taskkill` returns before the process is gone.
+fn gone(exe: &Path) -> bool {
+    (0..100).any(|_| {
+        let gone = winrust_common::proc::running(exe).is_empty();
+        if !gone {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        gone
+    })
+}
+
 pub(crate) fn bar_install() -> Result<(), String> {
     with_payload(&["topbar.exe", "rs-du.exe", "reshell.exe"], |d| {
         let dst = bar_dir().join("topbar.exe");
@@ -211,7 +222,19 @@ pub(crate) fn bar_install() -> Result<(), String> {
         // The bar runs elevated (a task with the highest run level starts it at logon without a UAC prompt): that lets it close
         // elevated windows and click elevated apps' tray icons. It starts everything else through explorer, i.e. unelevated.
         // Fallback when the task cannot be made: the plain Run key and a normal-rights bar.
-        if user_task("topbar", &dst, "", true, crate::task::When::Logon).is_ok() && crate::task::run("topbar").is_ok() {
+        let started = || {
+            // as after an update: the task is run once the old bar is gone (the Task Scheduler drops a start while it still
+            // counts an instance as running), and again until a bar is there
+            crate::update::restart(
+                || gone(&dst),
+                || _ = crate::task::run("topbar"),
+                || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    !winrust_common::proc::running(&dst).is_empty()
+                },
+            )
+        };
+        if user_task("topbar", &dst, "", true, crate::task::When::Logon).is_ok() && started().is_ok() {
             let _ = run("reg", &["delete", RUN_KEY, "/v", "topbar", "/f"]);
         } else {
             WARN.lock().unwrap().push(t!("задача topbar не создана: запуск через Run, без прав администратора", "topbar task was not created: it starts via Run, without administrator rights", ja: "topbar タスクを作成できませんでした: 管理者権限なしで Run 経由で起動します", pt: "a tarefa topbar não foi criada: ela inicia pelo Run, sem direitos de administrador", zh: "topbar 计划任务未创建：它将通过 Run 启动，没有管理员权限").into());

@@ -67,9 +67,10 @@ pub fn program(target: &str) -> bool {
         if target.contains('"') {
             return false;
         }
-        let cmd = crate::system::system32().join("cmd.exe");
-        let line = if exe_like { format!("\"{target}\"") } else { format!("\"{}\" /c start \"\" \"{target}\"", cmd.display()) };
-        return as_session_user(&line).is_some() || (exe_like && crate::system::tool("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok());
+        if exe_like {
+            return start_for_user(&format!("\"{target}\""), target, "", session_starts, |_| crate::system::tool("runas").args(["/trustlevel:0x20000", target]).creation_flags(NO_WINDOW).spawn().is_ok());
+        }
+        return session_starts(&shell_line(target, ""));
     }
     // Task Manager asks an administrator to elevate: runas's limited token cannot start it, and runas fails only after it
     // has itself started, so nothing came up
@@ -345,10 +346,41 @@ fn start_line(line: &str, exe: &str, params: &str) -> bool {
     use std::os::windows::process::CommandExt;
     if elevated() {
         // never the caller's own rights, and no ShellExecute fallback (it would start an app that wants admin silently elevated)
-        return as_session_user(line).is_some() || crate::system::tool("runas").args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok();
+        return start_for_user(line, exe, params, session_starts, |line| crate::system::tool("runas").args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok());
     }
     // an app that asks for admin rights cannot be made by CreateProcessW; the shell starts it (and asks UAC)
     create_process(line) || shell_execute_args(exe, params)
+}
+
+fn session_starts(line: &str) -> bool {
+    as_session_user(line).is_some()
+}
+
+/// An elevated caller's start of `exe` for the user: `line` with the session's token (`start`). Where Windows refuses that (a
+/// program that asks for admin rights: CreateProcessWithTokenW shows no prompt) the same token starts it through the shell,
+/// which asks UAC. `runas` is left for a session with no token to borrow; it cannot elevate, and says nothing when the
+/// program needs it. Never the caller's own token.
+fn start_for_user(line: &str, exe: &str, params: &str, mut start: impl FnMut(&str) -> bool, runas: impl FnOnce(&str) -> bool) -> bool {
+    start(line) || (std::path::Path::new(exe).is_file() && start(&shell_line(exe, params))) || runas(line)
+}
+
+/// `cmd /c start "" "target" params`: the shell's way to start something, run with whatever token starts this line. cmd's
+/// own characters in `params` outside quotes are escaped. (ponytail: `%NAME%` of a set variable is still expanded, and cmd
+/// takes 8191 characters; a helper of our own calling ShellExecute would lift both.)
+fn shell_line(target: &str, params: &str) -> String {
+    let mut line = format!("\"{}\" /c start \"\" \"{target}\"", crate::system::system32().join("cmd.exe").display());
+    let (mut quoted, params) = (false, params.trim());
+    if !params.is_empty() {
+        line.push(' ');
+    }
+    for c in params.chars() {
+        quoted ^= c == '"';
+        if !quoted && "&|<>^".contains(c) {
+            line.push('^');
+        }
+        line.push(c);
+    }
+    line
 }
 
 /// CreateProcessW on a complete command line, with the caller's own token.
@@ -489,6 +521,30 @@ mod tests {
         // one huge name is not split: each of the two goes on its own line
         let file = format!(r"C:\{}.txt", "x".repeat(33_000));
         assert_eq!(file_command_lines(r"c:\app\app.exe", "", &[file, "second.txt".to_string()]).len(), 2);
+    }
+
+    /// A program that asks for admin rights cannot be made with the session's token (there is nobody to show the prompt): the
+    /// same token starts it through cmd's `start`, which asks UAC. `runas` started means nothing of the program.
+    #[test]
+    fn a_program_that_needs_admin_is_handed_to_the_shell_not_to_runas() {
+        let exe = crate::system::system32().join("where.exe").display().to_string();
+        let mut asked: Vec<String> = Vec::new();
+        let line = format!("\"{exe}\" --a=x&y");
+        let started = super::start_for_user(&line, &exe, r#"--a=x&y "b c&d""#, |l| {
+            asked.push(l.to_string());
+            asked.len() == 2
+        }, |_| panic!("runas"));
+        let cmd = crate::system::system32().join("cmd.exe").display().to_string();
+        assert!(started);
+        // outside quotes cmd's own characters are escaped, inside them they stay as they are
+        assert_eq!(asked, [line.clone(), format!(r#""{cmd}" /c start "" "{exe}" --a=x^&y "b c&d""#)]);
+        // the first try is enough for every other program; with no session token at all `runas` is left
+        assert!(super::start_for_user(&line, &exe, "", |_| true, |_| panic!("runas")));
+        assert!(super::start_for_user(&line, &exe, "", |_| false, |l| l == line));
+        // a program that is not there is not handed to the shell (it would say so in a box of its own)
+        let mut n = 0;
+        assert!(!super::start_for_user("x", r"C:\no\such.exe", "", |_| { n += 1; false }, |_| false));
+        assert_eq!(n, 1);
     }
 
     #[test]

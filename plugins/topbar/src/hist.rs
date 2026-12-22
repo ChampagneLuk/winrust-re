@@ -4,8 +4,8 @@
 //! and a copy that its program marks as private (a password manager's) is not kept.
 //!
 //! The rules ([`History`]): 25 entries, the newest first; a repeat moves up and keeps its pin; pinned entries are not pushed out
-//! by the limit and not taken by "Clear all"; a picture is at most 24 MiB and all pictures together 64 MiB (the oldest unpinned
-//! ones leave first), a text at most 1 MiB.
+//! by the limit and not taken by "Clear all"; all pictures together take at most 64 MiB (the oldest unpinned ones leave
+//! first), a text at most 1 MiB.
 use std::cell::RefCell;
 use std::sync::{
     Arc, Mutex,
@@ -21,8 +21,9 @@ use windows_sys::Win32::{
 pub(crate) const MAX: usize = 25;
 const CF_UNICODETEXT: u32 = 13;
 const CF_DIB: u32 = 8;
-/// The largest picture kept, and how much all the pictures together may take (their DIBs, bytes).
-const IMAGE_MAX: usize = 24 << 20;
+/// The largest picture kept, and how much all the pictures together may take (their DIBs, bytes). A screenshot of a 4K screen
+/// is 33 MB, so one picture may take it all.
+const IMAGE_MAX: usize = IMAGES_MAX;
 const IMAGES_MAX: usize = 64 << 20;
 /// The largest text kept, bytes of UTF-8: a copy of a whole log file is not history.
 const TEXT_MAX: usize = 1 << 20;
@@ -527,11 +528,25 @@ mod tests {
         assert!(image(eight).is_none(), "a palette picture is not kept");
     }
 
+    /// The bar's own screenshots are 4 bytes a pixel: a 4K screen is 33 MB, two monitors (2560×1440 and 1920×1080) 25.8 MB.
+    #[test]
+    fn a_screenshot_of_a_whole_4k_screen_or_of_two_monitors_is_kept() {
+        for (w, h) in [(3840u32, 2160u32), (4480, 1440)] {
+            let mut d = vec![0u8; 40 + (w * h * 4) as usize];
+            d[0] = 40;
+            d[4..8].copy_from_slice(&w.to_le_bytes());
+            d[8..12].copy_from_slice(&h.to_le_bytes());
+            (d[12], d[14]) = (1, 32);
+            let mut history = History::default();
+            assert!(image(d).is_some_and(|i| history.push(Body::Image(Arc::new(i)), 0)), "{w}x{h}");
+        }
+    }
+
     #[test]
     fn pictures_keep_to_their_memory_limits() {
         let mb = |n: usize| Body::Image(Arc::new(image(dib(4, 4, [n as u8; 3], n << 20)).unwrap()));
         let mut h = History::default();
-        assert!(!h.push(mb(25), 0), "one picture over 24 MiB");
+        assert!(!h.push(mb(65), 0), "one picture over 64 MiB");
         for n in [20, 21, 22] {
             assert!(h.push(mb(n), 0));
         }

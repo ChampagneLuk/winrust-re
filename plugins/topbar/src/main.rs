@@ -156,19 +156,6 @@ fn dp(v: f32) -> i32 {
 fn bar_outer() -> i32 {
     dp(shape().outer())
 }
-/// Screen y of the top edge of a bottom bar (with its gap) when it is in place.
-unsafe fn bar_top() -> i32 {
-    GetSystemMetrics(SM_CYSCREEN) - bar_outer()
-}
-/// Screen x of a popup of width `w` next to a side bar.
-unsafe fn side_x(w: i32) -> i32 {
-    let o = bar_outer() + dp(12.0);
-    if i18n::style::side() == i18n::style::Side::Left { o } else { GetSystemMetrics(SM_CXSCREEN) - o - w }
-}
-/// Screen y of a popup of height `h` above the bar (beside a side bar: standing 12 dip above the screen's bottom).
-unsafe fn pop_y(h: i32) -> i32 {
-    if vert() { GetSystemMetrics(SM_CYSCREEN) - dp(12.0) - h } else { bar_top() - dp(12.0) - h }
-}
 const BAD: u32 = winrust_common::style::BAD;
 const CALLBACK: u32 = WM_APP + 1;
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
