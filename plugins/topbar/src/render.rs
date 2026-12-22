@@ -584,6 +584,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     }
     SCALE.set(scale);
     let Ok(mut bar) = barui::Bar::new(scale) else { return };
+    if !t_given && what == "clipboard" && fm_state == "admin" { t = 800; } // the toast lives 3 s: at the default 5 s it was gone, and the picture was an empty desktop
     let icon = |path: &str| {
         let ic = if std::path::Path::new(path).exists() { item_icon(path, icon_load_px(0, scale)) } else { null_mut() };
         wicon(ic)
