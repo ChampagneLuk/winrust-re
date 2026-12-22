@@ -567,14 +567,40 @@ fn serve(drive: char, allow: Option<String>) -> Result<(), String> {
         thread::sleep(SAVE_EVERY);
     });
 
-    let name: Vec<u16> = pipe_name(drive).encode_utf16().chain([0]).collect();
-    // the index names every file on the drive, other users' too: it is answered on this PC only, never over the network
-    let pipe = unsafe {
-        CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16, 1 << 16, 0, sa.as_ref().map_or(ptr::null(), |s| s as *const _))
-    };
-    if pipe == INVALID_HANDLE_VALUE {
-        return Err(format!("cannot create pipe (error {}); is a server already running?", unsafe { GetLastError() }));
+    listen(&pipe_name(drive), sa.as_ref(), drive, &idx)?;
+    loop {
+        thread::park(); // the pipe threads do the work
     }
+}
+
+/// All instances are made at once and never closed: with the maximum reached, nobody who may write to the pipe (which
+/// includes making instances) can add one of their own. Several, so that a client that says nothing holds up only one.
+const INSTANCES: u32 = 8;
+
+/// Makes the pipe and answers on it, a thread for each instance.
+fn listen(name: &str, sa: Option<&SECURITY_ATTRIBUTES>, drive: char, idx: &Arc<Mutex<Shared>>) -> Result<(), String> {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // the index names every file on the drive, other users' too: it is answered on this PC only, never over the network
+    let mut pipes = vec![];
+    for i in 0..INSTANCES {
+        let first = if i == 0 { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+        let pipe = unsafe {
+            CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX | first, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, INSTANCES, 1 << 16, 1 << 16, 0, sa.map_or(ptr::null(), |s| s as *const _))
+        };
+        if pipe == INVALID_HANDLE_VALUE {
+            return Err(format!("cannot create pipe (error {}); is a server already running?", unsafe { GetLastError() }));
+        }
+        pipes.push(pipe as usize);
+    }
+    for pipe in pipes {
+        let idx = idx.clone();
+        thread::spawn(move || answer(pipe as HANDLE, drive, &idx));
+    }
+    Ok(())
+}
+
+/// One pipe instance: a client at a time, for ever.
+fn answer(pipe: HANDLE, drive: char, idx: &Mutex<Shared>) -> ! {
     loop {
         let ok = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
         if ok != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED {
@@ -601,7 +627,6 @@ fn serve(drive: char, allow: Option<String>) -> Result<(), String> {
         unsafe { DisconnectNamedPipe(pipe) };
     }
 }
-
 /// rs --bench <term>: scan once, then time the query 5 times (separates query cost from pipe/process overhead).
 fn bench(drive: char, args: &[String]) -> Result<(), String> {
     let terms = split_terms(&args.join(" "));
@@ -1001,6 +1026,21 @@ mod tests {
         assert_eq!(waits, [30, 60, 120, 120, 120]);
         assert_eq!(next_backoff(120, Duration::from_secs(60)), 15, "it followed the journal for a minute: the disk is fine again");
         assert_eq!(next_backoff(120, Duration::from_secs(59)), 120);
+    }
+
+    #[test]
+    fn a_client_that_says_nothing_holds_up_only_its_own_instance() {
+        let name = format!(r"\\.\pipe\rs-search-test-{}", std::process::id());
+        let sh = Arc::new(Mutex::new(Shared { idx: sample(), jid: 0, usn: 0, dirty: false }));
+        listen(&name, None, 'C', &sh).unwrap();
+        let open = || std::fs::OpenOptions::new().read(true).write(true).open(&name);
+        let silent = open().expect("the first client");
+        let mut other = open().expect("a second client while the first says nothing");
+        other.write_all(b"report").unwrap();
+        let mut reply = [0u8; 4096];
+        let n = other.read(&mut reply).unwrap();
+        assert!(String::from_utf8_lossy(&reply[..n]).contains(r"C:\Users\Docs\report"));
+        drop(silent);
     }
 
     #[test]
