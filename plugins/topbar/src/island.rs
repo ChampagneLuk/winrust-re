@@ -99,6 +99,7 @@ unsafe fn facts() -> Facts {
         opacity: style::bar_opacity().max(40), // a see-through bar (#1008) must not make the island vanish
         keep: style::ISLAND_KEEP.get(),
         max_line: max_line().unwrap_or(false),
+        pc: style::ISLAND_PC.get().then(|| load::readings(seen())),
     }
 }
 
@@ -125,14 +126,20 @@ fn full_screen() -> bool {
     bars::main_bar().is_some_and(|b| b.fs.get()) && !style::ISLAND_FULL.get()
 }
 
+/// The island can be looked at now: no full-screen program hides it and the session is not locked. What it shows of the PC is
+/// read only then.
+pub(crate) fn seen() -> bool {
+    !full_screen() && with(|h| !h.locked).unwrap_or(true)
+}
+
 /// How long the pointer rests before the island opens: the design's own, or the choice (#1009). `line`: it is the thin line
 /// beside a maximized window, which asks for a little longer.
 fn dwell_ms(delay: style::IslandDelay, line: bool) -> u32 {
     let own = if line { ui::island::DWELL_LINE_MS } else { ui::island::DWELL_MS };
     match delay {
-        style::IslandDelay::Short => 80,
+        style::IslandDelay::Short => 120,
         style::IslandDelay::Normal => own,
-        style::IslandDelay::Long => own * 2,
+        style::IslandDelay::Long => 700,
     }
 }
 
@@ -549,7 +556,7 @@ mod tests {
     #[test]
     fn the_delay_before_it_opens_is_the_designs_unless_chosen() {
         use style::IslandDelay::{Long, Normal, Short};
-        assert_eq!([Short, Normal, Long].map(|d| dwell_ms(d, false)), [80, 360, 720]);
+        assert_eq!([Short, Normal, Long].map(|d| dwell_ms(d, false)), [120, 360, 700]);
         assert_eq!(dwell_ms(Normal, true), ui::island::DWELL_LINE_MS);
     }
 

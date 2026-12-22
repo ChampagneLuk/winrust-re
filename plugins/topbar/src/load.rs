@@ -381,10 +381,13 @@ unsafe fn look_at_processes() {
     });
 }
 
-/// The main bar's tick, once a second. With both widgets off it reads nothing and forgets what it had.
+/// The main bar's tick, once a second. With the widgets off and nothing for the island to show it reads nothing and forgets what
+/// it had.
 pub(crate) unsafe fn tick() {
-    let gpu_on = i18n::style::GPU_WIDGET.get();
-    if !i18n::style::CPU_WIDGET.get() && !i18n::style::RAM_WIDGET.get() && !i18n::style::NET_WIDGET.get() && !gpu_on {
+    let (gpu_on, net_on) = (i18n::style::GPU_WIDGET.get(), i18n::style::NET_WIDGET.get());
+    let widgets = i18n::style::CPU_WIDGET.get() || i18n::style::RAM_WIDGET.get() || net_on || gpu_on;
+    let isl = i18n::style::ISLAND.get() && i18n::style::ISLAND_PC.get() && island::seen();
+    if !widgets && !isl {
         LOAD.with_borrow_mut(|l| {
             if l.times.is_some() {
                 *l = Load::default();
@@ -392,8 +395,26 @@ pub(crate) unsafe fn tick() {
         });
         return;
     }
+    sample(net_on || isl, gpu_on);
+    if !widgets {
+        return; // the island asks for its own frame
+    }
+    if watched() {
+        look_at_processes();
+        ui::panel::refresh();
+    } else {
+        LOAD.with_borrow_mut(|l| l.procs = None);
+    }
+    // a bar that is slid away (a game is on the screen) is not drawn for a new reading: it shows the current one when it is back
+    if let Some(b) = bars::main_bar().filter(|b| b.visible()) {
+        InvalidateRect(b.hwnd, null(), 0);
+    }
+}
+
+/// One reading of everything that is asked for.
+unsafe fn sample(net_on: bool, gpu_on: bool) {
     let (times, mem) = (sys_times(), memory());
-    let net = i18n::style::NET_WIDGET.get().then(net_now);
+    let net = net_on.then(net_now);
     LOAD.with_borrow_mut(|l| {
         if !gpu_on {
             // off: the query is closed (dropped) and nothing of the adapter is kept
@@ -427,18 +448,26 @@ pub(crate) unsafe fn tick() {
             }
             l.dn.push_back(dn);
             (l.up, l.online) = (up, cur.is_some());
+        } else {
+            // not asked for: counting from a reading of long ago would make one second of everything since
+            l.octets = None;
+            l.dn.clear();
         }
     });
-    if watched() {
-        look_at_processes();
-        ui::panel::refresh();
-    } else {
-        LOAD.with_borrow_mut(|l| l.procs = None);
+}
+
+/// What the island shows: the processor, the memory, the download and the upload; a dash for what has no reading yet (a load and a
+/// speed take two) or no connection. `read`: the first reading is taken here, so that the memory is there at once.
+pub(crate) fn readings(read: bool) -> [String; 4] {
+    if read && LOAD.with_borrow(|l| l.times.is_none()) {
+        // SAFETY: plain queries into locals.
+        unsafe { sample(true, false) };
     }
-    // a bar that is slid away (a game is on the screen) is not drawn for a new reading: it shows the current one when it is back
-    if let Some(b) = bars::main_bar().filter(|b| b.visible()) {
-        InvalidateRect(b.hwnd, null(), 0);
-    }
+    LOAD.with_borrow(|l| {
+        let pct = |h: &VecDeque<u8>| h.back().map_or("–".to_string(), |v| format!("{v}%"));
+        let net = |v: u64| if l.online && l.dn.len() > 1 { speed(v) } else { "–".into() };
+        [pct(&l.cpu), pct(&l.ram), net(l.dn.back().copied().unwrap_or(0)), net(l.up)]
+    })
 }
 
 /// The pointer came to rest on a segment: the processes are looked at now, so that the card, .35 s later, has something to
@@ -597,6 +626,17 @@ pub(crate) fn demo(cpu: u8, ram: u8, gpu: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_island_has_dashes_until_there_are_two_readings_and_without_a_connection() {
+        LOAD.set(Load { ram: [40].into(), dn: [0].into(), online: true, ..Load::default() });
+        assert_eq!(readings(false), ["–", "40%", "–", "–"]);
+        LOAD.set(Load { cpu: [12].into(), ram: [40, 41].into(), dn: [0, 2048].into(), up: 15 * 1024, online: true, ..Load::default() });
+        assert_eq!(readings(false), ["12%", "41%", "2K", "15K"]);
+        LOAD.with_borrow_mut(|l| l.online = false);
+        assert_eq!(readings(false), ["12%", "41%", "–", "–"]);
+        LOAD.set(Load::default());
+    }
 
     #[test]
     fn a_speed_takes_four_characters_at_most() {
