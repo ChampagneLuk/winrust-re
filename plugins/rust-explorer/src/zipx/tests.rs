@@ -295,3 +295,25 @@ fn browses_an_archive_like_folders() {
     assert_eq!(split_zip(&d), None);
     let _ = fs::remove_dir_all(&d);
 }
+
+/// #1245: the data of stored blocks is written (and a cancel seen) as it comes, not held until the entry ends.
+#[test]
+fn stored_blocks_are_written_as_they_come() {
+    // stored blocks by hand: a header byte, LEN, NLEN, the bytes
+    let data = noise(2_000_000);
+    let mut z = vec![];
+    let chunks: Vec<&[u8]> = data.chunks(60_000).collect();
+    for (i, c) in chunks.iter().enumerate() {
+        z.push(u8::from(i + 1 == chunks.len()));
+        z.extend_from_slice(&(c.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(c.len() as u16)).to_le_bytes());
+        z.extend_from_slice(c);
+    }
+    let (mut back, mut calls) = (vec![], 0);
+    let (crc, total) = inflate(&z[..], &mut back, &mut |_| { calls += 1; true }).unwrap();
+    assert!(back == data && total == data.len() as u64 && crc == crc32(0, &data));
+    assert!(calls >= 2, "written in {calls} step(s)");
+    let mut seen = 0;
+    let e = inflate(&z[..], &mut io::sink(), &mut |n| { seen += n; false }).unwrap_err();
+    assert!(e.kind() == io::ErrorKind::Interrupted && seen < data.len() as u64, "{seen}");
+}

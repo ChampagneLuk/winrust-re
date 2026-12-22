@@ -164,6 +164,9 @@ pub fn inflate<R: Read, W: Write>(r: R, w: &mut W, progress: &mut dyn FnMut(u64)
                     return Err(bad("stored block length"));
                 }
                 b.bytes(len, &mut out)?;
+                if out.len() >= FLUSH_AT {
+                    flush(&mut out, w, false)?;
+                }
             }
             t @ (1 | 2) => {
                 let dynamic;
