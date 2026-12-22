@@ -630,7 +630,7 @@ mod tests {
         assert!(s.apps.compare && s.apps.bad);
         let first = &s.apps.rows[0];
         assert!(first.name == "Discord" && first.bad && first.times == 4, "{first:?}");
-        assert_eq!(first.now, "1,6 GB".replace(',', "."), "the sum of its processes");
+        assert_eq!(first.now, crate::perfview::gb(1600 << 20), "the sum of its processes");
         assert!(first.usual.as_deref().is_some_and(|u| u.contains("380")));
         assert!(s.apps.rows.iter().filter(|r| r.bad).count() == 1, "Claude 1.07 times and rustc 1.2 times are as usual");
         assert_eq!(s.n, 1);

@@ -103,7 +103,7 @@ impl Tm {
     }
 
     fn gb(b: u64) -> String {
-        format!("{:.1} GB", b as f64 / 1_073_741_824.0)
+        crate::perfview::gb(b)
     }
 }
 
@@ -522,12 +522,16 @@ fn hist_time(s: &str) -> String {
     s.split_whitespace().last().unwrap_or(s).to_string()
 }
 
+fn mb_unit(n: impl std::fmt::Display) -> String {
+    tf!("{} МБ", "{} MB", ja: "{} MB", pt: "{} MB", zh: "{} MB", n)
+}
+
 pub fn fmt_mem_mb(b: u64) -> String {
     let mb = b as f64 / 1_048_576.0;
-    if mb >= 100.0 { format!("{} MB", crate::ui::group_thousands(mb.round() as u64).replace(',', " ")) } else { format!("{mb:.1} MB") }
+    if mb >= 100.0 { mb_unit(crate::ui::group_thousands(mb.round() as u64).replace(',', " ")) } else { mb_unit(dec(mb, 1)) }
 }
 
 /// A user's memory: gigabytes from one up, megabytes below.
 pub fn fmt_mem_gb(b: u64) -> String {
-    if b >= 1_073_741_824 { format!("{:.1} GB", b as f64 / 1_073_741_824.0) } else { format!("{} MB", (b as f64 / 1_048_576.0).round()) }
+    if b >= 1_073_741_824 { crate::perfview::gb(b) } else { mb_unit((b as f64 / 1_048_576.0).round()) }
 }

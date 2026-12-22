@@ -257,8 +257,9 @@ pub fn data() -> Data {
             };
             let title = if a.id == "svchost" || a.n == 1 { None } else { Some(a.kids.get(i).map_or_else(|| format!("{} Helper", a.desc), |k| (*k).to_string())) };
             let reasons = match a.id {
-                "winhelper" => vec![suspect::Reason { sev: 3, text: "Unsigned".into() }, suspect::Reason { sev: 3, text: "runs from %TEMP%".into() }, suspect::Reason { sev: 3, text: "opens outbound connections".into() }],
-                "powershell" if i == 0 => vec![suspect::Reason { sev: 2, text: "Started with an encoded command".into() }],
+                // what the real check says of an unsigned program started from %TEMP% whose file was deleted
+                "winhelper" => suspect::assess(&suspect::Facts { name: a.exe, exe: Some(r"C:\Users\Alex\AppData\Local\Temp\winhelper.exe"), parent: None, exists: false, sig: suspect::Sig::Unsigned, windir: r"C:\Windows" }),
+                "powershell" if i == 0 => vec![suspect::Reason { sev: 2, text: t!("Запущен с закодированной командой", "Started with an encoded command", ja: "エンコードされたコマンドで起動されました", pt: "Iniciado com um comando codificado", zh: "使用编码命令启动").into() }],
                 _ => vec![],
             };
             if !cmdline(a.id).is_empty() {
@@ -449,31 +450,29 @@ pub fn add_webview(d: &mut Data) {
 static LEAD_PIDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static DEMO_ICONS: std::sync::LazyLock<Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// What the Performance page shows in the design: the five devices and their numbers.
+/// What the Performance page shows in the design: the five devices and their numbers, in the words and units of the real page.
 pub fn perf_items(d: &Data) -> Vec<PerfItem<'_>> {
-    fn g<'a>(label: &str, right: &str, q: &'a VecDeque<f32>, ymax: f32) -> GraphSpec<'a> {
-        GraphSpec { label: label.into(), right: right.into(), series: vec![(q, Rgb(0, 0, 0))], ymax }
-    }
-    #[allow(clippy::too_many_arguments)] // a made-up device: what the page shows of it, one value to a word
-    fn it<'a>(kind: PerfKind, title: &str, l1: &str, l2: &str, graphs: Vec<GraphSpec<'a>>, big_title: &str, device: &str, stats: &[(&str, &str)]) -> PerfItem<'a> {
-        PerfItem {
+    use crate::{model::dec, perfview::{disk_title, gb, ghz, mb_s, millis, rate, word}};
+    const GB: f64 = 1_073_741_824.0;
+    let g = |label: &str, right: &str, q, ymax| vec![GraphSpec { label: label.into(), right: right.into(), series: vec![(q, Rgb(0, 0, 0))], ymax }];
+    let it = |kind, title: &str, line1: String, line2: &str, graphs, device: &str, stats: Vec<(&'static str, String)>| PerfItem {
         kind,
         title: title.into(),
-        line1: l1.into(),
-        line2: l2.into(),
+        line1,
+        line2: line2.into(),
         graphs,
-        big_title: big_title.into(),
+        big_title: title.into(),
         device: device.into(),
-        stats: stats.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect(),
+        stats: stats.into_iter().map(|(k, v)| (word(k).into(), v)).collect(),
         facts: vec![],
-        }
-    }
+    };
+    let mem = |v: f64| gb((v * GB) as u64);
     vec![
-        it(PerfKind::Cpu, "CPU", "14%  3.21 GHz", "", vec![g("% utilization", "100%", &d.series.cpu, 100.0)], "CPU", "AMD Ryzen 7 7840HS", &[("Utilization", "14%"), ("Speed", "3.21 GHz"), ("Processes", "186"), ("Up time", "2:07:41:12")]),
-        it(PerfKind::Mem, "Memory", "12.4 / 32 GB", "39%", vec![g("Memory usage", "32 GB", &d.series.mem, 100.0)], "Memory", "32 GB DDR5", &[("In use", "12.4 GB"), ("Available", "19.6 GB"), ("Committed", "18 / 36 GB"), ("Cached", "9.1 GB")]),
-        it(PerfKind::Disk(0), "Disk 0 (C:)", "SSD", "2%", vec![g("Active time", "100%", &d.series.disk, 100.0)], "Disk 0 (C:)", "NVMe SSD 1 TB", &[("Active time", "2%"), ("Read", "0.4 MB/s"), ("Write", "1.1 MB/s"), ("Response", "0.3 ms")]),
-        it(PerfKind::Nic(0), "Wi-Fi", "S 0.2 · R 1.4 Mbps", "", vec![g("Throughput", "10 Mbps", &d.series.rx, 10_000.0)], "Wi-Fi", "Wi-Fi 6E adapter", &[("Send", "0.2 Mbps"), ("Receive", "1.4 Mbps"), ("Signal", "Excellent"), ("IPv4", "192.168.1.24")]),
-        it(PerfKind::Gpu(0), "GPU 0", "Radeon 780M", "2%", vec![g("3D", "100%", &d.series.gpu, 100.0)], "GPU 0", "AMD Radeon 780M", &[("Utilization", "2%"), ("Shared memory", "1.2 GB"), ("Driver", "32.0.1"), ("Temperature", "44 °C")]),
+        it(PerfKind::Cpu, word("CPU"), format!("14%  {}", ghz(3.21)), "", g(word("% utilization"), "100%", &d.series.cpu, 100.0), "AMD Ryzen 7 7840HS", vec![("Utilization", "14%".into()), ("Speed", ghz(3.21)), ("Processes", "186".into()), ("Up time", "2:07:41:12".into())]),
+        it(PerfKind::Mem, word("Memory"), format!("{} / {}", dec(12.4, 1), mem(32.0)), "39%", g(word("Memory usage"), &mem(32.0), &d.series.mem, 100.0), &format!("{} DDR5", mem(32.0)), vec![("In use", mem(12.4)), ("Available", mem(19.6)), ("Committed", format!("18 / {}", mem(36.0))), ("Cached", mem(9.1))]),
+        it(PerfKind::Disk(0), &disk_title(0, "C:"), "SSD".into(), "2%", g(word("Active time"), "100%", &d.series.disk, 100.0), "NVMe SSD 1 TB", vec![("Active time", "2%".into()), ("Average response time", millis(0.3)), ("Read speed", mb_s(0.4 * 1_048_576.0)), ("Write speed", mb_s(1.1 * 1_048_576.0))]),
+        it(PerfKind::Nic(0), "Wi-Fi", tf!("О: {} П: {}", "S: {} R: {}", ja: "送: {} 受: {}", pt: "E: {} R: {}", zh: "发送：{} 接收：{}", rate(200.0), rate(1400.0)), "", g(word("Throughput"), &rate(10_000.0), &d.series.rx, 10_000.0), "Wi-Fi 6E adapter", vec![("Send", rate(200.0)), ("Receive", rate(1400.0))]),
+        it(PerfKind::Gpu(0), "GPU 0", "Radeon 780M".into(), "2%", g("3D", "100%", &d.series.gpu, 100.0), "AMD Radeon 780M", vec![("Utilization", "2%".into()), ("Shared GPU memory", format!("{}/{}", dec(1.2, 1), mem(16.0))), ("GPU memory", format!("{}/{}", dec(1.2, 1), mem(18.0))), ("GPU temperature", "44 °C".into())]),
     ]
 }
 
@@ -483,7 +482,7 @@ fn users() -> Vec<UserM> {
         UserM {
             key: "dan".into(),
             name: "Alex".into(),
-            sub: "Active · local account · since 08:02".into(),
+            sub: t!("Активен · локальная учётная запись", "Active · local account", ja: "アクティブ · ローカル アカウント", pt: "Ativo · conta local", zh: "活动 · 本地帐户").into(),
             dot: UDot::Active,
             procs: 146,
             cpu: 12.9,
@@ -500,7 +499,7 @@ fn users() -> Vec<UserM> {
                 a("Task Manager (Rust)", "taskmgr", 61.0, 0.3, 0.0, &[1480]),
             ],
         },
-        UserM { key: "guest".into(), name: "Guest".into(), sub: "Locked · signed in at 11:40".into(), dot: UDot::Locked, procs: 9, cpu: 0.0, mem: 212 * 1_048_576, disk: 0.0, apps: vec![] },
+        UserM { key: "guest".into(), name: "Guest".into(), sub: t!("Заблокирован · вход в 11:40", "Locked · signed in at 11:40", ja: "ロック中 · 11:40 にサインイン", pt: "Bloqueado · entrou às 11:40", zh: "已锁定 · 11:40 登录").into(), dot: UDot::Locked, procs: 9, cpu: 0.0, mem: 212 * 1_048_576, disk: 0.0, apps: vec![] },
     ]
 }
 
@@ -522,7 +521,7 @@ pub fn build(state: &str) -> (Tm, Arc<Fake>) {
         processes: 186,
         threads: 2412,
         svc_total: 241,
-        tiles: vec![("14%".into(), "all users".into(), 0.133), ("11.1 GB".into(), "of 32 GB".into(), 0.35), ("0.2 MB/s".into(), "C:".into(), 0.02), ("1.4 Mbps".into(), "Wi-Fi".into(), 0.03)],
+        tiles: vec![("14%".into(), t!("все пользователи", "all users", ja: "全ユーザー", pt: "todos os usuários", zh: "所有用户").into(), 0.133), (crate::perfview::gb(11_918_534_246), tf!("из {} ГБ", "of {} GB", ja: "/ {} GB", pt: "de {} GB", zh: "共 {} GB", 32), 0.35), (crate::perfview::mb_s(0.2 * 1_048_576.0), "C:".into(), 0.02), (crate::model::fmt_net_ru(175_000.0, true), "Wi-Fi".into(), 0.03)],
         hook: Hook::None,
         details_all: false,
     };

@@ -1,5 +1,6 @@
 //! The Users page: each user with the apps it runs, ranked by memory, CPU or disk.
 use super::*;
+use crate::perfview::mb_s;
 
 /// An app of a user: its processes together.
 #[derive(Clone, Debug)]
@@ -111,9 +112,9 @@ impl Tm {
             Some(dm) if dm.tiles.len() == 4 => dm.tiles.clone(),
             _ => vec![
                 (format!("{:.0}%", cpu_all.max(d.cpu_total)), t!("все пользователи", "all users", ja: "全ユーザー", pt: "todos os usuários", zh: "所有用户").to_string(), (cpu_all.max(d.cpu_total) / 100.0).clamp(0.0, 1.0)),
-                (Self::gb(mem_all.max((d.mem_pct as f64 / 100.0 * total_mem as f64) as u64)), tf!("из {}", "of {}", ja: "/ {}", pt: "de {}", zh: "共 {}", Self::gb(total_mem).replace(".0 GB", " GB")), (mem_all as f32 / total_mem as f32).clamp(0.0, 1.0)),
-                (format!("{:.1} MB/s", users.iter().map(|u| u.disk).sum::<f64>() / 1_048_576.0), "C:".to_string(), (d.sample.disk_active / 100.0).clamp(0.0, 1.0)),
-                (format!("{:.1} Mbps", d.sample.nics.first().map_or(0.0, |n| (n.rx + n.tx) * 8.0 / 1e6)), "Wi-Fi".to_string(), (d.sample.net_util / 100.0).clamp(0.0, 1.0)),
+                (Self::gb(mem_all.max((d.mem_pct as f64 / 100.0 * total_mem as f64) as u64)), tf!("из {}", "of {}", ja: "/ {}", pt: "de {}", zh: "共 {}", Self::gb(total_mem).replace(".0 ", " ").replace(",0 ", " ")), (mem_all as f32 / total_mem as f32).clamp(0.0, 1.0)),
+                (mb_s(users.iter().map(|u| u.disk).sum()), "C:".to_string(), (d.sample.disk_active / 100.0).clamp(0.0, 1.0)),
+                (fmt_net_ru(d.sample.nics.first().map_or(0.0, |n| n.rx + n.tx), true), "Wi-Fi".to_string(), (d.sample.net_util / 100.0).clamp(0.0, 1.0)),
             ],
         };
         let tw = (inner.w - 3.0 * 8.0) / 4.0;
@@ -208,7 +209,7 @@ impl Tm {
                 c.text(&u.name, Rect::new(av.x + 48.0, cy - 19.0, 260.0, 18.0), Font::new(13.0, 600), T1, Align::Start);
                 c.text_fit(&u.sub, Rect::new(av.x + 48.0, cy + 1.0, 360.0, 16.0), F12, T3, Align::Start);
                 let nc = if u.apps.is_empty() { T3 } else { T1 };
-                let cols = [(xs[1], xs[2], u.procs.to_string()), (xs[2], xs[3], format!("{:.1}%", u.cpu)), (xs[3], xs[4], fmt_mem_gb(u.mem)), (xs[4], xs[5], format!("{:.1} MB/s", u.disk / 1_048_576.0))];
+                let cols = [(xs[1], xs[2], u.procs.to_string()), (xs[2], xs[3], format!("{}%", dec(f64::from(u.cpu), 1))), (xs[3], xs[4], fmt_mem_gb(u.mem)), (xs[4], xs[5], mb_s(u.disk))];
                 for (a, b, txt) in cols {
                     c.text(&txt, Rect::new(a, row.y, b - a, row.h), num(), nc, Align::End);
                 }
@@ -237,7 +238,7 @@ impl Tm {
                                 let vtxt = match metric {
                                     UMetric::Mem => crate::draw::fmt_mem_mb(a.mem),
                                     UMetric::Cpu => format!("{:.1}%", a.cpu),
-                                    UMetric::Disk => format!("{:.1} MB/s", a.disk / 1_048_576.0),
+                                    UMetric::Disk => mb_s(a.disk),
                                 };
                                 c.text(&vtxt, Rect::new(bar.x + bar.w + 14.0, ar.y, 88.0, ar.h), num(), T1, Align::End);
                                 let sh = if tot > 0.0 { format!("{:.0}%", key(a) / tot * 100.0) } else { "—".into() };
