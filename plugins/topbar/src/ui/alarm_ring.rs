@@ -103,7 +103,8 @@ impl Content for RingCard {
         let timer = r.kind == Kind::Timer;
         // the glyph in its tile, two rings spreading from it (`al_rgw`) and the bell rocking (`al_rgb`)
         let tile = Rect::new(14.0, 14.0, 48.0, 48.0);
-        for delay in [0, 900].into_iter().filter(|_| !r.quiet) {
+        let quiet = r.quiet || f.still();
+        for delay in [0, 900].into_iter().filter(|_| !quiet) {
             let t = ((now + 1800 - delay) % 1800) as f32 / 1800.0;
             let e = 1.0 - (1.0 - t).powi(2);
             let k = 1.0 + 0.7 * e;
@@ -112,7 +113,7 @@ impl Content for RingCard {
         }
         c.fill(tile, 16.0, a.alpha(0.24));
         let ph = (now % 900) as f32 / 900.0;
-        let turn = if r.quiet { 0.0 } else { -12.0 * (ph * std::f32::consts::TAU).cos() };
+        let turn = if quiet { 0.0 } else { -12.0 * (ph * std::f32::consts::TAU).cos() };
         let glyph = match r.kind {
             Kind::Timer => super::icons::TIMER,
             Kind::Reminder => REMINDER,

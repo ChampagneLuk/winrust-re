@@ -374,3 +374,35 @@ fn a_stand_request_reaches_the_host_in_order_and_a_copydata_payload_reaches_the_
     assert_eq!(r.log.borrow().copied, vec![(7, b"a\0b".to_vec()), (8, b"x".to_vec())], "only what could be looked at was handed over");
     assert!(r.core.take_redraw(), "what the app asked for while it took it is done");
 }
+
+/// A list of its own that scrolls, to pan with a finger.
+struct Listed(Rc<RefCell<crate::widgets::scroll_model::Scroll>>);
+
+impl App for Listed {
+    fn title(&self) -> String {
+        String::new()
+    }
+    fn draw(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
+        crate::widgets::scroll::scroll(c, f, 20, Rect::new(0.0, 50.0, 200.0, 100.0), &mut self.0.borrow_mut(), 1000.0, |_, _, _| {});
+    }
+    fn wheel(&mut self, _id: Option<Id>, _dx: f32, dy: f32, _mods: Mods, cx: &mut Cx) {
+        crate::widgets::scroll::wheel(&mut self.0.borrow_mut(), cx.pointer, dy, 48.0, 1000);
+    }
+}
+
+#[test]
+fn a_finger_pans_a_scrolled_area_one_to_one_and_nothing_else() {
+    // SAFETY: COM for WIC on the test thread.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+    let scroll = Rc::new(RefCell::new(crate::widgets::scroll_model::Scroll::default()));
+    let mut core = Core::new(Box::new(Listed(scroll.clone())), (400.0, 300.0), 1.0, 0);
+    let (mut gfx, mut surf) = (Gfx::new(1.0).expect("direct2d"), Surface::new());
+    gfx.paint(&mut surf, 400, 300, |c| core.draw(c, 1000)).expect("a frame");
+    assert!(core.pans_at(100.0, 100.0));
+    assert!(!core.pans_at(100.0, 20.0) && !core.pans_at(195.0, 100.0), "outside it, and on its bar, a drag stays a drag");
+    core.pan(100.0, 100.0, 30.0, 1000);
+    assert_eq!(scroll.borrow().offset(1000), 30.0, "where the finger went, not a notch's worth");
+    core.pan(100.0, 100.0, -10.0, 1000);
+    assert_eq!(scroll.borrow().offset(1000), 20.0);
+    assert_eq!(crate::widgets::scroll::panned(), None, "the next wheel is a wheel again");
+}

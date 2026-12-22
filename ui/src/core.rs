@@ -467,6 +467,18 @@ impl Core {
         self.redraw = true;
     }
 
+    /// A finger may pan at (x, y): a scrolled area with somewhere to go is there, and no dialog or menu is over it.
+    #[must_use]
+    pub fn pans_at(&self, x: f32, y: f32) -> bool {
+        !self.ov.modal() && !self.ov.menu_open() && self.mo.hits.pans.iter().any(|r| r.contains(x, y))
+    }
+
+    /// A finger that went down at (x, y) moved `px` DIPs (positive: up, so the view goes down). It comes to the app as a wheel
+    /// event over that point; a [`crate::widgets::scroll`] area follows it one to one.
+    pub fn pan(&mut self, x: f32, y: f32, px: f32, now: u64) {
+        self.pointer = Some((x, y));
+        crate::widgets::scroll::with_pan(px, || self.wheel(0.0, -px / 144.0, Mods::default(), now));
+    }
     // -----------------------------------------------------------------------------------------------------------------
     // the keyboard
 

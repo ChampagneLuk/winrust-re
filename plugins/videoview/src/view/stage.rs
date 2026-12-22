@@ -289,7 +289,7 @@ pub fn draw(c: &mut Canvas<'_>, f: &mut Frame<'_>, lay: &Layout, p: &Player, art
 fn over_picture(c: &mut Canvas<'_>, f: &mut Frame<'_>, lay: &Layout, p: &Player, art: &Art) {
     let s = lay.stage;
     let now = f.now;
-    if let Some(at) = p.flash.filter(|_| p.flashing(now)) {
+    if let Some(at) = p.flash.filter(|_| p.flashing(now) && !f.still()) {
         let t = now.saturating_sub(at) as f32 / lk::FLASH_MS as f32;
         c.fill(s, 0.0, lk::FLASH.fade(lk::FLASH_FROM * (1.0 - look::EASE_OUT.ease(t.min(1.0)))));
         f.due(now + TICK_MS);
@@ -302,7 +302,8 @@ fn over_picture(c: &mut Canvas<'_>, f: &mut Frame<'_>, lay: &Layout, p: &Player,
     let k = come_in(f, SLOT_REPLAY, end == EndCard::Replay);
     risen(c, k, |c, dy| replay_card(c, f, s, p, dy));
     if let Some((h, at)) = p.hud.as_ref().filter(|_| p.hud(now).is_some()) {
-        let (opacity, scale) = hud_key(now.saturating_sub(*at) as f32 / hud::MS as f32);
+        // with nothing moving it stands for its whole time, then goes
+        let (opacity, scale) = hud_key(if f.still() { 0.5 } else { now.saturating_sub(*at) as f32 / hud::MS as f32 });
         let (d, filled) = look::icon::hud(h.icon);
         let tw = if h.text.is_empty() { 0.0 } else { hud::GAP + c.measure(&h.text, hud::FONT) };
         let w = hud::PAD.0 + hud::ICON.0 + tw + hud::PAD.1;
@@ -561,7 +562,7 @@ pub fn draw_over(c: &mut Canvas<'_>, f: &mut Frame<'_>, lay: &Layout, p: &Player
         if k >= 1.0 { body(c) } else { c.faded(k, |c| c.transformed(r.cx(), r.cy(), scale, 0.0, 0.0, body)) }
     }
     if let Some((t, at)) = p.toast.as_ref().filter(|_| p.toast(now).is_some()) {
-        let (opacity, dy) = toast_key(now.saturating_sub(*at) as f32 / toast::MS as f32);
+        let (opacity, dy) = toast_key(if f.still() { 0.5 } else { now.saturating_sub(*at) as f32 / toast::MS as f32 });
         let tw = c.measure(&t.text, look::BODY);
         let bw = t.action.as_ref().map(|a| c.measure(&a.label, look::BODY_600) + 2.0 * toast::BUTTON_PAD);
         let w = toast::PAD.0 + tw + toast::GAP + bw.unwrap_or(toast::NO_ACTION) + toast::PAD.1;

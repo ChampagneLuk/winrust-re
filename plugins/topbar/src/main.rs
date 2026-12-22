@@ -79,6 +79,7 @@ mod fullscreen;
 mod drag_hover;
 mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod snap;
+mod gesture; // three-finger touchpad gestures: the rule (pure) and the touchpad's Raw Input
 mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
 mod launch;
@@ -518,6 +519,9 @@ unsafe fn now_ms() -> u64 {
 unsafe fn hv(key: i32, on: bool) -> f32 {
     let now = now_ms();
     let target = if on { 1.0 } else { 0.0 };
+    if i18n::style::anim() == i18n::style::Anim::Off {
+        return target;
+    }
     let v = HV.with_borrow_mut(|m| {
         let e = m.entry(key).or_insert((0.0, now));
         let dt = now.saturating_sub(e.1).min(50) as f32; // a long pause must not make the first frame jump
@@ -869,6 +873,7 @@ fn run() {
         gin.GdiplusVersion = 1;
         GdiplusStartup(&mut gtok, &gin, null_mut()); // anti-aliased shapes; fill() falls back to GDI if this failed
         i18n::style::follow_system(); // light or dark, as Windows has it: read here and again on its broadcast
+        i18n::style::follow_windows_animations();
         i18n::style::follow_sync(); // and the saved look chosen for that mode ("Follow Windows"), if it changed while the bar was away
         TB_MSG.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         LEND_MSG.set(RegisterWindowMessageW(wide(winrust_common::settings::LEND_MSG).as_ptr()));
@@ -944,6 +949,7 @@ fn run() {
         }
         bars::sync(); // the bars of the other monitors, if the setting asks for them
         hist::init(hwnd);
+        gesture::listen(hi); // three-finger tap and swipes, which only Explorer runs otherwise
         shot::reload(); // the keyboard hook learns the capture key
         alarms_live::init(); // the alarms ring from the bar: their store, and one timer for the next one due
         calendars::init(); // connected calendars are read on a thread of their own; with none, nothing happens

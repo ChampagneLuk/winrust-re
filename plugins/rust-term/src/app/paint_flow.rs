@@ -127,6 +127,9 @@ impl Terminal {
         let welcome = rows.is_empty().then(|| pane.cwd.clone().or_else(|| pane.folder.as_ref().map(|p| p.to_string_lossy().into_owned())).unwrap_or_default());
         let starters = if welcome.is_some() { pane.starters.clone() } else { Vec::new() };
         let ready = pane.ready();
+        if f.still() {
+            sc.settle(); // no glide: the lines copied below are the ones where it is going
+        }
         let view_y = sc.offset(f.now);
         let visible: Vec<usize> = (0..items.len()).filter(|&i| items[i].head.unwrap_or(items[i].top) + 40.0 >= view_y - 40.0 && items[i].top <= view_y + area.h + 40.0).collect();
         // the lines in view, copied under the lock for as short as it takes, and the shape of the cursor a program may show in its block

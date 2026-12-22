@@ -71,6 +71,12 @@ impl Scroll {
             self.scroll_to(self.target + d, now);
         }
     }
+    /// Moves `px` down (negative: up) at once, from where it is shown: the content under a finger.
+    pub fn follow(&mut self, px: f32, now: u64) {
+        self.target = (self.offset(now) + px).clamp(0.0, self.max());
+        self.from = self.target;
+        self.dur_ms = 0;
+    }
     pub fn ensure_visible(&mut self, top: f32, h: f32, now: u64) {
         if top < self.target {
             self.scroll_to(top, now);

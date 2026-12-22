@@ -377,6 +377,8 @@ pub struct Hits {
     pub caret: Option<Rect>,
     /// Keyboard navigation shows the focus ring (`:focus-visible`); the mouse hides it again.
     pub focus_visible: bool,
+    /// Where a finger pans: the scrolled areas of this frame that have somewhere to go (their bars left out).
+    pub pans: Vec<Rect>,
 }
 
 impl Hits {
@@ -384,6 +386,7 @@ impl Hits {
     pub fn clear(&mut self) {
         self.list.clear();
         self.clips.clear();
+        self.pans.clear();
         self.caret = None;
     }
 
@@ -463,6 +466,12 @@ impl Frame<'_> {
         self.mo.go(id, HOVER, on, self.now, dur, ease)
     }
 
+    /// Nothing moves (the user's pick, or Windows' "Animation effects" off): what is timed by hand is drawn at its end.
+    #[must_use]
+    pub fn still(&self) -> bool {
+        self.mo.mode() == Anim::Off
+    }
+
     /// The window is maximized: a caption draws "restore" for "maximize".
     #[must_use]
     pub fn maximized(&self) -> bool {
@@ -531,6 +540,12 @@ impl Frame<'_> {
         if let Some(h) = self.mo.hits.list.last_mut() {
             h.tip = Some(text.into());
         }
+    }
+
+    /// A finger may pan the content inside `r`.
+    pub(crate) fn pannable(&mut self, r: Rect) {
+        let r = self.mo.hits.clip().map_or(r, |k| intersect(r, k));
+        self.mo.hits.pans.push(r);
     }
 
     /// Runs `body` with everything it draws and every item it names cut to `r` (a scrolled body, a list).

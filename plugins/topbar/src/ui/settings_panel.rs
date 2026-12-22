@@ -1137,7 +1137,7 @@ impl SettingsPanel {
                         base: ANIM,
                         label: t!("Движение интерфейса", "Interface motion", ja: "インターフェイスの動き", pt: "Movimento da interface", zh: "界面动效"),
                         opts: vec![t!("Полные", "Full", ja: "フル", pt: "Completas", zh: "完整"), t!("Короткие", "Reduced", ja: "控えめ", pt: "Reduzidas", zh: "精简"), t!("Выкл.", "Off", ja: "オフ", pt: "Desl.", zh: "关闭")],
-                        cur: style::anim() as usize,
+                        cur: style::anim_choice() as usize,
                     }],
                 },
             ],

@@ -2,9 +2,9 @@
 //! Programs re-read it at most once a second and repaint at once on the broadcast `set_style` sends (`msg()`).
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed},
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, RegisterWindowMessageW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
 
 /// The shape of the bar. Every style shares one palette (`BASE` plus the accent); they differ only in geometry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -584,8 +584,43 @@ pub fn set_accent(a: Accent) {
     ACCENT.set(a as usize, a.name());
 }
 
+/// How much the UI moves right now: the user's pick ([`anim_choice`]), and nothing while Windows' "Animation effects" switch is
+/// off, in a program that follows it ([`follow_windows_animations`]).
 pub fn anim() -> Anim {
+    moving(anim_choice(), !FOLLOW_ANIM.load(Relaxed) || windows_animations())
+}
+
+/// The pick itself, as the bar's settings show it.
+pub fn anim_choice() -> Anim {
     Anim::ALL[ANIM.get(|s| Anim::parse(s) as usize)]
+}
+
+fn moving(pick: Anim, windows: bool) -> Anim {
+    if windows { pick } else { Anim::Off }
+}
+
+static FOLLOW_ANIM: AtomicBool = AtomicBool::new(false);
+
+/// A program with windows of its own calls this once. The renderers and the tests do not: their frames must not depend on how
+/// the machine they run on is set.
+pub fn follow_windows_animations() {
+    FOLLOW_ANIM.store(true, Relaxed);
+}
+
+/// Settings > Accessibility > Visual effects > Animation effects. Asked again at most once a second, so a change is followed
+/// without a restart.
+fn windows_animations() -> bool {
+    static ON: AtomicBool = AtomicBool::new(true);
+    static AT: AtomicU64 = AtomicU64::new(0);
+    let now = now_ms();
+    if now.saturating_sub(AT.load(Relaxed)) > 1000 {
+        let mut on = 1i32;
+        // SAFETY: a plain query into a local BOOL.
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+        ON.store(on != 0, Relaxed);
+        AT.store(now, Relaxed);
+    }
+    ON.load(Relaxed)
 }
 
 pub fn set_anim(a: Anim) {
@@ -1518,6 +1553,18 @@ pub fn set_alttab_per_monitor(on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_moves_while_windows_animations_are_off() {
+        for pick in Anim::ALL {
+            assert_eq!((moving(pick, true), moving(pick, false)), (pick, Anim::Off));
+        }
+        // the switch is the machine's: only a program that asked follows it, so this holds however this machine is set
+        assert_eq!(anim(), anim_choice());
+        follow_windows_animations();
+        assert_eq!(anim(), moving(anim_choice(), windows_animations()));
+        FOLLOW_ANIM.store(false, Relaxed);
+    }
 
     #[test]
     fn a_flag_without_a_file_is_its_default() {

@@ -573,7 +573,7 @@ fn row(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, p: &Player, art: &Art, i:
 /// The three bars of the playing row, their feet on `bottom`; they stand still (as they were at the swing's start) unless `moving`.
 fn equaliser(c: &mut Canvas<'_>, f: &mut Frame<'_>, x: f32, bottom: f32, moving: bool) {
     for (i, ahead) in lk::EQ_AHEAD_MS.into_iter().enumerate() {
-        let at = (u64::from(ahead) + if moving { f.now } else { 0 }) % u64::from(lk::EQ_MS);
+        let at = (u64::from(ahead) + if moving && !f.still() { f.now } else { 0 }) % u64::from(lk::EQ_MS);
         // low at the start and the end of a swing, full in its middle, eased each way
         let t = at as f32 / lk::EQ_MS as f32 * 2.0;
         let k = lk::EQ_LOW + (1.0 - lk::EQ_LOW) * look::EASE_IN_OUT.ease(if t > 1.0 { 2.0 - t } else { t });

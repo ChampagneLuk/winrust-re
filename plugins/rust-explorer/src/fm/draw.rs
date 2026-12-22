@@ -631,7 +631,7 @@ impl Fm {
             self.nav_at = f.now;
         }
         let age = f.now.saturating_sub(self.nav_at) as f32;
-        let t = if self.nav_at == 0 { 1.0 } else { (age / 260.0).clamp(0.0, 1.0) };
+        let t = if self.nav_at == 0 || f.still() { 1.0 } else { (age / 260.0).clamp(0.0, 1.0) };
         let e = EASE.ease(t);
         if t < 1.0 {
             f.due(f.now + 8);

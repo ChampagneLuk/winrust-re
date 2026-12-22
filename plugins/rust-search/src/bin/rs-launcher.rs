@@ -310,7 +310,9 @@ unsafe fn step(h: HWND) {
         let now = Instant::now();
         let dt = s.last.map_or(0.016, |l| (now - l).as_secs_f32()).min(0.05);
         s.last = Some(now);
-        let (k, ks) = (1.0 - (-dt * 20.0).exp(), 1.0 - (-dt * 32.0).exp());
+        // with nothing moving every value is at its end on the first tick
+        let still = winrust_common::style::anim() == winrust_common::style::Anim::Off;
+        let (k, ks) = if still { (1.0, 1.0) } else { (1.0 - (-dt * 20.0).exp(), 1.0 - (-dt * 32.0).exp()) };
         let mut moving = false;
         let want_row = (s.sel - s.top) as f32;
         ease(&mut s.alpha, s.ta, k, 0.004, &mut moving);
@@ -1056,6 +1058,7 @@ fn main() {
     }
     unsafe {
         SetProcessDPIAware();
+        winrust_common::style::follow_windows_animations();
         let dc = GetDC(null_mut());
         let scale = GetDeviceCaps(dc, LOGPIXELSX as i32) as f32 / 96.0;
         ReleaseDC(null_mut(), dc);

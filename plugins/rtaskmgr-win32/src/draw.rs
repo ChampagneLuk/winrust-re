@@ -402,7 +402,8 @@ impl Tm {
         }
         // keeps frames coming for as long as it shows (the glide of an item that was retargeted at its birth)
         f.tween(-5000, 9, t.serial as f32, TOAST_MS as u32, LINEAR);
-        let p = age as f32 / TOAST_MS as f32;
+        f.due(born + TOAST_MS); // with nothing moving that tween asks for no frames: one is still due, to take the toast away
+        let p = if f.still() { 0.5 } else { age as f32 / TOAST_MS as f32 };
         let (op, dy) = if p < 0.12 {
             let k = EASE.ease(p / 0.12);
             (k, 10.0 * (1.0 - k))
