@@ -541,6 +541,29 @@ fn wifi_a_hidden_name_that_is_saved_already_is_never_overwritten_unasked() {
 }
 
 #[test]
+fn a_connection_windows_does_not_take_is_said_for_a_saved_and_a_hidden_network() {
+    let other = |l: &Line| l.key == "wifi:other";
+    // "Other network..." with a name that is saved already
+    let (mut s, d) = win("network");
+    d.refuse_wifi();
+    press(&mut s, other, P_BODY_FOR_TEST);
+    s.number_lines();
+    s.fields.ssid.set_text("Home-5G");
+    let cx = press(&mut s, other, P_ACT);
+    assert_eq!(d.log(), vec!["wifi_connect Home-5G"]);
+    assert!(toasts(&cx).iter().any(|t| t.contains("Home-5G")) && s.connecting.is_none(), "{:?}", toasts(&cx));
+    // the button of a saved network's own line
+    let (mut s, d) = win("network");
+    d.refuse_wifi();
+    let saved = |l: &Line| matches!(&l.row, Row::Wifi(n, _) if n.ssid == "Home-2.4G");
+    press(&mut s, saved, P_BODY_FOR_TEST);
+    s.number_lines();
+    let cx = press(&mut s, saved, P_ACT);
+    assert_eq!(d.log(), vec!["wifi_connect Home-2.4G"]);
+    assert!(toasts(&cx).iter().any(|t| t.contains("Home-2.4G")) && s.connecting.is_none(), "{:?}", toasts(&cx));
+}
+
+#[test]
 fn the_proxy_fields_save_a_valid_address_on_enter_and_refuse_a_bad_one() {
     let (mut s, d) = win("proxy-on");
     let proxy = |l: &Line| matches!(&l.row, Row::Cycle(_, _, Op::Proxy));

@@ -118,6 +118,8 @@ struct State {
     sec: crate::security::Sec,
     /// Changes that need administrator rights are refused.
     deny_admin: bool,
+    /// Windows does not take a connection to a Wi-Fi network.
+    refuse_wifi: bool,
     /// The WinRust accent (an index of `style::Accent::ALL`).
     accent: usize,
     /// A rename waits for a restart.
@@ -400,6 +402,7 @@ impl Demo {
             consent: demo_consent(),
             sec: demo_sec(),
             deny_admin: false,
+            refuse_wifi: false,
             accent: 0,
             pc_pending: None,
             assoc: std::collections::HashMap::new(),
@@ -433,6 +436,12 @@ impl Demo {
     #[cfg(test)]
     pub fn deny_admin(&self) {
         self.with(|s| s.deny_admin = true);
+    }
+
+    /// From now on no connection to a Wi-Fi network is taken.
+    #[cfg(test)]
+    pub fn refuse_wifi(&self) {
+        self.with(|s| s.refuse_wifi = true);
     }
 
     #[cfg(test)]

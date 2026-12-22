@@ -771,11 +771,7 @@ impl Settings {
     pub fn wifi_connect(&mut self, n: &wifi::Net, cx: &mut Cx) {
         let o = os();
         match (&n.profile, n.sec) {
-            (Some(p), _) => {
-                if o.wifi_connect(p, &n.iface) {
-                    self.start_wait(n.ssid.clone(), p.clone(), false, cx);
-                }
-            }
+            (Some(p), _) => _ = self.connect_saved(n.ssid.clone(), p.clone(), &n.iface, cx),
             (None, Some(s)) if !s.needs_key() => drop(self.add_network(n, s, "", false, cx)),
             (None, Some(s)) => {
                 let key = self.fields.pass.text.clone();
@@ -806,6 +802,17 @@ impl Settings {
             (None, None) => self.say(t!("Эта сеть входит сертификатом: такие сети не поддерживаются", "This network signs in with a certificate: not supported", ja: "このネットワークは証明書でサインインします: 非対応です", pt: "Esta rede entra com um certificado: sem suporte", zh: "此网络使用证书登录：不支持"), cx),
         }
         cx.invalidate();
+    }
+
+    /// Connects with what is saved for the network; a connection Windows does not take is said.
+    fn connect_saved(&mut self, ssid: String, profile: String, iface: &windows_sys::core::GUID, cx: &mut Cx) -> bool {
+        let ok = os().wifi_connect(&profile, iface);
+        if ok {
+            self.start_wait(ssid, profile, false, cx);
+        } else {
+            self.say(tf!("Не удалось подключиться к «{}»", "Could not connect to \"{}\"", ja: "「{}」に接続できませんでした", pt: "Não foi possível conectar a \"{}\"", zh: "无法连接到“{}”", ssid), cx);
+        }
+        ok
     }
 
     /// A new network: saves its profile and connects, or says why not.
@@ -839,9 +846,8 @@ impl Settings {
             if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() != Some(s.as_str()) {
                 self.hidden_asked = Some(s);
                 self.field_err.clear();
-            } else if os().wifi_connect(&s, &iface) {
+            } else if self.connect_saved(s.clone(), s, &iface, cx) {
                 self.fields.wipe_wifi();
-                self.start_wait(s.clone(), s, false, cx);
             }
             cx.invalidate();
             return;
