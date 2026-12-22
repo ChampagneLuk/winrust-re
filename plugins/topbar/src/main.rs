@@ -893,7 +893,7 @@ fn run() {
         if windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(-4isize as _) == 0 {
             SetProcessDPIAware();
         }
-        SCALE.set(bars::monitors().iter().find(|m| m.primary).map_or(1.0, bars::Mon::scale));
+        SCALE.set(bars::main_of(&bars::monitors()).map_or(1.0, |m| m.scale()));
         SHOWN.set(std::fs::read_to_string(appdata_file("topbar-tray.txt")).ok().map(|s| s.lines().map(str::to_string).collect()));
         load_order();
         load_pins();

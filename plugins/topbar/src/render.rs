@@ -1128,8 +1128,8 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 wallpaper: || r"C:\Windows\Web\Wallpaper\Windows\img19.jpg".into(),
                 system: || System { shell: false, tray: None, search_key: true, taskmgr_key: true, clipboard: true, wsearch_off: Some(true), taskbar_hidden: true, hibernate: true },
                 displays: || vec![
-                    ui::settings_panel::Display { key: "main".into(), name: "1 · DELL U2723QE · 2560×1440".into(), main: true, on: true },
-                    ui::settings_panel::Display { key: "second".into(), name: "2 · Generic PnP Monitor · 1920×1080".into(), main: false, on: true },
+                    ui::settings_panel::Display { key: "main".into(), name: "1 · DELL U2723QE · 2560×1440".into(), main: true, primary: true, number: 1, on: true },
+                    ui::settings_panel::Display { key: "second".into(), name: "2 · Generic PnP Monitor · 1920×1080".into(), main: false, primary: false, number: 2, on: true },
                 ],
                 glass: || [None, Some(glass::Why::Remote), Some(glass::Why::NoTransparency), Some(glass::Why::Refused), Some(glass::Why::Battery)][GLASS_WHY.load(Relaxed).min(4)],
             };

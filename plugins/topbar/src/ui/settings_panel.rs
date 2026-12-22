@@ -184,6 +184,7 @@ const TRAY_DOT: i32 = 1509;
 const ISLAND_DELAY: i32 = 1510; // + the place in `style::IslandDelay::ALL`
 const ISLAND_FULL: i32 = 1513;
 const BAR_OVER: i32 = 1520;
+const BAR_HOST: i32 = 1530; // + 0 the primary display, 1.. the others in the order of `SettingsPanel::displays`
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -308,7 +309,11 @@ pub struct Display {
     /// What the list of displays without a bar (`winrust_common::bar_displays`) knows it by.
     pub key: String,
     pub name: String,
+    /// The main bar is on it.
     pub main: bool,
+    /// Windows' primary display, and its number.
+    pub primary: bool,
+    pub number: u32,
     /// It has a bar.
     pub on: bool,
 }
@@ -1072,10 +1077,11 @@ impl SettingsPanel {
             sub: t!("Панели на нескольких мониторах", "Bars on several monitors", ja: "複数モニターのバー", pt: "Barras em vários monitores", zh: "多显示器上的任务栏"),
             sum: String::new(),
             groups: vec![
-                // the monitors: whether every one has a bar, where the app buttons are and what the other bars hold
+                // the monitors: where the main bar is, whether every one has a bar, where the app buttons are and what the
+                // other bars hold
                 Grp {
                     title: "",
-                    rows: vec![
+                    rows: self.host_row().into_iter().chain([
                         sw(SHOW_ALL, t!("Панель на всех дисплеях", "Show the bar on all displays", ja: "すべてのディスプレイにバーを表示", pt: "Mostrar a barra em todos os monitores", zh: "在所有显示器上显示任务栏"), "", style::bar_on_all_displays()),
                         R::Seg {
                             base: APPS_ON,
@@ -1095,7 +1101,7 @@ impl SettingsPanel {
                             opts: vec![t!("Всех мониторов", "On every monitor", ja: "すべてのモニター", pt: "Em todos os monitores", zh: "所有显示器"), t!("Только основного", "On the primary one", ja: "メインのみ", pt: "Só no principal", zh: "仅主显示器")],
                             cur: usize::from(style::DESKTOP_PRIMARY.get()),
                         },
-                    ],
+                    ]).collect(),
                 },
                 Grp {
                     title: t!("Другие мониторы", "Other monitors", ja: "ほかのモニター", pt: "Outros monitores", zh: "其他显示器"),
@@ -1477,6 +1483,23 @@ impl SettingsPanel {
         }
     }
 
+    /// The displays that are not the primary one, in the order the page lists them: what the main bar's row offers after it.
+    fn other_displays(&self) -> impl Iterator<Item = &Display> {
+        self.displays.iter().filter(|d| !d.primary)
+    }
+
+    /// Which display hosts the main bar (#1049): the primary one, or another by its number. Nothing with one display. (With the
+    /// chosen one unplugged the bar is on the primary one, and so says the row; the choice is kept.)
+    fn host_row(&self) -> Option<R> {
+        if self.displays.len() < 2 {
+            return None;
+        }
+        let primary = t!("Основной", "Primary", ja: "メイン", pt: "Principal", zh: "主显示器");
+        let opts = std::iter::once(primary).chain(self.other_displays().take(5).map(|d| leak(&format!("{} {}", t!("Экран", "Display", ja: "画面", pt: "Tela", zh: "屏幕"), d.number)))).collect();
+        let cur = self.other_displays().position(|d| d.main).map_or(0, |i| i + 1);
+        Some(R::Seg { base: BAR_HOST, label: t!("Главная панель на дисплее", "Main bar on", ja: "メイン バーの表示先", pt: "Barra principal em", zh: "主任务栏所在显示器"), opts, cur })
+    }
+
     /// A switch for each display: a bar on it, or none (#691). The main display always has its bar, so its switch is greyed;
     /// without "Show the bar on all displays" the others' are too. Nothing with one display.
     fn display_rows(&self) -> Vec<R> {
@@ -1492,7 +1515,7 @@ impl SettingsPanel {
                 id: if d.main || !all { 0 } else { BAR_MON + i as i32 },
                 label: leak(&format!("{} {}", t!("Панель на", "Bar on", ja: "バー:", pt: "Barra em", zh: "任务栏："), d.name)),
                 sub: if d.main {
-                    t!("Главный дисплей: панель есть всегда", "The main display always has its bar", ja: "メイン ディスプレイには常にバーがあります", pt: "O monitor principal sempre tem a barra", zh: "主显示器始终有任务栏")
+                    t!("Здесь главная панель: она есть всегда", "The main bar is here: it is always on", ja: "メイン バーはここ: 常に表示されます", pt: "A barra principal está aqui: sempre ligada", zh: "主任务栏在此：始终显示")
                 } else if !all {
                     t!("Сначала включите «Панель на всех дисплеях»", "Turn on “Show the bar on all displays” first", ja: "先に「すべてのディスプレイにバーを表示」をオンに", pt: "Ative antes “Mostrar a barra em todos os monitores”", zh: "请先开启“在所有显示器上显示任务栏”")
                 } else {
@@ -2158,6 +2181,15 @@ impl Content for SettingsPanel {
             }
             i if (GROUP_CLICK..GROUP_CLICK + 3).contains(&i) => {
                 style::set_group_click(style::GroupClick::ALL[(i - GROUP_CLICK) as usize]);
+                self.relook(cx);
+            }
+            i if (BAR_HOST..BAR_HOST + 6).contains(&i) => {
+                let key = match (i - BAR_HOST) as usize {
+                    0 => String::new(),
+                    n => self.other_displays().nth(n - 1).map(|d| d.key.clone()).unwrap_or_default(),
+                };
+                let _ = winrust_common::bar_displays::set_main_choice(&key);
+                self.displays = (self.info.displays)(); // which row is the main bar's now
                 self.relook(cx);
             }
             i if (BAR_MON..BAR_MON + 8).contains(&i) => {

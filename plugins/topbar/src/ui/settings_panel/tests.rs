@@ -132,8 +132,8 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
 fn each_display_has_its_switch_once_there_are_two() {
     let two = || {
         vec![
-            Display { key: "a".into(), name: "1 · Main".into(), main: true, on: true },
-            Display { key: "b".into(), name: "2 · Side".into(), main: false, on: false },
+            Display { key: "a".into(), name: "1 · Main".into(), main: true, primary: true, number: 1, on: true },
+            Display { key: "b".into(), name: "2 · Side".into(), main: false, primary: false, number: 2, on: false },
         ]
     };
     let rows = |displays: fn() -> Vec<Display>| {
@@ -150,7 +150,9 @@ fn each_display_has_its_switch_once_there_are_two() {
     assert!(r[1] == (BAR_MON + 1, false) || r[1] == (0, false), "{r:?}");
     // a desk with four displays still has its page on a 900 px screen
     let mut p = panel(Page::Displays, 0);
-    p.displays = (0..4).map(|i| Display { key: i.to_string(), name: format!("{i} · Monitor · 2560×1440"), main: i == 0, on: true }).collect();
+    p.displays = (0..4).map(|i| Display { key: i.to_string(), name: format!("{i} · Monitor · 2560×1440"), main: i == 2, primary: i == 0, number: i + 1, on: true }).collect();
+    // the main bar's row: the primary display and the three others, the one that has the bar picked
+    assert!(matches!(p.host_row(), Some(R::Seg { opts, cur: 2, .. }) if opts.len() == 4));
     let h = p.size(&mut gfx()).1;
     assert!(h <= 900.0 - 54.0 - 12.0 + 16.0, "{h}");
 }

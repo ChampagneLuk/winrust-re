@@ -3,7 +3,9 @@
 //! display always keeps its bar.
 //! %APPDATA%\topbar-hidden-monitors.txt has one monitor per line: its device path ("\\?\DISPLAY#DEL4321#5&1a2b&0&UID4353#{e6f0..}"),
 //! which stays the same when the displays are rearranged, renumbered or made the main one. A listed display that becomes
-//! the main one keeps its bar and is without one again once another display is the main one.
+//! the main one keeps its bar and is without one again once another display is the main one. The main bar's display is the
+//! one chosen in %APPDATA%\topbar-bar-monitor.txt (a device path, after upstream #1049), else the primary one, also while
+//! the chosen monitor is unplugged.
 use std::{io, path::PathBuf};
 use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
 
@@ -86,10 +88,29 @@ pub fn set_hidden(key: &str, hidden: bool) -> io::Result<()> {
     }
 }
 
-/// Every display shows a bar again (the bar's reset).
+/// Every display shows a bar again and the main bar is on the primary one (the bar's reset).
 pub fn clear() {
-    if let Some(f) = file() {
+    for f in [file(), main_file()].into_iter().flatten() {
         let _ = std::fs::remove_file(f);
+    }
+}
+
+fn main_file() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("topbar-bar-monitor.txt"))
+}
+
+/// The device path of the monitor chosen for the main bar; "" for the primary one.
+pub fn main_choice() -> String {
+    main_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().trim().to_string()
+}
+
+/// `key`: a device path (`monitor_key`), or "" for the primary monitor.
+pub fn set_main_choice(key: &str) -> io::Result<()> {
+    let f = main_file().ok_or(io::ErrorKind::NotFound)?;
+    if key.is_empty() {
+        std::fs::remove_file(f).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+    } else {
+        std::fs::write(f, key)
     }
 }
 

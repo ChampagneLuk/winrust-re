@@ -242,8 +242,7 @@ pub(crate) unsafe fn place_if_drifted(hwnd: HWND) {
 /// the work area the bar sets, so it goes the same ways: with the bar's strip when the bar ends (WM_DESTROY gives the whole
 /// monitor back) and, after a bar that was killed, at the next start, which resets every monitor before it reserves anything.
 unsafe fn island_room(bar: &bars::BarCx, work: bars::R4) -> bars::R4 {
-    let primary = bars::monitors().iter().any(|m| m.primary && m.rect == bar.mon.get().rect);
-    let room = bars::island_room(i18n::style::ISLAND.get(), i18n::style::island_max(), primary);
+    let room = bars::island_room(i18n::style::ISLAND.get(), i18n::style::island_max(), bar.main); // the island is on the main bar's monitor
     (work.0, work.1 + bar.dp(room), work.2, work.3)
 }
 
