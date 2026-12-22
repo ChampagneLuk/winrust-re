@@ -1,0 +1,17 @@
+[package]
+rust-version.workspace = true
+name = "rs-wallpaper"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+winrust-common = { path = "../../common" }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# COM only for Media Foundation's media engine: it decodes on the GPU, loops without a gap and plays the sound
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+
+windows-core = "0.62" # the `implement` macro (the engine's notify callback) refers to this crate by name, as in videoview
+
+[build-dependencies]
+embed-resource = "3"
