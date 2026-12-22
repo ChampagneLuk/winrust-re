@@ -114,9 +114,20 @@ unsafe fn max_line() -> Option<bool> {
     })
 }
 
-/// A full-screen program has the primary monitor (as its bar sees it).
+/// A full-screen program has the primary monitor (as its bar sees it) and the island keeps out of its way.
 fn full_screen() -> bool {
-    bars::main_bar().is_some_and(|b| b.fs.get())
+    bars::main_bar().is_some_and(|b| b.fs.get()) && !style::ISLAND_FULL.get()
+}
+
+/// How long the pointer rests before the island opens: the design's own, or the choice (#1009). `line`: it is the thin line
+/// beside a maximized window, which asks for a little longer.
+fn dwell_ms(delay: style::IslandDelay, line: bool) -> u32 {
+    let own = if line { ui::island::DWELL_LINE_MS } else { ui::island::DWELL_MS };
+    match delay {
+        style::IslandDelay::Short => 80,
+        style::IslandDelay::Normal => own,
+        style::IslandDelay::Long => own * 2,
+    }
 }
 
 unsafe fn spot() -> Option<Spot> {
@@ -330,7 +341,7 @@ impl Host {
         if self.ui.size() == Size::Open {
             return;
         }
-        let ms = if self.ui.facts().max_line { ui::island::DWELL_LINE_MS } else { ui::island::DWELL_MS };
+        let ms = dwell_ms(style::island_delay(), self.ui.facts().max_line);
         // SAFETY: a timer of our own window.
         unsafe { SetTimer(self.catch, DWELL, ms, None) };
     }
@@ -511,6 +522,13 @@ unsafe extern "system" fn catch_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delay_before_it_opens_is_the_designs_unless_chosen() {
+        use style::IslandDelay::{Long, Normal, Short};
+        assert_eq!([Short, Normal, Long].map(|d| dwell_ms(d, false)), [80, 360, 720]);
+        assert_eq!(dwell_ms(Normal, true), ui::island::DWELL_LINE_MS);
+    }
 
     #[test]
     fn it_stands_in_the_middle_of_the_primary_monitor_under_what_is_at_its_top() {

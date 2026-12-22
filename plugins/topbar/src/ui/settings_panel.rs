@@ -174,6 +174,8 @@ const SECOND_START: i32 = 1506;
 const SECOND_PINS: i32 = 1507;
 const SECOND_CLOCK: i32 = 1508;
 const TRAY_DOT: i32 = 1509;
+const ISLAND_DELAY: i32 = 1510; // + the place in `style::IslandDelay::ALL`
+const ISLAND_FULL: i32 = 1513;
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1107,6 +1109,13 @@ impl SettingsPanel {
                             cur: style::island_max() as usize,
                         },
                         sw(ISLAND_KEEP,t!("Не сворачивать при воспроизведении", "Stay open while music plays", ja: "再生中は折りたたまない", pt: "Não recolher durante a reprodução", zh: "播放时不收起"), "", style::ISLAND_KEEP.get()),
+                        R::Seg {
+                            base: ISLAND_DELAY,
+                            label: t!("Задержка перед раскрытием", "Delay before it opens", ja: "開くまでの時間", pt: "Atraso para abrir", zh: "展开前的延迟"),
+                            opts: vec![t!("Короткая", "Short", ja: "短い", pt: "Curto", zh: "短"), t!("Обычная", "Normal", ja: "標準", pt: "Normal", zh: "正常"), t!("Долгая", "Long", ja: "長い", pt: "Longo", zh: "长")],
+                            cur: style::island_delay() as usize,
+                        },
+                        sw(ISLAND_FULL, t!("Поверх полноэкранных приложений", "Stay over full-screen apps", ja: "全画面アプリの上にも表示", pt: "Ficar sobre apps em tela cheia", zh: "在全屏应用上方显示"), "", style::ISLAND_FULL.get()),
                     ],
                 },
                 Grp {
@@ -2075,9 +2084,10 @@ impl Content for SettingsPanel {
                 }
                 self.relook(cx);
             }
-            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT => {
+            ISLAND | ISLAND_FOLD | ISLAND_KEEP | DISCORD | ATT_DOT | NET | GPU | FIT | SHRINK | MIDDLE_NEW | HIBERNATE | SECOND_START | SECOND_PINS | SECOND_CLOCK | TRAY_DOT | ISLAND_FULL => {
                 let f = match id {
                     ISLAND => &style::ISLAND,
+                    ISLAND_FULL => &style::ISLAND_FULL,
                     TRAY_DOT => &style::TRAY_DOT,
                     SECOND_START => &style::SECOND_START,
                     SECOND_PINS => &style::SECOND_PINS,
@@ -2094,6 +2104,10 @@ impl Content for SettingsPanel {
                     _ => &style::FIT_CONTENT,
                 };
                 f.set(!f.get());
+                self.relook(cx);
+            }
+            i if (ISLAND_DELAY..ISLAND_DELAY + 3).contains(&i) => {
+                style::set_island_delay(style::IslandDelay::ALL[(i - ISLAND_DELAY) as usize]);
                 self.relook(cx);
             }
             i if (ISLAND_MAX..ISLAND_MAX + 3).contains(&i) => {

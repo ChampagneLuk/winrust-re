@@ -244,8 +244,10 @@ pub static SECOND_CLOCK: Flag = Flag::new("second-clock.txt", true);
 pub static SECOND_TRAY: Flag = Flag::new("second-tray.txt", true);
 /// A red dot on the tray icon of a program that asks for attention with a window that has no button on the bar (#632).
 pub static TRAY_DOT: Flag = Flag::new("tray-dot.txt", false);
+/// The Dynamic Island stays over full-screen programs too (#1009).
+pub static ISLAND_FULL: Flag = Flag::new("island-full.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 41] = [&TRAY_DOT, &SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 42] = [&ISLAND_FULL, &TRAY_DOT, &SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -339,6 +341,16 @@ macro_rules! choice {
             $cell.set(v as usize, v.name());
         }
     };
+}
+
+choice! {
+    /// How long the pointer rests on the Dynamic Island before it opens (island-delay.txt, #1009).
+    IslandDelay, ISLAND_DELAY = "island-delay.txt", island_delay, set_island_delay {
+        Short = "short",
+        #[default]
+        Normal = "normal",
+        Long = "long",
+    }
 }
 
 choice! {
@@ -1395,6 +1407,7 @@ pub fn reset_all() {
     set_other_bars(OtherBars::Win11);
     set_mark(Mark::Pill);
     set_island_max(IslandMax::Line);
+    set_island_delay(IslandDelay::default());
     set_glass_density(GlassDensity::default());
     set_glass_tint(GlassTint::default());
     set_dock_icon(DockIcon::default());
