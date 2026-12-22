@@ -575,11 +575,33 @@ fn unblock_hosts(path: &Path) -> Result<(), String> {
         .and_then(|mut f| f.write_all(&bytes).and_then(|_| f.set_len(bytes.len() as u64)))
         .map_err(|e| format!("{}: {e}", path.display()))
 }
+/// The undo files are replayed elevated and anybody may make the folder first: a junction in its place is removed, never
+/// followed, and the folder becomes the administrators' own, with nothing granted to whoever made it.
+fn own_dir(dir: &Path) -> Result<(), String> {
+    let link = || fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink());
+    if link() {
+        let _ = fs::remove_dir(dir); // the link alone, not what it points at
+    }
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if link() {
+        return Err("junction".into());
+    }
+    let d = dir.display().to_string();
+    let grant: &[&str] = &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"];
+    for args in [&["/setowner", "*S-1-5-32-544"][..], &["/reset"][..], grant] {
+        let all: Vec<&str> = [d.as_str()].into_iter().chain(args.iter().copied()).chain(["/L", "/Q"]).collect();
+        if !run("icacls.exe", &all).0 {
+            return Err(format!("icacls {}", args[0]));
+        }
+    }
+    Ok(())
+}
+
 fn apply(g: Group) -> Result<(), String> {
     let path = undo_path(g);
     let dir = path.parent().unwrap();
-    fs::create_dir_all(dir).map_err(|e| tf!("не удалось создать {}: {e} (запустите от администратора)", "cannot create {}: {e} (run as admin)", ja: "{} を作成できません: {e} (管理者として実行してください)", pt: "não foi possível criar {}: {e} (execute como administrador)", zh: "无法创建 {}：{e}（请以管理员身份运行）", dir.display()))?;
-    let f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", path.display()))?;
+    own_dir(dir).map_err(|e| tf!("не удалось создать {}: {e} (запустите от администратора)", "cannot create {}: {e} (run as admin)", ja: "{} を作成できません: {e} (管理者として実行してください)", pt: "não foi possível criar {}: {e} (execute como administrador)", zh: "无法创建 {}：{e}（请以管理员身份运行）", dir.display()))?;
+    let f = winrust_common::trust::append(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", path.display()))?;
     let mut log = Log(f);
     let result = (|| Ok::<u32, String>(match g {
         Group::Base => apply_services(&services(), &mut log)? + apply_regs(&regs(), &mut log)?,
@@ -746,7 +768,8 @@ fn undo_journal(path: &Path, read: io::Result<String>, mut restore: impl FnMut(&
 
 fn undo(g: Group) -> Result<(), String> {
     let path = undo_path(g);
-    undo_journal(&path, fs::read_to_string(&path), restore_line)
+    // the file names what is put back: one somebody else could have written is refused (and kept)
+    undo_journal(&path, winrust_common::trust::read(&path), restore_line)
 }
 
 fn main() {
@@ -826,6 +849,21 @@ mod tests {
         assert!(a.contains(&format!(r"--headless {system32}\WindowsPowerShell\v1.0\powershell.exe")), "{a}");
         assert!(a.contains(r"($p.InstallLocation+''\winget.exe'')") && a.contains(r"$env:PSModulePath=$PSHOME+''\Modules''"), "{a}");
         assert!(!a.contains("cmd.exe") && !a.contains(" winget upgrade"), "no search of PATH: {a}");
+    }
+
+    #[test]
+    fn a_junction_where_the_undo_folder_goes_is_not_followed() {
+        let base = temp_journal("junction").parent().unwrap().to_path_buf();
+        let (dir, target) = (base.join("winrust-debloat"), base.join("target"));
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep.txt"), "x").unwrap();
+        assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&dir).arg(&target).output().unwrap().status.success());
+        let owned = own_dir(&dir);
+        assert!(fs::symlink_metadata(&dir).unwrap().is_dir() && !fs::symlink_metadata(&dir).unwrap().file_type().is_symlink());
+        assert!(!dir.join("keep.txt").exists() && target.join("keep.txt").is_file(), "the link's target is left alone");
+        // only an administrator can give a folder to the administrators (a temp folder, here)
+        assert_eq!(owned.is_ok(), winrust_common::proc::elevated(), "{owned:?}");
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
