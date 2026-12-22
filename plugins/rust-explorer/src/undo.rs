@@ -520,6 +520,10 @@ fn reverse(h: *mut c_void, a: Action) -> Reversed {
 }
 
 fn step(h: *mut c_void, undo: bool) -> Result<String, String> {
+    // a copy is in the history only when it has ended: Ctrl+Z now would undo something older than what runs
+    if jobs::busy() || crate::waiting() > 0 {
+        return Err(t!("Дождитесь конца операции с файлами", "Wait for the file operation to finish", ja: "ファイル操作が終わるまでお待ちください", pt: "Aguarde a operação de arquivos terminar", zh: "请等待文件操作完成").into());
+    }
     if BUSY.swap(true, Relaxed) {
         return Err(t!("Подождите: предыдущая отмена ещё идёт", "Wait: the last undo is still running").into());
     }
@@ -644,6 +648,24 @@ mod tests {
         assert!(step_in(&h, NO_WINDOW, true).is_err(), "the unsupported one: told, and nothing older is touched");
         assert!(d.join("b.txt").is_file());
         assert!(step_in(&h, NO_WINDOW, true).is_ok(), "told once");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ctrl_z_and_ctrl_y_refuse_while_a_job_runs_and_touch_nothing() {
+        let _turn = jobs::TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let d = tmp("busy");
+        let p = d.join("New folder");
+        fs::create_dir(&p).unwrap();
+        record_made(&p, true);
+        let held = jobs::hold(false);
+        assert!(undo(NO_WINDOW).is_err(), "Ctrl+Z must not undo an older operation while this one runs");
+        assert!(redo(NO_WINDOW).is_err());
+        assert!(p.is_dir(), "nothing was touched");
+        drop(held);
+        while jobs::busy() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = fs::remove_dir_all(&d);
     }
 
