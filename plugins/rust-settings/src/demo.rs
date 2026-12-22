@@ -108,7 +108,7 @@ struct State {
     lang: winrust_common::Lang,
     /// The new pages: the entry each list is on, the gauges, the flags that are not one registry value, the apps.
     opts: std::collections::HashMap<String, usize>,
-    gauges: [f32; 3],
+    gauges: [f32; 4],
     flags: std::collections::HashMap<String, bool>,
     notify: Vec<NotifyApp>,
     consent: Vec<(Cap, Vec<CApp>)>,
@@ -388,7 +388,7 @@ impl Demo {
             wall: 0,
             lang: winrust_common::Lang::En,
             opts: [("Wheel", 1), ("Zone", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-            gauges: [0.33, 0.70, 0.50],
+            gauges: [0.33, 0.70, 0.50, 0.80],
             flags: [(Flag::MouseAccel, true), (Flag::AutoTime, true)].into_iter().chain([("vrec", Cap::Mic, true), ("plink", Cap::Mic, false), ("wcam", Cap::Cam, true), ("plink", Cap::Cam, false), ("weather", Cap::Loc, true), ("maps", Cap::Loc, true)].map(|(id, c, on)| (Flag::Access(c, Who::App(id.into())), on))).map(|(f, on)| (format!("{f:?}"), on)).collect(),
             notify: [("telegram", "Telegram", 0), ("discord", "Discord", 0), ("outlook", "Microsoft Outlook", 0), ("taskmgr", "Task Manager", 0), ("update", "Windows Update", 1), ("edge", "Microsoft Edge", 1), ("spotify", "Spotify", 2)].map(|(id, name, mode)| NotifyApp { id: id.into(), name: name.into(), mode }).to_vec(),
             consent: demo_consent(),

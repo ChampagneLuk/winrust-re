@@ -731,7 +731,7 @@ impl Settings {
                 }
                 v.push(RItem::Switch(l.on, l.dis));
             }
-            Row::Gauge(..) => v.push(RItem::Slider { w: 260.0, v: l.vol, mute: None }),
+            Row::Gauge(_, g) => v.push(RItem::Slider { w: if *g == crate::more::Gauge::Brightness { 300.0 } else { 260.0 }, v: l.vol, mute: None }),
             Row::Cycle(_, _, Op::Try | Op::ExName) => {}
             Row::Cycle(_, _, Op::Accent) => v.push(RItem::Swatches(l.opts.len(), l.cur.unwrap_or(usize::MAX))),
             Row::Cycle(_, _, op) if is_seg(*op) && !l.opts.is_empty() && !matches!(op, Op::Topology | Op::Plan) => v.push(RItem::Seg(l.opts.clone(), l.cur.unwrap_or(usize::MAX))),

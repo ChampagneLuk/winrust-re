@@ -121,3 +121,17 @@ fn a_drive_is_shown_with_its_disk() {
     let names = s.pg.groups.iter().find_map(|g| if let Extra::Drives(d) = &g.extra { Some(d.iter().map(|d| d.name.clone()).collect::<Vec<_>>()) } else { None }).unwrap();
     assert!(names[0].ends_with("Samsung SSD 990 PRO 1TB \u{b7} SSD") && names[1].ends_with("HDD"), "{names:?}");
 }
+
+#[test]
+fn the_built_in_screen_has_a_brightness_slider_and_a_monitor_has_none() {
+    let has = |s: &Settings| s.flat_of(|l| l.key == "brightness").is_some();
+    let (mut s, d) = win("display");
+    assert!(has(&s));
+    let flat = s.flat_of(|l| l.key == "brightness").unwrap();
+    s.set_slider(flat, 30.0, 0.0, 100.0, &mut Cx::default());
+    assert_eq!(d.log(), vec!["gauge_set Brightness 0.30"]);
+    os().display_select(1);
+    s.hold = None;
+    s.reread();
+    assert!(!has(&s), "the second display is a monitor on a cable");
+}

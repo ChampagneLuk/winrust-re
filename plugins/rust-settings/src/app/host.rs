@@ -539,6 +539,9 @@ impl Settings {
             if self.page == BT_PAGE {
                 o.bt_refresh(ping());
             }
+            if self.page == 0 {
+                o.brightness_read(ping()); // the keys of a laptop change it too
+            }
             if self.page != APPS_PAGE {
                 self.refresh(cx); // the pages whose values change by themselves
             }

@@ -119,6 +119,8 @@ pub enum Gauge {
     KeyDelay,
     KeyRate,
     Pointer,
+    /// The built-in screen's brightness; no value where the selected display is not a panel that answers.
+    Brightness,
 }
 
 /// One app of the Notifications list. `mode`: 0 banner, 1 only in the notification centre, 2 off.
@@ -347,7 +349,7 @@ fn gauge_sub(g: Gauge, v: f32) -> String {
     match g {
         Gauge::KeyDelay => if v < 0.5 { t!("Короткая", "Short") } else if v < 0.8 { t!("Средняя", "Medium") } else { t!("Длинная", "Long") }.into(),
         Gauge::KeyRate => if v > 0.66 { t!("Быстро", "Fast") } else if v > 0.33 { t!("Средне", "Medium") } else { t!("Медленно", "Slow") }.into(),
-        Gauge::Pointer => String::new(),
+        Gauge::Pointer | Gauge::Brightness => String::new(),
     }
 }
 

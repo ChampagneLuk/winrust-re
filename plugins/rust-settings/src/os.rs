@@ -246,6 +246,8 @@ pub trait Os {
     fn opt_set(&self, o: Opt, i: usize) -> bool;
     fn gauge(&self, g: Gauge) -> Option<f32>;
     fn gauge_set(&self, g: Gauge, v: f32);
+    /// Asks the built-in panel for its brightness off the window's thread; `done` runs when it is another than before.
+    fn brightness_read(&self, done: Ping);
     fn flag(&self, f: &Flag) -> Option<bool>;
     fn flag_set(&self, f: &Flag, on: bool) -> bool;
     fn notify_apps(&self) -> Vec<NotifyApp>;
@@ -735,6 +737,9 @@ impl Os for Live {
     }
     fn gauge_set(&self, g: Gauge, v: f32) {
         sysx::gauge_set(g, v);
+    }
+    fn brightness_read(&self, done: Ping) {
+        crate::brightness::read(done);
     }
     fn flag(&self, f: &Flag) -> Option<bool> {
         sysx::flag(f)

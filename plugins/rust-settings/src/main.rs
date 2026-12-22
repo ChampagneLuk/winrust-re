@@ -39,6 +39,7 @@ extern crate winrust_common;
 mod app;
 mod appicon;
 mod audio;
+mod brightness;
 mod bt;
 mod demo;
 mod display;

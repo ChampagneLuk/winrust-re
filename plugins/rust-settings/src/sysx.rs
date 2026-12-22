@@ -290,6 +290,7 @@ pub fn gauge(g: Gauge) -> Option<f32> {
         Gauge::KeyDelay => spi_u32(SPI_GETKEYBOARDDELAY).map(|v| v.min(3) as f32 / 3.0),
         Gauge::KeyRate => spi_u32(SPI_GETKEYBOARDSPEED).map(|v| v.min(31) as f32 / 31.0),
         Gauge::Pointer => spi_u32(SPI_GETMOUSESPEED).map(|v| (v.clamp(1, 20) - 1) as f32 / 19.0),
+        Gauge::Brightness => crate::display::built_in().then(crate::brightness::level).flatten(),
     }
 }
 
@@ -299,6 +300,7 @@ pub fn gauge_set(g: Gauge, v: f32) {
         Gauge::KeyDelay => drop(spi_set(SPI_SETKEYBOARDDELAY, (v * 3.0).round() as u32, 0)),
         Gauge::KeyRate => drop(spi_set(SPI_SETKEYBOARDSPEED, (v * 31.0).round() as u32, 0)),
         Gauge::Pointer => drop(spi_set(SPI_SETMOUSESPEED, 0, (1.0 + v * 19.0).round() as usize)),
+        Gauge::Brightness => crate::brightness::set(v),
     }
 }
 

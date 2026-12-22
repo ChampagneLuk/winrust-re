@@ -602,8 +602,10 @@ impl Os for Demo {
         })
     }
     fn gauge(&self, g: Gauge) -> Option<f32> {
-        Some(self.with(|s| s.gauges[g as usize]))
+        // the demo's first display is the laptop's own panel
+        self.with(|s| (g != Gauge::Brightness || s.sel == 0).then(|| s.gauges[g as usize]))
     }
+    fn brightness_read(&self, _done: Ping) {}
     fn gauge_set(&self, g: Gauge, v: f32) {
         self.note(format!("gauge_set {g:?} {v:.2}"));
         // the delay has four steps, as the real one

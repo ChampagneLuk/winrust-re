@@ -92,6 +92,7 @@ pub const CHEVRON_LEFT: &str = "M15 5l-7 7 7 7";
 pub const SEARCH: &str = "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4";
 pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
 pub const MOON: &str = "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z";
+pub const SUN: &str = "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4";
 pub const PLANE: &str = "M10.5 21l1.5-1.5V15l7 2v-2l-7-4.5V5a1.5 1.5 0 0 0-3 0v5.5L2 15v2l7-2v4.5L10.5 21";
 pub const DOWNLOAD: &str = "M12 4v11M7 10.5l5 5 5-5M5 20h14";
 pub const WARN: &str = "M12 8v5M12 16.5h.01M12 3l9 16H3z";

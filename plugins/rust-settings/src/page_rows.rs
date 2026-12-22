@@ -203,12 +203,16 @@ pub(crate) fn display_rows() -> Vec<Group> {
         gs.push(Group::new(t!("Несколько экранов", "Multiple displays", ja: "複数のディスプレイ", pt: "Várias telas", zh: "多显示器")).rows(vec![Line::new(Row::Cycle(t!("Когда подключено два экрана", "When two displays are connected").into(), topo_text, Op::Topology)).key("topology")]));
     }
     let (n, name) = o.display_monitor_info().map_or((1, String::new()), |(n, _, name, _)| (n, name));
-    let mut rows = vec![
+    let mut rows = Vec::new();
+    if o.gauge(more::Gauge::Brightness).is_some() {
+        rows.push(Line::new(Row::Gauge(t!("Яркость", "Brightness", ja: "明るさ", pt: "Brilho", zh: "亮度").into(), more::Gauge::Brightness)).key("brightness").tile(Tile::Quiet(look::SUN)));
+    }
+    rows.extend([
         Line::new(Row::Cycle(t!("Разрешение", "Resolution", ja: "解像度", pt: "Resolução", zh: "分辨率").into(), res_text, Op::Res)),
         Line::new(Row::Cycle(t!("Частота обновления", "Refresh rate", ja: "リフレッシュ レート", pt: "Taxa de atualização", zh: "刷新率").into(), hz_text, Op::Hz)),
         Line::new(Row::Cycle(t!("Масштаб", "Scale", ja: "拡大縮小", pt: "Escala", zh: "缩放").into(), scale_text, Op::Scale)),
         Line::new(Row::Cycle(t!("Ориентация", "Orientation", ja: "向き", pt: "Orientação", zh: "方向").into(), orient_text, Op::Orient)),
-    ];
+    ]);
     if o.display_hdr().is_some() {
         rows.push(Line::new(Row::Switch(t!("HDR", "HDR", ja: "HDR", pt: "HDR", zh: "HDR").into(), hdr_on, Op::Hdr)).subtitle(t!("Ярче блики в играх и видео, которые это поддерживают", "Brighter highlights in games and videos that support it")));
     }
