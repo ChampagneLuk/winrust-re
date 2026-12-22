@@ -77,7 +77,7 @@ pub(crate) fn size_text(b: u64) -> String {
     format!("{v:.1} {u}")
 }
 
-/// "3 файла", "3 files", "3 ファイル", "3 arquivos", "3 个文件": Russian needs three forms, the others one.
+/// "3 файла", "3 files", "3 ファイル", "3 arquivos", "3 个文件": Russian needs three forms, English and Portuguese an "s".
 pub(crate) fn count_text(n: usize, ru: (&str, &str, &str), en: &str, ja: &str, pt: &str, zh: &str) -> String {
     match winrust_common::lang!() {
         winrust_common::Lang::Ru => format!("{n} {}", match (n % 10, n % 100) {
@@ -86,7 +86,7 @@ pub(crate) fn count_text(n: usize, ru: (&str, &str, &str), en: &str, ja: &str, p
             _ => ru.2,
         }),
         winrust_common::Lang::Ja => format!("{n} {ja}"),
-        winrust_common::Lang::Pt => format!("{n} {pt}"),
+        winrust_common::Lang::Pt => format!("{n} {pt}{}", if n == 1 { "" } else { "s" }),
         winrust_common::Lang::Zh => format!("{n} {zh}"),
         winrust_common::Lang::En => format!("{n} {en}{}", if n == 1 { "" } else { "s" }),
     }
@@ -97,7 +97,7 @@ pub(crate) fn files_text(n: usize) -> String {
 }
 
 pub(crate) fn items_text(n: usize) -> String {
-    count_text(n, ("элемент", "элемента", "элементов"), "item", "項目", "item", "个项目")
+    count_text(n, ("элемент", "элемента", "элементов"), "item", "項目", "elemento", "个项目")
 }
 
 pub(crate) fn entries_text(n: usize) -> String {

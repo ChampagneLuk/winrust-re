@@ -285,13 +285,12 @@ pub fn cursor(reply: &str) -> Option<&str> {
 }
 
 /// The page of drive `d`'s names after `last`, with the user's exclusions as in `ask_excluding`. None: no service; an empty
-/// reply: nothing more, or a service too old to give pages.
+/// reply: nothing more (the drive was excluded meanwhile, the path is too long to go on from), or a service too old to give pages.
 pub fn ask_next(d: char, q: &str, last: &str, rules: &[Exclude]) -> Option<io::Result<String>> {
     let mine: Vec<&Exclude> = rules.iter().filter(|r| r.drive.is_none_or(|x| x == d)).collect();
-    if mine.iter().any(|r| r.hides_drive(d)) {
-        return None;
-    }
-    let reply = ask(d, &request_after(q, last, &mine)?)?;
+    let hidden_drive = mine.iter().any(|r| r.hides_drive(d));
+    let Some(request) = request_after(q, last, &mine).filter(|_| !hidden_drive) else { return Some(Ok(String::new())) };
+    let reply = ask(d, &request)?;
     Some(reply.map(|s| s.lines().filter(|l| !hidden(rules, l)).map(|l| format!("{l}\n")).collect()))
 }
 
@@ -381,24 +380,96 @@ pub fn ask_all(q: &str) -> Vec<String> {
     ask_all_paged(q).0
 }
 
-/// `ask_all` that also says which drives have more than their first page.
-pub fn ask_all_paged(q: &str) -> (Vec<String>, More) {
+/// `ask_all` that also says which drives have more than their first page, and whether any service answered at all.
+pub fn ask_all_paged(q: &str) -> (Vec<String>, More, bool) {
     let rules = excludes();
-    let (mut out, more) = gather(drive_letters().into_iter().filter_map(|d| Some((d, ask_excluding(d, q, &rules)?.ok()?))));
+    let mut answered = false;
+    let (mut out, more) = gather(drive_letters().into_iter().filter_map(|d| {
+        let reply = ask_excluding(d, q, &rules);
+        answered |= matches!(reply, Some(Ok(_))) || rules.iter().any(|r| r.hides_drive(d)); // a drive the user excluded is not a silent one
+        Some((d, reply?.ok()?))
+    }));
     sort_paths_used(&mut out, q);
     pin_first(&mut out, q, &pins(), |p| std::path::Path::new(p).exists());
-    (out, more)
+    (out, more, answered)
 }
 
-/// The next page of every drive in `more`, ranked like the first. A pinned path the first page showed may come again.
-pub fn ask_all_next(q: &str, more: &More) -> (Vec<String>, More) {
+/// The next page of every drive in `more`, ranked like the first, where to go on, and whether any service answered. A drive
+/// whose service did not (an update replaces them one after the other) stays in `more` with its place. A pinned path the first
+/// page showed may come again: see `fresh`.
+pub fn ask_all_next(q: &str, more: &More) -> (Vec<String>, More, bool) {
     let rules = excludes();
-    let (mut out, more) = gather(more.iter().filter_map(|(d, last)| Some((*d, ask_next(*d, q, last, &rules)?.ok()?))));
+    let (mut out, more, answered) = next_of(more, |d, last| ask_next(d, q, last, &rules));
     sort_paths_used(&mut out, q);
-    (out, more)
+    (out, more, answered)
 }
+
+fn next_of(more: &More, mut ask: impl FnMut(char, &str) -> Option<io::Result<String>>) -> (Vec<String>, More, bool) {
+    let mut silent = More::new();
+    let (out, mut next) = gather(more.iter().filter_map(|(d, last)| match ask(*d, last) {
+        Some(Ok(reply)) => Some((*d, reply)),
+        _ => {
+            silent.push((*d, last.clone()));
+            None
+        }
+    }));
+    let answered = more.is_empty() || silent.len() < more.len();
+    next.append(&mut silent);
+    (out, next, answered)
+}
+
+/// The rows of a further page that a list does not show yet: a pinned match stands at its top already.
+pub fn fresh<'a>(shown: impl Iterator<Item = &'a str>, rows: Vec<String>) -> Vec<String> {
+    let mut have: std::collections::HashSet<String> = shown.map(str::to_lowercase).collect();
+    rows.into_iter().filter(|p| have.insert(p.to_lowercase())).collect()
+}
+
+/// What a list of results says at its foot or in place of its rows; the same words in every search window.
+pub mod say {
+    use crate::t;
+    pub fn silent() -> &'static str {
+        t!("Служба поиска не отвечает", "The search service does not answer", ja: "検索サービスが応答しません", pt: "O serviço de pesquisa não responde", zh: "搜索服务没有响应")
+    }
+    pub fn loading() -> &'static str {
+        t!("Загружаем ещё…", "Loading more…", ja: "さらに読み込み中…", pt: "Carregando mais…", zh: "正在加载更多…")
+    }
+    pub fn reading() -> &'static str {
+        t!("Читаем файлы…", "Reading files…", ja: "ファイルを読み取り中…", pt: "Lendo arquivos…", zh: "正在读取文件…")
+    }
+    pub fn end() -> &'static str {
+        t!("Больше ничего нет", "No more results", ja: "これ以上ありません", pt: "Não há mais resultados", zh: "没有更多结果")
+    }
+    pub fn nothing() -> &'static str {
+        t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容")
+    }
+    pub fn again() -> &'static str {
+        t!("Повторить", "Try again", ja: "再試行", pt: "Tentar de novo", zh: "重试")
+    }
+    pub fn part_of_name() -> &'static str {
+        t!("Попробуйте часть имени", "Try part of the name", ja: "名前の一部でお試しください", pt: "Tente parte do nome", zh: "请尝试输入部分名称")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_drive_that_did_not_answer_keeps_its_place_and_the_others_go_on() {
+        let more = vec![('C', r"C:\a".to_string()), ('D', r"D:\a".to_string())];
+        let got = super::next_of(&more, |d, last| (d == 'C').then(|| Ok(format!("{last}2\n... 5 more\n"))));
+        assert_eq!(got, (vec![r"C:\a2".to_string()], vec![('C', r"C:\a2".to_string()), ('D', r"D:\a".to_string())], true));
+        // nobody answers: every place is kept for the next try, and the caller can say so
+        assert_eq!(super::next_of(&more, |_, _| None), (vec![], more.clone(), false));
+        assert_eq!(super::next_of(&more, |_, _| Some(Err(std::io::Error::other("cut off")))), (vec![], more.clone(), false));
+        // a service from before pages says nothing: that is the end, not a silence
+        assert_eq!(super::next_of(&more, |_, _| Some(Ok(String::new()))), (vec![], vec![], true));
+    }
+
+    #[test]
+    fn a_further_page_brings_only_what_is_not_shown_yet() {
+        let page = vec![r"C:\b".into(), r"c:\pinned.exe".into(), r"C:\b".into()];
+        assert_eq!(super::fresh([r"C:\Pinned.exe", r"C:\a"].into_iter(), page), [r"C:\b"]);
+    }
+
     /// A pipe open to everyone and owned by `owner` (None: this user, as any standard process's is; an elevated test has to
     /// say so). `ask_at`'s answer and what the server heard.
     fn asked_of_a_pipe(owner: Option<&str>) -> (Option<std::io::Result<String>>, String) {

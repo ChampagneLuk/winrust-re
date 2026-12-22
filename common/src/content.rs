@@ -19,7 +19,8 @@ use std::{
 pub const PREFIX: &str = "text:";
 /// First byte of a "list the files" request to the service, and of its reply's first line.
 pub const LIST: char = '\u{2}';
-const LIMIT: usize = 100;
+/// A search stops at so many files.
+pub const LIMIT: usize = 100;
 // shortcut: bigger files are skipped (logs, dumps); stream them if that ever matters.
 const MAX_SIZE: u64 = 16 << 20;
 // OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS: reading a cloud placeholder would download it

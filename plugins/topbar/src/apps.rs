@@ -851,31 +851,107 @@ pub struct Image {
 type Shot = (usize, i32, i32, bool);
 static IMAGES: Mutex<Option<HashMap<String, Shot>>> = Mutex::new(None);
 
+fn image_of(&(h, w, ht, thumb): &Shot) -> Option<Image> {
+    (h != 0).then(|| Image { icon: wicon(h as HICON), w, h: ht, thumb })
+}
+
 pub fn image(path: &str) -> Option<Image> {
-    if let Some(&(h, w, ht, thumb)) = IMAGES.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
-        return (h != 0).then(|| Image { icon: wicon(h as HICON), w, h: ht, thumb });
+    if let Some(shot) = IMAGES.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
+        return image_of(shot);
     }
     if on_network(path) {
         return None; // the shell would wait for the share on this thread (once per frame, if it is down)
     }
-    let px = ICON_PX.load(Rlx);
     // SAFETY: shell calls on this thread.
-    let got = unsafe { shell_image(path, px, true).map(|(i, w, h)| (i, w, h, true)).or_else(|| shell_image(path, px, false).map(|(i, w, h)| (i, w, h, false))) };
-    let (h, w, ht, thumb) = got.map_or((0, 0, 0, false), |(i, w, h, t)| (i as usize, w, h, t));
+    let shot = unsafe { shoot(path) };
+    keep_image(path, shot);
+    image_of(&shot)
+}
+
+static IMAGE_QUEUE: Mutex<Vec<String>> = Mutex::new(Vec::new()); // the paths `image_soon` waits for, the newest last
+static IMAGE_THREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static IMAGE_DONE: Mutex<Vec<(String, Shot)>> = Mutex::new(Vec::new());
+
+/// `image` for a list that scrolls: None while the picture is not there yet. A thread of its own loads it (the shell takes
+/// milliseconds for one, and for a file that is only in the cloud it may take far longer) and the open panel repaints.
+pub fn image_soon(path: &str) -> Option<Option<Image>> {
+    // what the thread made goes into the cache here, on the thread that draws: making room there frees icons
+    for (p, shot) in std::mem::take(&mut *IMAGE_DONE.lock().unwrap()) {
+        keep_image(&p, shot);
+    }
+    if let Some(shot) = IMAGES.lock().unwrap().as_ref().and_then(|m| m.get(path)) {
+        return Some(image_of(shot));
+    }
+    if on_network(path) {
+        return Some(None);
+    }
+    let mut q = IMAGE_QUEUE.lock().unwrap();
+    if !q.iter().any(|p| p == path) {
+        q.push(path.to_string());
+        if q.len() > 64 {
+            q.remove(0); // scrolled past long ago: asked for again when it comes back into view
+        }
+    }
+    // decided under the queue's lock, as in `warm_icons`
+    if IMAGE_THREAD.swap(true, Rlx) {
+        return None;
+    }
+    drop(q);
+    std::thread::spawn(|| {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+        // SAFETY: COM for the shell's icon calls on this thread, ended when it is done.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        loop {
+            let next = {
+                let q = IMAGE_QUEUE.lock().unwrap();
+                if q.is_empty() {
+                    IMAGE_THREAD.store(false, Rlx);
+                }
+                q.last().cloned() // what is in view now comes before what was scrolled past
+            };
+            let Some(p) = next else { break };
+            // SAFETY: shell calls on this thread (COM is up).
+            let shot = unsafe { shoot(&p) };
+            IMAGE_DONE.lock().unwrap().push((p.clone(), shot));
+            IMAGE_QUEUE.lock().unwrap().retain(|q| *q != p);
+            ui::panel::refresh();
+        }
+        if com {
+            // SAFETY: pairs the CoInitializeEx above.
+            unsafe { CoUninitialize() };
+        }
+    });
+    None
+}
+
+/// `image_soon` loads nothing from now on (the renderer of previews: the state in which the icons are not there yet).
+pub fn hold_images() {
+    IMAGE_THREAD.store(true, Rlx);
+}
+
+/// The shell's thumbnail of a file when it has one ready, else its icon.
+unsafe fn shoot(path: &str) -> Shot {
+    let px = ICON_PX.load(Rlx);
+    let got = shell_image(path, px, true).map(|(i, w, h)| (i, w, h, true)).or_else(|| shell_image(path, px, false).map(|(i, w, h)| (i, w, h, false)));
+    got.map_or((0, 0, 0, false), |(i, w, h, t)| (i as usize, w, h, t))
+}
+
+/// Puts a picture in the cache, on the bar's thread.
+fn keep_image(path: &str, shot: Shot) {
+    // SAFETY: an icon made by `shell_image`, owned by this cache; the renderer drops its bitmaps of it first.
+    let free = |old: usize| unsafe {
+        ui::gfx::retire_icon(wicon(old as HICON));
+        DestroyIcon(old as HICON);
+    };
     let mut all = IMAGES.lock().unwrap();
     let all = all.get_or_insert_with(HashMap::new);
     if all.len() >= 256 {
         // the paths of recent files and search results come and go: start over rather than keep every icon for the whole session
-        for (_, (old, ..)) in all.drain().filter(|(_, v)| v.0 != 0) {
-            // SAFETY: icons made by `shell_image`, owned by this cache; the renderer drops its bitmaps of them first.
-            unsafe {
-                ui::gfx::retire_icon(wicon(old as HICON));
-                DestroyIcon(old as HICON);
-            }
-        }
+        all.drain().filter(|(_, v)| v.0 != 0).for_each(|(_, v)| free(v.0));
     }
-    all.insert(path.to_string(), (h, w, ht, thumb));
-    (h != 0).then(|| Image { icon: wicon(h as HICON), w, h: ht, thumb })
+    if let Some(old) = all.insert(path.to_string(), shot).filter(|v| v.0 != 0) {
+        free(old.0); // loaded twice: by the thread and by `image`
+    }
 }
 
 /// The shell's picture of a file: the cached thumbnail (`thumb`) or the icon. The icon and the size the shell made it at.

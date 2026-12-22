@@ -8,8 +8,8 @@ pub(crate) struct View {
     pub(super) fonts: [isize; 5],
     text: Vec<u16>,
     rows: Vec<(String, String, isize)>, // title, subtitle, icon
-    total: usize,
-    more: bool, // the services have names past these
+    foot: String, // what is said after the keys: how many rows there are, or what the search is doing
+    empty: String, // what stands in place of the rows when there are none
     sel_f: f32,
     caret: bool,
     all: bool,
@@ -157,7 +157,7 @@ pub(crate) unsafe fn ensure_icons(h: HWND) {
     });
     // a pending path is cached as 0 at once, so it is asked for only once even if its worker never returns
     let need: Vec<String> = st(|s| {
-        let need: Vec<String> = s.results.iter().skip(s.top).take(MAX_ROWS).filter(|p| !s.icons.contains_key(*p)).cloned().collect();
+        let need: Vec<String> = s.results.iter().skip(s.top).take(s.fit).filter(|p| !s.icons.contains_key(*p)).cloned().collect();
         need.iter().for_each(|p| _ = s.icons.insert(p.clone(), 0));
         need
     });
@@ -188,30 +188,34 @@ pub(crate) unsafe fn ensure_icons(h: HWND) {
     });
 }
 
+/// What the foot says after the keys: what the search is doing, that the end is reached, or how many rows there are (`+`: and
+/// more). Nothing while every row is in view.
+pub(crate) fn foot_words(doing: Doing, n: usize, fit: usize, more: bool, sel: usize) -> String {
+    use winrust_common::search::say;
+    match doing {
+        Doing::Paging => say::loading().into(),
+        Doing::Reading => say::reading().into(),
+        Doing::Silent => say::silent().into(),
+        _ if n <= fit => String::new(),
+        Doing::Done if !more && sel + 1 == n => say::end().into(),
+        _ => format!("{}{}", results_text(n), if more { " +" } else { "" }),
+    }
+}
+
+/// What stands in place of the rows: nothing while the first answer is on its way, so no "no results" flashes at a word half typed.
+fn empty_words(doing: Doing) -> String {
+    use winrust_common::{search::say, t};
+    match doing {
+        Doing::Asking => String::new(),
+        Doing::Reading => say::reading().into(),
+        Doing::Silent => format!("{}     \u{21B5} {}", say::silent(), say::again()),
+        _ => t!("Нет результатов", "No results", ja: "結果なし", pt: "Nada encontrado", zh: "无结果").into(),
+    }
+}
+
 pub(crate) unsafe fn paint(h: HWND) {
     ensure_icons(h);
-    let v = st(|s| View {
-        scale: s.scale,
-        fonts: s.fonts,
-        text: s.text.clone(),
-        rows: s.results.iter().enumerate().skip(s.top).take(MAX_ROWS).map(|(i, p)| {
-            let (a, b) = if s.run { run_labels(p, s.run_src.get(i).copied()) } else { labels(p) };
-            (a, b, s.icons.get(p).copied().unwrap_or(0))
-        }).collect(),
-        total: s.results.len(),
-        more: !s.more.is_empty(),
-        sel_f: s.sel_f,
-        caret: s.caret,
-        all: s.all,
-        renaming: s.rename.is_some(),
-        menu: s.menu.as_ref().map(|m| {
-            let (l, t, ..) = menu_rect(s, m);
-            (l, t, m.hot, m.len)
-        }),
-        menu_pinned: !s.run && s.menu.as_ref().is_some_and(|m| start_pinned(&m.path)),
-        purge: purge_view(s),
-        run: s.run,
-    });
+    let v = view();
     let mut ps: PAINTSTRUCT = zeroed();
     let dc = BeginPaint(h, &mut ps);
     let mut rc: RECT = zeroed();
@@ -226,6 +230,32 @@ pub(crate) unsafe fn paint(h: HWND) {
     DeleteObject(bmp);
     DeleteDC(mem);
     EndPaint(h, &ps);
+}
+
+/// The card as it is now.
+pub(crate) fn view() -> View {
+    st(|s| View {
+        scale: s.scale,
+        fonts: s.fonts,
+        text: s.text.clone(),
+        rows: s.results.iter().enumerate().skip(s.top).take(s.fit).map(|(i, p)| {
+            let (a, b) = if s.run { run_labels(p, s.run_src.get(i).copied()) } else { labels(p) };
+            (a, b, s.icons.get(p).copied().unwrap_or(0))
+        }).collect(),
+        foot: if s.run { String::new() } else { foot_words(s.doing, s.results.len(), s.fit, !s.more.is_empty(), s.sel) },
+        empty: empty_words(s.doing),
+        sel_f: s.sel_f,
+        caret: s.caret,
+        all: s.all,
+        renaming: s.rename.is_some(),
+        menu: s.menu.as_ref().map(|m| {
+            let (l, t, ..) = menu_rect(s, m);
+            (l, t, m.hot, m.len)
+        }),
+        menu_pinned: !s.run && s.menu.as_ref().is_some_and(|m| start_pinned(&m.path)),
+        purge: purge_view(s),
+        run: s.run,
+    })
 }
 
 pub(crate) unsafe fn fill(dc: HDC, l: i32, t: i32, r: i32, b: i32, c: Rgb) {
@@ -275,6 +305,10 @@ pub(crate) unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
         let y = rows_top as f32 + v.sel_f * row_h;
         round_rect(g, p(PAD) as f32, y + 2.0 * s, (w - 2 * p(PAD)) as f32, row_h - 4.0 * s, 10.0 * s, c_sel());
         round_rect(g, p(PAD + 4) as f32, y + row_h / 2.0 - 10.0 * s, 3.0 * s, 20.0 * s, 1.5 * s, c_accent());
+        // a file whose icon is not there yet has a faint tile in its place
+        for i in (0..nrows).filter(|&i| !v.run && v.rows[i].2 == 0) {
+            round_rect(g, p(PAD + 16) as f32, rows_top as f32 + i as f32 * row_h + (row_h - p(28) as f32) / 2.0, p(28) as f32, p(28) as f32, 8.0 * s, cr(mixc(pal().bg, pal().text, 0.08)));
+        }
     }
     GdipDeleteGraphics(g);
 
@@ -285,7 +319,7 @@ pub(crate) unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
     let area = RECT { left: p(58), top: mid - p(18), right: w - p(24), bottom: mid + p(18) };
     let shown = String::from_utf16_lossy(&v.text);
     if v.text.is_empty() {
-        let hint = if v.run { winrust_common::t!("Программа, папка, документ или сайт", "Type a program, folder, document or website", ja: "プログラム、フォルダー、ドキュメント、Web サイトを入力", pt: "Digite um programa, pasta, documento ou site", zh: "键入程序、文件夹、文档或网站") } else { "Search files and apps" };
+        let hint = if v.run { winrust_common::t!("Программа, папка, документ или сайт", "Type a program, folder, document or website", ja: "プログラム、フォルダー、ドキュメント、Web サイトを入力", pt: "Digite um programa, pasta, documento ou site", zh: "键入程序、文件夹、文档或网站") } else { winrust_common::t!("Поиск файлов и приложений", "Search files and apps", ja: "ファイルとアプリを検索", pt: "Pesquisar arquivos e apps", zh: "搜索文件和应用") };
         text(dc, v.fonts[F_INPUT], c_faint(), area, hint, DT_SINGLELINE | DT_VCENTER);
     } else {
         let mut size: SIZE = zeroed();
@@ -316,7 +350,7 @@ pub(crate) unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
     }
     if nrows == 0 {
         if !v.text.is_empty() {
-            text(dc, v.fonts[F_NAME], c_dim(), RECT { left: 0, top: rows_top, right: w, bottom: rows_top + row_h as i32 }, winrust_common::t!("Нет результатов", "No results", ja: "結果なし", pt: "Nada encontrado", zh: "无结果"), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+            text(dc, v.fonts[F_NAME], c_dim(), RECT { left: 0, top: rows_top, right: w, bottom: rows_top + row_h as i32 }, &v.empty, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         }
         return;
     }
@@ -332,7 +366,7 @@ pub(crate) unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
         text(dc, v.fonts[F_PATH], c_dim(), RECT { left, top: y0 + p(29), right, bottom: y0 + p(47) }, sub, DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     let foot_y = rows_top + (nrows as f32 * row_h) as i32;
-    let more = if v.total > nrows { format!("   \u{2022}   {}{}", results_text(v.total), if v.more { " +" } else { "" }) } else { String::new() };
+    let more = if v.foot.is_empty() { String::new() } else { format!("   \u{2022}   {}", v.foot) };
     text(
         dc,
         v.fonts[F_HINT],

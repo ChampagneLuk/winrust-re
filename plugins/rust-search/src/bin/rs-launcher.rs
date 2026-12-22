@@ -21,6 +21,8 @@ mod menu;
 mod paint;
 #[path = "rs-launcher/purge.rs"]
 mod purge;
+#[path = "rs-launcher/render.rs"]
+mod render;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -102,7 +104,7 @@ const INPUT_H: i32 = 64;
 const ROW_H: i32 = 52;
 const PAD: i32 = 8;
 const FOOT_H: i32 = 34;
-const MAX_ROWS: usize = 7;
+const MAX_ROWS: usize = 7; // fewer on a low screen: `rows_that_fit`
 const RADIUS: i32 = 14;
 
 const T_DEBOUNCE: usize = 1;
@@ -115,6 +117,21 @@ const F_PATH: usize = 2;
 const F_ICON: usize = 3;
 const F_HINT: usize = 4;
 
+/// What the search is doing, for the words under the rows or in their place.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+enum Doing {
+    #[default]
+    Done,
+    /// The answer to what was typed is not there yet.
+    Asking,
+    /// A content search reads files; its rows come as they are found.
+    Reading,
+    /// The next page of the drives that have one is asked for.
+    Paging,
+    /// No service answered.
+    Silent,
+}
+
 #[derive(Default)]
 struct St {
     scale: f32,
@@ -123,7 +140,8 @@ struct St {
     text: Vec<u16>,
     results: Vec<String>,
     more: winrust_common::search::More, // drives with names past the rows shown, and where each goes on
-    paging: bool,                        // their next page is being asked for
+    doing: Doing,
+    fit: usize, // rows shown at once
     top: usize, // first visible result
     sel: usize,
     sel_f: f32, // animated selection row, relative to `top`
@@ -206,9 +224,15 @@ fn run_labels(line: &str, src: Option<run::Src>) -> (String, String) {
     }
 }
 
+/// How many rows fit between the card's top `y` and the bottom of the work area (pixels), its foot counted.
+fn rows_that_fit(y: i32, bottom: i32, scale: f32) -> usize {
+    let room = (bottom - y) as f32 / scale - (INPUT_H + PAD + FOOT_H + 8) as f32;
+    ((room / ROW_H as f32).max(0.0) as usize).clamp(3, MAX_ROWS)
+}
+
 fn target_height(s: &St) -> f32 {
     let p = |v: i32| v as f32 * s.scale;
-    let rows = s.results.len().clamp(1, MAX_ROWS) as i32;
+    let rows = s.results.len().clamp(1, s.fit.max(1)) as i32;
     let base = if s.text.is_empty() && s.results.is_empty() { p(INPUT_H) } else { p(INPUT_H + PAD + rows * ROW_H + if s.results.is_empty() { PAD } else { FOOT_H }) };
     if s.purge.is_some() {
         p(INPUT_H + PAD + PANEL_H)
@@ -251,7 +275,7 @@ fn refresh_programs(h: HWND) {
 }
 
 unsafe fn show(h: HWND, run: bool) {
-    let (x, y) = {
+    let (x, y, bottom) = {
         let mut pt: POINT = zeroed();
         GetCursorPos(&mut pt);
         let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
@@ -259,13 +283,13 @@ unsafe fn show(h: HWND, run: bool) {
         mi.cbSize = size_of::<MONITORINFO>() as u32;
         GetMonitorInfoW(mon, &mut mi);
         let w = st(|s| (W as f32 * s.scale) as i32);
-        (mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top) / 5)
+        (mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top) / 5, mi.rcWork.bottom)
     };
     QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // an answer still in flight from before the card was closed is stale
     st(|s| {
         s.text.clear();
         s.all = false;
-        (s.more, s.paging) = (vec![], false);
+        (s.more, s.doing, s.fit) = (vec![], Doing::Done, rows_that_fit(y, bottom, s.scale));
         s.run = run;
         // Run mode opens on the recent history; search starts empty
         (s.results, s.run_src) = if run { run::suggest("", &run::history(), &[]).into_iter().unzip() } else { (vec![], vec![]) };
@@ -349,13 +373,15 @@ struct Answer {
     seq: u64,
     rows: Vec<String>,
     more: winrust_common::search::More,
+    doing: Doing, // what goes on after it
     append: bool, // a further page: its rows go under the ones shown
 }
 
 /// Hands rows to the window, unless the user has typed past them.
-fn post_answer(hw: isize, seq: u64, rows: Vec<String>, more: winrust_common::search::More, append: bool) {
+fn post_answer(hw: isize, seq: u64, rows: Vec<String>, more: winrust_common::search::More, doing: Doing, append: bool) {
+    let mut a = ANSWER.lock().unwrap();
     if QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst) == seq {
-        *ANSWER.lock().unwrap() = Some(Answer { seq, rows, more, append });
+        *a = Some(Answer { seq, rows, more, doing, append });
         unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
     }
 }
@@ -372,17 +398,17 @@ unsafe fn refresh(h: HWND) {
         return search_text(hw, seq, q);
     }
     std::thread::spawn(move || {
-        let (rows, more) = winrust_common::search::ask_all_paged(&q);
-        post_answer(hw, seq, rows, more, false);
+        let (rows, more, answered) = winrust_common::search::ask_all_paged(&q);
+        post_answer(hw, seq, rows, more, if answered { Doing::Done } else { Doing::Silent }, false);
     });
 }
 
 /// The selection near the last row: the next page of every drive that has one is asked for, off the UI thread.
 fn next_page(h: HWND) {
     let Some((q, more)) = st(|s| {
-        let near = !s.paging && !s.more.is_empty() && s.rename.is_none() && s.sel + MAX_ROWS >= s.results.len();
+        let near = s.doing != Doing::Paging && !s.more.is_empty() && s.rename.is_none() && s.sel + MAX_ROWS >= s.results.len();
         near.then(|| {
-            s.paging = true;
+            s.doing = Doing::Paging;
             (String::from_utf16_lossy(&s.text), s.more.clone())
         })
     }) else {
@@ -390,15 +416,20 @@ fn next_page(h: HWND) {
     };
     let (hw, seq) = (h as isize, QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst));
     std::thread::spawn(move || {
-        let (rows, more) = winrust_common::search::ask_all_next(&q, &more);
-        post_answer(hw, seq, rows, more, true);
+        let (rows, more, answered) = winrust_common::search::ask_all_next(&q, &more);
+        post_answer(hw, seq, rows, more, if answered { Doing::Done } else { Doing::Silent }, true);
     });
 }
 
-/// Puts a further page under the rows, without what is there already (a pinned match stands at the top).
-fn append_rows(shown: &mut Vec<String>, rows: Vec<String>) {
-    let mut have: std::collections::HashSet<String> = shown.iter().map(|p| p.to_lowercase()).collect();
-    shown.extend(rows.into_iter().filter(|p| have.insert(p.to_lowercase())));
+/// Asks again when no service answered and there is nothing to show: Enter or a click on the words that say so.
+unsafe fn ask_again(h: HWND) -> bool {
+    let again = st(|s| s.results.is_empty() && s.doing == Doing::Silent && s.rename.is_none());
+    if again {
+        st(|s| s.doing = Doing::Asking);
+        refresh(h);
+        InvalidateRect(h, null(), 0);
+    }
+    again
 }
 
 /// `text:phrase [*.ext] [C:\folder]`: the files that hold the phrase. Reading files takes seconds (minutes the first time over
@@ -407,9 +438,11 @@ fn search_text(hw: isize, seq: u64, q: String) {
     use std::sync::atomic::Ordering::SeqCst;
     let Some(query) = winrust_common::content::parse(&q) else { return unsafe { apply_results(hw as HWND, vec![]) } };
     std::thread::spawn(move || {
-        let post = |res: Vec<String>| post_answer(hw, seq, res, vec![], false);
-        let res = winrust_common::content::search(&query, || QUERY_SEQ.load(SeqCst) == seq, |sofar| post(sofar.to_vec()));
-        post(res.unwrap_or_default());
+        let post = |res: Vec<String>, doing: Doing| post_answer(hw, seq, res, vec![], doing, false);
+        post(vec![], Doing::Reading);
+        let res = winrust_common::content::search(&query, || QUERY_SEQ.load(SeqCst) == seq, |sofar| post(sofar.to_vec(), Doing::Reading));
+        let doing = if res.is_some() { Doing::Done } else { Doing::Silent };
+        post(res.unwrap_or_default(), doing);
     });
 }
 
@@ -418,7 +451,7 @@ unsafe fn apply_results(h: HWND, res: Vec<String>) {
         // a content search adds rows under the old ones: the selection must not jump back
         let grown = !s.results.is_empty() && res.starts_with(&s.results);
         s.results = res;
-        (s.more, s.paging) = (vec![], false);
+        (s.more, s.doing) = (vec![], Doing::Done);
         if !grown {
             s.menu = None;
             (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
@@ -429,6 +462,9 @@ unsafe fn apply_results(h: HWND, res: Vec<String>) {
 }
 
 unsafe fn open(h: HWND, reveal: bool) {
+    if ask_again(h) {
+        return;
+    }
     if st(|s| s.run) {
         let Some(line) = st(|s| s.results.get(s.sel).cloned()) else { return };
         return run_selected(h, &line, reveal && GetKeyState(VK_SHIFT as i32) < 0); // Ctrl+Shift+Enter: as administrator
@@ -565,8 +601,8 @@ fn move_sel(delta: isize) {
             return;
         }
         s.sel = (s.sel as isize + delta).clamp(0, s.results.len() as isize - 1) as usize;
-        if s.sel >= s.top + MAX_ROWS {
-            s.top = s.sel + 1 - MAX_ROWS;
+        if s.sel >= s.top + s.fit {
+            s.top = s.sel + 1 - s.fit;
         }
         if s.sel < s.top {
             s.top = s.sel;
@@ -578,7 +614,7 @@ fn row_at(y: i32) -> Option<usize> {
     st(|s| {
         let rel = y as f32 - (INPUT_H + PAD) as f32 * s.scale;
         let row = (rel / (ROW_H as f32 * s.scale)).floor();
-        (s.purge.is_none() && rel >= 0.0 && (row as usize) < MAX_ROWS && s.top + (row as usize) < s.results.len()).then(|| s.top + row as usize)
+        (s.purge.is_none() && rel >= 0.0 && (row as usize) < s.fit && s.top + (row as usize) < s.results.len()).then(|| s.top + row as usize)
     })
 }
 
@@ -600,10 +636,11 @@ unsafe fn backspace(h: HWND, word: bool) {
 unsafe fn text_changed(h: HWND) {
     st(|s| {
         s.all = false;
-        s.paging = false; // the answer on its way is dropped below
         if s.rename.is_none() {
             s.more.clear(); // the further pages were of the older words
         }
+        // the answer on its way is dropped below
+        s.doing = if s.run || s.rename.is_some() || s.text.is_empty() { Doing::Done } else { Doing::Asking };
     });
     QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // any answer still in flight is for older text
     if st(|s| s.rename.is_some()) {
@@ -628,8 +665,8 @@ unsafe fn text_changed(h: HWND) {
     InvalidateRect(h, null(), 0);
 }
 
-/// Fonts and frame of the current WinRust style: at start, and again when the topbar broadcasts a style change.
-unsafe fn apply_style(main: HWND) {
+/// The fonts of the current WinRust style.
+unsafe fn make_fonts() {
     let scale = st(|s| s.scale);
     let font = |px: i32, weight: i32, face: &str| {
         CreateFontW(-((px as f32 * scale).round() as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide(face).as_ptr()) as isize
@@ -641,6 +678,11 @@ unsafe fn apply_style(main: HWND) {
             DeleteObject(f as _);
         }
     }
+}
+
+/// Fonts and frame of the current WinRust style: at start, and again when the topbar broadcasts a style change.
+unsafe fn apply_style(main: HWND) {
+    make_fonts();
     // Windows 11: rounded corners, dark frame, border colour. Windows 10 rejects the corner attribute: round with a region.
     let (round, dark, border) = (2i32, 1i32, rgb(c_border()) as i32);
     let hr = DwmSetWindowAttribute(main, 33, &round as *const _ as _, 4);
@@ -758,10 +800,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
                 VK_UP => move_sel(-1),
                 VK_NEXT => {
-                    move_sel(MAX_ROWS as isize);
+                    move_sel(st(|s| s.fit) as isize);
                     next_page(h);
                 }
-                VK_PRIOR => move_sel(-(MAX_ROWS as isize)),
+                VK_PRIOR => move_sel(-(st(|s| s.fit) as isize)),
                 VK_BACK => backspace(h, ctrl),
                 // the field has one selection, all of it (#289): Ctrl+A, then typing, Delete, Ctrl+X or Ctrl+V replace it
                 0x41 if ctrl => {
@@ -865,9 +907,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 Some(None) => return { close_menu(h); 0 },
                 None => {}
             }
-            if let Some(i) = row_at(((lp >> 16) & 0xffff) as i16 as i32) {
+            let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            if let Some(i) = row_at(y) {
                 st(|s| s.sel = i);
                 open(h, false);
+            } else if y > st(|s| (INPUT_H as f32 * s.scale) as i32) {
+                ask_again(h);
             }
             0
         }
@@ -902,14 +947,16 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             {
                 if a.append {
                     st(|s| {
-                        append_rows(&mut s.results, a.rows);
+                        // under the rows that are there: the selection stays
+                        let new = winrust_common::search::fresh(s.results.iter().map(String::as_str), a.rows);
+                        s.results.extend(new);
                         s.th = target_height(s);
                     });
                     start_anim(h);
                 } else {
                     apply_results(h, a.rows);
                 }
-                st(|s| (s.more, s.paging) = (a.more, false));
+                st(|s| (s.more, s.doing) = (a.more, a.doing));
             }
             0
         }
@@ -1033,10 +1080,27 @@ fn combo_key(k: &str) -> Option<u32> {
 }
 
 #[test]
-fn a_further_page_goes_under_the_rows_without_repeats() {
-    let mut shown = vec![r"C:\Pinned.exe".to_string(), r"C:\a".to_string()];
-    append_rows(&mut shown, vec![r"C:\b".into(), r"c:\pinned.exe".into(), r"C:\b".into()]);
-    assert_eq!(shown, [r"C:\Pinned.exe", r"C:\a", r"C:\b"]);
+fn a_low_screen_has_fewer_rows_and_the_card_ends_above_its_bottom() {
+    // (work area, scale, rows): 1080p, 1366x768 at 100 % and at 150 %, less a bar of 54
+    for (h, scale, rows) in [(1026, 1.0, 7), (714, 1.0, 7), (687, 1.5, 4)] {
+        let y = h / 5;
+        assert_eq!(rows_that_fit(y, h, scale), rows, "{h} at {scale}");
+        assert!(y as f32 + (INPUT_H + PAD + rows as i32 * ROW_H + FOOT_H) as f32 * scale <= h as f32);
+    }
+    assert_eq!(rows_that_fit(500, 100, 1.0), 3);
+}
+
+#[test]
+fn the_foot_says_what_the_search_is_doing_and_only_then_how_much_there_is() {
+    use winrust_common::search::say;
+    let s = |doing, n: usize, more: bool, sel: usize| foot_words(doing, n, 7, more, sel);
+    assert_eq!(s(Doing::Done, 5, false, 0), "", "all rows are in view");
+    assert_eq!(s(Doing::Done, 100, true, 0), format!("{} +", results_text(100)));
+    assert_eq!(s(Doing::Paging, 100, true, 95), say::loading());
+    assert_eq!(s(Doing::Silent, 100, true, 99), say::silent());
+    assert_eq!(s(Doing::Reading, 2, false, 0), say::reading());
+    assert_eq!(s(Doing::Done, 100, false, 99), say::end());
+    assert_eq!(s(Doing::Done, 100, false, 98), results_text(100));
 }
 
 #[test]
@@ -1059,6 +1123,9 @@ fn main() {
             .map(|s| s.success())
             .unwrap_or(false);
         std::process::exit(if ok { 0 } else { 1 });
+    }
+    if std::env::args().nth(1).as_deref() == Some("--render") {
+        return unsafe { render::run(&std::env::args().skip(2).collect::<Vec<_>>()) };
     }
     unsafe {
         SetProcessDPIAware();
