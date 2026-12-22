@@ -2,12 +2,11 @@
 //! (pure, tested), the thin probing of the machine around that, and the window that blurs.
 //!
 //! The blur is the system's, not ours: a window of its own right under the bar, exactly as large as the bar and cut to its
-//! rounded shape, that carries DWM's accent policy (`SetWindowCompositionAttribute`: blur behind, or acrylic). It holds
-//! nothing of ours; the bar paints the tint, the sheen and the lit edge in its own window above it.
+//! rounded shape, filled by the system's compositor with what is behind it (`backdrop`). It holds nothing of ours; the bar paints the tint, the sheen and the lit edge in its own window above it.
 //!
-//! Why a third window and not the accent on the bar's own: the bar's window is larger than the bar. The strip above a bottom
+//! Why a third window and not the blur in the bar's own: the bar's window is larger than the bar. The strip above a bottom
 //! bar, where hovered icons jump, is part of it; its click region grows a column over every lifted icon and is dropped whole
-//! while the theme morphs; and the window fades in as one. The accent fills whatever the window is, so the blur would stand
+//! while the theme morphs; and the window fades in as one. The blur fills whatever the window is, so the blur would stand
 //! in boxes over the icons and at full strength under a bar that is still fading. A window that is the bar and nothing else
 //! needs none of that care, and a solid bar simply hides it.
 //!
@@ -99,15 +98,10 @@ pub(crate) unsafe fn view(bar: &bars::BarCx) -> Option<barui::Glass> {
     Some(barui::Glass { density, tint: i18n::style::glass_tint(), rim: GLASS_RIM.get(), solid, icon: i18n::style::dock_icon(), lift: DOCK_LIFT.get(), field })
 }
 
-/// DWM's accent states: a plain blur behind the window, and acrylic (a wider blur with its noise).
-const BLUR: u32 = 3;
-const ACRYLIC: u32 = 4;
-
-/// Makes sure `bar` has its blurring window with the accent this density wants: the light blur for "Clear", acrylic for the
-/// denser two (the system's blur has no radius to set; the density is otherwise ours, the tint's opacity). False when the
-/// system gives neither: the window is taken down and the glass is solid until the machine is asked again.
+/// Makes sure `bar` has its blurring window with the blur this density wants. False when the system does not give it: the
+/// window is taken down and the glass is solid until the machine is asked again.
 unsafe fn backdrop(bar: &bars::BarCx, density: GlassDensity) -> bool {
-    let want = if density == GlassDensity::Clear { BLUR } else { ACRYLIC };
+    let want = density as u32 + 1; // 0: none yet
     let (mut h, have) = bar.glass.get();
     if !h.is_null() && have == want {
         return true;
@@ -115,8 +109,8 @@ unsafe fn backdrop(bar: &bars::BarCx, density: GlassDensity) -> bool {
     if h.is_null() {
         h = create();
     }
-    if !h.is_null() && (accent(h, want) || accent(h, BLUR + ACRYLIC - want)) {
-        bar.glass.set((h, want)); // also when only the other one was taken: it is not asked for again at every frame
+    if !h.is_null() && crate::backdrop::show(h, density).is_ok() {
+        bar.glass.set((h, want));
         return true;
     }
     bar.glass.set((h, 0));
@@ -124,7 +118,6 @@ unsafe fn backdrop(bar: &bars::BarCx, density: GlassDensity) -> bool {
     REFUSED.set(true);
     false
 }
-
 /// The window that blurs: never a redirection bitmap (there is nothing of ours in it), and the mouse goes through it like
 /// through the shadow.
 unsafe fn create() -> HWND {
@@ -142,7 +135,7 @@ unsafe fn create() -> HWND {
 
 /// `SetWindowCompositionAttribute(h, WCA_ACCENT_POLICY)`: user32 exports it without a header, so it is looked up by name, and
 /// a Windows without it is one that refuses.
-unsafe fn accent(h: HWND, state: u32) -> bool {
+pub(crate) unsafe fn accent(h: HWND, state: u32) -> bool {
     #[repr(C)]
     struct Attr {
         attr: u32,
@@ -187,6 +180,7 @@ fn cut(w: i32, h: i32, r: i32) -> ui::gfx::Rgn {
 pub(crate) unsafe fn destroy(bar: &bars::BarCx) {
     let (h, _) = bar.glass.replace((null_mut(), 0));
     if !h.is_null() {
+        crate::backdrop::forget(h);
         DestroyWindow(h);
         ui::gfx::forget_window(whwnd(h)); // its shape is remembered by the handle's value, which is handed out again
     }

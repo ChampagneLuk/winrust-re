@@ -20,6 +20,7 @@ extern crate winrust_common;
 use winrust_common as i18n;
 use winrust_common::style::{Side, Style, pal, style, ui_face};
 mod snip;
+mod backdrop; // the blur behind the glass bar, by the system's compositor
 mod badges; // overlays, Discord's count and the mark's colour of app buttons
 mod hist;
 mod emoji;
