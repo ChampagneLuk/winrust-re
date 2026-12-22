@@ -94,9 +94,38 @@ fn has_word_start(haystack: &str, needle: &str) -> bool {
         .any(|(idx, _)| haystack[..idx].chars().next_back().is_none_or(|c| !c.is_alphanumeric()))
 }
 
-fn strip_app_ext(file: &str) -> &str {
-    let without_lnk = file.strip_suffix(".lnk").unwrap_or(file);
-    without_lnk.strip_suffix(".exe").unwrap_or(without_lnk)
+/// Something that runs when opened: a shortcut, a web shortcut, a program or a script.
+pub fn is_launchable_ext(name: &str) -> bool {
+    name.as_bytes().last_chunk::<4>().is_some_and(|e| [b".lnk", b".url", b".exe", b".bat", b".cmd"].iter().any(|x| e.eq_ignore_ascii_case(*x)))
+}
+
+/// A file name without the ending of a launchable one; `.exe.lnk` goes as one, so `steam.exe.lnk` is an exact match for `steam`.
+pub fn strip_app_ext(file: &str) -> &str {
+    if file.len() <= 4 || !is_launchable_ext(file) {
+        return file;
+    }
+    let stem = &file[..file.len() - 4];
+    let ends = |s: &str, e: &[u8; 4]| s.as_bytes().last_chunk::<4>().is_some_and(|t| t.eq_ignore_ascii_case(e));
+    if ends(file, b".lnk") && stem.len() > 4 && ends(stem, b".exe") { &stem[..stem.len() - 4] } else { stem }
+}
+
+/// Which kind of thing a lower-case path is, best first: Start Menu shortcuts, other shortcuts, programs, scripts and web
+/// shortcuts (after those, so a web link never outranks a matching app), the rest and what Windows keeps of recent files.
+pub fn path_tier(lower_path: &str) -> u8 {
+    let recent = lower_path.contains("\\windows\\recent\\");
+    if lower_path.ends_with(".lnk") {
+        if lower_path.contains(START_MENU) && !lower_path.contains(START_MENU_STARTUP) {
+            0
+        } else if !recent {
+            1
+        } else {
+            3
+        }
+    } else if (lower_path.ends_with(".url") && !recent) || [".exe", ".bat", ".cmd"].iter().any(|e| lower_path.ends_with(e)) {
+        2
+    } else {
+        3
+    }
 }
 
 fn rank_key(path: &str, full_q: &str, first: &str, uses: u32) -> (u8, u8, u8, u32, usize, usize, String) {
@@ -104,19 +133,7 @@ fn rank_key(path: &str, full_q: &str, first: &str, uses: u32) -> (u8, u8, u8, u3
     let file = l.rsplit('\\').next().unwrap_or(&l);
     let stem = strip_app_ext(file);
 
-    let tier = if l.ends_with(".lnk") {
-        if l.contains(START_MENU) && !l.contains(START_MENU_STARTUP) {
-            0
-        } else if !l.contains("\\windows\\recent\\") {
-            1
-        } else {
-            3
-        }
-    } else if l.ends_with(".exe") {
-        2
-    } else {
-        3
-    };
+    let tier = path_tier(&l);
 
     let junk = JUNK.iter().any(|j| l.contains(j)) as u8;
 
@@ -510,6 +527,34 @@ mod tests {
         assert_eq!(steam_paths[0], r"C:\Users\Alice\Desktop\steam.exe.lnk");
         assert_eq!(steam_paths[1], r"C:\Users\Alice\Desktop\Steam Launcher.lnk");
         assert_eq!(steam_paths[2], r"A:\Games\Steam\steam.exe");
+    }
+
+    /// After upstream's test (4cf14292, #1195).
+    #[test]
+    fn url_shortcuts_and_batch_scripts_rank_above_folders() {
+        let mut games = vec![
+            r"D:\NVIDIA\Marvel Rivals".to_string(),
+            r"D:\Steam\common\MarvelRivals\MarvelRivals_Launcher.exe".to_string(),
+            r"C:\Users\Alice\Desktop\Marvel Rivals Tracker.lnk".to_string(),
+            r"C:\Users\Alice\Desktop\Marvel Rivals.url".to_string(),
+            r"C:\Users\Alice\AppData\Roaming\Microsoft\Windows\Recent\Marvel Rivals.url".to_string(),
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Marvel Rivals.url".to_string(),
+        ];
+        sort_paths(&mut games, "marvel rivals");
+        assert!(games[0].ends_with("Tracker.lnk"));
+        assert_eq!(games[1], r"C:\Users\Alice\Desktop\Marvel Rivals.url");
+        assert!(games[2].starts_with(r"C:\ProgramData") && games[3].ends_with("Launcher.exe"));
+        assert_eq!(games[4], r"D:\NVIDIA\Marvel Rivals");
+        assert!(games[5].contains("Recent"), "a recent web shortcut is no better than a file");
+        let mut web = vec![r"C:\P\Start Menu\Programs\Foo\Visit Foo.url".to_string(), r"D:\Tools\foo.exe".to_string()];
+        sort_paths(&mut web, "foo");
+        assert_eq!(web[0], r"D:\Tools\foo.exe", "a web link does not outrank a program");
+        let mut scripts = vec![r"D:\Python\grammar".to_string(), r"C:\U\Grammar Correct.bat".to_string(), r"C:\U\grammar.cmd".to_string()];
+        sort_paths(&mut scripts, "grammar");
+        assert_eq!(scripts, [r"C:\U\grammar.cmd", r"C:\U\Grammar Correct.bat", r"D:\Python\grammar"]);
+        for (name, stem) in [(".url", ".url"), ("GAME.URL", "GAME"), ("steam.exe.lnk", "steam"), (".exe.lnk", ".exe"), ("foo.exe.url", "foo.exe"), ("游戏.URL", "游戏")] {
+            assert_eq!(strip_app_ext(name), stem);
+        }
     }
 
     #[test]
