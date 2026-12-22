@@ -436,6 +436,10 @@ fn copy_placed(from: &[PathBuf], to: &Path, then_delete: bool, p: &Progress) -> 
         let kept = if then_delete { t!("\nИз источника ничего не удалено.", "\nNothing was deleted from the source.", ja: "\nコピー元からは何も削除されていません。", pt: "\nNada foi excluído da origem.", zh: "\n源位置未删除任何内容。") } else { "" };
         return Err(tf!("Не скопировано файлов: {}\n{}{}{}", "{} file(s) were not copied:\n{}{}{}", ja: "{} 個のファイルをコピーできませんでした:\n{}{}{}", pt: "{} arquivo(s) não copiado(s):\n{}{}{}", zh: "{} 个文件未复制：\n{}{}{}", errors.len(), errors[..errors.len().min(5)].join("\n"), more, kept));
     }
+    // the hidden / system / read-only marks of the folders (files keep theirs through CopyFileExW)
+    for (src, rel, ..) in entries.iter().filter(|e| e.2.is_none()) {
+        keep_marks(src, &to.join(rel));
+    }
     if then_delete {
         let stayed = remove_moved(&entries, to);
         if !stayed.is_empty() {
@@ -462,13 +466,41 @@ fn remove_moved(entries: &[Entry], to: &Path) -> Vec<String> {
         let r = match size {
             Some(_) if changed_since_copy(e, &to.join(&e.1)) => Err(std::io::Error::other("it changed after it was scanned, or its copy is gone")),
             Some(_) => fs::remove_file(src),
-            None => fs::remove_dir(src), // not empty = something new is in it
+            None => remove_folder(src), // not empty = something new is in it
         };
         if let Err(e) = r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
             stayed.push(format!("{}: {e}", src.display()));
         }
     }
     stayed
+}
+
+fn keep_marks(src: &Path, dst: &Path) {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, SetFileAttributesW};
+    let Ok(m) = fs::metadata(src) else { return };
+    let marks = m.file_attributes() & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+    if marks != 0 {
+        // SAFETY: a NUL-terminated path that outlives the call.
+        unsafe { SetFileAttributesW(crate::longpath::wide(dst).as_ptr(), marks) };
+    }
+}
+
+/// `remove_dir` that takes a read-only folder too (`remove_file` does that for files by itself); one that stays keeps its mark.
+fn remove_folder(p: &Path) -> std::io::Result<()> {
+    fs::remove_dir(p).or_else(|e| {
+        let Ok(mut perm) = fs::symlink_metadata(p).map(|m| m.permissions()) else { return Err(e) };
+        if !perm.readonly() {
+            return Err(e);
+        }
+        #[allow(clippy::permissions_set_readonly_false)] // Windows only: this clears the read-only attribute, nothing more
+        perm.set_readonly(false);
+        fs::set_permissions(p, perm.clone())?;
+        fs::remove_dir(p).inspect_err(|_| {
+            perm.set_readonly(true);
+            let _ = fs::set_permissions(p, perm);
+        })
+    })
 }
 
 // ---------- ZIP / 7z ----------
@@ -729,6 +761,28 @@ mod tests {
         assert_eq!(fs::read_to_string(src.join("keep.txt")).unwrap(), "safe");
         assert_eq!(fs::read_dir(&sub).unwrap().count(), 0);
         let _ = fs::remove_dir(&alias);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_move_across_drives_keeps_read_only_and_hidden_marks_and_takes_read_only_items_away() {
+        use std::os::windows::fs::MetadataExt;
+        let d = tmp("marks");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        let attrib = |f: &str, p: PathBuf| assert!(std::process::Command::new("attrib").arg(f).arg(p).status().unwrap().success());
+        attrib("+r", d.join("src/one.txt"));
+        attrib("+h", d.join("src/a"));
+        attrib("+r", d.join("src/a/b"));
+        attrib("+s", d.join("src/a/b"));
+        copy_now(&[d.join("src")], &d.join("dst"), true, &Progress::new(String::new())).unwrap();
+        assert!(!d.join("src").exists(), "nothing is left behind");
+        let marks = |p: &str| fs::metadata(d.join("dst").join(p)).unwrap().file_attributes() & 0x7;
+        assert_eq!((marks("src/one.txt"), marks("src/a"), marks("src/a/b"), marks("src")), (0x1, 0x2, 0x5, 0));
+        for p in ["dst/src/one.txt", "dst/src/a/b"] {
+            attrib("-r", d.join(p));
+        }
+        attrib("-s", d.join("dst/src/a/b"));
         let _ = fs::remove_dir_all(&d);
     }
 
