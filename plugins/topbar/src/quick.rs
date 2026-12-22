@@ -485,6 +485,12 @@ fn quiet(exe: &std::path::Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// Windows' own dialer, without a window; whether it says it did it.
+fn rasdial(args: &[&str]) -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new(system32("rasdial.exe")).args(args).creation_flags(0x0800_0000).output().is_ok_and(|o| o.status.success())
+}
+
 /// `mullvad status`: "Connected to se-got-wg-001…", "Connecting…", "Disconnected", "Blocked…".
 pub fn mullvad_state(out: &str) -> i8 {
     let s = out.trim_start().to_lowercase();
@@ -585,12 +591,18 @@ pub fn vpn_connecting() -> bool {
     VPN.load(Relaxed) == 2
 }
 
-/// Connects or disconnects in a thread, then follows the state for a while. False: no VPN to switch (open Settings).
+/// Several connections set up in Windows and none up: which one is meant, only the user knows.
+fn which_unknown(mullvad: bool, on: bool, connections: usize) -> bool {
+    !mullvad && !on && connections > 1
+}
+
+/// Connects or disconnects in a thread, then follows the state for a while. False: no VPN to switch, or several to choose from
+/// (open Settings). A connection Windows could not make or end opens that page too: it says why.
 pub fn toggle_vpn() -> bool {
     let on = VPN.load(Relaxed) > 0;
     let m = mullvad();
     let entries = ras_entries();
-    if m.is_none() && entries.is_empty() {
+    if m.is_none() && entries.is_empty() || which_unknown(m.is_some(), on, entries.len()) {
         return false;
     }
     if VPN_BUSY.swap(true, Relaxed) {
@@ -613,10 +625,15 @@ pub fn toggle_vpn() -> bool {
                 }
                 quiet(m, &["connect"]);
             }
-            None => match ras_up().iter().find(|n| entries.contains(n)) {
-                Some(name) => _ = quiet(&system32("rasdial.exe"), &[name, "/disconnect"]),
-                None => _ = quiet(&system32("rasdial.exe"), &[&entries[0]]), // with the credentials Windows saved for it
-            },
+            None => {
+                let done = match ras_up().iter().find(|n| entries.contains(n)) {
+                    Some(name) => rasdial(&[name, "/disconnect"]),
+                    None => rasdial(&[&entries[0]]), // with the credentials Windows saved for it
+                };
+                if !done {
+                    winrust_common::settings::open("ms-settings:network-vpn");
+                }
+            }
         }
         // Mullvad answers before the tunnel is up: watch it settle
         for _ in 0..15 {
@@ -648,6 +665,15 @@ mod tests {
         assert_eq!(mullvad_state("Reconnecting to se-got-wg-001...\n"), 2);
         assert_eq!(mullvad_state("Disconnected\n"), 0);
         assert_eq!(mullvad_state("Blocked: no relays\n"), 0);
+    }
+
+    #[test]
+    fn with_several_windows_connections_and_none_up_the_tile_asks_which() {
+        use super::which_unknown;
+        assert!(which_unknown(false, false, 2), "the page, not the first one");
+        assert!(!which_unknown(false, false, 1), "one: it is connected");
+        assert!(!which_unknown(false, true, 2), "one is up: it is disconnected");
+        assert!(!which_unknown(true, false, 2), "Mullvad knows");
     }
 
     #[test]
