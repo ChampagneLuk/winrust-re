@@ -32,13 +32,16 @@ pub fn fixup(b: &mut [u8]) -> Option<()> {
 /// Data runs (lcn, clusters) of the first unnamed non-resident $DATA of a fixed-up record. Sparse runs have lcn 0.
 pub fn data_runs(b: &[u8]) -> Option<Vec<(u64, u64)>> {
     let mut o = rd(b, 0x14, 2)? as usize;
-    loop {
+    let end = loop {
         let (ty, len) = (rd(b, o, 4)?, rd(b, o + 4, 4)? as usize);
-        if ty == 0xFFFF_FFFF || len == 0 { return None; }
-        if ty == 0x80 && rd(b, o + 8, 1)? != 0 && rd(b, o + 9, 1)? == 0 { break; }
-        o += len;
-    }
+        let end = o.checked_add(len)?;
+        if ty == 0xFFFF_FFFF || len == 0 || end > b.len() { return None; }
+        if ty == 0x80 && len >= 0x22 && rd(b, o + 8, 1)? != 0 && rd(b, o + 9, 1)? == 0 { break end; }
+        o = end;
+    };
+    let b = &b[..end]; // the run list ends with its attribute, terminator or not: the bytes behind it are another attribute's
     let (mut p, mut lcn, mut runs) = (o + rd(b, o + 0x20, 2)? as usize, 0i64, vec![]);
+    if p >= end { return None; }
     while let Some(&h) = b.get(p) {
         if h == 0 { break; }
         let (ln, on) = ((h & 15) as usize, (h >> 4) as usize);
@@ -83,13 +86,16 @@ pub fn parse(b: &mut [u8]) -> Option<(u64, Rec)> {
         let nonres = rd(b, o + 8, 1)? != 0;
         if ty == 0x30 && !nonres {
             let c = o + rd(b, o + 0x14, 2)? as usize;
-            let n = rd(b, c + 0x41, 1)?;
-            if name.is_none() || (ns == 2 && n != 2) { // prefer a non-DOS name
-                let nl = rd(b, c + 0x40, 1)? as usize;
-                let u16s: Vec<u16> = (0..nl).map(|i| rd(b, c + 0x42 + 2 * i, 2).unwrap_or(0) as u16).collect();
-                name = Some(String::from_utf16_lossy(&u16s));
-                parent = (rd(b, c, 8)? & MASK) as u32;
-                ns = n;
+            // the name lies inside the attribute's value, and the value inside the attribute
+            let bound = (o + len).min(c + rd(b, o + 0x10, 4)? as usize);
+            if c + 0x42 <= bound {
+                let (n, nl) = (rd(b, c + 0x41, 1)?, rd(b, c + 0x40, 1)? as usize);
+                if (name.is_none() || (ns == 2 && n != 2)) && c + 0x42 + 2 * nl <= bound { // prefer a non-DOS name
+                    let u16s: Vec<u16> = (0..nl).map(|i| rd(b, c + 0x42 + 2 * i, 2).unwrap_or(0) as u16).collect();
+                    name = Some(String::from_utf16_lossy(&u16s));
+                    parent = (rd(b, c, 8)? & MASK) as u32;
+                    ns = n;
+                }
             }
         } else if ty == 0x80 {
             if !nonres { logical += rd(b, o + 0x10, 4)?; }
@@ -259,7 +265,7 @@ mod run_tests {
         let mut b = vec![0u8; 256];
         b[0x14] = 0x38;
         b[0x38..0x3C].copy_from_slice(&0x80u32.to_le_bytes());
-        b[0x3C] = 0x48; b[0x40] = 1; b[0x58] = 0x40;
+        b[0x3C] = 0x80; b[0x40] = 1; b[0x58] = 0x40; // the attribute holds the whole run list
         b[0x78..0x78 + runs.len()].copy_from_slice(runs);
         b
     }
@@ -494,5 +500,74 @@ mod size_tests {
         assert_eq!(t[&11], 40 << 20);
         assert_eq!(t[&ROOT], (40 << 20) + (300 << 10) + 8192);
         assert_eq!(totals(&recs, true)[&ROOT], 107 * GB + 1_000_000 + 5000, "the logical sizes are still there for who asks for them");
+    }
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::{data_runs, parse};
+
+    // after upstream's tests (f65fbad7, 253761d8)
+    fn make_record_with_filename(name_len_units: u8, actual_utf16: &str, attr_value_len: u32, extra_after: &[u8]) -> Vec<u8> {
+        let mut rec = vec![0u8; 512];
+        rec[..4].copy_from_slice(b"FILE");
+        rec[4..6].copy_from_slice(&48u16.to_le_bytes()); // update seq offset
+        rec[6..8].copy_from_slice(&1u16.to_le_bytes()); // seq count (header only, no sector fixup)
+        rec[0x14..0x16].copy_from_slice(&56u16.to_le_bytes()); // first attribute offset
+        rec[0x16..0x18].copy_from_slice(&1u16.to_le_bytes()); // in-use flag
+        let o = 56usize;
+        let c = o + 24;
+        let mut payload = vec![0u8; 0x42];
+        payload[..8].copy_from_slice(&5u64.to_le_bytes()); // parent = ROOT
+        payload[0x40] = name_len_units;
+        payload[0x41] = 1; // Win32 namespace
+        for u in actual_utf16.encode_utf16() {
+            payload.extend_from_slice(&u.to_le_bytes());
+        }
+        let attr_len = (24 + payload.len() + 7) & !7;
+        rec[o..o + 4].copy_from_slice(&0x30u32.to_le_bytes());
+        rec[o + 4..o + 8].copy_from_slice(&(attr_len as u32).to_le_bytes());
+        rec[o + 0x10..o + 0x14].copy_from_slice(&attr_value_len.to_le_bytes());
+        rec[o + 0x14..o + 0x16].copy_from_slice(&24u16.to_le_bytes());
+        rec[c..c + payload.len()].copy_from_slice(&payload);
+        let next = o + attr_len;
+        rec[next..next + extra_after.len()].copy_from_slice(extra_after);
+        let end = next + extra_after.len();
+        rec[end..end + 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        rec[0x18..0x1C].copy_from_slice(&((end + 8) as u32).to_le_bytes());
+        rec
+    }
+
+    #[test]
+    fn a_name_longer_than_its_attribute_is_not_read_from_the_bytes_behind_it() {
+        let valid = (0x42 + 4 * 2) as u32;
+        let mut ok = make_record_with_filename(4, "test", valid, &[]);
+        let (_, r) = parse(&mut ok).expect("valid record");
+        assert_eq!((r.name.as_str(), r.parent), ("test", 5));
+        // claims 10 UTF-16 units while 4 fit in the attribute value
+        let mut bad = make_record_with_filename(10, "test", valid, b"ABCD1234EFGH");
+        assert_eq!(parse(&mut bad).expect("the record still parses").1.name, "");
+    }
+
+    #[test]
+    fn a_run_list_stays_inside_its_attribute() {
+        let mut rec = vec![0u8; 256];
+        rec[0x14..0x16].copy_from_slice(&0x38u16.to_le_bytes());
+        let o = 0x38usize;
+        rec[o..o + 4].copy_from_slice(&0x80u32.to_le_bytes());
+        rec[o + 4..o + 8].copy_from_slice(&0x48u32.to_le_bytes());
+        rec[o + 8] = 1; // non-resident, unnamed
+        // a run list with no terminator ending at the attribute's end, then a valid-looking run that is not part of it
+        rec[o + 0x20..o + 0x22].copy_from_slice(&0x42u16.to_le_bytes());
+        rec[0x7A..0x80].copy_from_slice(&[0x11, 0x05, 0x10, 0x11, 0x02, 0x01]);
+        rec[0x80..0x84].copy_from_slice(&[0x11, 0x03, 0x02, 0x00]);
+        assert_eq!(data_runs(&rec), Some(vec![(0x10, 5), (0x11, 2)]));
+        rec[o + 0x20..o + 0x22].copy_from_slice(&0x48u16.to_le_bytes()); // run offset at the attribute's end
+        assert_eq!(data_runs(&rec), None);
+        rec[o + 0x20..o + 0x22].copy_from_slice(&0x42u16.to_le_bytes());
+        rec[o + 4..o + 8].copy_from_slice(&0x200u32.to_le_bytes()); // longer than the record
+        assert_eq!(data_runs(&rec), None);
+        rec[o + 4..o + 8].copy_from_slice(&0x20u32.to_le_bytes()); // too short to hold a run offset
+        assert_eq!(data_runs(&rec), None);
     }
 }
