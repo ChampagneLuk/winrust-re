@@ -85,9 +85,15 @@ impl Tm {
             let lw = c.measure(nlabel, F12M).ceil();
             arrow(c, nm_r.x + 12.0 + lw + 6.0 + 5.0, head.y + 42.5, col, sort_desc);
         }
-        c.text(t!("Состояние", "Status", ja: "状態", pt: "Status", zh: "状态"), Rect::new(xs[1] + 12.0, head.y + 35.0, 90.0, 15.0), F12M, T3, Align::Start);
+        let small = self.cols_small;
+        if !small {
+            c.text(t!("Состояние", "Status", ja: "状態", pt: "Status", zh: "状态"), Rect::new(xs[1] + 12.0, head.y + 35.0, 90.0, 15.0), F12M, T3, Align::Start);
+        }
         for (k, (colno, label, total)) in totals.iter().enumerate() {
             let r = Rect::new(xs[k + 2], head.y, xs[k + 3] - xs[k + 2], head.h);
+            if r.w < 1.0 {
+                continue; // the small window has no room for it
+            }
             let is_net = columns(Page::Processes).get(*colno).and_then(|c| c.metric) == Some(Metric::Net);
             let sortable = !is_net;
             let hot = if sortable { f.focusable(ID_PHEAD + *colno as Id, r) } else { f.item(ID_PHEAD + *colno as Id, r) };
@@ -114,7 +120,9 @@ impl Tm {
             }
         }
         // the borders between the columns drag, on the line of the labels
-        grips(c, f, ID_COLS, Rect::new(head.x, head.y + 26.0, head.w, 34.0), &self.cols, 16.0);
+        if !small {
+            grips(c, f, ID_COLS, Rect::new(head.x, head.y + 26.0, head.w, 34.0), &self.cols, 16.0);
+        }
         // the rows
         let list = Rect::new(area.x, area.y + head.h + 1.0, area.w, area.h - head.h - 1.0);
         self.list_hit = Some(list);
@@ -137,7 +145,7 @@ impl Tm {
         let sel = self.sel.clone();
         let (xs2, offs2) = (xs.clone(), offs);
         scroll(c, f, ID_PROC, list, &mut sc, content, |c, f, v| {
-            let first = offs2.partition_point(|&o| o + ROW_H < v.y).min(n);
+            let first = offs2.partition_point(|&o| o + HEAD_ROW_H + HEAD_GAP < v.y).min(n);
             for i in first..n {
                 let row = &self.rows[i];
                 let hgt = Self::row_h(row);
@@ -158,14 +166,27 @@ impl Tm {
 
     /// The height of a row of the table: a child, a process, or the heading of a section.
     fn row_h(r: &Row) -> f32 {
-        if r.header { HEAD_ROW_H } else if r.depth > 0 { KID_H } else { ROW_H }
+        if r.header { HEAD_ROW_H + if r.key == "section:windows" { 0.0 } else { HEAD_GAP } } else if r.depth > 0 { KID_H } else { ROW_H }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn draw_proc_row(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, i: usize, row: &Row, rr: Rect, xs: &[f32], sel: bool) {
         if row.header {
-            // a heading: the section's name and the number of its processes over the whole row, nothing to pick
-            c.text(&row.cells[0], Rect::new(xs[0] + 6.0, rr.y + 8.0, rr.w, rr.h - 8.0), F12M, T3, Align::Start);
+            // a heading: a click on it folds the section
+            let r = Rect::new(rr.x, rr.y + rr.h - HEAD_ROW_H, rr.w, HEAD_ROW_H);
+            let id = ID_PROW + i as Id;
+            let hot = f.focusable(id, r);
+            f.hand();
+            c.fill(r, 8.0, ink(0.04 * hot.hover));
+            let turn = f.tween(id, 2, f32::from(row.expanded), 200, EASE);
+            c.icon(I_CHEV, (r.x + 14.0 + 5.5, r.cy()), 11.0, 2.6, T3, 90.0 * turn);
+            let (font, x) = (Font::new(12.0, 600), r.x + 14.0 + 11.0 + 8.0);
+            let w = c.measure(&row.cells[0], font).ceil() + 1.0;
+            c.text(&row.cells[0], Rect::new(x, r.y, w, r.h), font, T2, Align::Start);
+            c.text(&row.cells[1], Rect::new(x + w + 8.0, r.y, 60.0, r.h), F12M.tabular(), T3, Align::Start);
+            if hot.focus {
+                c.ring(r, 8.0, 2.0, focus_ring().fade(0.9));
+            }
             return;
         }
         let kid = row.depth > 0;
@@ -197,18 +218,32 @@ impl Tm {
         let nw = (xs[1] - nx - 8.0).max(0.0);
         c.text_fit(&row.cells[0], Rect::new(nx, rr.y, nw, rr.h), if kid { F13 } else { F13M }, if kid { T2 } else { T1 }, Align::Start);
         // the status
+        let all = |set: &std::collections::HashSet<u32>| !row.pids.is_empty() && row.pids.iter().all(|p| set.contains(p));
+        let marks = [
+            (all(&self.d.suspended), t!("Приостановлен", "Suspended", ja: "中断中", pt: "Suspenso", zh: "已挂起"), ink(0.07), T2, I_PAUSE, 10.0),
+            (!kid && all(&self.d.efficiency), t!("Эффективность", "Efficiency", ja: "効率", pt: "Eficiência", zh: "能效"), look::green_soft(), look::GREEN, I_LEAF, 11.0),
+        ];
         let mut px = xs[1] + 12.0;
-        if row.pids.iter().all(|p| self.d.suspended.contains(p)) && !row.pids.is_empty() {
-            px += pill(c, px, cy, t!("Приостановлен", "Suspended", ja: "中断中", pt: "Suspenso", zh: "已挂起"), ink(0.07), T2, Some((I_PAUSE, 10.0)), false) + 4.0;
-        }
-        if !kid && !row.pids.is_empty() && row.pids.iter().all(|p| self.d.efficiency.contains(p)) {
-            pill(c, px, cy, t!("Эффективность", "Efficiency", ja: "効率", pt: "Eficiência", zh: "能效"), look::green_soft(), look::GREEN, Some((I_LEAF, 11.0)), false);
+        for (_, label, bg, fg, icon, size) in marks.into_iter().filter(|m| m.0) {
+            if self.cols_small {
+                // room for one icon, 24 wide; the word is its hint
+                let r = Rect::new(xs[1] + 6.0, cy - 11.0, 24.0, 22.0);
+                f.item(id, r);
+                f.tip(label);
+                c.fill(r, 6.0, bg);
+                c.icon(icon, (r.cx(), cy), size, 2.4, fg, 0.0);
+                break;
+            }
+            px += pill(c, px, cy, label, bg, fg, Some((icon, size)), false) + 4.0;
         }
         // the measures: cells of 32 with the heat of the value behind them
         let caps = [(15.0, 36.0), (0.0, 30.0), (0.0, 20.0), (0.0, 0.0), (0.0, 24.0)];
         let _ = caps;
         for (k, col) in (2..=6).enumerate() {
             let cell = Rect::new(xs[k + 2] + 2.0, cy - 16.0, xs[k + 3] - xs[k + 2] - 4.0, 32.0);
+            if cell.w < 1.0 {
+                continue;
+            }
             let (text, dim) = (&row.cells[col], row.cells[col] == "—");
             let tint = match (col, row.heat.get(col).copied().flatten()) {
                 (2, Some((v, _))) => heat(v, 15.0, 36.0),

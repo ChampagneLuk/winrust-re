@@ -230,6 +230,13 @@ pub struct Gfx {
     scale: f32,
 }
 
+/// Writes opaque premultiplied BGRA pixels to a PNG file from a thread that draws nothing (the worker of a Save dialog).
+pub fn write_png(path: &str, w: u32, h: u32, px: &[u32]) -> std::result::Result<(), String> {
+    // SAFETY: COM for WIC on this thread.
+    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+    Gfx::new(1.0).and_then(|g| g.save_png(path, w, h, px)).map_err(|e| e.message())
+}
+
 impl Gfx {
     /// Needs COM initialised on this thread (WIC).
     pub fn new(scale: f32) -> Result<Self> {

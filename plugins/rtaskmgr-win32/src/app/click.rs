@@ -23,6 +23,11 @@ impl Tm {
                         let at = if self.page == Page::Rules { Rect::new(488.0, 66.0, 1.0, 0.0) } else { Rect::new(480.0, 160.0, 1.0, 0.0) };
                         cx.menu(TAG_ROW_MENU, items, at);
                     }
+                    Some(crate::demo::Hook::PerfMenu) => {
+                        // (760, 300) of the design's stage
+                        let items = self.perf_menu();
+                        cx.menu(TAG_ROW_MENU, items, Rect::new(720.0, 260.0, 1.0, 0.0));
+                    }
                     Some(crate::demo::Hook::EndTree) => self.do_act(Act::EndTree, cx),
                     Some(crate::demo::Hook::CloseAsk) => {
                         self.close(cx);
@@ -142,6 +147,11 @@ impl Tm {
         };
         if let Some(i) = row {
             if i >= self.rows.len() {
+                return;
+            }
+            if self.rows[i].header {
+                let key = self.rows[i].key.clone();
+                if b == Button::Left { self.toggle_section(&key); }
                 return;
             }
             self.select_at(i);

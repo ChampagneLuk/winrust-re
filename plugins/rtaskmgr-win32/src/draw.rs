@@ -35,6 +35,8 @@ pub use userpage::*;
 
 pub const HEAD_H: f32 = 64.0;
 pub const SIDE_W: f32 = 228.0;
+/// The sidebar of the small window: icons alone.
+pub const SIDE_SMALL_W: f32 = 60.0;
 /// The sidebar's title, the end of its last page's row, and its load card with the margin under it.
 const SIDE_TITLE_H: f32 = 60.0;
 const NAV_END: f32 = 505.0;
@@ -45,6 +47,9 @@ const SIDE_CARD_H: f32 = 139.0;
 pub fn side_card_y(h: f32) -> f32 {
     (h - 16.0 - SIDE_CARD_H).max(NAV_END + 12.0)
 }
+
+/// The icons of the sidebar's pages, in the order of `NAV_PAGES`.
+const NAV_ICONS: [&str; 11] = [NAV_PROC, NAV_PERF, NAV_HIST, NAV_START, NAV_USERS, NAV_DET, NAV_SVC, NAV_BOOST, NAV_SLOW, NAV_RULES, NAV_SET];
 
 /// Tiles to a line of the Performance card `w` wide inside: 4 as designed, 2 when a tile would be too narrow to read.
 pub fn tile_cols(w: f32) -> usize {
@@ -225,10 +230,11 @@ impl Tm {
         self.size = (w, h);
         self.apply_theme();
         c.fill(Rect::new(0.0, 0.0, w, h), 0.0, WIN);
-        self.sidebar(c, f, h);
-        let mw = w - SIDE_W;
-        self.head(c, f, SIDE_W, mw);
-        let body = Rect::new(SIDE_W, HEAD_H, mw, h - HEAD_H);
+        let side = if self.small() { SIDE_SMALL_W } else { SIDE_W };
+        if self.small() { self.sidebar_small(c, f, h) } else { self.sidebar(c, f, h) }
+        let mw = w - side;
+        self.head(c, f, side, mw);
+        let body = Rect::new(side, HEAD_H, mw, h - HEAD_H);
         self.list_hit = None;
         match self.page {
             Page::Processes => self.page_processes(c, f, body),
@@ -280,9 +286,34 @@ impl Tm {
         }
     }
 
+    /// The sidebar of the small window: the mark and the icons of the pages, whose names are their hints; no counts and no load card.
+    fn sidebar_small(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, h: f32) {
+        self.side_sc = Scroll::default();
+        c.fill(Rect::new(0.0, 0.0, SIDE_SMALL_W, h), 0.0, SIDE);
+        c.fill(Rect::new(SIDE_SMALL_W - 1.0, 0.0, 1.0, h), 0.0, ink(0.05));
+        let mid = (SIDE_SMALL_W - 1.0) / 2.0;
+        let mark = Rect::new(mid - 11.0, 21.0, 22.0, 22.0);
+        tile(c, mark, T_WIN);
+        c.icon(NAV_PERF, (mark.cx(), mark.cy()), 14.0, 2.4, Rgba::pure_white(1.0), 0.0);
+        c.fill(Rect::new(22.0, 322.0, 15.0, 1.0), 0.0, ink(0.06));
+        for (i, &p) in NAV_PAGES.iter().enumerate() {
+            let r = Rect::new(10.0, if i < 7 { 60.0 + i as f32 * 36.0 } else { 335.0 + (i - 7) as f32 * 36.0 }, SIDE_SMALL_W - 21.0, 34.0);
+            let id = ID_NAV + i as Id;
+            let hot = f.focusable(id, r);
+            f.hand();
+            f.tip(nav_label(p));
+            let on = f.tween(id, 2, f32::from(p == self.page), 160, EASE);
+            c.fill(r, 10.0, ink(0.05 * hot.hover * (1.0 - on)));
+            c.fill(r, 10.0, accent().alpha(0.16 * on));
+            c.icon(NAV_ICONS[i], (r.cx(), r.cy()), 17.0, 1.8, T2.mix(T1, on), 0.0);
+            if hot.focus {
+                c.ring(r.inset(-2.0), 12.0, 2.0, focus_ring().fade(0.9));
+            }
+        }
+    }
+
     /// The menu and the load card, moved by `dy` (the column's scroll).
     fn side_body(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, card_y: f32, dy: f32) {
-        let icons = [NAV_PROC, NAV_PERF, NAV_HIST, NAV_START, NAV_USERS, NAV_DET, NAV_SVC, NAV_BOOST, NAV_SLOW, NAV_RULES, NAV_SET];
         for (i, &p) in NAV_PAGES.iter().enumerate() {
             let y = dy + if i < 7 { 66.0 + i as f32 * 38.0 } else { 355.0 + (i - 7) as f32 * 38.0 };
             if i == 7 {
@@ -296,7 +327,7 @@ impl Tm {
             c.fill(r, 10.0, ink(0.05 * hot.hover * (1.0 - on)));
             c.fill(r, 10.0, accent().alpha(0.16 * on));
             let col = T2.mix(T1, on.max(0.0));
-            c.icon(icons[i], (r.x + 12.0 + 8.5, r.cy()), 17.0, 1.8, col, 0.0);
+            c.icon(NAV_ICONS[i], (r.x + 12.0 + 8.5, r.cy()), 17.0, 1.8, col, 0.0);
             c.text(nav_label(p), Rect::new(r.x + 41.0, r.y, 130.0, r.h), F13M, col, Align::Start);
             let n = self.nav_count(p);
             if !n.is_empty() {
@@ -360,8 +391,16 @@ impl Tm {
         }
         // the buttons of the page, right to left
         let acts = self.head_actions();
-        let compact = mw < 880.0;
         let mut rx = bx - 20.0;
+        // the small window: a search of 180, and the buttons keep their words where there is room (Processes has too many)
+        let small = self.small();
+        let find_w = if small { 180.0 } else { 280.0f32 };
+        let compact = if small {
+            let words: f32 = acts.iter().map(|a| 8.0 + if a.1.is_empty() { 34.0 } else { 47.0 + c.measure(a.1, F13M).ceil() }).sum();
+            self.page == Page::Processes || x0 + 24.0 + tw + 16.0 + if self.page_has_search() { find_w + 8.0 } else { 0.0 } + words > rx
+        } else {
+            mw < 880.0
+        };
         let mut rects = vec![Rect::default(); acts.len()];
         for (i, (a, label, icon, enabled)) in acts.iter().enumerate().rev() {
             let labeled = !compact && !label.is_empty();
@@ -404,7 +443,7 @@ impl Tm {
         // the search box
         if self.page_has_search() {
             let sx = x0 + 24.0 + tw + 16.0;
-            let sw = 280.0f32.min((rx - sx - 8.0).max(160.0));
+            let sw = find_w.min((rx - sx - 8.0).max(160.0));
             let r = Rect::new(sx, 15.0, sw, 34.0);
             let ph = match self.page {
                 Page::Services => t!("Поиск служб", "Search services", ja: "サービスを検索", pt: "Pesquisar serviços", zh: "搜索服务"),

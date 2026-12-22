@@ -80,6 +80,10 @@ pub trait Machine: Send + Sync {
     /// Asks where to save `text` (the Save dialog opens on the Desktop with the name `file`) and writes it there. The answer
     /// comes as `RunEv::Exported`: the dialog is modal and must not hold the window's thread.
     fn export(&self, hwnd: isize, file: &str, text: &str);
+    /// The same for a picture of `w` x `h` pixels (premultiplied BGRA), as a PNG.
+    fn export_picture(&self, hwnd: isize, file: &str, px: Vec<u32>, w: u32, h: u32);
+    /// Windows' Resource Monitor.
+    fn resource_monitor(&self);
 
     // ---- the window and the tray
     fn window_hidden(&self, hwnd: isize) -> bool;
@@ -220,8 +224,25 @@ impl Machine for Real {
     fn export(&self, hwnd: isize, file: &str, text: &str) {
         let (file, text) = (file.to_string(), text.to_string());
         self.run_work(hwnd, move || {
-            let Some(path) = run::save_csv_as(hwnd, &file) else { return vec![RunEv::Exported(Ok(None))] };
+            let Some(path) = run::save_as(hwnd, &file) else { return vec![RunEv::Exported(Ok(None))] };
             vec![RunEv::Exported(std::fs::write(&path, text).map(|()| Some(path.display().to_string())).map_err(|e| e.to_string()))]
+        });
+    }
+
+    fn export_picture(&self, hwnd: isize, file: &str, px: Vec<u32>, w: u32, h: u32) {
+        let file = file.to_string();
+        self.run_work(hwnd, move || {
+            let Some(path) = run::save_as(hwnd, &file) else { return vec![RunEv::Exported(Ok(None))] };
+            let path = path.display().to_string();
+            vec![RunEv::Exported(winrust_ui::gfx::write_png(&path, w, h, &px).map(|()| Some(path)))]
+        });
+    }
+    fn resource_monitor(&self) {
+        // the shell starts it: it asks for administrator rights itself, which a plain start cannot answer
+        std::thread::spawn(|| {
+            let exe = winrust_common::wide(&winrust_common::system::tool_path("resmon").to_string_lossy());
+            // SAFETY: a NUL-terminated path that lives until the call returns.
+            unsafe { windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), exe.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
         });
     }
 

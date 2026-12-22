@@ -205,7 +205,7 @@ pub fn perf_items(d: &Data) -> Vec<PerfItem<'_>> {
                     (k, b) => format!("{k} ({b})"),
                 };
                 let title = tf!("Диск {} ({})", "Disk {} ({})", ja: "ディスク {} ({})", pt: "Disco {} ({})", zh: "磁盘 {}（{}）", dk.number, dk.letters.trim());
-                let xfer_max = dk.s_rd.iter().chain(dk.s_wr.iter()).cloned().fold(1.0f32, f32::max) * 1.15;
+                let xfer_max = recent(&dk.s_rd, d.cfg.range).chain(recent(&dk.s_wr, d.cfg.range)).fold(1.0f32, f32::max) * 1.15;
                 let system = dk.letters.to_uppercase().contains("C:");
                 v.push(PerfItem {
                     kind,
@@ -238,7 +238,7 @@ pub fn perf_items(d: &Data) -> Vec<PerfItem<'_>> {
                 let n = &d.nics[i];
                 let title = nic_titles[i].clone();
                 let (rx, tx) = (last(&n.s_rx), last(&n.s_tx));
-                let ymax = n.s_rx.iter().chain(n.s_tx.iter()).cloned().fold(1000.0f32, f32::max) * 1.15;
+                let ymax = recent(&n.s_rx, d.cfg.range).chain(recent(&n.s_tx, d.cfg.range)).fold(1000.0f32, f32::max) * 1.15;
                 let conn = conn_name(&n.name);
                 v.push(PerfItem {
                     kind,

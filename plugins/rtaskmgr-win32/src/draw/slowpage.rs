@@ -227,12 +227,14 @@ impl Tm {
             c.fill(pr, 11.0, AMBER.alpha(0.16));
             c.text(dl, pr, Font::new(12.0, 600).tabular(), AMBER, Align::Center);
         }
-        let leg = [(accent(), t!("До рабочего стола", "Until the desktop", ja: "デスクトップまで", pt: "Até a área de trabalho", zh: "到桌面为止"), &b.desk), (accent().alpha(0.4), t!("Приложения ещё грузятся", "Apps still loading", ja: "アプリを読み込み中", pt: "Apps ainda carregando", zh: "应用仍在加载"), &b.after)];
+        let leg = [(accent(), t!("До рабочего стола", "Until the desktop", ja: "デスクトップまで", pt: "Até a área de trabalho", zh: "到桌面为止"), &b.desk), (accent().alpha(0.4), t!("Догрузка приложений", "Apps still loading", ja: "アプリを読み込み中", pt: "Apps ainda carregando", zh: "应用仍在加载"), &b.after)];
         for (i, (col, label, val)) in leg.into_iter().enumerate() {
             let y = r.y + 70.0 + i as f32 * 21.0;
             c.fill(Rect::new(r.x, y + 2.5, 10.0, 10.0), 3.0, col);
-            c.text(label, Rect::new(r.x + 18.0, y, 150.0, 15.0), Font::new(12.5, 400), T2, Align::Start);
-            c.text(val, Rect::new(r.x, y, 200.0, 15.0), Font::new(12.5, 600).tabular(), T1, Align::End);
+            let vf = Font::new(12.5, 600).tabular();
+            let vw = c.measure(val, vf).ceil();
+            c.text_fit(label, Rect::new(r.x + 18.0, y, 200.0 - 18.0 - vw - 8.0, 15.0), Font::new(12.5, 400), T2, Align::Start);
+            c.text(val, Rect::new(r.x, y, 200.0, 15.0), vf, T1, Align::End);
         }
         // the chart of the last startups
         let (cx0, ch) = (r.x + 228.0, 150.0);
@@ -308,7 +310,10 @@ impl Tm {
             c.text_fit(&dl.name, Rect::new(r.x + 40.0, r.y + 11.0, 228.0, 16.0), F13M, T1, Align::Start);
             c.text_fit(&dl.sub, Rect::new(r.x + 40.0, r.y + 27.0, 228.0, 14.0), Font::new(11.5, 400), T3, Align::Start);
             let bar_x = r.x + 8.0 + 260.0 + 16.0;
-            let bar_w = (r.w - 16.0 - 260.0 - 64.0 - 168.0 - 48.0).max(40.0);
+            // the button's column: the bars give way to longer words than the design's (every row the same, so that they line up)
+            let off_l = t!("Отключить в автозагрузке", "Turn off at startup", ja: "スタートアップで無効にする", pt: "Desativar na inicialização", zh: "禁止随启动运行");
+            let act_w = (c.measure(off_l, F13M).ceil() + 24.0).max(168.0);
+            let bar_w = (r.w - 16.0 - 260.0 - 64.0 - act_w - 48.0).max(40.0);
             let bar = Rect::new(bar_x, r.cy() - 3.0, bar_w, 6.0);
             c.fill(bar, 3.0, ink(0.06));
             let col = if off { ink(0.14) } else if dl.can { AMBER } else { ink(0.28) };
@@ -317,7 +322,7 @@ impl Tm {
             c.text(&vt, Rect::new(bar_x + bar_w + 16.0, r.y, 64.0, r.h), Font::new(13.0, 600).tabular(), vc, Align::End);
             let right = r.x + r.w - 8.0;
             if dl.can {
-                let l = if off { t!("Вернуть", "Undo", ja: "元に戻す", pt: "Desfazer", zh: "撤销") } else { t!("Отключить в автозагрузке", "Turn off at startup", ja: "スタートアップで無効にする", pt: "Desativar na inicialização", zh: "禁止随启动运行") };
+                let l = if off { t!("Вернуть", "Undo", ja: "元に戻す", pt: "Desfazer", zh: "撤销") } else { off_l };
                 let bw = c.measure(l, F13M).ceil() + 24.0;
                 let b = Rect::new(right - bw, r.cy() - 15.0, bw, 30.0);
                 btn(c, f, ID_SLOW_DEL + i as Id, b, l, if off { Rgba::white(0.0) } else { ink(0.08) }, if off { acc_text() } else { T1 }, ink(0.12), F13M);

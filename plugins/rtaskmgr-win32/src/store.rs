@@ -57,6 +57,9 @@ pub struct Settings {
     pub theme: u8, // 0 светлая, 1 тёмная, 2 как в системе
     pub etw: bool, // сеть по процессам (нужен администратор), по умолчанию включено; в файле — `netproc`: старое `etw=0` писалось по умолчанию
     pub summary: bool, // «Сводка графиков» на странице «Производительность»: без списка устройств, график на всю страницу (#946)
+    /// How many seconds the charts of that page show (one of [`RANGES`]), and how often the numbers come: an index of [`SPEEDS`].
+    pub range: usize,
+    pub speed: usize,
     pub gpu_temp_always: bool, // читать температуру GPU и вне страницы GPU (может будить видеокарту ноутбука)
     /// The column widths the user dragged, by the page's number (as `view`), in logical px; 0 for the column that takes what is left.
     pub colw: BTreeMap<usize, Vec<f32>>,
@@ -67,9 +70,15 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: true, summary: false, gpu_temp_always: false, colw: BTreeMap::new(), rules: vec![], run: vec![] }
+        Self { view: 0, sort: 2, desc: true, pos: (150, 60), size: (1000, 740), to_tray: false, tray_asked: false, theme: 2, etw: true, summary: false, range: RANGES[0], speed: NORMAL, gpu_temp_always: false, colw: BTreeMap::new(), rules: vec![], run: vec![] }
     }
 }
+
+/// What the charts can show, seconds.
+pub const RANGES: [usize; 3] = [60, 300, 1800];
+/// "Update speed": ms between two looks at the machine (high, normal, low); 0 is paused.
+pub const SPEEDS: [u32; 4] = [500, 1000, 4000, 0];
+pub const NORMAL: usize = 1;
 
 /// How many lines of "Run new task" are kept.
 pub const RUN_MAX: usize = 8;
@@ -92,8 +101,9 @@ pub fn dir() -> PathBuf {
 
 pub fn render(s: &Settings) -> String {
     let mut t = format!(
-        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\nnetproc={}\ngputemp={}\nsummary={}\n",
-        s.view, s.sort, s.desc as u8, s.pos.0, s.pos.1, s.size.0, s.size.1, s.to_tray as u8, s.tray_asked as u8, s.theme, s.etw as u8, s.gpu_temp_always as u8, s.summary as u8
+        "view={}\npsort={}\ndesc={}\nx={}\ny={}\nw={}\nh={}\nto_tray={}\ntray_asked={}\ntheme={}\nnetproc={}\ngputemp={}\nsummary={}\nrange={}\nspeed={}\n",
+        s.view, s.sort, s.desc as u8, s.pos.0, s.pos.1, s.size.0, s.size.1, s.to_tray as u8, s.tray_asked as u8, s.theme, s.etw as u8, s.gpu_temp_always as u8, s.summary as u8, s.range,
+        if SPEEDS[s.speed] == 0 { NORMAL } else { s.speed } // the next start is never a frozen window
     );
     for (p, ws) in &s.colw {
         t += &format!("colw={p}:{}\n", ws.iter().map(f32::to_string).collect::<Vec<_>>().join(","));
@@ -133,6 +143,8 @@ pub fn parse(text: &str) -> Settings {
             "netproc" => s.etw = v == "1",
             "gputemp" => s.gpu_temp_always = v == "1",
             "summary" => s.summary = v == "1",
+            "range" => s.range = v.parse().ok().filter(|r| RANGES.contains(r)).unwrap_or(s.range),
+            "speed" => s.speed = v.parse().ok().filter(|&i| i < SPEEDS.len()).unwrap_or(s.speed),
             "colw" => {
                 // a line with anything but numbers in it is dropped whole: a shorter list would be another page's
                 if let Some((p, ws)) = v.split_once(':')

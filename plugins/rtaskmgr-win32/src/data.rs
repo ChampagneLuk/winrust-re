@@ -8,6 +8,8 @@ use std::{
 use store::{Rule, RuleAct};
 use sysinfo::{Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
+/// What a series keeps: a point a second for the longest of the charts' ranges.
+pub const KEEP: usize = store::RANGES[2];
 pub const CAP: usize = 60; // точек на графиках (≈ минута)
 const EMA: f32 = 2.0 / 31.0; // сглаживание ≈ среднее за 30 замеров
 pub const CRITICAL: [&str; 8] = ["system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe"];
@@ -83,11 +85,24 @@ pub struct Series {
     pub cores: Vec<VecDeque<f32>>,
 }
 
-pub fn push(q: &mut VecDeque<f32>, v: f32) {
-    if q.len() == CAP {
-        q.pop_front();
+/// `v` for the `secs` seconds that have passed since the last look: a series has a point a second, however often the machine is looked
+/// at. A second that is not over yet gets the newest value.
+pub fn push(q: &mut VecDeque<f32>, v: f32, secs: u32) {
+    if secs == 0 && let Some(last) = q.back_mut() {
+        *last = v;
+        return;
     }
-    q.push_back(v);
+    for _ in 0..secs.max(1) {
+        if q.len() == KEEP {
+            q.pop_front();
+        }
+        q.push_back(v);
+    }
+}
+
+/// The last `n` points of a series.
+pub fn recent(q: &VecDeque<f32>, n: usize) -> impl Iterator<Item = f32> + '_ {
+    q.iter().skip(q.len().saturating_sub(n)).copied()
 }
 
 /// Ряды одного видеоадаптера.
@@ -188,6 +203,8 @@ pub struct Data {
     pub cpu_total: f32,
     pub mem_pct: f32,
     pub ticks: u32,
+    /// The part of a second the ticks so far have left over.
+    over: f64,
     prev: Instant,
     pub is_admin: bool,
     pub efficiency: std::collections::HashSet<u32>, // процессы, которым мы включили режим эффективности
@@ -275,6 +292,7 @@ impl Data {
             cpu_total: 0.0,
             mem_pct: 0.0,
             ticks: 0,
+            over: 0.0,
             prev: Instant::now(),
             is_admin,
             efficiency: Default::default(),
@@ -313,8 +331,11 @@ impl Data {
     pub fn refresh(&mut self) -> Vec<String> {
         let dt = self.prev.elapsed().as_secs_f64().clamp(0.3, 5.0);
         self.prev = Instant::now();
-        // seconds this tick stands for: 1 while the window is shown, ~5 in the tray (rules and history count seconds, not ticks)
-        let step = dt.round().max(1.0) as u32;
+        // the whole seconds this tick completes: 1 or so while the window is shown, ~5 in the tray, 0 at every other look of the high
+        // update speed (the charts, the rules and the history count seconds, not ticks)
+        self.over += dt;
+        let step = self.over as u32;
+        self.over -= f64::from(step);
         self.ticks += 1;
         let first = self.ticks == 1; // первый замер у sysinfo неточный — не рисуем его
         self.sys.refresh_cpu_usage();
@@ -458,18 +479,18 @@ impl Data {
         let per_core: Vec<f32> = self.sys.cpus().iter().map(|c| c.usage()).collect();
         if !first {
             let s = &mut self.series;
-            push(&mut s.cpu, self.cpu_total);
-            push(&mut s.mem, self.mem_pct);
-            push(&mut s.disk, self.sample.disk_active);
-            push(&mut s.rd, (self.sample.disk_read / 1_048_576.0) as f32);
-            push(&mut s.wr, (self.sample.disk_write / 1_048_576.0) as f32);
-            push(&mut s.rx, (rx * 8.0 / 1000.0) as f32);
-            push(&mut s.tx, (tx * 8.0 / 1000.0) as f32);
-            push(&mut s.gpu, self.sample.gpu_total);
+            push(&mut s.cpu, self.cpu_total, step);
+            push(&mut s.mem, self.mem_pct, step);
+            push(&mut s.disk, self.sample.disk_active, step);
+            push(&mut s.rd, (self.sample.disk_read / 1_048_576.0) as f32, step);
+            push(&mut s.wr, (self.sample.disk_write / 1_048_576.0) as f32, step);
+            push(&mut s.rx, (rx * 8.0 / 1000.0) as f32, step);
+            push(&mut s.tx, (tx * 8.0 / 1000.0) as f32, step);
+            push(&mut s.gpu, self.sample.gpu_total, step);
             let _ = &s;
             s.cores.resize_with(per_core.len(), VecDeque::new);
             for (q, v) in s.cores.iter_mut().zip(per_core) {
-                push(q, v);
+                push(q, v, step);
             }
         }
 
@@ -482,13 +503,13 @@ impl Data {
                 g.ded_used = smp.ded;
                 g.shr_used = smp.shr;
                 let s = &mut g.series;
-                push(&mut s.total, smp.total);
-                push(&mut s.g3d, ty("3D"));
-                push(&mut s.gcopy, ty("Copy"));
-                push(&mut s.genc, ty("VideoEncode"));
-                push(&mut s.gdec, ty("VideoDecode"));
-                push(&mut s.ded, (smp.ded >> 20) as f32);
-                push(&mut s.shr, (smp.shr >> 20) as f32);
+                push(&mut s.total, smp.total, step);
+                push(&mut s.g3d, ty("3D"), step);
+                push(&mut s.gcopy, ty("Copy"), step);
+                push(&mut s.genc, ty("VideoEncode"), step);
+                push(&mut s.gdec, ty("VideoDecode"), step);
+                push(&mut s.ded, (smp.ded >> 20) as f32, step);
+                push(&mut s.shr, (smp.shr >> 20) as f32, step);
             }
             for ds in &self.sample.disks {
                 let i = match self.disks.iter().position(|d| d.number == ds.number) {
@@ -512,9 +533,9 @@ impl Data {
                 };
                 let d = &mut self.disks[i];
                 (d.letters, d.active, d.rd, d.wr, d.ms) = (ds.letters.clone(), ds.active, ds.rd, ds.wr, ds.ms);
-                push(&mut d.s_active, ds.active);
-                push(&mut d.s_rd, (ds.rd / 1_048_576.0) as f32);
-                push(&mut d.s_wr, (ds.wr / 1_048_576.0) as f32);
+                push(&mut d.s_active, ds.active, step);
+                push(&mut d.s_rd, (ds.rd / 1_048_576.0) as f32, step);
+                push(&mut d.s_wr, (ds.wr / 1_048_576.0) as f32, step);
             }
             // a disk that is gone from the counters (a USB drive was unplugged) goes too; an empty sample is a failed read, not "no disks"
             if !self.sample.disks.is_empty() {
@@ -532,8 +553,8 @@ impl Data {
                 };
                 let x = &mut self.nics[i];
                 (x.rx, x.tx, x.bw) = (n.rx, n.tx, n.bw);
-                push(&mut x.s_rx, (n.rx * 8.0 / 1000.0) as f32);
-                push(&mut x.s_tx, (n.tx * 8.0 / 1000.0) as f32);
+                push(&mut x.s_rx, (n.rx * 8.0 / 1000.0) as f32, step);
+                push(&mut x.s_tx, (n.tx * 8.0 / 1000.0) as f32, step);
             }
             // адаптеры, исчезнувшие из счётчиков (отключили кабель, выключили Wi-Fi), убираем
             let alive: std::collections::HashSet<&String> = self.sample.nics.iter().map(|n| &n.name).collect();
@@ -702,11 +723,23 @@ mod tests {
     #[test]
     fn series_keeps_only_cap_points() {
         let mut q = VecDeque::new();
-        for i in 0..(CAP + 30) {
-            push(&mut q, i as f32);
+        for i in 0..(KEEP + 30) {
+            push(&mut q, i as f32, 1);
         }
-        assert_eq!(q.len(), CAP);
+        assert_eq!(q.len(), KEEP);
         assert_eq!(*q.front().unwrap(), 30.0);
+        assert_eq!(recent(&q, 2).collect::<Vec<_>>(), [KEEP as f32 + 28.0, KEEP as f32 + 29.0]);
+    }
+
+    #[test]
+    fn a_series_has_a_point_a_second_however_often_the_machine_is_looked_at() {
+        let mut q = VecDeque::new();
+        push(&mut q, 1.0, 0); // the first look
+        push(&mut q, 2.0, 0); // half a second later: the same second, its newest value
+        assert_eq!(q, [2.0]);
+        push(&mut q, 3.0, 1);
+        push(&mut q, 9.0, 4); // the low speed: four seconds of it
+        assert_eq!(q, [2.0, 3.0, 9.0, 9.0, 9.0, 9.0]);
     }
 
     #[test]
