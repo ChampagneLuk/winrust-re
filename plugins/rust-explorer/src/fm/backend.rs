@@ -338,7 +338,7 @@ impl Backend for Real {
 
     fn rename(&self, dir: &Path, old: &str, new: &str) -> Result<(), String> {
         let (from, to) = (dir.join(old), dir.join(new));
-        std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+        crate::rename_keep(&from, &to).map_err(|e| crate::rename_failed(new, &e))?;
         crate::undo::record_rename(&from, &to);
         Ok(())
     }
@@ -395,5 +395,29 @@ impl Backend for Real {
 
     fn run(&self, owner: isize, d: Do) {
         super::live::run(owner, d);
+    }
+}
+
+#[cfg(test)]
+mod real_tests {
+    use super::*;
+
+    #[test]
+    fn a_rename_in_a_folder_never_replaces_another_file() {
+        let d = std::env::temp_dir().join(format!("rx-fmrename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("Отчёт.txt"), "theirs").unwrap();
+        std::fs::write(d.join("new.txt"), "mine").unwrap();
+        let hidden = std::process::Command::new("attrib").arg("+h").arg(d.join("Отчёт.txt")).status().unwrap();
+        assert!(hidden.success());
+        // the same file to NTFS as the hidden one, though the letters differ
+        assert!(Real.rename(&d, "new.txt", "отчёт.txt").is_err());
+        assert_eq!(std::fs::read_to_string(d.join("Отчёт.txt")).unwrap(), "theirs");
+        assert_eq!(std::fs::read_to_string(d.join("new.txt")).unwrap(), "mine");
+        // a change of case of its own name is still a rename
+        Real.rename(&d, "new.txt", "New.txt").unwrap();
+        assert!(std::fs::read_dir(&d).unwrap().flatten().any(|e| e.file_name() == "New.txt"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

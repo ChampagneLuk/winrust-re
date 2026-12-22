@@ -337,16 +337,14 @@ fn move_back(h: *mut c_void, p: &Pair) -> Step<Pair> {
     if p.seen.as_ref().is_some_and(|s| *s != now) {
         return Step::Refused(changed_text(cur));
     }
-    let case_only = lower(cur) == lower(want); // Foo -> foo is the same file under another spelling
+    let case_only = lower(cur) == lower(want); // Foo -> foo may be the same file under another spelling: NTFS decides (move_new)
     if !case_only && exists(want) {
         return Step::Refused(taken_text(want));
     }
     if let Some(dir) = want.parent().filter(|d| !d.as_os_str().is_empty() && !exists(d)) {
         return Step::Refused(folder_missing_text(dir));
     }
-    let r = if case_only {
-        fs::rename(cur, want).map_err(|e| failed_text(want, &e))
-    } else if jobs::same_volume(cur, want) {
+    let r = if case_only || jobs::same_volume(cur, want) {
         recycle::move_new(cur, want).map_err(|e| failed_text(want, &e))
     } else {
         match sh::place_as(h, false, cur, want) {
@@ -683,6 +681,18 @@ mod tests {
         assert_eq!(r.left, Some(act), "it stays in the history");
         assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "someone else's");
         assert_eq!(fs::read_to_string(d.join("b.txt")).unwrap(), "mine");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_undo_does_not_take_a_lookalike_name_for_a_change_of_case() {
+        let d = tmp("kelvin");
+        fs::write(d.join("k.txt"), "mine").unwrap();
+        let act = moved(&d.join("k.txt"), &d.join("\u{212A}.txt")); // two files to NTFS, one to to_lowercase
+        fs::write(d.join("k.txt"), "someone else's").unwrap();
+        let r = reverse(NO_WINDOW, act);
+        assert!(r.done.is_none() && r.notes.len() == 1, "{:?}", r.notes);
+        assert_eq!(fs::read_to_string(d.join("k.txt")).unwrap(), "someone else's");
         let _ = fs::remove_dir_all(&d);
     }
 
