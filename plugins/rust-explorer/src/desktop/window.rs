@@ -648,6 +648,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                                     .map(|(b, gw, gh)| sh::Ghost { bitmap: windows::Win32::Graphics::Gdi::HBITMAP(b), w: gw, h: gh })
                             };
                             let _ = sh::drag_with(h, &paths, ghost);
+                            desk::forget_if_cancelled();
                             // dropped on the desktop itself: the icons were moved (or went into a folder icon), no reload needed
                             let handled = desk::drag_end(h, list);
                             if !handled { reload(h); }

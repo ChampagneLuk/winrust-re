@@ -492,6 +492,14 @@ fn wishes(saved: HashMap<String, (i32, i32)>, (ox, oy): (i32, i32), near: bool, 
 /// Our own drag of desktop icons starts (`from` in list coordinates).
 pub fn drag_start(from: (i32, i32)) { DRAG_FROM.set(Some(from)); DROP_AT.set(None); }
 pub fn dragging() -> bool { DRAG_FROM.get().is_some() }
+/// Right after the OLE drag: with no drop on the desktop, a mouse button still held, or Esc, means the drag was called off (the left
+/// button lets go of a drop; the right one and Esc cancel). The icons stay where they were.
+pub fn forget_if_cancelled() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    // SAFETY: a plain query of a key.
+    if called_off(DROP_AT.get().is_some(), |vk| unsafe { GetAsyncKeyState(vk) } < 0) { DRAG_FROM.set(None); }
+}
+fn called_off(dropped: bool, down: impl Fn(i32) -> bool) -> bool { !dropped && [0x01, 0x02, 0x1B].into_iter().any(down) } // the buttons, Esc
 /// Called by the drop target: the drag ended on the desktop itself at screen point `at`.
 pub fn dropped_here(at: (i32, i32)) { DROP_AT.set(Some(at)); }
 
@@ -618,6 +626,14 @@ mod tests {
     fn mon(x: i32, y: i32, w: i32, h: i32) -> Area { Area { id: 0, rect: (x, y, x + w, y + h), work: (x, y, x + w, y + h) } }
     /// Cells of 100 x 90, so a 300 x 180 monitor holds 3 x 2.
     fn grid(areas: &[Area]) -> Grid { Grid::new(100, 90, areas) }
+
+    #[test]
+    fn a_drag_called_off_moves_no_icon() {
+        use super::called_off;
+        assert!(!called_off(false, |_| false), "let go where OLE heard nothing (a live wallpaper): a move");
+        assert!(called_off(false, |vk| vk == 0x1B) && called_off(false, |vk| vk == 0x01) && called_off(false, |vk| vk == 0x02));
+        assert!(!called_off(true, |_| true), "dropped on the desktop: it happened");
+    }
 
     #[test]
     fn grid_cells() {
