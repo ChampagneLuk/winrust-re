@@ -78,6 +78,7 @@ mod fullscreen;
 mod drag_hover;
 mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod snap;
+mod gesture; // three-finger touchpad gestures: the rule (pure) and the touchpad's Raw Input
 mod groupclick;
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure
 mod launch;
@@ -918,6 +919,7 @@ fn run() {
         }
         bars::sync(); // the bars of the other monitors, if the setting asks for them
         hist::init(hwnd);
+        gesture::listen(hi); // three-finger tap and swipes, which only Explorer runs otherwise
         shot::reload(); // the keyboard hook learns the capture key
         alarms_live::init(); // the alarms ring from the bar: their store, and one timer for the next one due
         SetTimer(hwnd, 3, 250, None); // fullscreen watch
