@@ -220,7 +220,7 @@ fn demo_assoc(a: &Assoc) -> Option<(&'static str, &'static [&'static str])> {
         "http" | "html" | "htm" | "url" => ("web", &["Microsoft Edge", "Google Chrome", "Firefox"]),
         "mailto" => ("mail", &["Microsoft Outlook", "Microsoft Edge"]),
         "jpg" | "jpeg" | "png" | "webp" | "heic" | "gif" | "bmp" => ("photos", &["WinRust Photos", "Windows Photos", "Paint"]),
-        "mp4" | "mkv" | "mov" | "avi" => ("video", &["Media Player", "VLC media player"]),
+        "mp4" | "mkv" | "mov" | "avi" => ("video", &["Media Player", "WinRust Video Player", "VLC media player"]),
         "pdf" => ("pdf", &["Microsoft Edge", "Adobe Acrobat", "Google Chrome"]),
         "txt" | "md" | "toml" | "json" | "log" | "rs" => ("text", &["Visual Studio Code", "Notepad"]),
         _ => return None,
@@ -421,6 +421,12 @@ impl Demo {
     #[cfg(test)]
     pub fn set_levels(&self, levels: Vec<(audio::Src, f32)>) {
         self.with(|s| s.levels = levels);
+    }
+
+    /// The person chose app `i` for a group of types on Windows' own page.
+    #[cfg(test)]
+    pub fn set_default(&self, group: &'static str, i: usize) {
+        self.with(|s| s.assoc.insert(group, i));
     }
 
     /// From now on the changes that need administrator rights are refused.

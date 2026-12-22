@@ -713,6 +713,11 @@ impl Settings {
                         self.reveal = Some("pvtab".into());
                     }
                     Cmd::OpenSecurity => o.open_security(),
+                    Cmd::UseOurs(app) => {
+                        // the documented address of one registered app's page (Windows 11); no default is written by us
+                        o.open_link(&format!("ms-settings:defaultapps?registeredAppMachine={}", app.replace(' ', "%20")));
+                        self.say(tf!("Открылись параметры Windows: нажмите там «Сделать по умолчанию» для {}", "Windows\u{2019} settings are open: press \u{201c}Set default\u{201d} there for {}", ja: "Windows の設定が開きました: {} の「既定値に設定」を押してください", pt: "As configurações do Windows estão abertas: toque em \"Definir padrão\" para {}", zh: "Windows 设置已打开：请在其中为 {} 点击“设为默认值”", app), cx);
+                    }
                     Cmd::SetClock => {
                         // unfolds the two fields with the clock as it is in them (or folds them)
                         let open = self.open.as_deref() == Some(key);

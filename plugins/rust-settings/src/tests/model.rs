@@ -222,3 +222,16 @@ fn an_automatic_time_zone_is_shown_and_not_picked() {
     assert!(!zone_is_a_list(&s), "Windows picks it now");
     assert!(s.pg.groups.iter().flat_map(|g| &g.rows).any(|l| l.key == "zone" && !l.val.is_empty()));
 }
+
+#[test]
+fn use_winrust_defaults_opens_windows_page_of_our_program_and_writes_nothing() {
+    let button = |s: &Settings| s.pg.groups[0].act.as_ref().map(|a| a.label.clone());
+    let (mut s, d) = win("defaults");
+    assert!(button(&s).is_some(), "the demo's video player is not ours yet");
+    click(&mut s, ID_GACT);
+    assert_eq!(d.log(), vec!["open_link ms-settings:defaultapps?registeredAppMachine=WinRust%20Video%20Player"]);
+    // once ours are the defaults there is nothing to offer
+    d.set_default("video", 1);
+    s.reread();
+    assert!(button(&s).is_none());
+}

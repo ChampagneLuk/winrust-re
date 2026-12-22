@@ -553,12 +553,20 @@ impl Os for Demo {
     fn assoc_apps(&self, a: &Assoc) -> (Vec<DefApp>, Option<usize>) {
         let Some((group, list)) = demo_assoc(a) else { return (Vec::new(), None) };
         let cur = self.with(|s| s.assoc.get(group).copied().unwrap_or(0));
-        (list.iter().map(|n| DefApp { name: (*n).into(), exe: format!("{}.exe", n.to_lowercase().replace(' ', "")) }).collect(), Some(cur))
+        let exe = |n: &str| match n {
+            "WinRust Photos" => "photoview.exe".to_string(),
+            "WinRust Video Player" => "videoview.exe".to_string(),
+            _ => format!("{}.exe", n.to_lowercase().replace(' ', "")),
+        };
+        (list.iter().map(|n| DefApp { name: (*n).into(), exe: exe(n) }).collect(), Some(cur))
     }
     fn assoc_pick(&self, a: &Assoc, i: usize, _owner: isize, _done: Note) {
         // the real one opens Windows' page; what the user does there is Windows' business, the list stays as it was
         let _ = demo_assoc(a);
         self.note(format!("assoc_pick {} {i}", a.name));
+    }
+    fn registered_app(&self, _name: &str) -> bool {
+        true
     }
     fn own_default(&self, k: DefKind) -> String {
         if k == DefKind::Files { "WinRust Explorer" } else { "WinRust Terminal" }.into()

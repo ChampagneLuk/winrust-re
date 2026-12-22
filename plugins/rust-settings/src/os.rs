@@ -236,6 +236,8 @@ pub trait Os {
     fn assoc_pick(&self, a: &Assoc, i: usize, owner: isize, done: Note);
     /// What WinRust's own file manager or terminal is here (not a Windows setting).
     fn own_default(&self, k: DefKind) -> String;
+    /// A program is registered with Windows' Default apps under this name, for the whole PC.
+    fn registered_app(&self, name: &str) -> bool;
     /// Sets the computer's name (applies after a restart); the error is a line for the user.
     fn rename_pc(&self, name: &str) -> Result<(), String>;
     fn user_name(&self) -> String;
@@ -736,6 +738,9 @@ impl Os for Live {
     }
     fn own_default(&self, k: DefKind) -> String {
         sysx::own_default(k)
+    }
+    fn registered_app(&self, name: &str) -> bool {
+        sys::string(HKEY_LOCAL_MACHINE, r"SOFTWARE\RegisteredApplications", name).is_some()
     }
     fn rename_pc(&self, name: &str) -> Result<(), String> {
         sysx::rename_pc(name)

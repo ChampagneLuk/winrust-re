@@ -4,7 +4,7 @@
 //! pages, the automatic Do-not-disturb rules, the layout editor, the touchpad, the screen-recording switches.
 use std::cell::Cell;
 
-use crate::{Cmd, Extra, Group, Line, Op, Row, Tile, Tone, is_on, look, os::os};
+use crate::{Cmd, Extra, GAct, Group, Line, Op, Row, Tile, Tone, is_on, look, os::os};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // what the pages ask of the system
@@ -700,6 +700,24 @@ pub fn clean_ext(q: &str) -> Option<String> {
     (!e.is_empty() && e.len() <= 20 && e.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '+')).then(|| format!(".{e}"))
 }
 
+/// WinRust's own programs that register for a kind of file: the name Windows knows each by, its exe, the kind.
+const OURS: [(&str, &str, DefKind); 2] = [("WinRust Photo Viewer", "photoview.exe", DefKind::Photos), ("WinRust Video Player", "videoview.exe", DefKind::Video)];
+
+/// The installed programs of WinRust that are not the default of their kind yet.
+fn ours_waiting() -> Vec<&'static str> {
+    let o = os();
+    OURS.iter()
+        .filter(|(name, exe, kind)| {
+            o.registered_app(name)
+                && kind.assoc().is_some_and(|a| {
+                    let (apps, cur) = o.assoc_apps(&a);
+                    cur.and_then(|c| apps.get(c)).is_none_or(|d| d.exe != *exe)
+                })
+        })
+        .map(|o| o.0)
+        .collect()
+}
+
 pub fn defaults_rows() -> Vec<Group> {
     let o = os();
     let q = ext_query();
@@ -715,6 +733,10 @@ pub fn defaults_rows() -> Vec<Group> {
         .extra(Extra::Search(String::new()))
         .foot(t!("Выбор делается в параметрах Windows: они откроются по нажатию (Windows не даёт приложениям менять это самим).", "The choice is made in Windows\u{2019} settings, which open on a click (Windows lets no app change it on its own)."));
     if q.trim().is_empty() {
+        // Windows lets no program set a default: the button opens Windows' page of our program, one at a time
+        if let Some(next) = ours_waiting().first() {
+            head = head.act(t!("Использовать программы WinRust", "Use WinRust defaults", ja: "WinRust のアプリを使う", pt: "Usar os apps do WinRust", zh: "使用 WinRust 应用"), false, GAct::Cmd(Cmd::UseOurs((*next).into())));
+        }
         head.rows = DefKind::ALL
             .iter()
             .map(|&k| match k.assoc() {

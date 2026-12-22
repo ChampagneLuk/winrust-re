@@ -207,6 +207,8 @@ pub enum Cmd {
     SyncTime,
     /// The Date & time page's "Change": a click unfolds the date and time fields.
     SetClock,
+    /// The Default apps page's "Use WinRust defaults": Windows' page of this registered app, where the person confirms.
+    UseOurs(String),
     /// The About page's Computer name: a click unfolds the name field.
     Rename,
     /// Windows Update: the list of installed updates (Windows' own uninstaller), and the advanced options of Windows' settings.
