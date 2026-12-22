@@ -655,8 +655,11 @@ fn bench(drive: char, args: &[String]) -> Result<(), String> {
 const TASK: &str = "rs-search";
 
 fn ps(script: &str) -> Result<String, String> {
-    let o = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+    // elevated: powershell and its modules from Windows' own folder (PowerShell looks in the user's Documents first)
+    let system32 = format!(r"{}\System32", env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let script = format!(r"$env:PSModulePath=$PSHOME+'\Modules'; {script}");
+    let o = std::process::Command::new(format!(r"{system32}\WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
         .map_err(|e| format!("cannot run powershell: {e}"))?;
     if o.status.success() {
@@ -712,7 +715,9 @@ fn install() -> Result<(), String> {
     let me = env::current_exe().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e} (run as admin)", dir.display()))?;
     if me.canonicalize().ok() != dst.canonicalize().ok() {
-        std::fs::copy(&me, &dst).map_err(|e| format!("copy to {}: {e}", dst.display()))?;
+        // beside it, then a rename: an install cut short leaves a whole exe for the SYSTEM task
+        let new = dst.with_extension("new");
+        std::fs::copy(&me, &new).and_then(|_| std::fs::rename(&new, &dst)).map_err(|e| format!("copy to {}: {e}", dst.display()))?;
     }
     let off: Vec<String> = ps(&task_script(&drives, &dst.display().to_string(), &sid))?.lines().filter_map(|l| l.trim().strip_prefix("off ")).map(|d| format!("{d}:")).collect();
     let names: Vec<String> = drives.iter().map(|d| format!("{d}:")).filter(|d| !off.contains(d)).collect();
