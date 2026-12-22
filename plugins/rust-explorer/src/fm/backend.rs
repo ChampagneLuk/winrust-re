@@ -117,6 +117,8 @@ pub enum Do {
     MapDrive,
     /// "Run as administrator".
     RunAs(PathBuf),
+    /// A command typed in the address box: the program, started in the folder shown.
+    Command { exe: PathBuf, args: String, dir: PathBuf },
     /// Files were dropped on a program: it is started with them on its command line.
     OpenFiles { exe: PathBuf, files: Vec<PathBuf> },
     Clip { paths: Vec<PathBuf>, cut: bool },
@@ -235,6 +237,10 @@ pub trait Backend: Send + Sync {
     /// window yet: `owner` 0); the made-up machine answers at once.
     fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
         Some(Vec::new())
+    }
+    /// The program a command of the address box stands for (Windows' folders and the PATH), if there is one.
+    fn program(&self, _name: &str) -> Option<PathBuf> {
+        None
     }
     fn run(&self, owner: isize, d: Do);
 }
@@ -410,6 +416,10 @@ impl Backend for Real {
             super::live::read_bin(owner, seq);
         }
         None
+    }
+
+    fn program(&self, name: &str) -> Option<PathBuf> {
+        crate::program_on_path(name)
     }
 
     fn run(&self, owner: isize, d: Do) {

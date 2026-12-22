@@ -392,6 +392,56 @@ fn told(owner: isize, msg: u32, file: PathBuf, code: isize) {
 /// "Run as administrator".
 pub(crate) fn run_as(h: HWND, p: &Path) { shell_call(h, Some("runas"), p, None, |_| {}) }
 
+/// What was typed in the address box as a command: the program's name (in quotes when it has spaces) and the rest.
+pub(crate) fn command_line(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    let (name, rest) = match text.strip_prefix('"') {
+        Some(q) => q.split_once('"').unwrap_or((q, "")),
+        None => text.split_once(char::is_whitespace).unwrap_or((text, "")),
+    };
+    (name, rest.trim())
+}
+
+/// The program a bare name stands for, looked for in `dirs` only: never a path, never a file of the folder shown (a download called
+/// `cmd.bat` must not run because someone typed "cmd"). Without an extension: `.exe`, `.com`, `.bat`, `.cmd`, in that order.
+pub(crate) fn program_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    const RUNS: [&str; 4] = ["exe", "com", "bat", "cmd"];
+    if name.is_empty() || name.contains(['\\', '/', ':']) {
+        return None;
+    }
+    let own = name.rsplit_once('.').is_some_and(|(_, e)| RUNS.iter().any(|r| e.eq_ignore_ascii_case(r)));
+    dirs.iter().filter(|d| d.is_absolute()).find_map(|d| {
+        if own {
+            Some(d.join(name)).filter(|p| p.is_file())
+        } else {
+            RUNS.iter().map(|e| d.join(format!("{name}.{e}"))).find(|p| p.is_file())
+        }
+    })
+}
+
+/// [`program_in`] Windows' own folders and then the PATH, leaving out the folders on shares (asking one that is away would stall).
+pub(crate) fn program_on_path(name: &str) -> Option<PathBuf> {
+    let win = PathBuf::from(env::var_os("SystemRoot")?);
+    let mut dirs = vec![win.join("System32"), win.clone()];
+    dirs.extend(env::var_os("PATH").iter().flat_map(env::split_paths).filter(|d| !d.to_string_lossy().starts_with(r"\\")));
+    program_in(name, &dirs)
+}
+
+/// Starts `exe` with `args` in the folder `dir` (a command of the address box), on a thread of its own like any start.
+pub(crate) fn run_in(h: HWND, exe: &Path, args: &str, dir: &Path, done: impl FnOnce(isize) + Send + 'static) {
+    let (file, args, dir, owner) = (w(&exe.to_string_lossy()), w(args), w(&dir.to_string_lossy()), h as isize);
+    std::thread::spawn(move || {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+        // SAFETY: as in `shell_call`: the shell's own apartment, and strings that live until the call returns.
+        unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+            let code = ShellExecuteW(owner as HWND, ptr::null(), file.as_ptr(), args.as_ptr(), dir.as_ptr(), SW_SHOWNORMAL) as isize;
+            if com { CoUninitialize() }
+            done(code);
+        }
+    });
+}
+
 /// Starts a file through the shell on a thread of its own, the way Explorer does. Before an exe that came from the internet
 /// runs, the shell checks its signature, which reads the whole file (seconds for a 1.5 GB installer), and then asks in its
 /// security warning; on the window's thread the window froze until the warning came up. The warning and the UAC prompt are
@@ -421,6 +471,27 @@ pub(crate) fn shell_call(h: HWND, verb: Option<&str>, p: &Path, args: Option<&st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_of_the_address_box_is_a_name_of_the_path_and_never_a_path_or_a_file_of_the_folder() {
+        assert_eq!(command_line("  cmd /k dir "), ("cmd", "/k dir"));
+        assert_eq!(command_line(r#""my tool" -x"#), ("my tool", "-x"));
+        assert_eq!(command_line("code ."), ("code", "."));
+        let d = std::env::temp_dir().join(format!("rx-command-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for f in ["tool.cmd", "tool.exe", "other.bat", "doc.txt"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let dirs = [PathBuf::from("."), d.clone()];
+        assert_eq!(program_in("tool", &dirs), Some(d.join("tool.exe")), "exe first");
+        assert_eq!(program_in("other", &dirs), Some(d.join("other.bat")));
+        assert_eq!(program_in("tool.cmd", &dirs), Some(d.join("tool.cmd")));
+        assert_eq!(program_in("doc.txt", &dirs), None, "a document is no command");
+        assert_eq!(program_in("doc", &dirs), None);
+        assert_eq!(program_in(&d.join("tool").to_string_lossy(), &dirs), None, "a path is no name");
+        assert_eq!(program_in("tool", &[PathBuf::from(".")]), None, "a relative folder of the PATH is not looked in");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_cut_empties_the_clipboard_only_when_the_move_arrived_and_the_clipboard_is_still_that_cut() {

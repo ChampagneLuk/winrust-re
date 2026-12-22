@@ -659,9 +659,18 @@ impl Fm {
         } else if crate::files::unc_share(&p).is_some() {
             // a share that is not open yet: Windows asks for the login (#23), on a worker; `net_done` hears how it went
             self.be.run(self.hwnd, Do::NetConnect(p));
+        } else if !self.virtual_dir() && !self.in_zip() && let Some((exe, args)) = self.command_of(&text) {
+            // "cmd", "code ." and the like run in the folder shown
+            self.be.run(self.hwnd, Do::Command { exe, args, dir: self.dir.clone() });
+            self.addr_cancel(cx);
         } else {
             self.not_found(&text, cx);
         }
+    }
+
+    fn command_of(&self, text: &str) -> Option<(PathBuf, String)> {
+        let (name, args) = crate::files::command_line(text);
+        self.be.program(name).map(|exe| (exe, args.to_string()))
     }
 
     fn not_found(&mut self, text: &str, cx: &mut Cx) {

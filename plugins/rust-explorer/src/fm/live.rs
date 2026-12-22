@@ -319,6 +319,15 @@ pub fn run(owner: isize, d: Do) {
     match d {
         Do::Open(p) => crate::open_file(h, p, MSG_OPENED),
         Do::RunAs(p) => crate::run_as(h, &p),
+        Do::Command { exe, args, dir } => {
+            let name = exe.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            crate::run_in(h, &exe, &args, &dir, move |code| {
+                // 5 is also "No" to the security warning or the UAC prompt
+                if code <= 32 && code != 5 {
+                    post_boxed(owner, MSG_SAY, tf!("Не удаётся открыть «{}»", "Can\u{2019}t open \u{201C}{}\u{201D}", ja: "「{}」を開けません", pt: "Não foi possível abrir \u{201C}{}\u{201D}", zh: "无法打开「{}」", name));
+                }
+            });
+        }
         Do::OpenFiles { exe, files } => {
             std::thread::spawn(move || {
                 let files: Vec<String> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();

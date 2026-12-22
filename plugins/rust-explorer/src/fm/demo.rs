@@ -396,6 +396,10 @@ impl Backend for Fake {
         (!self.slow.load(Relaxed)).then(|| self.bin.lock().unwrap().clone())
     }
 
+    fn program(&self, name: &str) -> Option<PathBuf> {
+        ["cmd", "code"].contains(&name).then(|| p(&format!(r"C:\Windows\System32\{name}.exe")))
+    }
+
     fn run(&self, _owner: isize, d: Do) {
         self.note(format!("{d:?}"));
         match &d {
