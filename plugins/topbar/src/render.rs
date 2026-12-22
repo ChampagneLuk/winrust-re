@@ -589,7 +589,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
-            Some(("gl" | "density" | "icons" | "dsearch" | "dfull" | "cal" | "scroll", _)) => {} // the glass and calendars pages: read where the panel is made
+            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll", _)) => {} // the glass and calendars pages: read where the panel is made
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
             Some(("height", v)) => screen_h = v.parse().unwrap_or(900.0),
             Some(("q", v)) => query = v.to_string(),
@@ -719,6 +719,11 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     if what == "load" {
         if fm_state == "hot" { load::demo(92, 88, 94) } else { load::demo(23, 48, 37) }
         load::demo_net(fm_state != "off");
+    }
+    // `cal=on|none|sync|busy`: the mockup's calendars at its made-up moment (Thursday 26 November 2026, 12:41), never the machine's
+    if let Some(state) = args.iter().find_map(|a| a.strip_prefix("cal=")) {
+        crate::alarms_live::demo_clock((crate::alarms::days_from_civil(2026, 11, 26) * 86_400 + 12 * 3600 + 41 * 60) * 1000);
+        crate::calendars::demo(if state == "on" { "" } else { state });
     }
     // a lighter bar's menu of tray icons: the mockup's eight programs in one of its states
     if what == "tray2" {
@@ -1118,7 +1123,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 glass: || [None, Some(glass::Why::Remote), Some(glass::Why::NoTransparency), Some(glass::Why::Refused), Some(glass::Why::Battery)][GLASS_WHY.load(Relaxed).min(4)],
             };
             // `settings:glass` and `settings:layout`: `gl=on|off|remote|notransp|refused|battery` (the glass and why it is solid),
-            // `density=clear|reg|thick`, `tint=bar|light|dark`, `icons=s|m|l|xl`, `dsearch=off|icon|field`, `dfull=peek|hide|top`
+            // `density=clear|reg|thick`, `tint=bar|light|dark`, `dicons=s|m|l|xl`, `dsearch=off|icon|field`, `dfull=peek|hide|top`
             if let Some(g) = args.iter().find_map(|a| a.strip_prefix("gl=")) {
                 use i18n::style as st;
                 st::GLASS.set(g != "off");
@@ -1127,7 +1132,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 // (what is not asked for is the default, whatever an earlier picture left in the scratch folder)
                 st::set_glass_density(st::GlassDensity::parse(get("density=").unwrap_or_default()));
                 st::set_glass_tint(st::GlassTint::parse(get("tint=").unwrap_or_default()));
-                st::set_dock_icon(st::DockIcon::parse(get("icons=").unwrap_or_default()));
+                st::set_dock_icon(st::DockIcon::parse(get("dicons=").unwrap_or_default()));
                 st::set_dock_search(st::DockSearch::parse(get("dsearch=").unwrap_or_default()));
                 st::set_dock_full(st::DockFull::parse(get("dfull=").unwrap_or_default()));
             }
@@ -1158,6 +1163,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 panel = panel.with_shot(text, (fm_state != "off", fm_state != "nowebp", fm_state == "sending"), rec, warn).scrolled(scroll);
             } else if let Some(px) = args.iter().find_map(|a| a.strip_prefix("scroll=")).and_then(|v| v.parse().ok()) {
                 panel = panel.scrolled(px); // the other long pages (`settings:glass scroll=9999`: its end)
+            }
+            if let Some(state) = args.iter().find_map(|a| a.strip_prefix("form=")) {
+                panel = panel.with_cal(state); // `settings:calendar cal=on|none form=form|wrong|busy|icloud`
             }
             Box::new(panel)
         } else if what == "load" {

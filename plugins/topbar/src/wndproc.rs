@@ -369,6 +369,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         EXPLORER_GONE => explorer_gone(hwnd),
         WM_TIMER if wp == HOST_TIMER => host_back(hwnd),
         WM_TIMER if wp == alarms_live::ALARM_TIMER => alarms_live::tick(),
+        WM_TIMER if wp == calendars::TIMER => calendars::sync(),
         WM_TIMER if wp == PULSE_TIMER => _ = InvalidateRect(hwnd, null(), 0),
         WM_TIMER if wp == drag_hover::HOVER_TIMER => drag_hover::tick(),
         WM_TIMER if wp == wins::SW_CLIP_TIMER => { ClipCursor(null()); } // the Alt+Tab switcher lets the pointer out of a game's clip (#194)
@@ -428,6 +429,7 @@ unsafe fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         ALT_UP if wp == 2 => alt_close(),
         ALT_UP => alt_done(wp == 1),
         SHOT_UPLOADED => shot::upload_notice(hwnd),
+        calendars::ARRIVED => calendars::arrived(),
         SNIP if wp == 1 && i18n::style::PRTSC_REGION.get() => snip::open(ui::snip::Kind::Shot), // PrtSc picks a region
         SNIP if wp == 1 => screenshot_notice(hwnd, false),
         SNIP if wp == SNIP_WINDOW => screenshot_notice(hwnd, true), // Alt+PrtSc: the window in front, never a region picker

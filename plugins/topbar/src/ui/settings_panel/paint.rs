@@ -154,6 +154,7 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
         }
         K::Hit => {}
         K::Shot(s) => shot_page::draw(c, f, it, s, d),
+        K::Cal(s) => cal_page::draw(c, f, it, s, d),
         K::Switch { label, sub, kbd, on, off } => {
             let hot = if *off { 0.0 } else { f.hover(it.id, 140, SPRING) };
             c.faded(if *off { 0.45 } else { 1.0 }, |c| {

@@ -331,7 +331,7 @@ pub(super) enum S {
 const LINE: f32 = 17.55;
 const SUB: f32 = 16.2;
 
-fn group(b: &mut B, y: f32, first: bool, title: &str) -> (usize, f32) {
+pub(super) fn group(b: &mut B, y: f32, first: bool, title: &str) -> (usize, f32) {
     let top = if first { 4.0 } else { 16.0 };
     b.text(Rect::new(PAD + 12.0, y + top, CW - 24.0, 15.0), title, LABEL, Tone::Dim);
     let y = y + top + 15.0 + 7.0;
@@ -339,7 +339,7 @@ fn group(b: &mut B, y: f32, first: bool, title: &str) -> (usize, f32) {
     (b.items.len() - 1, y + 4.0)
 }
 
-fn close(b: &mut B, card: usize, ry: f32) -> f32 {
+pub(super) fn close(b: &mut B, card: usize, ry: f32) -> f32 {
     b.items[card].r.h = ry + 2.0 - b.items[card].r.y;
     ry + 2.0
 }

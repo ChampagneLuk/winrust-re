@@ -91,6 +91,9 @@ mod frame;
 mod alarms;
 mod alarms_live;
 mod reminders;
+mod ical; // calendar feeds: reading them, and what falls on a range of days
+mod cal_net; // one HTTPS GET of a feed
+mod calendars; // the connected calendars: their secret addresses, kept copies and updates
 mod load;
 mod island;
 mod now_playing;
@@ -916,6 +919,7 @@ fn run() {
         hist::init(hwnd);
         shot::reload(); // the keyboard hook learns the capture key
         alarms_live::init(); // the alarms ring from the bar: their store, and one timer for the next one due
+        calendars::init(); // connected calendars are read on a thread of their own; with none, nothing happens
         SetTimer(hwnd, 3, 250, None); // fullscreen watch
         windows_sys::Win32::UI::Accessibility::SetWinEventHook(0x000A, 0x000B, null_mut(), Some(snap_proc), 0, 0, 0); // EVENT_SYSTEM_MOVESIZESTART..END
         // foreground, minimize start/end, create..hide, name, cloaked/uncloaked (2 = WINEVENT_SKIPOWNPROCESS). Not
