@@ -43,10 +43,7 @@ unsafe fn fullscreen_now(bar: &bars::BarCx) -> bool {
     if IsIconic(fg) != 0 {
         return fg as isize == fs_wnd(key);
     }
-    let mut r: RECT = zeroed();
-    GetWindowRect(fg, &mut r);
-    let caption = GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
-    let fs = covers_monitor(r, mi.rcMonitor, caption, IsZoomed(fg) != 0);
+    let fs = window_covers_monitor(fg, mi.rcMonitor, IsZoomed(fg) != 0);
     // (the process asked only for a window that covers the monitor)
     if fs && snip_overlay("", &exe_of(fg)) {
         return false;
@@ -108,8 +105,7 @@ unsafe fn front_on(bar: &bars::BarCx) -> HWND {
             continue;
         }
         let side = ex & WS_EX_TOPMOST != 0 || !GetWindow(w, GW_OWNER).is_null();
-        let caption = GetWindowLongW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
-        if side && !covers_monitor(wr, m, caption, IsZoomed(w) != 0) {
+        if side && !window_covers_monitor(w, m, IsZoomed(w) != 0) {
             continue;
         }
         return w;
@@ -123,15 +119,35 @@ unsafe fn front_on(bar: &bars::BarCx) -> HWND {
 /// A framed window can also have the size of a maximized one without being maximized (a browser seen that way after leaving
 /// fullscreen: -8,-8,2568,1448 on a 2560x1440 monitor). It keeps its invisible resize borders, which hang several pixels past the
 /// left, right and bottom edges; a borderless game has none, so it is not taken for one and the bar stays.
-pub(crate) fn covers_monitor(r: RECT, m: RECT, caption: bool, zoomed: bool) -> bool {
+/// A windowed game overhangs the same way and puts its title bar above the screen (upstream #1330): then its client area
+/// (`client`, in screen pixels, asked for only here) covers the monitor by itself, and has a title bar above it (a browser
+/// that draws its own frame reaches as far as its window does and is not taken for one).
+pub(crate) fn covers_monitor(r: RECT, m: RECT, caption: bool, zoomed: bool, client: impl FnOnce() -> Option<RECT>) -> bool {
     if caption && zoomed {
         return false; // a framed maximized window: not a game (#88)
     }
-    const BORDER: i32 = 3; // the resize border is 7-8 px at 100 % and more above: past 2 px it is no game's rounding
-    if caption && m.left - r.left >= BORDER && r.right - m.right >= BORDER && r.bottom - m.bottom >= BORDER {
+    let covers = |r: RECT| r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+    if !covers(r) {
         return false;
     }
-    r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    const BORDER: i32 = 3; // the resize border is 7-8 px at 100 % and more above: past 2 px it is no game's rounding
+    if caption && m.left - r.left >= BORDER && r.right - m.right >= BORDER && r.bottom - m.bottom >= BORDER {
+        return client().is_some_and(|c| covers(c) && c.top - r.top > c.left - r.left);
+    }
+    true
+}
+
+/// [`covers_monitor`] for window `w` as it stands.
+pub(crate) unsafe fn window_covers_monitor(w: HWND, m: RECT, zoomed: bool) -> bool {
+    let mut r: RECT = zeroed();
+    if GetWindowRect(w, &mut r) == 0 {
+        return false;
+    }
+    let caption = GetWindowLongW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
+    covers_monitor(r, m, caption, zoomed, || {
+        let (mut c, mut at) = (zeroed::<RECT>(), POINT { x: 0, y: 0 });
+        (GetClientRect(w, &mut c) != 0 && ClientToScreen(w, &mut at) != 0).then(|| RECT { left: at.x, top: at.y, right: at.x + c.right, bottom: at.y + c.bottom })
+    })
 }
 
 /// True when no app window is on screen of `bar` (none open there, or all minimized: Win+D): the user is looking at the desktop.
@@ -464,8 +480,41 @@ mod tests {
     }
 
     #[test]
+    fn a_windowed_game_with_its_title_above_the_screen_is_fullscreen() {
+        use super::{RECT, covers_monitor};
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let m = r(0, 0, 1920, 1080);
+        let outer = r(-8, -31, 1928, 1088);
+        assert!(covers_monitor(outer, m, true, false, || Some(m)), "the picture fills the monitor");
+        assert!(!covers_monitor(outer, m, true, false, || Some(r(0, 0, 1920, 1032))), "it leaves the bar's strip");
+        assert!(!covers_monitor(outer, m, true, true, || Some(m)), "maximized");
+        // a maximized-sized window that is not maximized: a system title bar leaves its picture below the edge
+        assert!(!covers_monitor(r(-8, -8, 1928, 1088), m, true, false, || Some(r(0, 23, 1920, 1080))));
+        // a browser that draws its own frame: its client area reaches as far up as the window, no title bar above it
+        assert!(!covers_monitor(r(-8, -8, 1928, 1088), m, true, false, || Some(r(0, -8, 1920, 1080))));
+        assert!(!covers_monitor(r(-8, -8, 1928, 1088), m, true, false, || Some(r(0, 0, 1920, 1080))), "as thick above as at the sides");
+    }
+
+    /// The same on a window of the test's own, never shown, off every screen: what Windows says its client area is.
+    #[test]
+    fn a_real_windows_client_area_is_what_counts() {
+        use super::*;
+        unsafe {
+            let m = RECT { left: -30000, top: -30000, right: -29360, bottom: -29520 };
+            let mut outer = m;
+            AdjustWindowRectEx(&mut outer, WS_OVERLAPPEDWINDOW, 0, 0);
+            let w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), null(), WS_OVERLAPPEDWINDOW, outer.left, outer.top, outer.right - outer.left, outer.bottom - outer.top, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+            assert!(!w.is_null());
+            assert!(window_covers_monitor(w, m, false), "the client area fills the 'monitor', the title above it");
+            assert!(!window_covers_monitor(w, RECT { bottom: m.bottom + 4, ..m }, false));
+            DestroyWindow(w);
+        }
+    }
+
+    #[test]
     fn borderless_games_count_as_fullscreen() {
         use super::{RECT, covers_monitor};
+        let covers_monitor = |r, m, caption, zoomed| covers_monitor(r, m, caption, zoomed, || None);
         let m = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
         assert!(covers_monitor(m, m, false, false)); // plain borderless / exclusive fullscreen
         assert!(covers_monitor(m, m, true, false)); // borderless window that kept its caption style

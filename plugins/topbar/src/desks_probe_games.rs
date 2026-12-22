@@ -101,7 +101,7 @@ unsafe fn state(h: HWND) -> State {
         zoomed,
         iconic: IsIconic(h) != 0,
         dwm: (f.left, f.top, f.right, f.bottom),
-        fullscreen: crate::covers_monitor(r, primary(), style & WS_CAPTION == WS_CAPTION, zoomed),
+        fullscreen: crate::covers_monitor(r, primary(), style & WS_CAPTION == WS_CAPTION, zoomed, || None),
     }
 }
 

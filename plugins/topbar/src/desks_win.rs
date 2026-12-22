@@ -363,12 +363,10 @@ pub(crate) unsafe fn focus_tick(bar: HWND) {
 unsafe fn fills_monitor(h: HWND) -> bool {
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
-    let mut r: RECT = zeroed();
-    if IsIconic(h) != 0 || GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 || GetWindowRect(h, &mut r) == 0 {
+    if IsIconic(h) != 0 || GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
         return false;
     }
-    let caption = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
-    if crate::covers_monitor(r, mi.rcMonitor, caption, IsZoomed(h) != 0) {
+    if crate::window_covers_monitor(h, mi.rcMonitor, IsZoomed(h) != 0) {
         return true;
     }
     let mut quns = 0;
