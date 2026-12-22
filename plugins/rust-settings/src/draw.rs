@@ -17,7 +17,7 @@ use crate::{
     Box4, Cmd, Drive, Extra, Fill, Hero, Hue, Line, Op, Row, Tile, Tone, WU_PAGE, is_seg, wupage,
     pair::{self, Fail, Left, Stage},
     app::{
-        Fid, ID_FIRST_SELECT, ID_ARR, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_PROFILE, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, ID_EULA_SCRIM, ID_EULA_SCROLL, ID_EULA_SKIP, ID_EULA_YES, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
+        Fid, ID_FIRST_SELECT, ID_ARR, ID_LIVE_ADD, ID_LIVE_OFF, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_PROFILE, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, ID_EULA_SCRIM, ID_EULA_SCROLL, ID_EULA_SKIP, ID_EULA_YES, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
         style_search,
     },
     look::{self, AMBER, CARD, GREEN, RED, SIDE, T1, T2, T3, T4, WIN, acc, acc_at, ink},
@@ -26,6 +26,7 @@ use crate::{
 };
 
 mod keys; // a line of the Shortcuts page: its caps, its buttons, waiting for a key
+mod live; // the live wallpapers' card and a line of their list
 mod menu; // the Right-click menu page's card
 mod pairing; // the Bluetooth pairing dialog, and the device's row while it runs
 mod parts; // rich text, tiles, the hero card, the battery, the drives, the wallpapers, the radar
@@ -147,6 +148,7 @@ fn extra_height(e: &Extra, vw: f32) -> f32 {
         Extra::Walls(_) => 88.0,
         Extra::Search(_) => 52.0,
         Extra::WuCard(w) => wu_card_height(w),
+        Extra::Live(_) => live::CARD_H,
         Extra::Menu(m) => menu_card_height(m, vw),
     }
 }
@@ -552,6 +554,10 @@ impl Settings {
                         let count = count.clone();
                         me.paint_app_search(c, f, ex, &count);
                     }
+                    Extra::Live(card) => {
+                        let card = card.clone();
+                        me.paint_live_card(c, f, ex, &card);
+                    }
                     Extra::Menu(m) => {
                         let m = m.clone();
                         me.paint_menu_card(c, f, ex, &m);
@@ -628,6 +634,11 @@ impl Settings {
         if let Row::Upd(u) = &self.pg.groups[gi].rows[ri].row {
             let u = (**u).clone();
             self.paint_upd(c, f, flat, r, &u);
+            return;
+        }
+        if let Row::Video(i) = &self.pg.groups[gi].rows[ri].row {
+            let i = i.clone();
+            self.paint_video(c, f, flat, r, &i);
             return;
         }
         let l = &self.pg.groups[gi].rows[ri];
@@ -745,7 +756,7 @@ impl Settings {
     fn right_items(&self, l: &Line) -> Vec<RItem> {
         let mut v = Vec::new();
         match &l.row {
-            Row::Upd(_) => {}
+            Row::Upd(_) | Row::Video(_) => {}
             Row::Key(_, act, look) => v = self.key_items(*act, *look, l),
             Row::Toggle { .. } | Row::Switch(..) | Row::Flag(..) => v.push(RItem::Switch(l.on, l.dis)),
             Row::Ext(..) => {
@@ -993,9 +1004,10 @@ impl Settings {
         }
     }
 
-    /// `.btn` of a row: 28 high, radius 7, 12.5 px.
+    /// `.btn` of a row: 28 high, radius 7, 12.5 px (30 high it is the live wallpapers' `.lwbt`, radius 8).
     fn row_button(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, id: Id, r: Rect, b: &RBtn) {
         let hot = f.focusable(id, r);
+        let radius = if r.h >= 30.0 { 8.0 } else { 7.0 };
         if !b.dis {
             f.hand();
         }
@@ -1003,9 +1015,9 @@ impl Settings {
         c.faded(if b.dis { 0.45 } else { 1.0 }, |c| {
             c.transformed(r.cx(), r.cy(), 1.0 - 0.03 * hot.press, 0.0, 0.0, |c| {
                 let (bg, fg) = btn_colors(b.kind);
-                c.fill(r, 7.0, bg);
+                c.fill(r, radius, bg);
                 if lift > 0.0 {
-                    c.fill(r, 7.0, Rgba::pure_white(0.08 * lift));
+                    c.fill(r, radius, Rgba::pure_white(0.08 * lift));
                 }
                 let mut tx = r.x + 12.0;
                 if b.busy {
@@ -1016,7 +1028,7 @@ impl Settings {
             });
         });
         if hot.focus {
-            c.ring(r.inset(-3.0), 10.0, 2.0, winrust_ui::widgets::look::focus_ring().fade(0.9));
+            c.ring(r.inset(-3.0), radius + 3.0, 2.0, winrust_ui::widgets::look::focus_ring().fade(0.9));
         }
     }
 

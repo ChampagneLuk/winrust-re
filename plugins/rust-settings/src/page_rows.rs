@@ -485,7 +485,7 @@ fn wall_tiles() -> Vec<Wall> {
 
 pub(crate) fn personal_rows() -> Vec<Group> {
     let o = os();
-    vec![
+    let mut gs = vec![
         Group::new(t!("Фон рабочего стола", "Desktop background", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景")).note(o.wallpaper_name()).extra(Extra::Walls(wall_tiles())),
         Group::new(t!("Оформление", "Appearance", ja: "外観", pt: "Aparência", zh: "外观")).rows(vec![
             Line::new(toggle_row(t!("Тёмная тема для приложений", "Dark theme for apps", ja: "アプリのダーク テーマ", pt: "Tema escuro para apps", zh: "应用深色主题"), PERSONALIZE, "AppsUseLightTheme", 0, 1)).subtitle(t!("Это окно, файловый менеджер, диспетчер задач", "This window, the file manager, Task Manager")),
@@ -499,7 +499,9 @@ pub(crate) fn personal_rows() -> Vec<Group> {
             },
         ]),
         Group::new(t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言")).rows(vec![Line::new(Row::Cycle(t!("Язык интерфейса", "Interface language", ja: "表示言語", pt: "Idioma da interface", zh: "界面语言").into(), lang_text, Op::UiLang))]),
-    ]
+    ];
+    gs.splice(1..1, crate::live::rows());
+    gs
 }
 
 pub(crate) fn about_rows() -> Vec<Group> {

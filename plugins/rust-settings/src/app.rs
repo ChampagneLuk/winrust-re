@@ -66,6 +66,8 @@ pub const ID_PAIR_PRI: Id = 565;
 pub const ID_ARR: Id = 500; // + the display
 pub const ID_IDENTIFY: Id = 510;
 pub const ID_HERO: Id = 511;
+pub const ID_LIVE_ADD: Id = 512; // the live wallpapers' card: its two buttons
+pub const ID_LIVE_OFF: Id = 513;
 pub const ID_GACT: Id = 520; // + the group
 pub const ID_WALL: Id = 540; // + the picture; the last one is "Choose..."
 pub const ID_MENU_TAB: Id = 640; // + what the Right-click menu page's picture is of (File, Folder, Background, Drive)
@@ -242,8 +244,10 @@ pub struct Settings {
     pub rd: Option<Vec<String>>,
     /// Where the "Pick a time" chip of the last frame is (the list opens under it).
     pub wu_chip: Option<Rect>,
-    /// The thumbnails of the Personalization page's wallpapers as pictures of the device (by the thumbnail's address).
-    pub wall_pics: Vec<(usize, winrust_ui::gfx::Picture)>,
+    /// The thumbnails of the Personalization page as pictures of the device.
+    pub wall_pics: Vec<(Arc<crate::wall::Thumb>, winrust_ui::gfx::Picture)>,
+    /// The pictures of videos the last frame wanted and nobody has made yet.
+    pub live_want: Vec<crate::live::Want>,
     /// The size of the window, DIPs (the picture of the arrangement is mapped from it).
     pub win: (f32, f32),
     /// The Right-click menu page: a switch was flipped since the page was opened ("Saved. ..." under the description).
@@ -319,6 +323,7 @@ impl Settings {
             rd: None,
             wu_chip: None,
             wall_pics: Vec::new(),
+            live_want: Vec::new(),
             win: (1000.0, 780.0),
             menu_dirty: false,
             menu_new: None,
@@ -437,7 +442,10 @@ impl Settings {
                 o.sec_log(ping());
             }
             crate::PRIVACY_PAGE => o.sec_read(ping()),
-            crate::PERSONAL_PAGE => o.wall_prepare(ping()),
+            crate::PERSONAL_PAGE => {
+                o.wall_prepare(ping());
+                o.live_refresh(ping());
+            }
             BT_PAGE => o.bt_refresh(ping()),
             SEARCH_PAGE => o.search_probe(ping()),
             POWER_PAGE => {
@@ -606,9 +614,27 @@ impl Settings {
                 o.wifi_set_radio(!crate::RADIO.get().is_some_and(|r| r.0));
                 self.follow = Some(anim::now_ms() + FOLLOW_MS);
             }
+            Op::LivePause => {
+                let mut l = o.live_state().live;
+                l.pause = !l.pause;
+                if !o.live_set(l) {
+                    self.say(denied(), cx);
+                }
+            }
             Op::Night => self.pick_value(Op::Night, if o.night_kelvin() == 0 { 1 } else { 0 }, cx),
             _ => {}
         }
+        self.read_page();
+        cx.invalidate();
+    }
+
+    /// Plays the video `id` on the display the live wallpapers' group acts on, or turns off what plays there.
+    fn live_play(&mut self, id: Option<String>, cx: &mut Cx) {
+        let o = os();
+        if let Err(e) = o.live_play(crate::live::target(&o.live_state()), id.as_deref()) {
+            self.say(e, cx);
+        }
+        self.follow = Some(anim::now_ms() + FOLLOW_MS); // the player has something to say by then
         self.read_page();
         cx.invalidate();
     }
@@ -1131,6 +1157,7 @@ impl Settings {
             WuKb(String),
             Ext(String, bool, crate::menu::Lock),
             Key(winrust_common::keys::Act, usize),
+            Play(String),
             ExAdd,
         }
         let seg = (P_SEG..P_SEG + 8).contains(&part);
@@ -1164,6 +1191,9 @@ impl Settings {
             (Row::Item(_, _, cmd), P_CTL) if (!line.busy || matches!(cmd, Cmd::SecStop)) && !line.dis && !(matches!(cmd, Cmd::BtPair(_)) && self.pair.is_some()) => Do::Cmd(cmd.clone()),
             (Row::Ext(_, id, lock), P_BODY | P_CTL) => Do::Ext(id.clone(), line.on == Some(true), *lock),
             (Row::Key(_, act, _), p) if p >= P_CTL => Do::Key(*act, (p - P_CTL) as usize),
+            // the one that plays here already: nothing to do (on "All displays" it may play on one of them only)
+            (Row::Video(i), P_BODY) if i.on && crate::live::target(&os().live_state()).is_some() => Do::Nothing,
+            (Row::Video(i), P_BODY) => Do::Play(i.v.id.clone()),
             (Row::Adapter(a, _), P_BODY) => Do::Adapter(a.name.clone()),
             (Row::Wifi(..), P_BODY) => Do::Toggle,
             (Row::Wifi(n, _), P_ACT) if n.connected => Do::Disconnect(n.iface),
@@ -1181,7 +1211,8 @@ impl Settings {
             }
             Do::Pick(op) => {
                 if let Some((names, cur)) = choices(op) {
-                    let items = names.iter().enumerate().map(|(i, n)| MenuItem::new(n.clone()).radio(cur == Some(i)).value(i)).collect();
+                    let hint = |i| if matches!(op, Op::Live(s) if crate::live::is_default(s, i)) { t!("По умолчанию", "Default", ja: "既定", pt: "Padrão", zh: "默认") } else { "" };
+                    let items = names.iter().enumerate().map(|(i, n)| MenuItem::new(n.clone()).kbd(hint(i)).radio(cur == Some(i)).value(i)).collect();
                     let at = self.anchors.iter().find(|(n, _)| *n == flat).map_or(Rect::default(), |a| a.1);
                     self.pick = Some(op);
                     cx.menu(TAG_PICK, items, at);
@@ -1228,6 +1259,7 @@ impl Settings {
                 self.read_page();
             }
             Do::Key(act, i) => self.key_press(act, i, cx),
+            Do::Play(id) => self.live_play(Some(id), cx),
             Do::ExAdd => self.excl_add_typed(cx),
             Do::WuKb(kb) => _ = self.follow_link(&format!("https://support.microsoft.com/help/{}", kb.trim_start_matches("KB")), cx),
         }
@@ -1369,6 +1401,9 @@ pub fn page_sig(pg: &Page) -> String {
             crate::Extra::Walls(w) => {
                 let _ = write!(s, "|{}", w.iter().map(|w| format!("{}{}", w.label, w.on)).collect::<String>());
             }
+            crate::Extra::Live(c) => {
+                let _ = write!(s, "|{}{}{}{}{}{:?}{}", c.title, c.sub, c.pause, c.off, c.adding, c.pic, c.still.as_ref().is_some_and(|w| w.1.is_some()));
+            }
             crate::Extra::Menu(m) => {
                 let _ = write!(s, "|{}{:?}{}", m.title, m.tab, m.items.iter().map(|i| format!("{}{}", i.label, i.on)).collect::<String>());
             }
@@ -1378,6 +1413,9 @@ pub fn page_sig(pg: &Page) -> String {
             let _ = write!(s, "{{{}|{}|{}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{}", l.key, l.sub, l.val, l.on, l.vol, l.busy, l.bars, l.row.label(), l.cur, l.badge, l.dis);
             if l.icon != 0 {
                 s.push('i'); // a program's icon arrived
+            }
+            if let Row::Video(i) = &l.row {
+                let _ = write!(s, "|{}{}", i.on, i.elsewhere);
             }
             if let Row::Adapter(a, open) = &l.row {
                 let _ = write!(s, "|{}{open}", a.summary());

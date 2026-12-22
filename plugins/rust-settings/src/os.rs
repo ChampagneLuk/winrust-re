@@ -261,6 +261,20 @@ pub trait Os {
     fn wallpaper_select(&self, k: usize, done: Note);
     /// Decodes the thumbnail of the picture that is the wallpaper (off the window's thread); `done` says it is ready.
     fn wall_prepare(&self, done: Ping);
+
+    // ---- live wallpapers
+    fn live_state(&self) -> crate::live::State;
+    /// Reads the videos again off the window's thread; `done` says they are read.
+    fn live_refresh(&self, done: Ping);
+    /// Plays the video `id` on display `on` (None: all), or takes away what plays there. Err: why not.
+    fn live_play(&self, on: Option<usize>, id: Option<&str>) -> Result<(), String>;
+    /// How the videos play. False when it could not be saved.
+    fn live_set(&self, l: winrust_common::live_wallpaper::Live) -> bool;
+    /// "Add video…": asks for a file, copies it (`started`), plays it on `on` (`done`), or says why not.
+    fn live_add(&self, owner: isize, on: Option<usize>, started: Ping, said: Note, done: Ping);
+    /// The picture of a video; Err: nobody has asked for it yet (`live_thumbs` does).
+    fn live_thumb(&self, w: &crate::live::Want) -> Result<Option<std::sync::Arc<crate::wall::Thumb>>, ()>;
+    fn live_thumbs(&self, want: Vec<crate::live::Want>, done: Ping);
     /// The WinRust accent now (an index of `style::Accent::ALL`) and setting it (the bar and every program follow).
     fn accent(&self) -> usize;
     fn accent_set(&self, i: usize);
@@ -809,6 +823,27 @@ impl Os for Live {
     }
     fn wall_prepare(&self, done: Ping) {
         crate::wall::prepare(done);
+    }
+    fn live_state(&self) -> crate::live::State {
+        crate::live::state()
+    }
+    fn live_refresh(&self, done: Ping) {
+        crate::live::refresh(done);
+    }
+    fn live_play(&self, on: Option<usize>, id: Option<&str>) -> Result<(), String> {
+        crate::live::play(on, id)
+    }
+    fn live_set(&self, l: winrust_common::live_wallpaper::Live) -> bool {
+        crate::live::set(&l)
+    }
+    fn live_add(&self, owner: isize, on: Option<usize>, started: Ping, said: Note, done: Ping) {
+        crate::live::add(owner, on, started, said, done);
+    }
+    fn live_thumb(&self, w: &crate::live::Want) -> Result<Option<std::sync::Arc<crate::wall::Thumb>>, ()> {
+        crate::live::thumb(w)
+    }
+    fn live_thumbs(&self, want: Vec<crate::live::Want>, done: Ping) {
+        crate::live::thumbs(want, done);
     }
     fn accent(&self) -> usize {
         winrust_common::style::accent() as usize

@@ -42,6 +42,10 @@ pub fn search(pages: &[Page], query: &str) -> Vec<Found> {
     for (i, pg) in pages.iter().enumerate() {
         let mut hits = Vec::new();
         for g in &pg.groups {
+            // a section that is only a card ("Live wallpapers" before there is a video)
+            if g.rows.is_empty() && matches!(g.extra, crate::Extra::Live(_)) && g.title.to_lowercase().contains(&q) {
+                hits.push(Hit { page: i, key: None, label: g.title.clone(), sub: pg.title.clone() });
+            }
             for l in &g.rows {
                 let hay = format!("{} {} {} {}", l.row.label(), l.sub, l.val, g.title).to_lowercase();
                 if hay.contains(&q) {

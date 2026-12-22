@@ -83,11 +83,11 @@ pub fn subkeys(root: HKEY, key: &str) -> Vec<String> {
 }
 
 
-/// Lets the user pick a picture and sets it as the wallpaper. Err(()) when cancelled or refused.
-pub fn pick_wallpaper(owner: HWND) -> Result<(), ()> {
+/// The system's "Open" dialog with `filter` (name, NUL, patterns, two NULs): the file picked, None when it was cancelled.
+pub fn open_file(owner: HWND, filter: &str) -> Option<String> {
     use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW};
     let mut file = [0u16; 1024];
-    let filter: Vec<u16> = "Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = filter.encode_utf16().collect();
     let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
     ofn.hwndOwner = owner;
@@ -95,16 +95,19 @@ pub fn pick_wallpaper(owner: HWND) -> Result<(), ()> {
     ofn.lpstrFile = file.as_mut_ptr();
     ofn.nMaxFile = file.len() as u32;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
-        return Err(());
-    }
+    (unsafe { GetOpenFileNameW(&mut ofn) } != 0).then(|| winrust_common::from_wide(&file))
+}
+
+/// Lets the user pick a picture and sets it as the wallpaper. Err(()) when cancelled or refused.
+pub fn pick_wallpaper(owner: HWND) -> Result<(), ()> {
+    let path = open_file(owner, "Images\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp\0\0").ok_or(())?;
     // SPI_SETDESKWALLPAPER writes the registry value and tells the desktop (rust-explorer follows it like explorer)
-    let ok = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, file.as_mut_ptr() as _, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
+    let ok = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wide(&path).as_mut_ptr() as _, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
     if ok == 0 {
         return Err(());
     }
-    let n = file.iter().position(|&c| c == 0).unwrap_or(file.len());
-    crate::wall::remember(&String::from_utf16_lossy(&file[..n]));
+    crate::wall::remember(&path);
+    crate::live::off(); // the picture would stay hidden behind a video
     winrust_common::deskwall::main_to_bar(); // a desktop of the bar's with a picture of its own would hide it
     Ok(())
 }
