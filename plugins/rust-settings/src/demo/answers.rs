@@ -242,11 +242,11 @@ impl Os for Demo {
         self.note(format!("bt_unpair {id}"));
         self.with(|s| s.bt.paired.retain(|d| d.id != id));
     }
-    fn bt_connect(&self, name: String, _done: Ping) {
+    fn bt_connect(&self, name: String, _said: Ping, _done: Ping) {
         self.note(format!("bt_connect {name}"));
         self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = true));
     }
-    fn bt_disconnect(&self, name: String, _done: Ping) {
+    fn bt_disconnect(&self, name: String, _said: Ping, _done: Ping) {
         self.note(format!("bt_disconnect {name}"));
         self.with(|s| s.bt.paired.iter_mut().filter(|d| d.name == name).for_each(|d| d.connected = false));
     }

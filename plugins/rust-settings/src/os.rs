@@ -106,9 +106,9 @@ pub trait Os {
     fn bt_pair_cancel(&self, session: u32);
     fn bt_unpair(&self, id: String, done: Ping);
     /// Connects a paired device that is in range; the note (`bt_take_note`) says what came of it.
-    fn bt_connect(&self, name: String, done: Ping);
+    fn bt_connect(&self, name: String, said: Ping, done: Ping);
     /// Lets a connected audio device go; the note says what came of it.
-    fn bt_disconnect(&self, name: String, done: Ping);
+    fn bt_disconnect(&self, name: String, said: Ping, done: Ping);
     fn bt_take_note(&self) -> Option<String>;
 
     // ---- power and storage
@@ -467,11 +467,11 @@ impl Os for Live {
     fn bt_unpair(&self, id: String, done: Ping) {
         bt::unpair(id, done);
     }
-    fn bt_connect(&self, name: String, done: Ping) {
-        bt::connect(name, true, done);
+    fn bt_connect(&self, name: String, said: Ping, done: Ping) {
+        bt::connect(name, true, said, done);
     }
-    fn bt_disconnect(&self, name: String, done: Ping) {
-        bt::connect(name, false, done);
+    fn bt_disconnect(&self, name: String, said: Ping, done: Ping) {
+        bt::connect(name, false, said, done);
     }
     fn bt_take_note(&self) -> Option<String> {
         bt::take_note()

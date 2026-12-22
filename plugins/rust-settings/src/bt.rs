@@ -527,8 +527,8 @@ unsafe fn audio_link(name: &str, connect: bool) -> windows::core::Result<u32> {
 }
 
 /// Connects a paired device that is in range, or lets a connected one go (a click on it in Windows' own list does the
-/// same); the note says what came of it.
-pub fn connect(name: String, on: bool, done: impl FnOnce() + Send + 'static) {
+/// same); the note says what came of it (`said` runs once it is there, `done` once the list is read again).
+pub fn connect(name: String, on: bool, said: impl FnOnce() + Send + 'static, done: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         // SAFETY: see `audio_link`.
         let taken = unsafe { audio_link(&name, on) }.unwrap_or(0) > 0;
@@ -538,11 +538,17 @@ pub fn connect(name: String, on: bool, done: impl FnOnce() + Send + 'static) {
             (false, true) => tf!("Отключаю «{}»…", "Disconnecting \"{}\"…", ja: "「{}」を切断しています…", pt: "Desconectando \"{}\"…", zh: "正在断开“{}”…", name),
             (false, false) => tf!("Не удалось отключить «{}»", "Could not disconnect \"{}\"", ja: "「{}」を切断できませんでした", pt: "Não foi possível desconectar \"{}\"", zh: "无法断开“{}”", name),
         };
-        with(|s| s.note = msg);
-        std::thread::sleep(Duration::from_secs(3)); // the link takes a moment: then the list says what it is now
-        refresh(|| {});
-        done();
+        // the link takes a moment: then the list says what it is now
+        report(msg, said, || std::thread::sleep(Duration::from_secs(3)), |done| refresh(done), done);
     });
+}
+
+/// The line first; the list after Windows had a moment, and `done` when that reading is in (not when it has only begun).
+fn report<D: FnOnce()>(msg: String, said: impl FnOnce(), settle: impl FnOnce(), reread: impl FnOnce(D), done: D) {
+    with(|s| s.note = msg);
+    said();
+    settle();
+    reread(done);
 }
 
 /// Removes a paired device.
@@ -575,6 +581,27 @@ mod tests {
         assert!(!names_device("Speakers (Realtek Audio)", "WH-1000XM5"));
         assert!(!names_device("Speakers (Realtek Audio)", ""), "an empty name is in every text");
         assert!(!names_device("Speakers (Realtek Audio)", "  "));
+    }
+
+    #[test]
+    fn connecting_is_said_at_once_and_the_list_is_announced_when_it_is_read() {
+        let order = std::cell::RefCell::new(Vec::new());
+        let step = |s: &'static str| order.borrow_mut().push(s);
+        let done: Box<dyn FnOnce() + '_> = Box::new(|| step("done"));
+        report(
+            "Connecting".into(),
+            || {
+                assert_eq!(state().note, "Connecting", "the line is there when the window is woken");
+                step("said");
+            },
+            || step("settle"),
+            |done: Box<dyn FnOnce() + '_>| {
+                step("reading");
+                done();
+            },
+            done,
+        );
+        assert_eq!(*order.borrow(), ["said", "settle", "reading", "done"]);
     }
 
     #[test]

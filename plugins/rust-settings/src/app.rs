@@ -754,8 +754,8 @@ impl Settings {
                     }
                     Cmd::ExFolder => self.excl_folder(cx),
                     Cmd::ExRemove(rule) => self.excl_remove(&rule, cx),
-                    Cmd::BtConnect(name) => o.bt_connect(name, ping()),
-                    Cmd::BtDisconnect(name) => o.bt_disconnect(name, ping()),
+                    Cmd::BtConnect(name) => o.bt_connect(name, ping(), ping()),
+                    Cmd::BtDisconnect(name) => o.bt_disconnect(name, ping(), ping()),
                     Cmd::NotifyApp(_) | Cmd::Uninstall(_) | Cmd::BtUnpair(_) | Cmd::SecRestore(..) => {}
                 }
             }
