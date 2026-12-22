@@ -635,22 +635,20 @@ pub fn layout(g: &mut Gfx, v: &View, sh: &Shape, thick: f32, bar_len: Option<f32
     // icons get smaller (`.dks`, when the settings let them), then the last buttons go under "+N". The dock is as long as its
     // content, so its limit is the screen. A vertical bar has no "+N" in the design: its buttons shrink evenly and the last
     // ones are left off, as before.
-    // The room is what the design's 1440 px screen gives: its dock holds 14 apps (16 smaller ones), its other bars 9 (11),
-    // because the centre group stays in the middle of the bar, `CLEAR` of the wider of its neighbours, instead of sliding
-    // aside to make room. (A bar with a very long right group would have next to no room that way: it keeps half of what
-    // there is beside the groups, and its buttons do slide aside.) Buttons on the left and a bar as long as its contents
-    // have nothing to keep in the middle: their room is what the other groups leave.
+    // The room is the smaller of two. What the other groups really leave (the centre group slides aside when a neighbour is
+    // wide), and the centre group's share of the design's bar: on its 1440 px screen the dock holds 14 apps (16 smaller
+    // ones) and the other bars 9 (11), whatever stands beside them, so the share is a part of the bar's length (`SHARE`) and
+    // not what is left of it: a load capsule, a long clock or tray icons do not send buttons under "+N" while they fit.
+    // Buttons on the left and a bar as long as its contents have no such share: their room is what the other groups leave.
     let pad = if dock { 8.0 } else { 10.0 };
     let n = v.apps.len();
-    let room = match bar_len {
-        Some(len) => {
-            let beside = len - 2.0 * pad - l1 - l3 - if !vert && v.align_left && l1 > 0.0 { 12.0 } else { 0.0 };
-            if vert || v.align_left || v.fit { beside } else { (len - 2.0 * pad - 2.0 * (l1.max(l3) + CLEAR)).max(beside / 2.0).min(beside) }
-        }
-        // a side dock: its own spacers, and some air; a bottom one: its spacers (18) and 40 px to each side of the screen
-        None if (if vert { v.screen.1 } else { v.screen.0 }) > 0.0 => (if vert { v.screen.1 } else { v.screen.0 }) - 2.0 * pad - l1 - l3 - if vert { 40.0 } else { 18.0 + 80.0 },
+    let along = bar_len.unwrap_or(if vert { v.screen.1 } else { v.screen.0 });
+    let left = match bar_len {
+        Some(len) => len - 2.0 * pad - l1 - l3 - if !vert && v.align_left && l1 > 0.0 { 12.0 } else { 0.0 },
+        None if along > 0.0 => along - 2.0 * pad - l1 - l3 - 40.0, // 40: the dock's own spacers, and some air
         None => f32::INFINITY,
     };
+    let room = if vert || v.align_left || v.fit || along <= 0.0 { left } else { left.min(along * SHARE[usize::from(dock)]) };
     let (mut small, mut hidden) = (false, 0);
     if n > 0 && l2 > room && !vert {
         let head = mid_head(v, dock);
@@ -768,8 +766,10 @@ pub fn behind_more(v: &View, hidden: usize) -> (bool, bool) {
 
 /// The room between the groups of a bar that fits its contents, and how short it may get.
 const FIT_GAP: f32 = 12.0;
-/// How far the centre group keeps from the wider of its neighbours while it stands in the middle of the bar.
-const CLEAR: f32 = 20.0;
+/// The part of a horizontal bar's length (of the screen's width, for the dock) that the centre group may take before its
+/// icons shrink and "+N" comes: [other bars, dock]. From the design's 1440 px screen: 600 px hold Search, Task View, Start
+/// and 9 app buttons (11 small ones) and not one more; 950 px hold the dock's 14 (16).
+const SHARE: [f32; 2] = [600.0 / 1440.0, 950.0 / 1440.0];
 pub const FIT_MIN: f32 = 240.0;
 
 impl Layout {

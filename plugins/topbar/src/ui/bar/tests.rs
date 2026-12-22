@@ -944,3 +944,33 @@ fn on_glass_the_right_group_of_every_horizontal_bar_is_lit_on_its_near_side() {
     }
     assert_eq!(rules(Style::Dock, Side::Bottom, true).0.len(), 1);
 }
+
+/// The design's caps do not depend on what stands in the right group: a load capsule, a battery, tray icons or a long clock
+/// make the centre group slide aside, as it always did, and only buttons that do not fit beside them go further.
+#[test]
+fn a_wide_right_group_does_not_send_buttons_under_plus_n_while_they_fit() {
+    let mut g = com();
+    // (the dock is as long as its contents and has 60 px to spare on that screen beside its 14 apps: a battery fits there,
+    // a load capsule does not, and then its buttons do give way)
+    let wide = |style, n: usize| if style == Style::Dock { View { style, battery: Some((80, false)), ..view(n) } } else { View { style, mon: segs(90, 60), battery: Some((80, false)), unread: 2, time: "03:57:42 PM".into(), ..view(n) } };
+    for (style, fit, small) in [(Style::Classic, 9, 11), (Style::Floating, 9, 11), (Style::Dock, 14, 16)] {
+        for n in 1..=small + 1 {
+            let (plain, l) = (lay_1440(&mut g, &View { style, ..view(n) }), lay_1440(&mut g, &wide(style, n)));
+            assert!(l.bar.x + l.bar.w - group_right_start(&l) > plain.bar.x + plain.bar.w - group_right_start(&plain) + 20.0, "the right group is wider: {style:?}");
+            assert_eq!((l.small, l.hidden), (n > fit, plain.hidden), "{style:?} {n}");
+            let (apps, plus) = apps_of(&l);
+            let end = plus.map_or_else(|| apps.last().map_or(0.0, |a| a.1 + a.2), |p| p.x + p.w);
+            assert!(end <= group_right_start(&l) && l.bar.w <= 1440.0, "clear of the right group, on the screen: {style:?} {n}");
+        }
+    }
+    // and when they do not fit beside it (a 1000 px bar), the bar goes as far as it must
+    let sh = shape(Style::Classic, Side::Bottom, 1);
+    let l = layout(&mut g, &wide(Style::Classic, 8), &sh, sh.thick, Some(1000.0), 0.0);
+    let (apps, plus) = apps_of(&l);
+    assert!(l.small && l.hidden > 0 && plus.is_some_and(|p| p.x + p.w <= group_right_start(&l)) && !apps.is_empty(), "{apps:?} {plus:?}");
+}
+
+/// Where the right group begins: the leftmost of its items (the capsule, the arrow, or the clock).
+fn group_right_start(l: &Layout) -> f32 {
+    l.items.iter().filter(|i| !matches!(i.kind, Kind::App | Kind::More) && i.rect.x > l.rect_of(0).map_or(0.0, |r| r.x)).map(|i| i.rect.x).fold(f32::INFINITY, f32::min)
+}
