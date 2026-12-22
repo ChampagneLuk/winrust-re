@@ -156,6 +156,16 @@ fn approved_value(enabled: bool, filetime: u64) -> [u8; 12] {
     v
 }
 
+/// What the mark of a service switched off here holds: 2 when it started automatically after a delay, else 1.
+fn off_mark(now: Option<&str>) -> u32 {
+    if now == Some("delayed-auto") { 2 } else { 1 }
+}
+
+/// The `sc config start=` word that brings a service back as it was.
+fn start_again(mark: Option<u32>) -> &'static str {
+    if mark == Some(2) { "delayed-auto" } else { "auto" }
+}
+
 /// Err(код Win32) — например 5 (нет прав) для HKLM без администратора.
 pub fn set_enabled(it: &Item, on: bool) -> Result<(), u32> {
     match it.source {
@@ -163,14 +173,16 @@ pub fn set_enabled(it: &Item, on: bool) -> Result<(), u32> {
         SERVICE => {
             // отключённая здесь служба остаётся в списке: иначе её не включить обратно. The mark is written BEFORE the service is
             // switched off: a service off without its mark drops off this page and cannot be turned on again from here.
+            // the mark's value remembers a delayed automatic start (2): turned on again it must not become an immediate one
+            let kind = off_mark(winrust_common::svc::start_mode(&it.name));
+            let start = if on { start_again(winrust_common::reg::get_dword(&format!(r"HKLM\{SVC_OFF}"), &it.name)) } else { "demand" };
             let mark = |on: bool| -> Result<(), u32> {
                 let k = create(HKEY_LOCAL_MACHINE, SVC_OFF).ok_or(5u32)?;
                 let rc = unsafe {
                     let rc = if on {
                         RegDeleteValueW(k, w(&it.name).as_ptr())
                     } else {
-                        let one = 1u32;
-                        RegSetValueExW(k, w(&it.name).as_ptr(), 0, REG_DWORD, &one as *const u32 as *const u8, 4) as u32 as _
+                        RegSetValueExW(k, w(&it.name).as_ptr(), 0, REG_DWORD, &kind as *const u32 as *const u8, 4) as u32 as _
                     };
                     RegCloseKey(k);
                     rc
@@ -180,7 +192,7 @@ pub fn set_enabled(it: &Item, on: bool) -> Result<(), u32> {
             if !on {
                 mark(false)?;
             }
-            let r = cmd_ok("sc.exe", &["config", &it.name, "start=", if on { "auto" } else { "demand" }]);
+            let r = cmd_ok("sc.exe", &["config", &it.name, "start=", start]);
             match (on, r) {
                 (true, Ok(())) => _ = mark(true), // the mark is only a list entry: a failure to remove it leaves the row, harmless
                 (false, Err(_)) => _ = mark(true), // not switched off after all: no mark
@@ -485,6 +497,13 @@ pub fn set_self_autostart(on: bool, exe: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delayed_service_comes_back_delayed() {
+        assert_eq!(start_again(Some(off_mark(Some("delayed-auto")))), "delayed-auto");
+        assert_eq!(start_again(Some(off_mark(Some("auto")))), "auto");
+        assert_eq!(start_again(None), "auto");
+    }
 
     #[test]
     fn reads_the_live_event_log() {
