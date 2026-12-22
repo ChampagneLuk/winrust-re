@@ -228,6 +228,9 @@ fn normal_parent() -> Option<u32> {
 /// A process started by [`spawn_as_user`]: wait for it, or let it go (the handle is closed on drop).
 pub struct Started(*mut c_void);
 
+// SAFETY: a process handle may be used and closed by any thread.
+unsafe impl Send for Started {}
+
 impl Started {
     /// Takes over the process handle `h`.
     pub(crate) fn own(h: *mut c_void) -> Self {
