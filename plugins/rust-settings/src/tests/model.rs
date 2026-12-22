@@ -213,6 +213,20 @@ fn the_clock_is_set_by_hand_only_when_windows_does_not_and_only_to_a_moment_that
 }
 
 #[test]
+fn the_night_light_strength_shows_what_is_on_the_screen() {
+    let strength = |state: &str| {
+        let (s, _) = win(state);
+        let l = s.pg.groups.iter().flat_map(|g| &g.rows).find(|l| l.key == "night-strength").expect("the strength");
+        (l.cur, l.val.clone(), l.sub.clone())
+    };
+    let (cur, val, sub) = strength("display-night-limited");
+    assert_eq!((cur, val.as_str()), (Some(5), "3600 K"), "the slider stands where it was put, the number is the one Windows took");
+    assert!(sub.contains("2500") && sub.contains("3600"), "{sub}");
+    let (cur, val, sub) = strength("appearance-night-light");
+    assert_eq!((cur, val.as_str(), sub.as_str()), (Some(2), "4800 K", ""));
+}
+
+#[test]
 fn an_automatic_time_zone_is_shown_and_not_picked() {
     let zone_is_a_list = |s: &Settings| s.flat_of(|l| matches!(l.row, Row::Cycle(_, _, Op::Opt(Opt::Zone)))).is_some();
     let (mut s, d) = win("time");

@@ -308,10 +308,30 @@ pub fn night_kelvin() -> u32 {
 }
 
 pub fn night_text() -> String {
-    match night_kelvin() {
+    match night_limit().unwrap_or_else(night_kelvin) {
         0 => t!("Выкл.", "Off", ja: "オフ", pt: "Desligado", zh: "关").into(),
         k => format!("{k} K"),
     }
+}
+
+/// The strength the screens really took, when Windows refused the one asked for: `shown_for` and `shown` are what the filter's
+/// helper wrote last. None: the asked one is on (or nothing is known yet).
+#[must_use]
+pub fn limited(asked: u32, shown_for: u32, shown: u32) -> Option<u32> {
+    (asked > 0 && shown_for == asked && shown >= asked + 200).then_some(shown)
+}
+
+pub fn night_limit() -> Option<u32> {
+    let get = |name| sys::dword(HKEY_CURRENT_USER, NIGHT, name).unwrap_or(0);
+    limited(night_kelvin(), get("ShownFor"), get("Shown"))
+}
+
+/// The temperature, to 100 K, of a ramp the display took instead of its own (`base`): read off the blue channel, the one the
+/// filter cuts most.
+#[must_use]
+fn shown_kelvin(base: &Ramp, taken: &Ramp) -> u32 {
+    let blue = f32::from(taken[2][255]) / f32::from(base[2][255].max(1));
+    (19..=65u32).map(|h| h * 100).min_by_key(|&k| ((gains(k)[2] - blue).abs() * 1e5) as u32).unwrap_or(6500)
 }
 
 /// The strength last switched on (kept while the filter is off, so the bar's tile can switch it back on as it was), else the
@@ -520,9 +540,11 @@ pub fn night_helper() {
     let mut calibrations = Calibrations::parse(&file.as_ref().and_then(|f| std::fs::read(f).ok()).unwrap_or_default());
     let mut screens: Vec<(ScreenName, Screen)> = Vec::new();
     let start = std::time::Instant::now();
+    let mut said = (0, 0);
     loop {
         let k = night_kelvin();
         let mut new = false;
+        let mut shown = 0; // the weakest filter any display took
         each_display(|name, dc| {
             let read = || unsafe {
                 let mut r = neutral();
@@ -535,7 +557,14 @@ pub fn night_helper() {
                 screens.len() - 1
             });
             screens[i].1.update(k, start.elapsed(), &base, read, |r| unsafe { SetDeviceGammaRamp(dc, r.as_ptr().cast()) != 0 });
+            shown = screens[i].1.written.as_ref().map_or(shown, |r| shown.max(shown_kelvin(&base, r)));
         });
+        // for the window: what Windows really accepted
+        if k > 0 && shown > 0 && said != (k, shown) {
+            said = (k, shown);
+            sys::set_hkcu_dword(NIGHT, "Shown", shown);
+            sys::set_hkcu_dword(NIGHT, "ShownFor", k);
+        }
         if k == 0 {
             // the calibration is on the screen again: the next start reads it from there
             let _ = file.as_ref().map(std::fs::remove_file);
@@ -587,6 +616,27 @@ mod tests {
         let (full, half) = (ramp(2500)[2][255], ramp_toward(&neutral(), 2500, 0.5)[2][255]);
         assert!(full < half && half < 65535);
         assert_eq!(ramp_toward(&neutral(), 2500, 0.0)[2][255], 65535);
+    }
+
+    #[test]
+    fn a_refused_strength_is_told_as_the_one_windows_took() {
+        // the driver takes nothing warmer than about 3600 K
+        let mut s = Screen::default();
+        let floor = ramp_toward(&neutral(), 3600, 1.0)[2][255];
+        s.update(2500, Duration::ZERO, &neutral(), || None, |r| r[2][255] >= floor);
+        let k = shown_kelvin(&neutral(), &s.written.expect("the warmest one it takes"));
+        assert!((3500..=3800).contains(&k), "{k}");
+        // taken as asked: the same number (and on a calibrated display too)
+        let mut own = neutral();
+        own[2][255] = 60000;
+        for step in &NIGHT_STEPS[1..] {
+            assert_eq!(shown_kelvin(&neutral(), &ramp_toward(&neutral(), *step, 1.0)), *step);
+            assert_eq!(shown_kelvin(&own, &ramp_toward(&own, *step, 1.0)), *step);
+        }
+        assert_eq!(limited(2500, 2500, k), Some(k));
+        assert_eq!(limited(2500, 2500, 2500), None, "taken as asked");
+        assert_eq!(limited(2500, 3600, 3600), None, "written for another strength");
+        assert_eq!(limited(0, 0, 0), None);
     }
 
     #[test]

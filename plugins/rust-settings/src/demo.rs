@@ -26,7 +26,7 @@ use windows_sys::core::GUID;
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 112] = [
+pub const STATES: [&str; 113] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -37,7 +37,7 @@ pub const STATES: [&str; 112] = [
     "menu", "menu-saved", "menu-search", "menu-loading", "menu-empty", "about-update",
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
-    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto",
+    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto", "display-night-limited",
 ];
 
 /// The mockup's Security page: everything on, five detections of eight shown, two of them in quarantine.
@@ -78,6 +78,7 @@ struct State {
     topo: Topo,
     hdr: Vec<Option<bool>>,
     night: u32,
+    night_limit: Option<u32>,
     out: Vec<(String, String)>,
     inp: Vec<(String, String)>,
     out_def: usize,
@@ -331,6 +332,7 @@ impl Demo {
             topo: Topo::Extend,
             hdr: vec![None, Some(true)],
             night: 0,
+            night_limit: None,
             out: vec![dev("spk", "Speakers \u{b7} Realtek Audio"), dev("bt", "WH-1000XM5 \u{b7} Bluetooth"), dev("hdmi", "DELL U2723QE \u{b7} HDMI")],
             inp: vec![dev("mic", "Microphone Array \u{b7} Realtek"), dev("btmic", "WH-1000XM5 \u{b7} Bluetooth")],
             out_def: 0,
@@ -534,6 +536,8 @@ impl Demo {
                 s.wu_extra.restart = true;
             }
             "appearance-night-light" => s.night = 4800,
+            // the maximum asked for, on a Windows that takes no ramp that warm
+            "display-night-limited" => (s.night, s.night_limit) = (2500, Some(3600)),
             "display-single" => {
                 s.mons.truncate(1);
                 s.names.truncate(1);
@@ -724,6 +728,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         }
         "security-restoring" | "security-restored" => s.reveal = Some("lg:t1".into()),
         "security-log-loading" => s.reveal = Some("lg:l".into()),
+        "display-night-limited" => s.reveal = Some("night-strength".into()),
         "security-log-empty" => s.reveal = Some("lg:0".into()),
         "security-log-error" => s.reveal = Some("lg:e".into()),
         "privacy-location" => crate::more::set_pv_tab(Cap::Loc),

@@ -506,8 +506,11 @@ impl Os for Demo {
     fn night_kelvin(&self) -> u32 {
         self.with(|s| s.night)
     }
+    fn night_limit(&self) -> Option<u32> {
+        self.with(|s| s.night_limit)
+    }
     fn night_text(&self) -> String {
-        match self.night_kelvin() {
+        match self.night_limit().unwrap_or_else(|| self.night_kelvin()) {
             0 => "Off".into(),
             k => format!("{k} K"),
         }

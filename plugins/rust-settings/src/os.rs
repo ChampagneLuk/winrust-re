@@ -215,6 +215,8 @@ pub trait Os {
     // ---- personalization, about
     fn night_kelvin(&self) -> u32;
     fn night_text(&self) -> String;
+    /// The strength on the screens when Windows refused the one asked for.
+    fn night_limit(&self) -> Option<u32>;
     fn night_set(&self, k: u32);
     fn reg_dword(&self, key: &str, name: &str) -> Option<u32>;
     fn reg_set_dword(&self, key: &str, name: &str, v: u32) -> bool;
@@ -694,6 +696,9 @@ impl Os for Live {
     }
     fn night_text(&self) -> String {
         ext::night_text()
+    }
+    fn night_limit(&self) -> Option<u32> {
+        ext::night_limit()
     }
     fn night_set(&self, k: u32) {
         ext::set_night(k);
