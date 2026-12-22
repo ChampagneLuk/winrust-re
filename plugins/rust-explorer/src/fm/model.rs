@@ -20,7 +20,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, Opts, Place, Places, Scope},
+    backend::{Backend, BinItem, Clock, Do, Facts, Flag, Found, JobView, NewType, Opts, Place, Places, Scope},
     look::{self, IconKind},
     text,
     thumbcache::Lru,
@@ -267,6 +267,8 @@ pub struct Fm {
     /// The chip the user picked over the results (None: none yet), and the one the results on screen are of.
     pub scope: Option<Scope>,
     pub looked: Option<Scope>,
+    /// The registered file types of "New" (read by a worker when the window came up).
+    pub new_types: Vec<NewType>,
     pub clock: Clock,
     pub era: u32,
     // fields
@@ -388,6 +390,7 @@ impl Fm {
             search_wait: false,
             scope: None,
             looked: None,
+            new_types: Vec::new(),
             clock: Clock { now: 0, off: 0 },
             era: 0,
             addr: TextField::new(),

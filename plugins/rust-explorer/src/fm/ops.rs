@@ -19,6 +19,7 @@ use super::{
 pub const F_VIEW_LIST: usize = 1;
 pub const F_VIEW_ICONS: usize = 2;
 pub const F_PASTE_LINK: usize = 38;
+pub const F_NEW_TYPE: usize = 100; // 100..124: the registered types of "New"
 pub const F_SIZE: usize = 50; // 50..54: small, medium, large and extra large icons (`zoom::SCALE`)
 pub const F_SORT: usize = 10; // 10..14: name, date, type, size
 pub const F_ASC: usize = 20;
@@ -167,11 +168,33 @@ impl Fm {
         if self.in_zip() || self.virtual_dir() {
             return;
         }
+        self.leave_search();
+        let Some(name) = self.be.new_entry(&self.dir, folder) else { return };
+        self.name_new(name, cx);
+    }
+
+    /// A new file of the registered type number `i`.
+    fn new_typed(&mut self, i: usize, cx: &mut Cx) {
+        if self.in_zip() || self.virtual_dir() {
+            return;
+        }
+        let Some(t) = self.new_types.get(i).cloned() else { return };
+        self.leave_search();
+        match self.be.new_typed(&self.dir, &t) {
+            Ok(name) => self.name_new(name, cx),
+            Err(e) => cx.toast(e, None),
+        }
+    }
+
+    fn leave_search(&mut self) {
         if self.searching() {
             self.query = None;
             self.srch.set_text("");
         }
-        let Some(name) = self.be.new_entry(&self.dir, folder) else { return };
+    }
+
+    /// The folder is listed again with the new item `name` picked and its name open for editing.
+    fn name_new(&mut self, name: String, cx: &mut Cx) {
         let d = self.dir.clone();
         self.load(d, false, true, cx);
         self.select_names(std::slice::from_ref(&name));
@@ -455,10 +478,15 @@ impl Fm {
         if !pc && !bin {
             v.push(MenuItem::new(if self.group { t!("Не группировать", "Ungroup", ja: "グループ化を解除", pt: "Desagrupar", zh: "取消分组") } else { t!("Группировать по дате", "Group by date", ja: "日付でグループ化", pt: "Agrupar por data", zh: "按日期分组") }).icon(ic::GROUP).value(F_GROUP));
             v.push(MenuItem::sep());
-            v.push(MenuItem::new(t!("Создать", "New", ja: "新規作成", pt: "Novo", zh: "新建")).icon(ic::NEW).disabled(self.in_zip() || self.searching()).submenu(vec![
+            let mut new = vec![
                 MenuItem::new(t!("Папку", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹")).value(F_NEW_FOLDER),
                 MenuItem::new(t!("Текстовый документ", "Text document", ja: "テキスト ドキュメント", pt: "Documento de texto", zh: "文本文档")).value(F_NEW_TEXT),
-            ]));
+            ];
+            if !self.new_types.is_empty() {
+                new.push(MenuItem::sep());
+                new.extend(self.new_types.iter().enumerate().map(|(i, t)| MenuItem::new(&t.name).value(F_NEW_TYPE + i)));
+            }
+            v.push(MenuItem::new(t!("Создать", "New", ja: "新規作成", pt: "Novo", zh: "新建")).icon(ic::NEW).disabled(self.in_zip() || self.searching()).submenu(new));
             v.push(MenuItem::new(t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴")).icon(ic::PASTE).kbd("Ctrl+V").disabled(self.in_zip() || self.searching() || !self.be.can_paste()).value(F_PASTE));
             v.push(MenuItem::new(t!("Вставить ярлык", "Paste shortcut", ja: "ショートカットの貼り付け", pt: "Colar atalho", zh: "粘贴快捷方式")).disabled(self.in_zip() || self.searching() || self.clip.is_empty()).value(F_PASTE_LINK));
         } else {
@@ -496,6 +524,7 @@ impl Fm {
             F_GROUP => self.set_group(!self.group, cx),
             F_NEW_FOLDER => self.new_entry(true, cx),
             F_NEW_TEXT => self.new_entry(false, cx),
+            c if (F_NEW_TYPE..F_NEW_TYPE + super::newtypes::MAX).contains(&c) => self.new_typed(c - F_NEW_TYPE, cx),
             F_PASTE => self.paste(),
             F_PASTE_LINK => self.be.run(self.hwnd, Do::Shortcuts { dir: self.dir.clone(), of: Vec::new() }),
             F_REFRESH => self.reload(cx),

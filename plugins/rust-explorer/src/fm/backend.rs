@@ -11,6 +11,7 @@ use super::look::{DriveKind, IconKind};
 use crate::Row;
 
 pub use crate::recycle::{BinDone, BinOp, Item as BinItem};
+pub use super::newtypes::NewType;
 pub use crate::search::Scope;
 
 /// How a listing is made.
@@ -216,6 +217,10 @@ pub trait Backend: Send + Sync {
     fn set_setting(&self, _name: &str, _value: &str) {}
     /// Makes "New folder" / "New text document.txt" in `dir`; the name it got.
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String>;
+    /// Makes a new file of a registered type in `dir`; the name it got.
+    fn new_typed(&self, dir: &Path, t: &NewType) -> Result<String, String> {
+        super::newtypes::make(dir, t)
+    }
     fn rename(&self, dir: &Path, old: &str, new: &str) -> Result<(), String>;
     /// `paths` as files on disk: things inside an archive are taken out of it first.
     fn real_paths(&self, paths: &[PathBuf]) -> Result<Vec<PathBuf>, String>;

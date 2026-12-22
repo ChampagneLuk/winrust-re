@@ -11,7 +11,7 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, Opts, Places, Scope},
+    backend::{Backend, BinDone, BinItem, BinOp, Clock, Do, Facts, Flag, Found, JobView, NewType, Opts, Places, Scope},
     bin::{F_BIN_EMPTY, F_BIN_RESTORE_ALL, I_BIN_RESTORE, sort_bin},
     demo::{Fake, build},
     live::{MSG_BIN_DONE, MSG_CLIPCUE, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_PLACES, MSG_RELOAD, MSG_TAB_HOP, MSG_TICK},
@@ -770,6 +770,9 @@ impl Backend for Barred {
     fn new_entry(&self, d: &std::path::Path, f: bool) -> Option<String> {
         self.0.new_entry(d, f)
     }
+    fn new_typed(&self, d: &std::path::Path, t: &NewType) -> Result<String, String> {
+        self.0.new_typed(d, t)
+    }
     fn rename(&self, d: &std::path::Path, a: &str, b: &str) -> Result<(), String> {
         self.0.rename(d, a, b)
     }
@@ -1183,6 +1186,22 @@ fn a_chip_over_the_results_says_where_to_look_and_is_remembered() {
     let mut fm = Fm::new(t.fake.clone(), PathBuf::from(r"C:\"));
     fm.flags_from_backend();
     assert_eq!(fm.scope, Some(Scope::Pc));
+}
+
+#[test]
+fn the_new_menu_makes_a_registered_type_and_opens_its_name() {
+    let mut t = T::new("folder");
+    t.fm.new_types = vec![NewType { ext: ".docx".into(), name: "Word document".into(), make: super::newtypes::Make::Empty }];
+    let mut cx = Cx::default();
+    t.fm.folder_menu(Rect::new(0.0, 0.0, 0.0, 0.0), &mut cx);
+    t.settle(std::mem::take(&mut cx));
+    assert!(format!("{:?}", t.menu.as_ref().unwrap().1).contains("Word document"));
+    t.calls();
+    t.fm.folder_command(F_NEW_TYPE, &mut cx);
+    assert_eq!(t.calls(), ["new_typed New Word document.docx"]);
+    assert_eq!(t.one().as_deref(), Some("New Word document.docx"));
+    let ren = t.fm.ren.as_ref().expect("its name is open");
+    assert_eq!(&ren.field.text[..ren.field.caret], "New Word document", "selected without the extension");
 }
 
 #[test]

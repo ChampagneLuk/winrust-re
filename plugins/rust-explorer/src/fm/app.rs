@@ -18,8 +18,8 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{BinDone, BinItem, Do, Found},
-    live::{MSG_BIN_DONE, MSG_BIN_ITEMS, MSG_DONE, MSG_FOUND, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
+    backend::{BinDone, BinItem, Do, Found, NewType},
+    live::{MSG_BIN_DONE, MSG_BIN_ITEMS, MSG_DONE, MSG_FOUND, MSG_NEWTYPES, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
@@ -870,6 +870,8 @@ impl App for Fm {
                 let (seq, items) = unsafe { *Box::from_raw(wp as *mut (u32, Vec<BinItem>)) };
                 self.bin_loaded(seq, items, cx);
             }
+            // SAFETY: `wp` is the `Box<Vec<NewType>>` the reading's worker posted for this window, taken back exactly once.
+            MSG_NEWTYPES => self.new_types = unsafe { *Box::from_raw(wp as *mut Vec<NewType>) },
             MSG_TICK => self.job = self.be.job(),
             MSG_RELOAD | MSG_DONE => {
                 self.job = self.be.job();

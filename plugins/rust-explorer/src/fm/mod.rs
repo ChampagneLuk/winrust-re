@@ -16,6 +16,7 @@ pub mod draw;
 pub mod live;
 pub mod look;
 pub mod model;
+pub mod newtypes;
 pub mod ops;
 pub mod text;
 pub mod thumbcache;

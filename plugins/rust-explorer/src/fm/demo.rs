@@ -12,7 +12,7 @@ use std::{
 use winrust_ui::core::App;
 
 use super::{
-    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobView, Opts, Place, Places, Scope},
+    backend::{Backend, BinItem, Clock, DriveInfo, Do, Facts, Flag, Found, JobView, NewType, Opts, Place, Places, Scope},
     look::{DriveKind, IconKind, Special},
     model::{Fm, Hook, Ren, View, bin_dir, pc_dir},
     text,
@@ -311,6 +311,13 @@ impl Backend for Fake {
 
     fn set_setting(&self, name: &str, value: &str) {
         self.settings.lock().unwrap().insert(name.to_string(), value.to_string());
+    }
+
+    fn new_typed(&self, dir: &Path, t: &NewType) -> Result<String, String> {
+        let name = format!("New {}{}", t.name, t.ext);
+        self.fs.lock().unwrap().get_mut(dir).ok_or("no such folder")?.push(file_row(&name, "2026-11-26 17:30", 0));
+        self.note(format!("new_typed {name}"));
+        Ok(name)
     }
 
     fn new_entry(&self, dir: &Path, folder: bool) -> Option<String> {

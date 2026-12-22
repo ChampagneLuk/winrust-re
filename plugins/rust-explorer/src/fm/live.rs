@@ -59,6 +59,8 @@ pub const MSG_CLIPCUE: u32 = WM_APP + 27;
 pub const MSG_FOUND: u32 = WM_APP + 28;
 /// The Recycle Bin has been read: `wp` is a `Box<(u32, Vec<BinItem>)>`, the number of the asking and the items.
 pub const MSG_BIN_ITEMS: u32 = WM_APP + 29;
+/// The registered file types of "New" have been read: `wp` is a `Box<Vec<NewType>>`.
+pub const MSG_NEWTYPES: u32 = WM_APP + 30;
 /// WM_CLIPBOARDUPDATE, which `AddClipboardFormatListener` makes the window get.
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 /// Posted to wake the subclass so that it runs what was queued.
@@ -464,6 +466,13 @@ pub fn run(owner: isize, d: Do) {
         Do::Start => {
             attach(owner);
             crate::pins::import_explorer_once();
+            std::thread::spawn(move || {
+                // SAFETY: COM for this thread: the shell is asked what it calls the types.
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+                }
+                post_boxed(owner, MSG_NEWTYPES, super::newtypes::scan());
+            });
             post(owner, MSG_REGISTER);
         }
         Do::Register => crate::shellwin::register(owner),
