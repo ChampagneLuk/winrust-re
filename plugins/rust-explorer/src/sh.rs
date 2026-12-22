@@ -253,6 +253,14 @@ pub(crate) fn ui<T: Interface>(h: HWND, paths: &[PathBuf]) -> Result<T> {
     }
 }
 
+/// Windows' one Properties window for several files and folders (their count and size together).
+pub fn properties_of(h: *mut c_void, paths: &[PathBuf]) {
+    if let Ok(data) = ui::<IDataObject>(HWND(h), paths) {
+        // SAFETY: a data object of the shell's own for these items.
+        let _ = unsafe { SHMultiFileProperties(&data, 0) };
+    }
+}
+
 /// The name Windows shows for its own "Send to > Compressed (zipped) folder": the stem of the .ZFSendToTarget file in SendTo.
 pub(crate) fn system_zip_name() -> Option<String> {
     let dir = PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\SendTo");

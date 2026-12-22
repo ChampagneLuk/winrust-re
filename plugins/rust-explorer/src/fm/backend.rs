@@ -127,6 +127,8 @@ pub enum Do {
     /// Shift+Del, after the window's question was answered: deleted for good, past the Recycle Bin.
     Purge { paths: Vec<PathBuf>, dir: PathBuf },
     Props(PathBuf),
+    /// Windows' one Properties window for several items.
+    PropsOf(Vec<PathBuf>),
     /// Ctrl+Z / Ctrl+Y: the last file operation of this program is undone, or done again (`crate::undo`). The window is told what came
     /// of it (`MSG_SAY`) and lists the folder again.
     Undo,

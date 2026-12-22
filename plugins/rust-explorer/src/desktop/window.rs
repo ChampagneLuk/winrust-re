@@ -117,12 +117,12 @@ pub(crate) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], key: bool) {
     if one { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名"))); }
     if let [p] = paths && p.is_dir() { extra.push((MENU_PIN, if pins::pins().contains(p) { t!("Открепить от быстрого доступа", "Unpin from Quick access", ja: "クイック アクセスからピン留めを解除", pt: "Desafixar do Acesso rápido", zh: "从快速访问取消固定") } else { t!("Закрепить в быстром доступе", "Pin to Quick access", ja: "クイック アクセスにピン留め", pt: "Fixar no Acesso rápido", zh: "固定到快速访问") })); }
     if !in_zip() { extra.push((MENU_DELETE, t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除"))); }
-    if one { extra.push((MENU_PROPS, t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性"))); }
+    extra.push((MENU_PROPS, t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")));
     match sh::own_menu(h, &extra) {
         Some(MENU_OPEN) => unsafe { activate(h, paths[0].clone(), paths[0].is_dir()) },
         Some(MENU_RUNAS) => run_as(h, &paths[0]),
         Some(MENU_COPY_PATH) => shellmenu::copy_paths_text(h, paths),
-        Some(MENU_PROPS) => properties(&paths[0]),
+        Some(MENU_PROPS) => if one { properties(&paths[0]) } else { sh::properties_of(h, paths) },
         Some(MENU_DELETE) => { let _ = undo::recycle(h, paths); reload(h); }
         Some(MENU_PIN) => { if let Err(e) = pins::toggle_pin(&paths[0]) { warn(h, &e); } }
         Some(MENU_RENAME) => rename_row(&paths[0]),

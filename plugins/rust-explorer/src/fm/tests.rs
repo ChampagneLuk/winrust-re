@@ -1126,6 +1126,18 @@ fn a_command_in_the_address_box_runs_in_the_folder_shown() {
 }
 
 #[test]
+fn properties_of_several_items_is_one_window_for_all_of_them() {
+    let mut t = T::new("folder");
+    t.fm.select_names(&["config.toml".to_string(), "Projects".to_string()]);
+    t.calls();
+    assert!(t.alt(VK_RETURN));
+    assert_eq!(t.calls(), [r#"PropsOf(["C:\\Projects", "C:\\config.toml"])"#]);
+    t.select("Projects");
+    t.alt(VK_RETURN);
+    assert_eq!(t.calls(), [r#"Props("C:\\Projects")"#]);
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];

@@ -184,6 +184,9 @@ impl Fm {
         if self.at_bin() {
             return;
         }
+        if self.list.sel.len() > 1 && !self.virtual_dir() {
+            return self.be.run(self.hwnd, Do::PropsOf(self.sel_paths()));
+        }
         if !self.at_pc() || self.current().is_some() {
             self.be.run(self.hwnd, Do::Props(p));
         }
@@ -343,7 +346,7 @@ impl Fm {
             v.push(MenuItem::sep());
             v.push(MenuItem::new(t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除")).icon(ic::DEL).kbd("Del").danger().value(I_DELETE));
             v.push(MenuItem::sep());
-            v.push(MenuItem::new(t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")).icon(ic::PROPS).kbd("Alt+Enter").disabled(one.is_none()).value(I_PROPS));
+            v.push(MenuItem::new(t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性")).icon(ic::PROPS).kbd("Alt+Enter").value(I_PROPS));
         }
         let _ = all_dirs;
         v

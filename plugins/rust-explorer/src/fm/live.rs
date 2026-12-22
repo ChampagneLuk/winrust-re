@@ -372,6 +372,7 @@ pub fn run(owner: isize, d: Do) {
             post(owner, MSG_RELOAD);
         }),
         Do::Props(p) => crate::properties(&p),
+        Do::PropsOf(paths) => defer(move || crate::sh::properties_of(hw(owner), &paths)),
         Do::Undo => defer(move || undo_redo(owner, true)),
         Do::Redo => defer(move || undo_redo(owner, false)),
         Do::ItemMenu { dir, paths, at } => defer(move || {
