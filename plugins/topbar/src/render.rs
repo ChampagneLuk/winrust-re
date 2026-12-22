@@ -406,7 +406,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         hibernate: args.iter().any(|a| a == "hibernate"),
         start: !args.iter().any(|a| a == "nostart"),
         clock: !args.iter().any(|a| a == "noclock"),
-        tray_dot: args.iter().any(|a| a == "traydot").then(|| vec![true]).unwrap_or_default(),
+        tray_dot: vec![args.iter().any(|a| a == "traydot")],
         chevron_dot: args.iter().any(|a| a == "traydot"),
         app_gap: 0.0,
         tray_px: 18.0,
