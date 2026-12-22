@@ -5,7 +5,7 @@ use crate::sys;
 use std::{
     fs,
     os::windows::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     ptr::null_mut,
     sync::Mutex,
@@ -288,8 +288,35 @@ pub fn parse_profile(text: &str) -> Option<(Id, Vec<String>, Vec<String>)> {
     Some((id, svcs, runs))
 }
 
+fn profile_text(id: Id, svcs: &[&str], runs: &[String]) -> String {
+    let mut text = format!("{}\n", id.key());
+    for s in svcs {
+        text += &format!("svc|{s}\n");
+    }
+    for r in runs {
+        text += &format!("run|{r}\n");
+    }
+    text
+}
+
+/// profile.txt lies in ProgramData, where anybody can make it, and what it names we start as administrator: only one an
+/// administrator wrote counts (`winrust_common::trust`).
+fn read_profile(f: &Path) -> Option<(Id, Vec<String>, Vec<String>)> {
+    winrust_common::trust::read(f).ok().and_then(|t| parse_profile(&t))
+}
+
+/// Writes it; true when a file somebody else had put there was removed first (writing into it would leave it theirs).
+fn write_profile(f: &Path, text: &str) -> Result<bool, String> {
+    let planted = winrust_common::trust::read(f).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    if planted {
+        fs::remove_file(f).map_err(|e| format!("{}: {e}", f.display()))?;
+    }
+    fs::create_dir_all(f.parent().unwrap()).and_then(|_| winrust_common::trust::write(f, text)).map_err(|e| format!("{}: {e}", f.display()))?;
+    Ok(planted)
+}
+
 fn active_profile() -> Option<Id> {
-    fs::read_to_string(profile_file()).ok().and_then(|t| parse_profile(&t)).map(|p| p.0)
+    read_profile(&profile_file()).map(|p| p.0)
 }
 
 /// Все процессы: (PID, имя в нижнем регистре, путь к exe).
@@ -305,41 +332,49 @@ fn profile_on(id: Id, donors: &[u32]) -> Result<String, String> {
         profile_off(donors)?;
     }
     let (svcs, procs) = if id == Id::Game { (GAME_SVCS, GAME_PROCS) } else { (WORK_SVCS, WORK_PROCS) };
-    let mut text = format!("{}\n", id.key());
     let running: Vec<String> = sys::services().into_iter().filter(|s| s.running).map(|s| s.name).collect();
-    let mut stopped = 0;
-    for s in svcs {
-        if running.iter().any(|r| r.eq_ignore_ascii_case(s)) && sys::service_ctl(s, false).is_ok() {
-            text += &format!("svc|{s}\n");
-            stopped += 1;
+    let svcs: Vec<&str> = svcs.iter().copied().filter(|s| running.iter().any(|r| r.eq_ignore_ascii_case(s))).collect();
+    // (pid, the command that starts it again)
+    let targets: Vec<(u32, Option<String>)> = processes()
+        .into_iter()
+        .filter_map(|(pid, name, exe)| {
+            let (_, again) = procs.iter().find(|p| p.0 == name)?;
+            let cmd = again.zip(exe).map(|(args, exe)| if args.is_empty() { format!("\"{exe}\"") } else { format!("\"{exe}\" {args}") });
+            Some((pid, cmd))
+        })
+        .collect();
+    let add = |runs: &mut Vec<String>, cmd: &String| {
+        if !runs.contains(cmd) {
+            runs.push(cmd.clone());
         }
-    }
-    let mut closed = 0;
+    };
+    // the undo file comes before the changes: not written (or we are cut off), nothing has gone without a trace
     let mut runs: Vec<String> = vec![];
-    for (pid, name, exe) in processes() {
-        let Some((_, again)) = procs.iter().find(|p| p.0 == name) else { continue };
-        if !sys::kill(pid) {
-            continue;
-        }
-        closed += 1;
-        if let (Some(args), Some(exe)) = (again, exe) {
-            let cmd = if args.is_empty() { format!("\"{exe}\"") } else { format!("\"{exe}\" {args}") };
-            if !runs.contains(&cmd) {
-                runs.push(cmd);
+    targets.iter().filter_map(|t| t.1.as_ref()).for_each(|c| add(&mut runs, c));
+    let file = profile_file();
+    let planted = write_profile(&file, &profile_text(id, &svcs, &runs))?;
+    let stopped: Vec<&str> = svcs.into_iter().filter(|s| sys::service_ctl(s, false).is_ok()).collect();
+    let mut closed = 0;
+    runs.clear();
+    for (pid, cmd) in &targets {
+        if sys::kill(*pid) {
+            closed += 1;
+            if let Some(c) = cmd {
+                add(&mut runs, c);
             }
         }
     }
-    for r in &runs {
-        text += &format!("run|{r}\n");
+    write_profile(&file, &profile_text(id, &stopped, &runs))?;
+    let stopped = stopped.len();
+    let mut msg = tf!("остановлено служб: {stopped}, закрыто процессов: {closed}", "{stopped} services stopped, {closed} processes closed", ja: "{stopped} 個のサービスを停止、{closed} 個のプロセスを終了しました", pt: "{stopped} serviços parados, {closed} processos fechados", zh: "已停止 {stopped} 个服务，关闭 {closed} 个进程");
+    if planted {
+        msg += t!(". Чужой profile.txt удалён: его записал не администратор", ". A profile.txt that no administrator wrote was removed", ja: "。管理者が書いたものではない profile.txt を削除しました", pt: ". Um profile.txt não gravado por um administrador foi removido", zh: "。已删除并非管理员写入的 profile.txt");
     }
-    let f = profile_file();
-    fs::create_dir_all(f.parent().unwrap()).and_then(|_| fs::write(&f, text)).map_err(|e| e.to_string())?;
-    Ok(tf!("остановлено служб: {stopped}, закрыто процессов: {closed}", "{stopped} services stopped, {closed} processes closed", ja: "{stopped} 個のサービスを停止、{closed} 個のプロセスを終了しました", pt: "{stopped} serviços parados, {closed} processos fechados", zh: "已停止 {stopped} 个服务，关闭 {closed} 个进程"))
+    Ok(msg)
 }
-
 fn profile_off(donors: &[u32]) -> Result<String, String> {
     let f = profile_file();
-    let Some((_, svcs, runs)) = fs::read_to_string(&f).ok().and_then(|t| parse_profile(&t)) else {
+    let Some((_, svcs, runs)) = read_profile(&f) else {
         return Ok(t!("профиль не был включён", "no profile was on", ja: "オンのプロファイルはありませんでした", pt: "nenhum perfil estava ligado", zh: "当时没有启用任何配置").into());
     };
     let started = svcs.iter().filter(|s| sys::service_ctl(s, true).is_ok()).count();
@@ -428,6 +463,21 @@ mod tests {
         assert_eq!(runs, ["\"C:\\Users\\a\\OneDrive.exe\" /background"]);
         assert_eq!(parse_profile("junk\n"), None);
         assert_eq!(parse_profile(""), None);
+    }
+
+    #[test]
+    fn a_profile_somebody_else_wrote_is_not_acted_on() {
+        let dir = std::env::temp_dir().join(format!("winrust-profile-{}", std::process::id()));
+        let f = dir.join("profile.txt");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&f, profile_text(Id::Work, &["BITS"], &["\"a.exe\"".into()])).unwrap();
+        // everyone may change it, as a file a standard user made (only this temp file)
+        assert!(Command::new("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());
+        assert_eq!(read_profile(&f), None);
+        assert_eq!(write_profile(&f, "game\n"), Ok(true), "the planted file goes, a new one takes its place");
+        assert!(fs::read_to_string(&f).unwrap() == "game\n");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

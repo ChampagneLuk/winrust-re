@@ -27,6 +27,7 @@ pub(crate) fn tm_install() -> Result<(), String> {
         put(&d.join("Task manager.exe"), &dst)?;
         put(&d.join("rs-du.exe"), &tm_dir().join("rs-du.exe"))?;
         put(&d.join("debloat.exe"), &tm_dir().join("debloat.exe"))?; // the Speed page's optional groups (updaters, Defender, NTFS, hosts)
+        soft("debloat --repair", debloat_repair());
         // the search (and the bar's Start panel) lists Start Menu shortcuts only, so without one the task manager is invisible to them
         soft(t!("ярлык в меню Пуск не создан, поиск не увидит диспетчер", "Start menu shortcut was not created, search will not find the task manager", ja: "スタート メニューのショートカットを作成できませんでした。検索でタスク マネージャーが見つかりません", pt: "O atalho do menu Iniciar não foi criado; a pesquisa não encontrará o gerenciador de tarefas", zh: "开始菜单快捷方式未创建，搜索将找不到任务管理器"), shortcut(&start_lnk("Task manager"), &dst, ""));
         // elevated start without a UAC prompt (the exe re-launches itself through this task), so it can end protected processes

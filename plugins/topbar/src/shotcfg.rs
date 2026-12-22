@@ -1,5 +1,7 @@
 //! The screenshot settings (`%ProgramData%\WinRust\shot.txt`, `key = value` lines, `#` comments), the file name template, the
-//! capture hotkey and the upload's command line. No window, no file and no network here, so all of it is tested on the host.
+//! capture hotkey and the upload's command line. No window and no network here, so all of it is tested on the host. The one
+//! look at the file is who could have written it: `shot.txt` is in ProgramData, where any user can make it, and the bar that
+//! sends screenshots where it says often runs elevated.
 //! After upstream's `shotcfg.rs` (17d4895a), with the switches of the page kept in the same file.
 
 /// What the file says. The panel writes the first group; the upload's address and fields are typed into the file by the user.
@@ -70,7 +72,23 @@ pub(crate) const QUALITIES: [u32; 6] = [60, 75, 85, 90, 95, 100];
 /// The keys the panel writes: a reset takes them out of the file (the upload's address and fields stay, switched off).
 pub(crate) const PANEL_KEYS: [&str; 9] = ["key", "always", "clipboard", "file", "folder", "name", "format", "quality", "upload"];
 
+/// The settings `text` says. While the machine's `shot.txt` is one somebody else could have written, nothing of it is acted on.
 pub(crate) fn parse(text: &str) -> Cfg {
+    let planted = settings_file().is_some_and(|f| winrust_common::trust::read(&f).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied));
+    if planted { distrusted(fields(text)) } else { fields(text) }
+}
+
+fn settings_file() -> Option<std::path::PathBuf> {
+    winrust_common::data_file("shot.txt")
+}
+
+/// What is left of a file that is not to be trusted: the defaults (its folder could be one its author reads), and the switch
+/// and the address, so that the upload it asks for is tried and refused aloud.
+fn distrusted(c: Cfg) -> Cfg {
+    Cfg { upload: c.upload, url: c.url, ..Cfg::default() }
+}
+
+fn fields(text: &str) -> Cfg {
     let mut c = Cfg::default();
     let on = |v: &str| v == "1";
     for line in text.lines().map(|l| l.trim_start_matches('\u{feff}').trim()).filter(|l| !l.starts_with('#')) {
@@ -277,6 +295,26 @@ fn base64(data: &[u8]) -> String {
 /// it may make curl read a local file or speak anything but HTTP(S): values go through `--form-string`, the picture through
 /// standard input, and the arguments are a list, never a command line for a shell.
 pub(crate) fn upload(c: &Cfg, name: &str, mime: &str, picture: &[u8]) -> Result<(Vec<String>, Vec<u8>), &'static str> {
+    let made = command(c, name, mime, picture)?;
+    vouched(c, settings_file().and_then(|f| winrust_common::trust::read(&f).ok()))?;
+    Ok(made)
+}
+
+/// Sent only as a file that nobody below the bar could have written says, read here again.
+fn vouched(c: &Cfg, file: Option<String>) -> Result<(), &'static str> {
+    if file.is_some_and(|text| fields(&text) == *c) {
+        return Ok(());
+    }
+    Err(winrust_common::t!(
+        "не отправлено: этот файл мог записать не администратор. Проверьте адрес в нём, удалите файл и настройте заново",
+        "not sent: someone other than an administrator could have written this file. Check the address in it, delete the file and set it up again",
+        ja: "送信しませんでした: このファイルは管理者以外が書き込んだ可能性があります。中のアドレスを確認し、ファイルを削除して設定し直してください",
+        pt: "não enviado: alguém que não é administrador pode ter gravado este arquivo. Confira o endereço nele, exclua o arquivo e configure de novo",
+        zh: "未发送：此文件可能由非管理员写入。请检查其中的地址，删除该文件后重新设置",
+    ))
+}
+
+fn command(c: &Cfg, name: &str, mime: &str, picture: &[u8]) -> Result<(Vec<String>, Vec<u8>), &'static str> {
     if !c.upload {
         return Err("off");
     }
@@ -471,7 +509,7 @@ pub(crate) fn link_of(body: &str, link: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{*, fields as parse}; // the text alone, whatever this machine's shot.txt is
 
     const T: [u16; 6] = [2026, 12, 17, 15, 51, 0];
 
@@ -556,20 +594,20 @@ mod tests {
     #[test]
     fn nothing_is_sent_until_the_switch_is_on_and_an_address_is_typed() {
         let off = parse("url = https://x.test/u");
-        assert_eq!(upload(&off, "a.png", "image/png", b"PNG"), Err("off"), "an address alone sends nothing");
-        assert_eq!(upload(&Cfg::default(), "a.png", "image/png", b"PNG"), Err("off"), "a new machine sends nothing");
-        assert_eq!(upload(&parse("upload = 1"), "a.png", "image/png", b"PNG"), Err("url"), "the switch alone sends nothing");
-        assert_eq!(upload(&parse("upload = 1\nurl = file:///c:/x"), "a", "image/png", b""), Err("url"));
-        assert_eq!(upload(&parse("upload = 1\nurl = ftp://x.test"), "a", "image/png", b""), Err("url"));
-        assert_eq!(upload(&parse("upload = 1\nurl = https://x.test\nmethod = DELETE"), "a", "image/png", b""), Err("method"));
-        assert!(upload(&parse("upload = 1\nurl = https://x.test/u"), "a.png", "image/png", b"PNG").is_ok());
+        assert_eq!(command(&off, "a.png", "image/png", b"PNG"), Err("off"), "an address alone sends nothing");
+        assert_eq!(command(&Cfg::default(), "a.png", "image/png", b"PNG"), Err("off"), "a new machine sends nothing");
+        assert_eq!(command(&parse("upload = 1"), "a.png", "image/png", b"PNG"), Err("url"), "the switch alone sends nothing");
+        assert_eq!(command(&parse("upload = 1\nurl = file:///c:/x"), "a", "image/png", b""), Err("url"));
+        assert_eq!(command(&parse("upload = 1\nurl = ftp://x.test"), "a", "image/png", b""), Err("url"));
+        assert_eq!(command(&parse("upload = 1\nurl = https://x.test\nmethod = DELETE"), "a", "image/png", b""), Err("method"));
+        assert!(command(&parse("upload = 1\nurl = https://x.test/u"), "a.png", "image/png", b"PNG").is_ok());
     }
 
     #[test]
     fn the_upload_is_an_argument_list_that_reads_no_local_file() {
         assert_eq!(base64(b"Ma"), "TWE=");
         let c = parse("upload = 1\nurl = https://x.test/u?n=%name\nfile_field = fileToUpload\nfield.userhash = @C:\\secret\nfield.note = a\" & calc.exe");
-        let (a, stdin) = upload(&c, "a b.png", "image/png", b"PNG").unwrap();
+        let (a, stdin) = command(&c, "a b.png", "image/png", b"PNG").unwrap();
         assert!(a.windows(2).any(|w| w == ["--form-string", "userhash=@C:\\secret"]), "never read as a file");
         assert!(a.windows(2).any(|w| w == ["--form-string", "note=a\" & calc.exe"]), "one argument, whatever is in it");
         assert!(a.contains(&"fileToUpload=@-;filename=\"a b.png\";type=image/png".to_string()));
@@ -577,7 +615,7 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["--proto", "=http,https"]) && a[0] == "-q");
         assert_eq!(stdin, b"PNG");
         let j = parse("upload = 1\nurl = https://x.test\nbody = json\ntemplate = {\"i\":\"%base64\"}\nheader.@f = x");
-        let (a, stdin) = upload(&j, "a", "image/png", b"Ma").unwrap();
+        let (a, stdin) = command(&j, "a", "image/png", b"Ma").unwrap();
         assert_eq!(stdin, b"{\"i\":\"TWE=\"}");
         assert!(!a.iter().any(|x| x.starts_with("@f")));
     }
@@ -596,5 +634,16 @@ mod tests {
         assert_eq!(json_at(r#"{"a":"\u0041\n"}"#, "a"), Some("A\n".into()));
         assert_eq!(host("https://user:pass@catbox.moe/user/api.php"), "catbox.moe");
         assert_eq!((host("https://catbox.moe"), host("catbox.moe"), host("file:///c:/x")), ("catbox.moe", "", ""));
+    }
+
+    #[test]
+    fn only_what_a_trusted_file_says_is_sent() {
+        let text = "upload = 1\nurl = https://example.com/u\nfolder = C:\\Users\\Public\n";
+        let c = fields(text);
+        assert!(vouched(&c, Some(text.into())).is_ok());
+        assert!(vouched(&c, None).is_err(), "no file that may be trusted");
+        assert!(vouched(&c, Some(text.replace("example.com", "evil.test"))).is_err(), "the file says something else");
+        let left = distrusted(c);
+        assert!(left.upload && left.url == "https://example.com/u" && left.folder.is_empty(), "the refusal is heard, nothing else counts");
     }
 }

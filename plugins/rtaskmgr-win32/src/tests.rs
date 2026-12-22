@@ -776,3 +776,28 @@ fn tab_stays_in_the_dialog_and_browse_fills_the_field() {
     click(&mut tm, ID_RUN); // beside the dialog
     assert!(tm.run.as_ref().is_some_and(|r| r.out));
 }
+
+#[test]
+fn ending_a_tree_spares_critical_children_and_processes_older_than_their_parent_pid() {
+    let (mut tm, fake) = window("processes");
+    pick(&mut tm, "msedge.exe");
+    let root = tm.d.procs.iter_mut().find(|p| p.name.eq_ignore_ascii_case("msedge.exe")).unwrap();
+    root.started = 1000; // the made-up machine gives this app no start times
+    let root = root.clone();
+    let extra = |pid: u32, name: &str, started: u64| {
+        let mut p = root.clone();
+        (p.pid, p.ppid, p.name, p.started) = (pid, root.pid, name.into(), started);
+        p
+    };
+    // csrss under the tree (ending it is a blue screen), and a process that started before the one now wearing its parent's PID
+    tm.d.procs.push(extra(90_001, "csrss.exe", root.started + 1));
+    tm.d.procs.push(extra(90_002, "older.exe", root.started.saturating_sub(1)));
+    tm.d.procs.push(extra(90_003, "child.exe", root.started + 1));
+    let mut cx = Cx::default();
+    tm.do_act(Act::EndTree, &mut cx);
+    tm.command(TAG_END, 1, &mut cx);
+    let log = fake.changes();
+    assert!(log.contains(&"kill 90003".to_string()), "a real child goes: {log:?}");
+    assert!(!log.contains(&"kill 90001".to_string()), "csrss is never ended: {log:?}");
+    assert!(!log.contains(&"kill 90002".to_string()), "a reused parent PID adopts nothing: {log:?}");
+}

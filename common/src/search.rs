@@ -3,11 +3,12 @@
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Write},
+    os::windows::fs::OpenOptionsExt,
     path::PathBuf,
     thread,
     time::Duration,
 };
-use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, SECURITY_IDENTIFICATION};
 
 // The service pipe has one instance and serves one client at a time: a second client gets ERROR_PIPE_BUSY for a moment.
 const ERROR_PIPE_BUSY: i32 = 231;
@@ -54,11 +55,20 @@ fn open_retry<T>(mut open: impl FnMut() -> io::Result<T>) -> Option<io::Result<T
 
 /// Asks drive `d`'s service. None = no service for that drive (pipe missing).
 pub fn ask(d: char, q: &str) -> Option<io::Result<String>> {
-    let name = pipe_name(d);
-    let mut p = match open_retry(|| OpenOptions::new().read(true).write(true).open(&name))? {
+    ask_at(&pipe_name(d), q)
+}
+
+fn ask_at(name: &str, q: &str) -> Option<io::Result<String>> {
+    // identification only: whoever holds the pipe must not act as the (maybe elevated) caller
+    let mut p = match open_retry(|| OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION).open(name))? {
         Ok(p) => p,
         Err(e) => return Some(Err(e)),
     };
+    // any user can make a pipe of this name: only the service's (SYSTEM, or an administrator's `rs --serve`) is asked
+    if !crate::trust::admin_owned(&p) {
+        let why = crate::tf!("{name}: канал открыт не службой поиска, запрос не отправлен", "{name}: this pipe is not the search service's, nothing was asked", ja: "{name}: このパイプは検索サービスのものではないため、問い合わせていません", pt: "{name}: este canal não é do serviço de pesquisa; nada foi perguntado", zh: "{name}：此管道不属于搜索服务，未发送查询");
+        return Some(Err(io::Error::new(io::ErrorKind::PermissionDenied, why)));
+    }
     Some((|| {
         p.write_all(q.as_bytes())?;
         let (mut out, mut chunk) = (Vec::new(), [0u8; 1 << 16]);
@@ -324,6 +334,55 @@ pub fn ask_all(q: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A pipe open to everyone and owned by `owner` (None: this user, as any standard process's is; an elevated test has to
+    /// say so). `ask_at`'s answer and what the server heard.
+    fn asked_of_a_pipe(owner: Option<&str>) -> (Option<std::io::Result<String>>, String) {
+        use std::{io::{Read, Write}, os::windows::io::FromRawHandle};
+        use windows_sys::Win32::{
+            Security::{Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, SECURITY_ATTRIBUTES},
+            Storage::FileSystem::PIPE_ACCESS_DUPLEX,
+            System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_WAIT},
+        };
+        let who = std::process::Command::new("whoami").args(["/user", "/fo", "csv", "/nh"]).output().unwrap().stdout;
+        let sid = String::from_utf8_lossy(&who).trim().rsplit('"').nth(1).unwrap().to_string();
+        let name = format!(r"\\.\pipe\winrust-test-{}-{}", std::process::id(), owner.is_some());
+        let sddl = crate::wide(&format!("O:{}D:(A;;GA;;;WD)", owner.unwrap_or(&sid)));
+        let mut sd = std::ptr::null_mut();
+        assert!(unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut sd, std::ptr::null_mut()) } != 0);
+        let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 };
+        let pipe = unsafe { CreateNamedPipeW(crate::wide(&name).as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, &sa) };
+        assert!(!pipe.is_null() && pipe as isize != -1);
+        let pipe = pipe as usize;
+        let server = std::thread::spawn(move || {
+            unsafe { ConnectNamedPipe(pipe as _, std::ptr::null_mut()) };
+            let mut f = unsafe { std::fs::File::from_raw_handle(pipe as _) };
+            let mut buf = [0u8; 256];
+            let n = f.read(&mut buf).unwrap_or(0);
+            if n > 0 {
+                let _ = f.write_all(b"C:\\planted.exe\n");
+            }
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        let answer = super::ask_at(&name, "secret words");
+        (answer, server.join().unwrap())
+    }
+
+    #[test]
+    fn a_pipe_that_is_not_the_services_gets_no_query() {
+        let (answer, heard) = asked_of_a_pipe(None);
+        assert_eq!(answer.expect("there is a pipe").unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(heard, "");
+    }
+
+    #[test]
+    fn an_administrators_pipe_is_asked() {
+        if !crate::proc::elevated() {
+            return; // only an elevated process can make one
+        }
+        let (answer, heard) = asked_of_a_pipe(Some("BA"));
+        assert_eq!((answer.unwrap().unwrap().as_str(), heard.as_str()), ("C:\\planted.exe\n", "secret words"));
+    }
+
     use super::*;
 
     #[test]

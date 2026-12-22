@@ -9,6 +9,7 @@
 //   background Store apps kept out of the background, no peer-to-peer update sharing, startup apps without Explorer's delay
 //   vbs        virtualization-based security and memory integrity off (opt-in: faster games, weaker protection; after a reboot)
 // debloat --status <group>     prints on/off; exit code 0 = applied (its undo file exists)
+// debloat --repair             bring a weekly task made by an older version up to date (the installer runs it on an update)
 //
 // Only reversible things. Not touched on purpose: Windows Update, Print Spooler, Xbox/Game services, SysMain, installed apps,
 // browser updaters (a browser must patch itself quickly), Microsoft domains in hosts (Defender flags that as hijacking).
@@ -186,10 +187,18 @@ fn run(prog: &str, args: &[&str]) -> (bool, String) {
     }
 }
 
+fn system32() -> String {
+    format!(r"{}\System32", env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+}
+
+/// Modules come from Windows' own folder: PowerShell looks in the user's Documents first, and a module planted there
+/// under a cmdlet's name would run as administrator.
+const OWN_MODULES: &str = r"$env:PSModulePath=$PSHOME+'\Modules';";
+
 fn ps(script: &str) -> (bool, String) {
     // -ErrorAction does not cover a missing cmdlet: without this the script goes on and exits 0 (#872, after upstream v0.8.7)
-    let script = format!("$ErrorActionPreference='Stop'; {script}");
-    run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &script])
+    let script = format!("{OWN_MODULES} $ErrorActionPreference='Stop'; {script}");
+    run(&format!(r"{}\WindowsPowerShell\v1.0\powershell.exe", system32()), &["-NoProfile", "-NonInteractive", "-Command", &script])
 }
 
 /// A PowerShell single-quoted string.
@@ -439,6 +448,23 @@ fn apply_regs(list: &[(&str, &str, u32, &str)], log: &mut Log) -> Result<u32, St
     Ok(failed)
 }
 
+/// What the weekly task runs, as `$a` of a script. It runs elevated as the user, so nothing is looked up where the user can
+/// write (PATH, the WindowsApps alias, their PowerShell modules): a planted winget.cmd would run as administrator.
+/// winget.exe is the one of the installed App Installer package; no window (conhost --headless).
+fn winget_action() -> String {
+    let system32 = system32();
+    let upgrade = format!(r"{OWN_MODULES} $p=Get-AppxPackage Microsoft.DesktopAppInstaller | Where-Object {{$_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe'}} | Select-Object -First 1; & ($p.InstallLocation+'\winget.exe') upgrade --all --silent --accept-source-agreements --accept-package-agreements --disable-interactivity");
+    let conhost = psq(&format!(r"{system32}\conhost.exe"));
+    let argument = psq(&format!(r#"--headless {system32}\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command "{upgrade}""#));
+    format!("$a=New-ScheduledTaskAction -Execute {conhost} -WorkingDirectory {} -Argument {argument}", psq(&system32))
+}
+
+/// A task made by an earlier debloat gets today's action; its user, time and on/off stay as they are. No task, nothing done.
+fn repair_winget_task() -> bool {
+    let at = r"-TaskPath '\WinRust\' -TaskName 'Update apps'";
+    ps(&format!("if (Get-ScheduledTask {at} -ErrorAction SilentlyContinue) {{ {}; Set-ScheduledTask {at} -Action $a | Out-Null }}", winget_action())).0
+}
+
 fn apply_updaters(log: &mut Log) -> Result<u32, String> {
     let mut failed = apply_services(&upd_services(), log)?;
     for t in updater_tasks() {
@@ -454,17 +480,19 @@ fn apply_updaters(log: &mut Log) -> Result<u32, String> {
     if !has_winget() {
         println!("{}", tf!("пропуск {WINGET_TASK}: winget не установлен (App Installer из Store)", "skip   {WINGET_TASK}: winget is not installed (App Installer from the Store)", ja: "スキップ {WINGET_TASK}: winget がインストールされていません (Store のアプリ インストーラー)", pt: "ignorar {WINGET_TASK}: o winget não está instalado (Instalador de Aplicativos da Store)", zh: "跳过   {WINGET_TASK}：未安装 winget（商店里的应用安装程序）"));
     } else if task_enabled(WINGET_TASK).is_some() {
+        failed += !repair_winget_task() as u32;
         println!("{}", tf!("пропуск {WINGET_TASK}: уже есть", "skip   {WINGET_TASK}: already there", ja: "スキップ {WINGET_TASK}: すでにあります", pt: "ignorar {WINGET_TASK}: já existe", zh: "跳过   {WINGET_TASK}：已存在"));
     } else {
         log.line(&format!("newtask|{WINGET_TASK}"))?;
-        // as the signed-in user (winget is a per-user app), elevated so installers do not ask; no window (conhost --headless)
+        // as the signed-in user (winget is a per-user app), elevated so installers do not ask
         let user = env::var(winrust_common::reg::SID_ENV).ok().filter(|s| winrust_common::reg::valid_sid(s)).map_or("([Security.Principal.WindowsIdentity]::GetCurrent().Name)".to_string(), |s| psq(&s));
         let script = format!(
-            "$a=New-ScheduledTaskAction -Execute 'conhost.exe' -Argument '--headless cmd.exe /c winget upgrade --all --silent --accept-source-agreements --accept-package-agreements --disable-interactivity'; \
+            "{action}; \
              $t=New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12:00; \
              $s=New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2); \
              $p=New-ScheduledTaskPrincipal -UserId {user} -LogonType Interactive -RunLevel Highest; \
-             Register-ScheduledTask -TaskPath '\\WinRust\\' -TaskName 'Update apps' -Action $a -Trigger $t -Settings $s -Principal $p -Force -ErrorAction Stop | Out-Null"
+             Register-ScheduledTask -TaskPath '\\WinRust\\' -TaskName 'Update apps' -Action $a -Trigger $t -Settings $s -Principal $p -Force -ErrorAction Stop | Out-Null",
+            action = winget_action()
         );
         let ok = ps(&script).0;
         failed += !ok as u32;
@@ -503,25 +531,77 @@ fn apply_defender(log: &mut Log) -> Result<u32, String> {
 }
 
 fn apply_dns(log: &mut Log) -> Result<u32, String> {
-    let path = hosts_path();
-    let text = fs::read_to_string(&path).unwrap_or_default();
+    let failed = block_hosts(&hosts_path(), log)?;
+    let _ = run("ipconfig.exe", &["/flushdns"]);
+    Ok(failed)
+}
+
+/// hosts may be in any code page: read one char per byte and written back the same way, so nothing of the user's is lost.
+/// Only a file that is not there is an empty one; a UTF-16 one (NUL bytes) our ASCII block would break.
+fn read_hosts(path: &Path) -> Result<String, String> {
+    match fs::read(path) {
+        Ok(b) if b.contains(&0) => Err(tf!("{}: не обычный текстовый файл (UTF-16?), оставлен как есть", "{}: not a plain text file (UTF-16?), left as it is", ja: "{}: 通常のテキスト ファイルではありません (UTF-16?)。変更していません", pt: "{}: não é um arquivo de texto comum (UTF-16?), deixado como está", zh: "{}：不是普通文本文件（UTF-16？），保持原样", path.display())),
+        Ok(b) => Ok(b.into_iter().map(char::from).collect()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Adds the block behind what the file holds: the user's lines are not written again.
+fn block_hosts(path: &Path, log: &mut Log) -> Result<u32, String> {
+    let text = read_hosts(path)?;
     if text.contains(HOSTS_BEGIN) {
         println!("{}", t!("пропуск hosts: блок уже на месте", "skip   hosts: the block is already there", ja: "スキップ hosts: ブロックはすでにあります", pt: "ignorar hosts: o bloco já está lá", zh: "跳过   hosts：该区块已存在"));
         return Ok(0);
     }
     log.line("hosts|block")?;
-    let new = format!("{}\r\n\r\n{}", text.trim_end_matches(['\r', '\n']), hosts_block());
-    let ok = fs::write(&path, new.trim_start_matches(['\r', '\n'])).is_ok();
-    let _ = run("ipconfig.exe", &["/flushdns"]);
+    let gap = match text.as_str() {
+        "" => "",
+        t if t.ends_with('\n') => "\r\n",
+        _ => "\r\n\r\n",
+    };
+    let ok = OpenOptions::new().append(true).create(true).open(path).and_then(|mut f| f.write_all(format!("{gap}{}", hosts_block()).as_bytes())).is_ok();
     println!("{}", tf!("{0}  hosts: заблокировано доменов: {1}", "{0}  hosts: {1} domains blocked", ja: "{0}  hosts: {1} 個のドメインをブロックしました", pt: "{0}  hosts: {1} domínios bloqueados", zh: "{0}  hosts：已拦截 {1} 个域名", done(ok), BLOCK.len()));
     Ok(!ok as u32)
+}
+
+/// Takes the block out. Written over the old bytes and cut after, so the file is never empty on the way.
+fn unblock_hosts(path: &Path) -> Result<(), String> {
+    let text = read_hosts(path)?;
+    let bytes: Vec<u8> = strip_block(&text).chars().map(|c| c as u8).collect();
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(&bytes).and_then(|_| f.set_len(bytes.len() as u64)))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+/// The undo files are replayed elevated and anybody may make the folder first: a junction in its place is removed, never
+/// followed, and the folder becomes the administrators' own, with nothing granted to whoever made it.
+fn own_dir(dir: &Path) -> Result<(), String> {
+    let link = || fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink());
+    if link() {
+        let _ = fs::remove_dir(dir); // the link alone, not what it points at
+    }
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if link() {
+        return Err("junction".into());
+    }
+    let d = dir.display().to_string();
+    let grant: &[&str] = &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"];
+    for args in [&["/setowner", "*S-1-5-32-544"][..], &["/reset"][..], grant] {
+        let all: Vec<&str> = [d.as_str()].into_iter().chain(args.iter().copied()).chain(["/L", "/Q"]).collect();
+        if !run("icacls.exe", &all).0 {
+            return Err(format!("icacls {}", args[0]));
+        }
+    }
+    Ok(())
 }
 
 fn apply(g: Group) -> Result<(), String> {
     let path = undo_path(g);
     let dir = path.parent().unwrap();
-    fs::create_dir_all(dir).map_err(|e| tf!("не удалось создать {}: {e} (запустите от администратора)", "cannot create {}: {e} (run as admin)", ja: "{} を作成できません: {e} (管理者として実行してください)", pt: "não foi possível criar {}: {e} (execute como administrador)", zh: "无法创建 {}：{e}（请以管理员身份运行）", dir.display()))?;
-    let f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", path.display()))?;
+    own_dir(dir).map_err(|e| tf!("не удалось создать {}: {e} (запустите от администратора)", "cannot create {}: {e} (run as admin)", ja: "{} を作成できません: {e} (管理者として実行してください)", pt: "não foi possível criar {}: {e} (execute como administrador)", zh: "无法创建 {}：{e}（请以管理员身份运行）", dir.display()))?;
+    let f = winrust_common::trust::append(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", path.display()))?;
     let mut log = Log(f);
     let result = (|| Ok::<u32, String>(match g {
         Group::Base => apply_services(&services(), &mut log)? + apply_regs(&regs(), &mut log)?,
@@ -637,8 +717,7 @@ fn restore_line(f: &[&str], _line: &str) -> bool {
         ["mpx", "path", p] => restore_defender_exclusion("Path", p, ps),
         ["mpx", "proc", p] => restore_defender_exclusion("Process", p, ps),
         ["hosts", "block"] => {
-            let p = hosts_path();
-            let ok = fs::read_to_string(&p).is_ok_and(|t| fs::write(&p, strip_block(&t)).is_ok());
+            let ok = unblock_hosts(&hosts_path()).map_err(|e| eprintln!("{e}")).is_ok();
             let _ = run("ipconfig.exe", &["/flushdns"]);
             ok
         }
@@ -689,7 +768,8 @@ fn undo_journal(path: &Path, read: io::Result<String>, mut restore: impl FnMut(&
 
 fn undo(g: Group) -> Result<(), String> {
     let path = undo_path(g);
-    undo_journal(&path, fs::read_to_string(&path), restore_line)
+    // the file names what is put back: one somebody else could have written is refused (and kept)
+    undo_journal(&path, winrust_common::trust::read(&path), restore_line)
 }
 
 fn main() {
@@ -707,6 +787,9 @@ fn main() {
         },
     };
     let has = |f: &str| args.iter().any(|a| a == f);
+    if has("--repair") {
+        std::process::exit(!repair_winget_task() as i32);
+    }
     let r = if has("--status") {
         let on = undo_path(group).is_file();
         println!("{}", if on { t!("включено", "on", ja: "オン", pt: "ligado", zh: "开") } else { t!("выключено", "off", ja: "オフ", pt: "desligado", zh: "关") });
@@ -733,6 +816,54 @@ mod tests {
         let dir = env::temp_dir().join(format!("winrust-debloat-{tag}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&dir).unwrap();
         dir.join("undo.txt")
+    }
+
+    #[test]
+    fn hosts_in_another_code_page_keeps_every_byte() {
+        let journal = temp_journal("hosts");
+        let hosts = journal.with_file_name("hosts");
+        let own: &[u8] = b"# \xcf\xf0\xe8\xe2\xe5\xf2\r\n10.0.0.1 nas\r\n"; // a comment in Windows-1251
+        fs::write(&hosts, own).unwrap();
+        let mut log = Log(File::create(&journal).unwrap());
+        assert_eq!(block_hosts(&hosts, &mut log), Ok(0));
+        let blocked = fs::read(&hosts).unwrap();
+        assert!(blocked.starts_with(own), "{} bytes left", blocked.len());
+        assert!(String::from_utf8_lossy(&blocked).contains(HOSTS_BEGIN));
+        unblock_hosts(&hosts).unwrap();
+        assert_eq!(fs::read(&hosts).unwrap(), own, "undo gives the same bytes back");
+        let wide: Vec<u8> = "\u{feff}10.0.0.1 nas\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        fs::write(&hosts, &wide).unwrap();
+        assert!(block_hosts(&hosts, &mut log).is_err() && unblock_hosts(&hosts).is_err());
+        assert_eq!(fs::read(&hosts).unwrap(), wide, "UTF-16 is left alone");
+        fs::remove_file(&hosts).unwrap();
+        fs::create_dir(&hosts).unwrap(); // there, but not readable as a file: not the same as not there
+        assert!(block_hosts(&hosts, &mut log).is_err());
+        fs::remove_dir_all(journal.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_weekly_task_looks_nothing_up_where_the_user_can_write() {
+        let a = winget_action();
+        let system32 = system32();
+        assert!(a.contains(&format!(r"-Execute '{system32}\conhost.exe'")), "{a}");
+        assert!(a.contains(&format!(r"--headless {system32}\WindowsPowerShell\v1.0\powershell.exe")), "{a}");
+        assert!(a.contains(r"($p.InstallLocation+''\winget.exe'')") && a.contains(r"$env:PSModulePath=$PSHOME+''\Modules''"), "{a}");
+        assert!(!a.contains("cmd.exe") && !a.contains(" winget upgrade"), "no search of PATH: {a}");
+    }
+
+    #[test]
+    fn a_junction_where_the_undo_folder_goes_is_not_followed() {
+        let base = temp_journal("junction").parent().unwrap().to_path_buf();
+        let (dir, target) = (base.join("winrust-debloat"), base.join("target"));
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep.txt"), "x").unwrap();
+        assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&dir).arg(&target).output().unwrap().status.success());
+        let owned = own_dir(&dir);
+        assert!(fs::symlink_metadata(&dir).unwrap().is_dir() && !fs::symlink_metadata(&dir).unwrap().file_type().is_symlink());
+        assert!(!dir.join("keep.txt").exists() && target.join("keep.txt").is_file(), "the link's target is left alone");
+        // only an administrator can give a folder to the administrators (a temp folder, here)
+        assert_eq!(owned.is_ok(), winrust_common::proc::elevated(), "{owned:?}");
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

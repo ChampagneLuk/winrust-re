@@ -36,6 +36,7 @@ pub mod steam;
 pub mod style;
 pub mod svc;
 pub mod terminal;
+pub mod trust;
 pub mod tweaks;
 pub mod uninstall;
 pub mod usage;
@@ -159,7 +160,8 @@ impl Lang {
     }
     /// The language of a code or a lang.txt line (`en`, `ru`, `ja`, `pt`, `zh`; `zh-CN` and `zh_CN` work too).
     pub fn parse(s: &str) -> Lang {
-        let s = s.trim().to_ascii_lowercase();
+        // Notepad and PowerShell 5 put a BOM in front of UTF-8
+        let s = s.trim_start_matches('\u{feff}').trim().to_ascii_lowercase();
         match s.get(..2) {
             Some("ru") => Lang::Ru,
             Some("ja") => Lang::Ja,
@@ -311,6 +313,12 @@ mod tests {
         assert_eq!(tf!("{} шт", "{} pcs", 3), "3 шт");
         assert_eq!(t!("да", "yes", ja: "はい", pt: "sim", zh: "是"), "да");
         assert_eq!(tf!("{} шт", "{} pcs", ja: "{} 個", pt: "{} un.", zh: "{} 个", 3), "3 шт");
+    }
+
+    #[test]
+    fn a_language_file_saved_with_a_bom() {
+        assert_eq!(super::Lang::parse("\u{feff}ru"), super::Lang::Ru);
+        assert_eq!(super::Lang::parse("\u{feff}zh-CN\r\n"), super::Lang::Zh);
     }
 
     #[test]

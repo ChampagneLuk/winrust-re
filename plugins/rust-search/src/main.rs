@@ -6,7 +6,7 @@
 use std::{
     env,
     fs::{self, File},
-    io::{self, BufWriter, Read, Write},
+    io::{self, Read, Write},
     mem::{size_of, ManuallyDrop},
     os::windows::io::FromRawHandle,
     path::PathBuf,
@@ -383,26 +383,36 @@ fn load_saved(drive: char, j: &USN_JOURNAL_DATA_V0) -> Option<(Index, i64)> {
     (jid == j.UsnJournalID && usn >= j.FirstUsn && usn <= j.NextUsn).then_some((idx, usn))
 }
 
+/// Takes the snapshot under the lock and writes it outside: a query must not wait for the disk. The dirty flag is used up
+/// while the journal position and the names agree; a journal event during the write sets it again.
+fn save_with(sh: &Mutex<Shared>, persist: impl FnOnce(&[u8]) -> io::Result<()>) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    {
+        let mut g = sh.lock().unwrap();
+        if !g.dirty {
+            return Ok(());
+        }
+        // exactly one snapshot, for the time of the write; an allocation that fails leaves the index dirty
+        bytes.try_reserve_exact(48 + 12 * g.idx.ents.len() + g.idx.arena.len()).map_err(io::Error::other)?;
+        g.idx.write_to(&mut bytes, g.jid, g.usn)?;
+        g.dirty = false;
+    }
+    persist(&bytes).inspect_err(|_| sh.lock().unwrap().dirty = true)
+}
+
 /// Writes the snapshot (temp file + rename, so a crash never leaves a torn file) if anything changed.
 fn save(drive: char, sh: &Mutex<Shared>) {
     let Some(path) = index_path(drive) else { return };
-    let mut g = sh.lock().unwrap();
-    if !g.dirty {
-        return;
-    }
-    let tmp = path.with_extension("tmp");
-    let r = fs::create_dir_all(path.parent().unwrap()).and_then(|_| {
-        let mut w = BufWriter::new(File::create(&tmp)?);
-        g.idx.write_to(&mut w, g.jid, g.usn)?;
-        w.flush()?;
+    let r = save_with(sh, |bytes| {
+        let tmp = path.with_extension("tmp");
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&tmp, bytes)?;
         fs::rename(&tmp, &path)
     });
-    match r {
-        Ok(()) => g.dirty = false,
-        Err(e) => eprintln!("cannot save index to {}: {e}", path.display()),
+    if let Err(e) = r {
+        eprintln!("cannot save index to {}: {e}", path.display());
     }
 }
-
 const SAVE_EVERY: Duration = Duration::from_secs(600);
 
 fn full_path(idx: &Index, drive: char, mut rec: u32) -> String {
@@ -567,14 +577,40 @@ fn serve(drive: char, allow: Option<String>) -> Result<(), String> {
         thread::sleep(SAVE_EVERY);
     });
 
-    let name: Vec<u16> = pipe_name(drive).encode_utf16().chain([0]).collect();
-    // the index names every file on the drive, other users' too: it is answered on this PC only, never over the network
-    let pipe = unsafe {
-        CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16, 1 << 16, 0, sa.as_ref().map_or(ptr::null(), |s| s as *const _))
-    };
-    if pipe == INVALID_HANDLE_VALUE {
-        return Err(format!("cannot create pipe (error {}); is a server already running?", unsafe { GetLastError() }));
+    listen(&pipe_name(drive), sa.as_ref(), drive, &idx)?;
+    loop {
+        thread::park(); // the pipe threads do the work
     }
+}
+
+/// All instances are made at once and never closed: with the maximum reached, nobody who may write to the pipe (which
+/// includes making instances) can add one of their own. Several, so that a client that says nothing holds up only one.
+const INSTANCES: u32 = 8;
+
+/// Makes the pipe and answers on it, a thread for each instance.
+fn listen(name: &str, sa: Option<&SECURITY_ATTRIBUTES>, drive: char, idx: &Arc<Mutex<Shared>>) -> Result<(), String> {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // the index names every file on the drive, other users' too: it is answered on this PC only, never over the network
+    let mut pipes = vec![];
+    for i in 0..INSTANCES {
+        let first = if i == 0 { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
+        let pipe = unsafe {
+            CreateNamedPipeW(name.as_ptr(), PIPE_ACCESS_DUPLEX | first, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, INSTANCES, 1 << 16, 1 << 16, 0, sa.map_or(ptr::null(), |s| s as *const _))
+        };
+        if pipe == INVALID_HANDLE_VALUE {
+            return Err(format!("cannot create pipe (error {}); is a server already running?", unsafe { GetLastError() }));
+        }
+        pipes.push(pipe as usize);
+    }
+    for pipe in pipes {
+        let idx = idx.clone();
+        thread::spawn(move || answer(pipe as HANDLE, drive, &idx));
+    }
+    Ok(())
+}
+
+/// One pipe instance: a client at a time, for ever.
+fn answer(pipe: HANDLE, drive: char, idx: &Mutex<Shared>) -> ! {
     loop {
         let ok = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
         if ok != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED {
@@ -601,7 +637,6 @@ fn serve(drive: char, allow: Option<String>) -> Result<(), String> {
         unsafe { DisconnectNamedPipe(pipe) };
     }
 }
-
 /// rs --bench <term>: scan once, then time the query 5 times (separates query cost from pipe/process overhead).
 fn bench(drive: char, args: &[String]) -> Result<(), String> {
     let terms = split_terms(&args.join(" "));
@@ -620,8 +655,11 @@ fn bench(drive: char, args: &[String]) -> Result<(), String> {
 const TASK: &str = "rs-search";
 
 fn ps(script: &str) -> Result<String, String> {
-    let o = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+    // elevated: powershell and its modules from Windows' own folder (PowerShell looks in the user's Documents first)
+    let system32 = format!(r"{}\System32", env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let script = format!(r"$env:PSModulePath=$PSHOME+'\Modules'; {script}");
+    let o = std::process::Command::new(format!(r"{system32}\WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
         .map_err(|e| format!("cannot run powershell: {e}"))?;
     if o.status.success() {
@@ -677,7 +715,9 @@ fn install() -> Result<(), String> {
     let me = env::current_exe().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e} (run as admin)", dir.display()))?;
     if me.canonicalize().ok() != dst.canonicalize().ok() {
-        std::fs::copy(&me, &dst).map_err(|e| format!("copy to {}: {e}", dst.display()))?;
+        // beside it, then a rename: an install cut short leaves a whole exe for the SYSTEM task
+        let new = dst.with_extension("new");
+        std::fs::copy(&me, &new).and_then(|_| std::fs::rename(&new, &dst)).map_err(|e| format!("copy to {}: {e}", dst.display()))?;
     }
     let off: Vec<String> = ps(&task_script(&drives, &dst.display().to_string(), &sid))?.lines().filter_map(|l| l.trim().strip_prefix("off ")).map(|d| format!("{d}:")).collect();
     let names: Vec<String> = drives.iter().map(|d| format!("{d}:")).filter(|d| !off.contains(d)).collect();
@@ -837,6 +877,29 @@ mod tests {
         assert_eq!(full_path(&idx, 'C', 13), "C:\\Users\\Docs\\renamed.txt");
         assert_eq!(query(&idx, 'C', &["report".into()], &[]).1, 1); // "Report Final.TXT" is gone
         assert_eq!(idx.len(), 7);
+    }
+
+    #[test]
+    fn saving_holds_no_lock_over_the_disk_and_loses_no_change() {
+        let sh = Mutex::new(Shared { idx: sample(), jid: 42, usn: 100, dirty: true });
+        save_with(&sh, |bytes| {
+            let (_, jid, usn) = Index::read_from(bytes).unwrap();
+            assert_eq!((jid, usn), (42, 100));
+            let mut g = sh.try_lock().expect("queries run while the disk is written");
+            g.usn += 1;
+            g.dirty = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(sh.lock().unwrap().dirty);
+        assert!(save_with(&sh, |_| Err(io::Error::other("disk full"))).is_err());
+        assert!(sh.lock().unwrap().dirty);
+        save_with(&sh, |bytes| {
+            assert_eq!(Index::read_from(bytes).unwrap().2, 101);
+            Ok(())
+        })
+        .unwrap();
+        save_with(&sh, |_| panic!("a clean index was written twice")).unwrap();
     }
 
     fn snapshot(idx: &Index) -> Vec<u8> {
@@ -1001,6 +1064,21 @@ mod tests {
         assert_eq!(waits, [30, 60, 120, 120, 120]);
         assert_eq!(next_backoff(120, Duration::from_secs(60)), 15, "it followed the journal for a minute: the disk is fine again");
         assert_eq!(next_backoff(120, Duration::from_secs(59)), 120);
+    }
+
+    #[test]
+    fn a_client_that_says_nothing_holds_up_only_its_own_instance() {
+        let name = format!(r"\\.\pipe\rs-search-test-{}", std::process::id());
+        let sh = Arc::new(Mutex::new(Shared { idx: sample(), jid: 0, usn: 0, dirty: false }));
+        listen(&name, None, 'C', &sh).unwrap();
+        let open = || std::fs::OpenOptions::new().read(true).write(true).open(&name);
+        let silent = open().expect("the first client");
+        let mut other = open().expect("a second client while the first says nothing");
+        other.write_all(b"report").unwrap();
+        let mut reply = [0u8; 4096];
+        let n = other.read(&mut reply).unwrap();
+        assert!(String::from_utf8_lossy(&reply[..n]).contains(r"C:\Users\Docs\report"));
+        drop(silent);
     }
 
     #[test]

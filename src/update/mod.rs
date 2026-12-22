@@ -7,7 +7,7 @@
 //! and the new one is used from the program's next start (sign-in, reboot, or when rs-shell restarts it).
 use crate::*;
 mod manifest;
-mod swap;
+pub(crate) mod swap;
 pub(crate) use manifest::{is_not_found, sha256_hex, ver}; // also the terminal's download (install/terminal.rs)
 use manifest::{marker_outdated, own_version, verify};
 pub(crate) use swap::swap_all; // also the installer's update of the terminal, which must not end the open windows
@@ -273,6 +273,8 @@ fn from_self(work: &Path) -> Result<String, String> {
             Err(e) => errs.push(e),
         }
     }
+    // swapping debloat.exe does not touch the task it made; a failure is tried again with the rest on the next run
+    errs.extend(debloat_repair().err());
     let msg = if done.is_empty() { String::new() } else { tf!("{own}: обновлено {}", "{own}: updated {}", ja: "{own}: {} を更新しました", pt: "{own}: atualizado {}", zh: "{own}：已更新 {}", done.join(", ")) };
     if errs.is_empty() {
         let _ = fs::write(home().join("plugins.txt"), own); // failed files are retried on the next run

@@ -565,7 +565,7 @@ impl Data {
                         match rule.act {
                             RuleAct::Priority(_) => {} // handled above
                             RuleAct::Lower => {
-                                if sys::priority_name(p.pid) != sys::PRIORITIES[1].0 && sys::set_priority(p.pid, sys::PRIORITIES[1].1) {
+                                if lowers(&sys::priority_name(p.pid)) && sys::set_priority(p.pid, sys::PRIORITIES[1].1) {
                                     notes.push(tf!("Правило: «{}» (PID {}) грузил ЦП > {:.0}% — приоритет понижен", "Rule: '{}' (PID {}) used CPU > {:.0}% - priority lowered", ja: "ルール: '{}' (PID {}) が CPU {:.0}% 超を使用 - 優先度を下げました", pt: "Regra: '{}' (PID {}) usou CPU > {:.0}% - prioridade reduzida", zh: "规则：「{}」（PID {}）CPU 占用超过 {:.0}%——已降低优先级", p.name, p.pid, rule.cpu));
                                     self.rules[ri].hits += 1;
                                 }
@@ -622,6 +622,11 @@ impl Data {
     }
 }
 
+/// The "Lower priority" rule acts on what is above Below normal: a process already there, or at Low, is left alone.
+fn lowers(now: &str) -> bool {
+    now != sys::PRIORITIES[0].0 && now != sys::PRIORITIES[1].0
+}
+
 /// Размер системного диска, байт.
 fn disk_capacity() -> u64 {
     use sysinfo::Disks;
@@ -656,6 +661,12 @@ fn quoted_cmd(sys: &System, pid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lowering_never_raises_a_low_process() {
+        assert!(!lowers(sys::PRIORITIES[0].0) && !lowers(sys::PRIORITIES[1].0));
+        assert!(lowers(sys::PRIORITIES[2].0) && lowers(sys::PRIORITIES[4].0));
+    }
 
     #[test]
     fn a_priority_rule_is_wanted_for_every_instance_by_name_while_it_is_on() {
