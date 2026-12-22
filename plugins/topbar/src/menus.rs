@@ -339,11 +339,48 @@ fn terminal() -> String {
     if wt.is_some() { "wt.exe".into() } else { winrust_common::system::tool_path("powershell").display().to_string() }
 }
 
+/// The terminal for an elevated start. `wt.exe` by name is an alias in the user's own folder, which any program of theirs can
+/// replace: the installed package's own exe instead, and only under `Program Files\WindowsApps`, where they cannot write (a
+/// package can be registered from any folder). Else PowerShell.
+fn terminal_admin() -> PathBuf {
+    package_dir("Microsoft.WindowsTerminal_8wekyb3d8bbwe")
+        .filter(|d| in_windows_apps(d))
+        .map(|d| d.join("wt.exe"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| winrust_common::system::tool_path("powershell"))
+}
+
+fn in_windows_apps(dir: &std::path::Path) -> bool {
+    let low = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
+    low(dir).starts_with(&(low(&winrust_common::system::program_files().join("WindowsApps")) + r"\")) && !low(dir).contains("..")
+}
+
+/// Where the package of `family` is installed for this user.
+fn package_dir(family: &str) -> Option<PathBuf> {
+    use windows_sys::Win32::Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily};
+    let family = wide(family);
+    let (mut count, mut len) = (0u32, 0u32);
+    // SAFETY: the documented two calls: the sizes first, then buffers of those sizes, which outlive the calls.
+    unsafe {
+        GetPackagesByPackageFamily(family.as_ptr(), &mut count, null_mut(), &mut len, null_mut());
+        if count == 0 || len == 0 {
+            return None;
+        }
+        let (mut names, mut buf) = (vec![null_mut::<u16>(); count as usize], vec![0u16; len as usize]);
+        if GetPackagesByPackageFamily(family.as_ptr(), &mut count, names.as_mut_ptr(), &mut len, buf.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let mut path = [0u16; 1024];
+        let mut n = path.len() as u32;
+        (GetPackagePathByFullName(*names.first()?, &mut n, path.as_mut_ptr()) == 0).then(|| PathBuf::from(wstr_of(&path)))
+    }
+}
+
 unsafe fn act(what: Do) {
     match what {
         Do::Open(target) => open(&wide(target)),
         Do::Terminal => open(&wide(&terminal())),
-        Do::TerminalAdmin => _ = ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&terminal()).as_ptr(), null(), null(), SW_SHOWNORMAL),
+        Do::TerminalAdmin => _ = ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&terminal_admin().to_string_lossy()).as_ptr(), null(), null(), SW_SHOWNORMAL),
         Do::Search => search_toggle(),
         Do::Run => run_box(),
         Do::Desktop => winrust_common::desktop::toggle(),
@@ -777,5 +814,21 @@ mod file_tests {
             // the foreground window of a test run is not rust-explorer's (and may not exist: both are a no)
             assert!(!is_rust_explorer(GetDesktopWindow()));
         }
+    }
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::*;
+
+    #[test]
+    fn an_elevated_terminal_never_comes_from_a_folder_of_the_users() {
+        let apps = winrust_common::system::program_files().join("WindowsApps");
+        assert!(in_windows_apps(&apps.join("Microsoft.WindowsTerminal_1.0_x64__8wekyb3d8bbwe")));
+        for bad in [PathBuf::from(r"C:\Users\me\AppData\Local\Microsoft\WindowsApps"), PathBuf::from(r"C:\dev\loose"), apps.join(r"..\..\Users\me"), apps.clone()] {
+            assert!(!in_windows_apps(&bad), "{}", bad.display());
+        }
+        let t = terminal_admin();
+        assert!(t.is_file() && (in_windows_apps(&t) || t == winrust_common::system::tool_path("powershell")));
     }
 }

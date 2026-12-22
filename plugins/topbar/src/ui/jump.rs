@@ -531,7 +531,7 @@ mod tests {
     fn a_swatch_click_picks_its_colour_and_keeps_the_menu() {
         let got = Rc::new(std::cell::Cell::new(None));
         let g = Rc::clone(&got);
-        let mut p = JumpPanel::new(Data { mark: Some(MarkColor { chosen: None, icon: Rgba::hex(0x62a0ea) }), ..data(1, 0) }, Side::Bottom, move |k| g.set(Some(k)));
+        let p = JumpPanel::new(Data { mark: Some(MarkColor { chosen: None, icon: Rgba::hex(0x62a0ea) }), ..data(1, 0) }, Side::Bottom, move |k| g.set(Some(k)));
         let plain = JumpPanel::new(data(1, 0), Side::Bottom, |_| {});
         assert_eq!(p.size.1, plain.size.1 + MARK_H);
         let s = p.swatch(2);
