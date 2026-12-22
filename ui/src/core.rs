@@ -403,7 +403,6 @@ impl Core {
         self.pointer_move(x, y, now);
         let id = self.hover;
         self.press = id.map(|i| (i, b));
-        self.mo.hits.focus_visible = false;
         if b == Button::Left {
             self.mo.hits.focus = id.filter(|&i| self.mo.hits.get(i).is_some_and(|h| h.focusable));
         }
@@ -412,6 +411,8 @@ impl Core {
             self.app.down(id, b, x, y, &mut cx);
             self.finish(cx, now);
         }
+        // after the app: where it sends the focus on a press gets no ring either, the ring is the keyboard's
+        self.mo.hits.focus_visible = false;
         self.ov.set_tip(None, now);
     }
 

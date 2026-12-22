@@ -2152,6 +2152,23 @@ fn tf_of(shown: usize, all: usize) -> String {
 }
 
 #[test]
+fn a_button_clicked_with_the_mouse_leaves_enter_and_space_to_the_list() {
+    let mut t = T::new("main");
+    for id in [ID_PV, ID_VIEW, ID_JOB_CLOSE] {
+        t.focus = Some(id); // what the host does with a press on something that takes the focus
+        t.click(id, Button::Left);
+        assert_eq!(t.focus, Some(ID_LIST), "{id}");
+    }
+    // Tab went to a button: the host presses it
+    t.focus = Some(ID_PV);
+    assert!(!t.press(VK_RETURN) && !t.press(VK_SPACE));
+    // a box that is typed in keeps the focus
+    t.focus = Some(ID_SEARCH);
+    t.click(ID_SEARCH, Button::Left);
+    assert_eq!(t.focus, Some(ID_SEARCH));
+}
+
+#[test]
 fn leaving_the_bin_empties_the_box_and_coming_back_starts_unfiltered() {
     let mut t = T::new("recycle-bin-search");
     assert_eq!(t.fm.bin.len(), 2);

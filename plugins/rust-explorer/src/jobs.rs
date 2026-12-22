@@ -605,9 +605,10 @@ const WHOLE: u64 = 1 << 20;
 fn partial_name(dst: &Path) -> PathBuf {
     static N: AtomicU64 = AtomicU64::new(0);
     let (mut short, mut len) = (String::new(), 0);
+    // in bytes: a NAS share may allow no more than 143 for a name, and the ending below takes some 30 of them
     for ch in dst.file_name().unwrap_or_default().to_string_lossy().chars() {
-        len += ch.len_utf16();
-        if len > 200 { break; }
+        len += ch.len_utf8();
+        if len > 60 { break; }
         short.push(ch);
     }
     dst.with_file_name(format!("{short}.{:x}-{:x}.partial", std::process::id(), N.fetch_add(1, Relaxed)))
@@ -628,21 +629,22 @@ fn copy_file(src: &Path, dst: &Path, size: u64, unbuffered: bool, p: &Progress) 
         if !matches!(e.raw_os_error(), Some(80 | 183)) { let _ = fs::remove_file(&part); }
         return Err(e);
     }
-    settle(&part, dst).inspect_err(|_| {
+    settle(&part, dst, p).inspect_err(|_| {
         let _ = fs::remove_file(&part);
         p.bytes.fetch_sub(size, Relaxed);
         p.lost.fetch_add(size, Relaxed);
     })
 }
 
-/// Gives the whole file its name. An antivirus that is reading what was just written lets go in a moment.
-fn settle(part: &Path, dst: &Path) -> std::io::Result<()> {
+/// Gives the whole file its name. An antivirus that is reading what was just written may hold a big file for many seconds: it is
+/// waited for half a minute (or until the job is stopped), for without the name all that was copied is thrown away.
+fn settle(part: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
         match crate::recycle::move_new(part, dst) {
-            Err(e) if tries < 20 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+            Err(e) if tries < 300 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) && !p.halted() => {
                 tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::thread::sleep(std::time::Duration::from_millis(100));
             }
             r => return r,
         }
@@ -769,7 +771,7 @@ impl Plan {
             let top = to.join(apart(&name, src.is_dir(), &mut taken, |c| absent(&to.join(c))));
             placed.push((src.clone(), top.clone()));
             if let Err(e) = walk_links(src, PathBuf::from(top.file_name().unwrap()), &mut entries, &mut links, &|| p.halted()) {
-                unread = Some((src.display().to_string(), why(&e, src)));
+                unread = Some((src.display().to_string(), why(&e, src, &mut 1)));
                 break;
             }
         }
@@ -835,7 +837,7 @@ impl Plan {
         if self.left.len() == files {
             for (src, rel, size, _) in entries {
                 if size.is_none() && let Err(e) = fs::create_dir_all(to.join(rel)) {
-                    return Err(Failed { note: String::new(), files: vec![(to.join(rel).display().to_string(), why(&e, src))], again: None });
+                    return Err(Failed { note: String::new(), files: vec![(to.join(rel).display().to_string(), why(&e, src, &mut 1))], again: None });
                 }
             }
         }
@@ -847,6 +849,7 @@ impl Plan {
         let unbuffered = threads > 2;
         let next = AtomicU64::new(0);
         let lost: Mutex<Vec<(usize, std::io::Error)>> = Mutex::new(vec![]);
+        let cut = self.cut;
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| {
@@ -859,6 +862,13 @@ impl Plan {
                         p.at.lock().unwrap().clone_from(&e.1);
                         match copy_file(&e.0, &to.join(&e.1), size(&i), unbuffered, p) {
                             Ok(()) => _ = p.files.fetch_add(1, Relaxed),
+                            // a move takes the source away anyway: one that somebody else took since the scan (a temporary file, a
+                            // download's part) is nothing to wait for, or the move could never be finished
+                            Err(err) if cut && err.raw_os_error() == Some(2) && vanished(&e.0) => {
+                                p.files.fetch_add(1, Relaxed);
+                                p.lost.fetch_sub(size(&i), Relaxed);
+                                p.bytes.fetch_add(size(&i), Relaxed);
+                            }
                             Err(err) => lost.lock().unwrap().push((i, err)),
                         }
                     }
@@ -872,7 +882,11 @@ impl Plan {
         }
         let mut lost = lost.into_inner().unwrap();
         lost.sort_by_key(|l| l.0);
-        let files = lost.iter().map(|(i, e)| (self.shown(&entries[*i]), why(e, &entries[*i].0))).collect::<Vec<_>>();
+        let mut asks = HOLDERS;
+        let files = lost.iter().map(|(i, e)| {
+            if p.cancelled() { asks = 0 }
+            (self.shown(&entries[*i]), why(e, &entries[*i].0, &mut asks))
+        }).collect::<Vec<_>>();
         self.left = lost.into_iter().map(|l| l.0).collect();
         if !files.is_empty() {
             let note = if self.cut { t!("Из источника ничего не удалено.", "Nothing was deleted from the source.", ja: "コピー元からは何も削除されていません。", pt: "Nada foi excluído da origem.", zh: "源位置未删除任何内容。") } else { "" };
@@ -893,10 +907,18 @@ impl Plan {
     }
 }
 
-/// Why a file did not go through, in a few words: who has it open, or what Windows said.
-fn why(e: &std::io::Error, path: &Path) -> String {
+/// A file that is not there any more while its folder still is: not a drive or a share that went away.
+fn vanished(src: &Path) -> bool {
+    fs::symlink_metadata(src).is_err_and(|e| e.raw_os_error() == Some(2)) && src.parent().is_some_and(Path::is_dir)
+}
+
+/// How many of a job's locked files are told with the program that holds them: each is a session of Restart Manager, which is slow.
+const HOLDERS: u32 = 8;
+
+/// Why a file did not go through, in a few words: who has it open (asked while `asks` is not used up), or what Windows said.
+fn why(e: &std::io::Error, path: &Path, asks: &mut u32) -> String {
     match e.raw_os_error() {
-        Some(32 | 33) => match holder(path) {
+        Some(32 | 33) => match (*asks > 0).then(|| { *asks -= 1; holder(path) }).flatten() {
             Some(who) => tf!("занят: {}", "in use by {}", ja: "{} が使用中", pt: "em uso por {}", zh: "正被 {} 使用", who),
             None => t!("занят другой программой", "in use by another program", ja: "別のプログラムが使用中", pt: "em uso por outro programa", zh: "正被其他程序使用").into(),
         },
@@ -954,6 +976,7 @@ fn changed_since_copy(e: &Entry, copy: &Path) -> bool {
 /// by now, so what is not deleted yet is in both places).
 fn remove_moved(entries: &[Entry], to: &Path, p: &Progress) -> Option<Vec<(usize, String)>> {
     let mut stayed = vec![];
+    let mut asks = HOLDERS;
     for (i, e) in entries.iter().enumerate().rev() { // contents before their folder
         if p.halted() {
             return None;
@@ -965,7 +988,7 @@ fn remove_moved(entries: &[Entry], to: &Path, p: &Progress) -> Option<Vec<(usize
             None => remove_folder(src), // not empty = something new is in it
         };
         if let Err(e) = r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
-            stayed.push((i, if size.is_none() && e.raw_os_error() == Some(145) { t!("в папке есть новое", "something new is in it", ja: "新しい項目があります", pt: "há algo novo nela", zh: "其中有新内容").to_string() } else { why(&e, src) }));
+            stayed.push((i, if size.is_none() && e.raw_os_error() == Some(145) { t!("в папке есть новое", "something new is in it", ja: "新しい項目があります", pt: "há algo novo nela", zh: "其中有新内容").to_string() } else { why(&e, src, &mut asks) }));
         }
     }
     Some(stayed)
@@ -1411,15 +1434,74 @@ mod tests {
         // a name that took the place while the file was being copied
         let part = d.join("x.partial");
         fs::write(&part, "whole").unwrap();
-        assert!(settle(&part, &dst).is_err() && fs::read_to_string(&dst).unwrap() == "theirs");
+        assert!(settle(&part, &dst, &Progress::new(String::new(), false)).is_err() && fs::read_to_string(&dst).unwrap() == "theirs");
         // the longest name there is, in letters of one and of two units
-        for long in ["n".repeat(255), "\u{1F600}".repeat(127)] {
+        for long in ["n".repeat(255), "\u{1F600}".repeat(127), "\u{8A9E}".repeat(200)] {
             let part = partial_name(&d.join(&long));
-            assert!(part.file_name().unwrap().to_string_lossy().encode_utf16().count() <= 255);
+            assert!(part.file_name().unwrap().len() <= 100, "a share that takes 143 bytes takes it too");
             assert_ne!(part, partial_name(&d.join(&long)), "one of its own each time");
             fs::copy(&src, d.join(&long)).unwrap();
-            copy_file(&d.join(&long), &d.join("to").with_file_name(format!("m{}", &long[4..])), 2 << 20, false, &Progress::new(String::new(), false)).unwrap();
+            copy_file(&d.join(&long), &d.join("to").with_file_name(format!("m{}", long.chars().skip(1).collect::<String>())), 2 << 20, false, &Progress::new(String::new(), false)).unwrap();
         }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_whole_file_that_is_held_for_seconds_still_gets_its_name_and_a_stopped_job_does_not_wait() {
+        let d = tmp("held");
+        let (part, dst) = (d.join("x.partial"), d.join("x.bin"));
+        fs::write(&part, "whole").unwrap();
+        let held = lock(&part);
+        let p = Progress::new(String::new(), false);
+        p.cancel.store(true, Relaxed);
+        let t = Instant::now();
+        assert!(settle(&part, &dst, &p).is_err() && t.elapsed().as_secs() < 2);
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(2500));
+                drop(held);
+            });
+            assert!(settle(&part, &dst, &Progress::new(String::new(), false)).is_ok());
+        });
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "whole");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_move_counts_a_source_that_vanished_as_done_and_a_copy_says_it_is_gone() {
+        let d = tmp("vanished");
+        tree(&d);
+        fs::create_dir(d.join("dst")).unwrap();
+        fs::create_dir(d.join("copies")).unwrap();
+        let p = Progress::new(String::new(), false);
+        let mut copy = Plan::scan(vec![d.join("src")], d.join("copies"), false, &p).ok().unwrap();
+        let mut moved = Plan::scan(vec![d.join("src")], d.join("dst"), true, &p).ok().unwrap();
+        fs::remove_file(d.join("src/a/two.bin")).unwrap(); // somebody else's doing, after the scan
+        assert_eq!(copy.run(&p).err().map(|f| f.files.len()), Some(1));
+        let p = Progress::new(String::new(), false);
+        assert!(moved.run(&p).is_ok());
+        assert!(!d.join("src").exists());
+        assert_eq!((p.files.load(Relaxed), p.bytes.load(Relaxed)), (3, p.total_bytes.load(Relaxed)));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_the_first_locked_files_are_told_with_who_holds_them() {
+        let d = tmp("holders");
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::create_dir(d.join("dst")).unwrap();
+        let held: Vec<_> = (0..12).map(|i| {
+            let f = d.join(format!("src/{i}.txt"));
+            fs::write(&f, "x").unwrap();
+            lock(&f)
+        }).collect();
+        let p = Progress::new(String::new(), false);
+        let mut plan = Plan::scan(vec![d.join("src")], d.join("dst"), false, &p).ok().unwrap();
+        let files = plan.run(&p).err().expect("all are locked").files;
+        // "занят: X" names the program, "занят другой программой" does not (tests run in Russian)
+        let named = files.iter().filter(|f| f.1.starts_with("занят:")).count();
+        assert_eq!((files.len(), named), (12, HOLDERS as usize), "{files:?}");
+        drop(held);
         let _ = fs::remove_dir_all(&d);
     }
 
