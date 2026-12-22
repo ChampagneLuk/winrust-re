@@ -342,7 +342,8 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
                 "battery" => battery = true,
                 "charging" => charging = true,
                 "nocombine" => nocombine = true,
-                "0" | "1" | "2" => size = a.parse().unwrap_or(1),
+                "0" | "1" | "2" | "3" => size = a.parse().unwrap_or(1),
+                "hibernate" | "nostart" | "noclock" | "traydot" => {} // v0.8.8's options of the bar: read where the view is made
                 "bottom" | "left" | "right" => side = Side::parse(a),
                 "light" | "dark" => {} // the mode: set once in main
                 "nodot" | "net" | "netoff" => {} // read above
@@ -402,11 +403,11 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         start_left: args.iter().any(|a| a == "startl"),
         buttons: [true, !args.iter().any(|a| a == "nosearch"), true, true, true, true],
         recycle: false,
-        hibernate: false,
-        start: true,
-        clock: true,
-        tray_dot: Vec::new(),
-        chevron_dot: false,
+        hibernate: args.iter().any(|a| a == "hibernate"),
+        start: !args.iter().any(|a| a == "nostart"),
+        clock: !args.iter().any(|a| a == "noclock"),
+        tray_dot: args.iter().any(|a| a == "traydot").then(|| vec![true]).unwrap_or_default(),
+        chevron_dot: args.iter().any(|a| a == "traydot"),
         app_gap: 0.0,
         tray_px: 18.0,
         icon: icon_px,
@@ -595,7 +596,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
-            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll", _)) => {} // the glass and calendars pages: read where the panel is made
+            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll" | "ren", _)) => {} // the glass, calendars and templates pages: read where the panel is made
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
             Some(("height", v)) => screen_h = v.parse().unwrap_or(900.0),
             Some(("q", v)) => query = v.to_string(),
@@ -1175,6 +1176,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             } else if let Some(px) = args.iter().find_map(|a| a.strip_prefix("scroll=")).and_then(|v| v.parse().ok()) {
                 panel = panel.scrolled(px); // the other long pages (`settings:glass scroll=9999`: its end)
             }
+            if let Some(name) = args.iter().find_map(|a| a.strip_prefix("ren=")) {
+                panel = panel.renaming(1, name); // `settings:templates tpl=3 ren=Evening`: the second template's name being typed
+            }
             if let Some(state) = args.iter().find_map(|a| a.strip_prefix("form=")) {
                 panel = panel.with_cal(state); // `settings:calendar cal=on|none form=form|wrong|busy|icloud`
             }
@@ -1240,7 +1244,11 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 Box::new(panel.in_phase(which, "0x80073CFA: Removal failed. Please contact your software vendor."))
             }
         } else if let Some(which) = what.strip_prefix("power-") {
-            let kind = if which == "shutdown" { ui::power_popup::Kind::Shutdown } else { ui::power_popup::Kind::Restart };
+            let kind = match which {
+                "shutdown" => ui::power_popup::Kind::Shutdown,
+                "hibernate" => ui::power_popup::Kind::Hibernate,
+                _ => ui::power_popup::Kind::Restart,
+            };
             let panel = ui::power_popup::PowerPanel::new(kind, |_| {});
             Box::new(if which == "busy" { panel.busy_since(0) } else { panel })
         } else if what == "lang" {

@@ -692,6 +692,13 @@ impl SettingsPanel {
         self.del = del;
     }
 
+    /// For the renderer: the templates page renaming, with `text` typed in place of template `n`.
+    #[must_use]
+    pub fn renaming(mut self, n: usize, text: &str) -> Self {
+        self.ren = Some((Some(n), text.to_string()));
+        self
+    }
+
     /// For the renderer and the tests: the "Follow Windows" rows hold these templates, whatever the settings say.
     #[must_use]
     pub fn following(mut self, light: &str, dark: &str) -> Self {
@@ -954,7 +961,7 @@ impl SettingsPanel {
         let some = !self.themes.is_empty();
         if some && !self.del {
             let label = if self.ren.is_some() { back } else { t!("Переименовать шаблон…", "Rename a template…", ja: "テンプレートの名前を変更…", pt: "Renomear um modelo…", zh: "重命名模板…") };
-            action(RENAME, PENCIL, label, Tone::Soft);
+            action(RENAME, PENCIL, label, Tone::Ink);
         }
         if some && self.ren.is_none() {
             let label = if self.del { back } else { t!("Удалить шаблон…", "Delete a template…", ja: "テンプレートを削除…", pt: "Excluir um modelo…", zh: "删除模板…") };
@@ -962,10 +969,10 @@ impl SettingsPanel {
         }
         let plain = !self.del && self.ren.is_none();
         if some && plain {
-            action(EXPORT, UPLOAD, t!("Сохранить шаблоны в файл…", "Export templates to a file…", ja: "テンプレートをファイルに書き出す…", pt: "Exportar modelos para um arquivo…", zh: "将模板导出到文件…"), Tone::Soft);
+            action(EXPORT, UPLOAD, t!("Сохранить шаблоны в файл…", "Export templates to a file…", ja: "テンプレートをファイルに書き出す…", pt: "Exportar modelos para um arquivo…", zh: "将模板导出到文件…"), Tone::Ink);
         }
         if plain {
-            action(IMPORT, DOWNLOAD, t!("Добавить шаблоны из файла…", "Import templates from a file…", ja: "ファイルからテンプレートを読み込む…", pt: "Importar modelos de um arquivo…", zh: "从文件导入模板…"), Tone::Soft);
+            action(IMPORT, DOWNLOAD, t!("Добавить шаблоны из файла…", "Import templates from a file…", ja: "ファイルからテンプレートを読み込む…", pt: "Importar modelos de um arquivo…", zh: "从文件导入模板…"), Tone::Ink);
         }
         // Follow Windows: a template for the light mode and one for the dark; with both chosen the bar wears the one of its mode
         if some && plain {

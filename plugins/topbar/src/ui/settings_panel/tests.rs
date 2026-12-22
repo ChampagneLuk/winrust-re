@@ -55,6 +55,25 @@ fn the_templates_page_offers_to_follow_windows_once_a_template_is_saved() {
 }
 
 #[test]
+fn a_template_is_renamed_in_its_own_row() {
+    let mut g = gfx();
+    let mut p = panel(Page::Templates, 2);
+    let mut cx = Cx::default();
+    p.size(&mut g);
+    p.click(RENAME, Button::Left, &mut cx);
+    p.click(TEMPLATE + 1, Button::Left, &mut cx);
+    assert!(p.typing());
+    p.text('\u{7f}', &mut cx);
+    "Evening".chars().for_each(|ch| p.text(ch, &mut cx));
+    p.text('\u{8}', &mut cx);
+    p.size(&mut g);
+    assert!(p.items.iter().any(|it| it.id == NAME_FIELD && matches!(&it.k, K::Name(s) if s == "Evenin")));
+    // nothing to delete, export or import meanwhile; Esc drops what was typed, and the panel stays
+    assert!(p.items.iter().all(|it| ![DELETE, EXPORT, IMPORT].contains(&it.id)));
+    assert!(p.escape() && !p.typing() && p.themes[1].name == "T1");
+}
+
+#[test]
 fn the_main_page_answers_hits_and_keys() {
     let mut g = gfx();
     let mut p = panel(Page::Main, 0);
