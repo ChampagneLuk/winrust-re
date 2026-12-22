@@ -424,6 +424,19 @@ fn decode_name(b: &[u8], flags: u16, oem: u32) -> String {
     }
 }
 
+/// Where an entry goes when an earlier entry of the same archive took its name (`a.txt` and `A.txt` of a case-sensitive system, or a
+/// name twice): the next free "name (2)". `made` are the files of this unpack, lower case. A file that was there before stays the
+/// entry's path, and is then refused.
+pub(crate) fn beside_earlier(path: PathBuf, made: &mut std::collections::HashSet<String>) -> PathBuf {
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let path = match (path.parent(), path.file_name()) {
+        (Some(d), Some(n)) if made.contains(&key(&path)) => crate::jobs::free_name(d, &n.to_string_lossy(), false),
+        _ => path,
+    };
+    made.insert(key(&path));
+    path
+}
+
 /// The path of an entry under `out`, or None for one that would land outside it (zip-slip) or has no name.
 fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     let mut p = out.to_path_buf();
@@ -535,6 +548,7 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     total(entries.iter().map(|e| e.usize).sum());
     let mut dirs = vec![];
+    let mut files = std::collections::HashSet::new();
     for e in entries {
         let Some(rel) = pick(&e.name) else { continue };
         let Some(path) = safe_path(out, &rel)? else { continue };
@@ -556,8 +570,8 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
         if let Some(d) = path.parent() {
             fs::create_dir_all(d).map_err(ctx)?;
         }
-        // the file is claimed with create_new: one that is already there (made by another program, or by an earlier entry of the same name)
-        // is never truncated, and only a file made here is removed below
+        // the file is claimed with create_new: one that is already there is never truncated, and only a file made here is removed below
+        let path = beside_earlier(path, &mut files);
         let made = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|x| {
             if x.kind() == io::ErrorKind::AlreadyExists { format!("{}: {} already exists, it was not overwritten", e.name, path.display()) } else { ctx(x) }
         })?;

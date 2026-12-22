@@ -59,7 +59,7 @@ pub fn busy() -> bool {
 }
 
 /// Asks the running job to stop: a copy stops inside the file it is on (what was copied before stays, a move deletes nothing), a pack
-/// or unpack removes its half-made archive or folder. Only a 7z unpack cannot be stopped (its library has no hook).
+/// or unpack removes its half-made archive or folder.
 pub fn cancel() {
     if let Some(p) = JOB.lock().unwrap().as_ref() {
         p.cancel.store(true, Relaxed);
@@ -628,6 +628,17 @@ fn extract_selected_now(archive: &Path, names: &[String], want: &Path) -> Result
     })
 }
 
+/// An entry's data that stops when the job is cancelled.
+struct Stoppable<'a>(&'a mut dyn std::io::Read, &'a Progress);
+
+impl std::io::Read for Stoppable<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // not `Interrupted`: io::copy would just try again
+        if self.1.cancelled() { return Err(std::io::Error::other("cancelled")); }
+        self.0.read(buf)
+    }
+}
+
 /// Entry names that would land outside `out` are refused (zip-slip).
 #[cfg(test)]
 fn extract_one(archive: &Path, out: &Path) -> Result<(), String> {
@@ -637,7 +648,19 @@ fn extract_one(archive: &Path, out: &Path) -> Result<(), String> {
 fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> {
     let is7z = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z"));
     if is7z {
-        return sevenz_rust2::decompress_file(archive, out).map_err(|e| e.to_string());
+        // the library's own writing truncates what is there, so a name an earlier entry took gets "(2)" first
+        let mut files = HashSet::new();
+        let r = sevenz_rust2::decompress_file_with_extract_fn(archive, out, |entry, data, path| {
+            if p.cancelled() {
+                return Ok(false);
+            }
+            let path = if entry.is_directory() { path.clone() } else { crate::zipx::beside_earlier(path.clone(), &mut files) };
+            sevenz_rust2::default_entry_extract_fn(entry, &mut Stoppable(data, p), &path)
+        });
+        if p.cancelled() {
+            return Err("cancelled".into());
+        }
+        return r.map_err(|e| e.to_string());
     }
     crate::zipx::extract(archive, out, |t| _ = p.total_bytes.fetch_add(t, Relaxed), |n| { p.bytes.fetch_add(n, Relaxed); !p.cancelled() })
 }
@@ -1037,6 +1060,34 @@ mod tests {
         assert_eq!(fs::read(d.join("theirs/a/x.txt")).unwrap().len(), 90_000);
         assert_eq!(fs::read(d.join("theirs/raw.bin")).unwrap(), [1, 2, 3]);
         assert!(d.join("theirs/empty").is_dir());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// An archive from a case-sensitive system holds a.txt and A.txt: both arrive, neither on top of the other. And a cancel stops.
+    #[test]
+    fn archive_entries_that_differ_only_in_case_both_arrive() {
+        let d = tmp("casearc");
+        let mut z = crate::zipx::Writer::new(fs::File::create(d.join("t.zip")).unwrap());
+        fs::write(d.join("one"), "first").unwrap();
+        fs::write(d.join("two"), "second").unwrap();
+        z.add_prepared(crate::zipx::prepare("dir/a.txt".into(), &d.join("one")).unwrap()).unwrap();
+        z.add_prepared(crate::zipx::prepare("DIR/A.txt".into(), &d.join("two")).unwrap()).unwrap();
+        z.finish().unwrap();
+        let mut z = sevenz_rust2::ArchiveWriter::create(d.join("t.7z")).unwrap();
+        for (name, data) in [("dir/a.txt", "first"), ("DIR/A.txt", "second")] {
+            z.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file(name), Some(data.as_bytes())).unwrap();
+        }
+        z.finish().unwrap();
+        for a in ["t.zip", "t.7z"] {
+            let out = d.join(format!("out-{a}"));
+            extract_one(&d.join(a), &out).unwrap();
+            let read = |n: &str| fs::read_to_string(out.join("dir").join(n)).unwrap();
+            assert_eq!((read("a.txt"), read("A (2).txt")), ("first".into(), "second".into()), "{a}");
+            let p = Progress::new(String::new());
+            p.cancel.store(true, Relaxed);
+            extract_now(&[d.join(a)], &d, &p).unwrap(); // a cancel is not an error
+            assert!(!d.join("t").exists(), "{a}: nothing is left of a cancelled unpack");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 
