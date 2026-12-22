@@ -192,7 +192,11 @@ pub(crate) fn paste(h: HWND, dir: &PathBuf) {
     if zipx::split_zip(dir).is_some() { return; } // an archive is read-only here
     let Some((paths, cut)) = sh::clip_get() else {
         // no file paths: shell items (copied in Explorer from a .zip or a phone) are copied by the shell, anything else is ignored
-        let _ = sh::paste_items(h, dir);
+        if let Err(e) = sh::paste_items(h, dir)
+            && e.code() != windows::Win32::Foundation::E_ABORT
+        {
+            warn(h, &e.message());
+        }
         return;
     };
     // the clipboard keeps a cut until it has arrived: pasting it again meanwhile must not move the same files a second time
