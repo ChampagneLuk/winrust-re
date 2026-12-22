@@ -1,6 +1,7 @@
-//! The quick settings panel (the network, volume and battery buttons of the bar), and the Wi-Fi and Bluetooth pages that open inside it.
+//! The quick settings panel (the network, volume and battery buttons of the bar), and the pages that open inside it: Wi-Fi, Bluetooth,
+//! the night light's strength and the volume mixer.
 //!
-//! The first page is the mockup's: a 3x3 grid of switches, the sound card (volume, and brightness on a laptop), the player and
+//! The first page is the mockup's: a 3x3 grid of switches, a row for the VPN where there is one, the sound card (volume, and brightness on a laptop), the player and
 //! the footer with the battery and the gear. A tile fills with the accent from its chip outwards when it goes on; the Wi-Fi
 //! tile has a chevron that leads to the second page.
 //!
@@ -29,8 +30,10 @@ use winrust_common::style::{self, Side, pal};
 mod bt;
 mod draw;
 mod order;
+mod pages;
 mod wifi;
 pub use bt::Bt;
+pub use pages::{MixApp, NIGHT_N, Night, Vpn, VpnState, percent};
 use draw::*;
 
 const W: f32 = 380.0;
@@ -41,7 +44,7 @@ const INNER: f32 = W - 2.0 * PAD;
 
 // the ids of what can be hit
 const MORE: i32 = 30; // the chevron of the Wi-Fi tile
-const CORNER: i32 = 100; // 100.. the chevron of the tile (CORNER + n) that has one besides Wi-Fi (night light strengths, the VPN client)
+const CORNER: i32 = 100; // 100.. the chevron of the tile (CORNER + n) that has one besides Wi-Fi (Bluetooth's page, the night light's)
 
 /// How many tiles there are.
 const NT: usize = qs_order::N;
@@ -51,7 +54,8 @@ const BRIGHT: i32 = 22;
 const DEVICE: i32 = 23;
 const MEDIA: i32 = 24; // 24 previous, 25 play / pause, 26 next
 const GEAR: i32 = 27;
-const MIXER: i32 = 28; // the volume mixer button after the volume slider
+const MIXER: i32 = 28; // the way into the volume mixer, beside the sound device
+const VPN_ROW: i32 = 29;
 /// Not an item: the key of the tweens that belong to a drag as a whole (the dimming of everything but the dragged tile).
 const DRAG_FX: i32 = 60;
 // The devices and networks come in any number, so each has a range of its own (a row's id is its place in the list): the outputs from
@@ -69,6 +73,9 @@ const RESCAN: i32 = 45;
 const NET: i32 = 1000; // 1000.. the networks in the order they are listed
 const BT_DEV: i32 = 1500; // 1500.. the paired Bluetooth devices in the order they are listed
 const BT_SET: i32 = 46; // the way into Windows' Bluetooth settings
+const NIGHT_V: i32 = 47; // the night light's strength
+const MIX_MUTE: i32 = 3000; // 3000.. the icon of a program in the mixer: its mute
+const MIX_VOL: i32 = 3500; // 3500.. its slider
 const MENU: i32 = 90; // 90.. the items of the context menu
 
 const INK: Rgba = Rgba::css(236, 238, 244, 1.0);
@@ -95,7 +102,7 @@ const REFRESH: &str = "M20 11a8 8 0 0 0-14.2-4.2L4 9M4 4v5h5M4 13a8 8 0 0 0 14.2
 const LOCK: &str = "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z";
 const GLOBE: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z";
 const SUN: &str = "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4";
-const MIXER_ICON: &str = "M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM17 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z";
+const MIXER_ICON: &str = "M6 4v7M6 15v5M12 4v3M12 11v9M18 4v9M18 17v3M4 13h4M10 9h4M16 15h4";
 const SPEAKER_0: &str = "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM16 9.5l5 5M21 9.5l-5 5";
 const SPEAKER_1: &str = "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4 4 0 0 1 0 6";
 const SPEAKER_2: &str = "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11";
@@ -123,7 +130,6 @@ const DARK: &str = "M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z";
 const HOTSPOT: &str = "M12 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM8.5 16a5 5 0 0 1 0-8M15.5 8a5 5 0 0 1 0 8M5.5 18.5a9 9 0 0 1 0-13M18.5 5.5a9 9 0 0 1 0 13";
 const MOON: &str = "M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7zM16.5 3.2l.55 1.25 1.25.55-1.25.55-.55 1.25-.55-1.25L14.7 5l1.25-.55zM20 8.2l.4.9.9.4-.9.4-.4.9-.4-.9-.9-.4.9-.4z";
 const PROJECT: &str = "M3 5h18v11H3zM8 20h8M12 16v4";
-const VPN: &str = "M12 3l8 3v5.5c0 4.7-3.2 8.2-8 9.5-4.8-1.3-8-4.8-8-9.5V6zM9 12l2.2 2.2L15.5 10";
 
 const ICONS: [Icon; NT] = [
     Icon { on: WIFI, off: WIFI, filled: false },
@@ -135,7 +141,6 @@ const ICONS: [Icon; NT] = [
     Icon { on: HOTSPOT, off: HOTSPOT, filled: false },
     Icon { on: MOON, off: SUN, filled: true },
     Icon { on: PROJECT, off: PROJECT, filled: false },
-    Icon { on: VPN, off: VPN, filled: false },
 ];
 
 fn label(i: usize) -> &'static str {
@@ -149,7 +154,6 @@ fn label(i: usize) -> &'static str {
         t!("Точка доступа", "Mobile hotspot", ja: "モバイル ホットスポット", pt: "Hotspot móvel", zh: "移动热点"),
         t!("Ночной свет", "Night light", ja: "夜間モード", pt: "Luz noturna", zh: "夜间模式"),
         t!("Проецировать", "Project", ja: "表示", pt: "Projetar", zh: "投影"),
-        "VPN",
     ][i]
 }
 
@@ -162,7 +166,7 @@ pub struct Tile {
     pub on: bool,
     /// This machine has nothing for the tile to switch: it is not shown, and keeps its place in the order for the day it is.
     pub hidden: bool,
-    /// A chevron in its corner opens something of its own (`Host::tile_more`, Bluetooth's its page); Wi-Fi's always has one, for its page.
+    /// A chevron in its corner opens its page (Bluetooth's, the night light's); Wi-Fi's always has one.
     pub more: bool,
 }
 
@@ -216,6 +220,8 @@ pub struct Audio {
 /// Everything the first page shows.
 pub struct State {
     pub tiles: Vec<Tile>,
+    /// `None`: this machine has no VPN to switch, and no row for it.
+    pub vpn: Option<Vpn>,
     /// Volume in percent and whether it is muted; `None` when there is no sound device.
     pub vol: Option<(i32, bool)>,
     /// Brightness in percent; `None` where the screen has no brightness to set (a desktop PC).
@@ -292,10 +298,19 @@ pub trait Host {
     fn reorder(&mut self, _order: &Order) {}
     fn volume(&mut self, percent: i32);
     fn mute(&mut self);
-    /// A click on the chevron in the corner of tile `i` (Wi-Fi's is the page itself): the night light's strengths, the VPN client.
-    fn tile_more(&mut self, _i: usize, _cx: &mut Cx) {}
-    /// The volume mixer (per-app levels), as Windows' own; the panel closes.
-    fn mixer(&mut self, _cx: &mut Cx) {}
+    /// A click on the VPN's row: connects or disconnects; `settings`: the right button, its client or Windows' page.
+    fn vpn(&mut self, _settings: bool, _cx: &mut Cx) {}
+    fn night(&mut self) -> Night {
+        Night::default()
+    }
+    /// The night light on at a strength, or off.
+    fn night_set(&mut self, _step: Option<usize>) {}
+    /// The programs of the volume mixer as they are now (asked every frame of its page).
+    fn mix(&mut self) -> Vec<MixApp> {
+        Vec::new()
+    }
+    fn mix_set(&mut self, _key: &str, _vol: i32) {}
+    fn mix_mute(&mut self, _key: &str, _mute: bool) {}
     /// Makes device `id` the one Windows plays through (`input` false) or records with.
     fn audio_set(&mut self, input: bool, id: &str);
     /// Brightness follows the knob; `done` once it is let go (the screen is set then).
@@ -342,7 +357,7 @@ struct Sheet {
 }
 
 /// Every tile in the slot the design gives it.
-const HOME: [(f32, f32); NT] = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (0.0, 2.0), (1.0, 2.0), (2.0, 2.0), (0.0, 3.0)];
+const HOME: [(f32, f32); NT] = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (0.0, 2.0), (1.0, 2.0), (2.0, 2.0)];
 
 impl Sheet {
     const CLOSED: Self = Self { grid: 0.0, tiles: [0.0; NT], list: 0.0, at: HOME };
@@ -369,6 +384,8 @@ struct Geo {
     /// The corner radius and the top padding of each tile (they follow the sheet: 16 and 10 in the grid, 11 and 2 in the row).
     radius: [f32; NT],
     pad_top: [f32; NT],
+    /// The VPN's row (no height without one, or over the list of devices).
+    vpn: Rect,
     sound: Rect,
     /// The part of the list that shows (its box grows from nothing, `grid-template-rows: 0fr` to `1fr`).
     wrap: Rect,
@@ -387,30 +404,23 @@ struct Geo {
     height: f32,
 }
 
-/// How many rows the grid has for `n` shown tiles: three, and one more for the tenth (the VPN tile, only on a machine that has one).
-fn rows_of(n: usize) -> usize {
-    n.div_ceil(3).max(3)
-}
-
-/// The tile's width and its pitch in the row of icons: ten of them are a little narrower so they still fit the panel.
-fn strip_of(n: usize) -> (f32, f32) {
-    if n > 9 { (32.0, 36.0) } else { (36.0, 40.0) }
-}
-
-/// `list_h` is the height of the list when it is all shown (`Lines::height`); `n` the tiles shown.
-fn geo(sh: Sheet, has_bright: bool, device_w: f32, list_h: f32, n: usize) -> Geo {
-    let (tw, pitch) = strip_of(n);
+/// `list_h` is the height of the list when it is all shown (`Lines::height`); `vpn`: there is a row for it.
+fn geo(sh: Sheet, has_bright: bool, device_w: f32, list_h: f32, vpn: bool) -> Geo {
+    let (tw, pitch) = (36.0, 40.0); // a tile and its pitch in the row of icons
     let tiles = std::array::from_fn(|i| {
         // in the row a tile stands at its slot's number, which is what its column and row add up to
-        let (grid, row) = (grid_rect(sh.at[i]), Rect::new(PAD + (sh.at[i].0 + 3.0 * sh.at[i].1) * pitch, PAD + (36.0 - tw) / 2.0, tw, tw));
+        let (grid, row) = (grid_rect(sh.at[i]), Rect::new(PAD + (sh.at[i].0 + 3.0 * sh.at[i].1) * pitch, PAD, tw, tw));
         let t = sh.tiles[i];
         Rect::new(anim::lerp(grid.x, row.x, t), anim::lerp(grid.y, row.y, t), anim::lerp(grid.w, row.w, t), anim::lerp(grid.h, row.h, t))
     });
     let radius = std::array::from_fn(|i| anim::lerp(16.0, 11.0, sh.tiles[i]));
     let pad_top = std::array::from_fn(|i| anim::lerp(10.0, (tw - 32.0) / 2.0, sh.tiles[i]));
     // the strip is 274 high as a grid and 36 as a row; the card follows it, 8 below
-    let rows = rows_of(n) as f32;
-    let y = PAD + anim::lerp(rows * TILE_H + (rows - 1.0) * GAP, 36.0, sh.grid) + GAP;
+    let y = PAD + anim::lerp(3.0 * TILE_H + 2.0 * GAP, 36.0, sh.grid) + GAP;
+    // the VPN's row under them goes while the list of devices is open
+    let row = Rect::new(PAD, y, INNER, if vpn { pages::VPN_H * (1.0 - sh.grid) } else { 0.0 });
+    let y = if vpn { y + (pages::VPN_H + GAP) * (1.0 - sh.grid) } else { y };
+    let vpn = row;
     // the card: padding 10 12 12 and 8 between; the list's box takes its height and cancels its 8 of margin while it is empty
     let shown = (list_h + GAP) * sh.list;
     let sound_y = y + 10.0 + shown;
@@ -424,15 +434,14 @@ fn geo(sh: Sheet, has_bright: bool, device_w: f32, list_h: f32, n: usize) -> Geo
         let track = Rect::new(x0 - 4.0 + 32.0 + 10.0, top + 2.0, end - (x0 - 4.0 + 32.0 + 10.0), 28.0);
         (Rect::new(x0 - 4.0, top, 32.0, 32.0), track, Rect::new(x1 - 40.0, top, 40.0, 32.0))
     };
-    // the volume row has the mixer button between the slider and the value, so its slider ends 38 sooner than brightness's
-    let (mute, vol, vol_num) = row(sound_y + 26.0 + GAP, x1 - 40.0 - 10.0 - 38.0);
-    let mixer = Rect::new(x1 - 40.0 - 10.0 - 32.0, vol_num.y, 32.0, 32.0);
+    let (mute, vol, vol_num) = row(sound_y + 26.0 + GAP, x1 - 40.0 - 10.0);
+    let mixer = Rect::new(device.x - 4.0 - 28.0, device.y, 28.0, 28.0); // `.mixb`, before the device's button
     let (bright_icon, bright, bright_num) = row(sound_y + 26.0 + GAP + 32.0 + GAP, x1 - 40.0 - 10.0);
     let media = Rect::new(PAD, y + h + GAP, INNER, 58.0);
     let buttons = std::array::from_fn(|i| Rect::new(media.x + media.w - 8.0 - 40.0 * (3 - i) as f32, media.cy() - 20.0, 40.0, 40.0));
     let foot = Rect::new(PAD, media.y + media.h + GAP, INNER, 40.0);
     let gear = Rect::new(foot.x + foot.w - 40.0, foot.y, 40.0, 40.0);
-    Geo { tiles, radius, pad_top, sound, wrap, device, mute, vol, vol_num, mixer, bright_icon, bright, bright_num, media, buttons, foot, gear, height: foot.y + foot.h + PAD }
+    Geo { tiles, radius, pad_top, vpn, sound, wrap, device, mute, vol, vol_num, mixer, bright_icon, bright, bright_num, media, buttons, foot, gear, height: foot.y + foot.h + PAD }
 }
 
 /// One line of the list in the sound card.
@@ -565,11 +574,15 @@ impl Slide {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Main,
     Wifi,
     Bt,
+    /// The night light's strength.
+    Night,
+    /// The volume mixer.
+    Mix,
 }
 
 thread_local! {
@@ -616,7 +629,11 @@ pub struct QuickPanel {
     st: State,
     wifi: Wifi,
     bt: Bt,
-    /// How many lines the Bluetooth page's note and the words of its empty card take, and how far its list is scrolled (DIPs).
+    night: Night,
+    mix: Vec<MixApp>,
+    /// What the arrow keys got to last: left and right move it when it is a slider of the night light's page or the mixer's.
+    focus: Cell<Option<i32>>,
+    /// How many lines the Bluetooth page's note and the words of its empty card take, and how far its list, or the mixer's, is scrolled (DIPs).
     bt_lines: (usize, usize),
     bt_scroll: Cell<f32>,
     /// The network a password is typed for, and the password.
@@ -671,6 +688,9 @@ impl QuickPanel {
             st,
             wifi: wf,
             bt: Bt::default(),
+            night: Night::default(),
+            mix: Vec::new(),
+            focus: Cell::new(None),
             bt_lines: (0, 0),
             bt_scroll: Cell::new(0.0),
             pass: None,
@@ -699,8 +719,14 @@ impl QuickPanel {
 
     /// The panel opened on its Bluetooth page.
     #[must_use]
-    pub fn at_bt(mut self) -> Self {
-        self.go(Page::Bt);
+    pub fn at_bt(self) -> Self {
+        self.at(Page::Bt)
+    }
+
+    /// The panel opened on one of its pages.
+    #[must_use]
+    pub fn at(mut self, page: Page) -> Self {
+        self.go(page);
         self.flip = None;
         self
     }
@@ -714,7 +740,12 @@ impl QuickPanel {
 
     /// How tall the page is.
     fn height(&self) -> f32 {
-        if self.page == Page::Bt { self.bt_height() } else { self.geo().height }
+        match self.page {
+            Page::Bt => self.bt_height(),
+            Page::Night => Self::night_height(),
+            Page::Mix => self.mix_height(),
+            Page::Main | Page::Wifi => self.geo().height,
+        }
     }
 
     /// A drag already under way (the renderer shows it): tile `tile` picked up and carried `t` (0..1) of the way to slot `to`.
@@ -763,7 +794,10 @@ impl QuickPanel {
                 self.host.bt_open();
                 self.bt = self.host.bt();
             }
+            Page::Night => self.night = self.host.night(),
+            Page::Mix => self.mix = self.host.mix(),
         }
+        self.focus.set(None);
         self.page = to;
         self.slide.set(false, self.now, true); // the Wi-Fi page has the panel at its first size
         self.flip = Some((0, dir));
@@ -815,7 +849,7 @@ impl Content for QuickPanel {
     /// when the panel opens.
     fn max_size(&mut self, _g: &mut Gfx) -> Option<(f32, f32)> {
         let lines = self.lines();
-        Some((W, geo(Sheet::OPEN, self.bright, self.device_w, lines.shown(), self.count()).height.max(self.geo().height).max(BT_MAX)))
+        Some((W, geo(Sheet::OPEN, self.bright, self.device_w, lines.shown(), self.st.vpn.is_some()).height.max(self.geo().height).max(BT_MAX)))
     }
 
     /// The panel takes the height the strip and the list have got to: the list opens and closes here, at the time of the frame.
@@ -852,6 +886,9 @@ impl Content for QuickPanel {
             f.hover = bt::same_device(f.hover, &self.bt.paired, &bt.paired);
             self.bt = bt;
         }
+        if self.page == Page::Mix && f.press.is_none() {
+            self.mix = self.host.mix(); // (a slider in the hand is not moved under it)
+        }
         // the search is stamped by its first frame and over after its time, or when the radio goes off
         let on = if self.page == Page::Bt { self.bt.on } else { self.wifi.on };
         self.scan = self.scan.map(|t0| if t0 == 0 { f.now } else { t0 }).filter(|_| on && self.scanning());
@@ -880,6 +917,8 @@ impl Content for QuickPanel {
                 Page::Main => self.draw_main(c, f),
                 Page::Wifi => self.draw_wifi(c, f),
                 Page::Bt => self.draw_bt(c, f),
+                Page::Night => self.draw_night(c, f),
+                Page::Mix => self.draw_mix(c, f),
             });
         });
     }
@@ -887,6 +926,8 @@ impl Content for QuickPanel {
     fn hit(&self, x: f32, y: f32) -> Option<i32> {
         match self.page {
             Page::Bt => self.hit_bt(x, y),
+            Page::Night => Self::hit_night(x, y),
+            Page::Mix => self.hit_mix(x, y),
             Page::Main => {
                 let g = self.geo();
                 if let Some(i) = (0..NT).find(|&i| self.present[i] && g.tiles[i].contains(x, y)) {
@@ -906,6 +947,7 @@ impl Content for QuickPanel {
                 }
                 let slider = |r: Rect| Rect::new(r.x - 8.0, r.y - 6.0, r.w + 16.0, r.h + 12.0);
                 let list = [
+                    (g.vpn, VPN_ROW),
                     (g.device, DEVICE),
                     (g.mute, MUTE),
                     (g.mixer, MIXER),
@@ -967,6 +1009,8 @@ impl Content for QuickPanel {
             // the context menu of a network
             if (NET..NET + LISTED).contains(&id) {
                 self.ctx = self.wifi.nets.get((id - NET) as usize).map(|n| n.ssid.clone());
+            } else if id == VPN_ROW {
+                self.host.vpn(true, cx);
             } else if id == DISCONNECT {
                 self.ctx = self.wifi.nets.iter().find(|n| n.connected).map(|n| n.ssid.clone());
             }
@@ -976,12 +1020,14 @@ impl Content for QuickPanel {
             return;
         }
         match id {
-            0..=9 => self.host.tile(id as usize, cx),
+            t if (0..NT as i32).contains(&t) => self.host.tile(t as usize, cx),
+            VPN_ROW => self.host.vpn(false, cx),
             MORE => self.go(Page::Wifi),
             c if c == CORNER + 1 => self.go(Page::Bt),
-            c if (CORNER + 1..CORNER + NT as i32).contains(&c) => self.host.tile_more((c - CORNER) as usize, cx),
+            c if c == CORNER + 7 => self.go(Page::Night),
             MUTE => self.host.mute(),
-            MIXER => self.host.mixer(cx),
+            MIXER => self.go(Page::Mix),
+            i if (MIX_MUTE..MIX_MUTE + LISTED).contains(&i) => self.mix_mute((i - MIX_MUTE) as usize),
             DEVICE => self.toggle = true,
             SOUND_MORE => self.host.settings("ms-settings:sound", cx),
             d if (DEV..DEV + 2 * IN_AT).contains(&d) => {
@@ -998,6 +1044,10 @@ impl Content for QuickPanel {
                 }
             }
             BACK => self.go(Page::Main),
+            SWITCH if self.page == Page::Night => {
+                self.night.on = !self.night.on;
+                self.host.night_set(self.night.on.then_some(self.night.step));
+            }
             SWITCH if self.page == Page::Bt => {
                 self.host.bt_power(!self.bt.on);
                 self.scan = (!self.bt.on).then_some(0); // coming on, it looks what is there
@@ -1045,7 +1095,9 @@ impl Content for QuickPanel {
     fn drag(&mut self, id: i32, x: f32, y: f32) {
         let g = self.geo();
         match id {
-            0..=9 => self.carry(id as usize, x, y),
+            t if (0..NT as i32).contains(&t) => self.carry(t as usize, x, y),
+            NIGHT_V => self.night_drag(x),
+            i if (MIX_VOL..MIX_VOL + LISTED).contains(&i) => self.mix_drag((i - MIX_VOL) as usize, x),
             VOL => self.host.volume((slider_value(g.vol, x) * 100.0).round() as i32),
             BRIGHT => {
                 self.bright_v = ((slider_value(g.bright, x) * 100.0).round() as i32).max(1);
@@ -1058,6 +1110,9 @@ impl Content for QuickPanel {
     fn released(&mut self, id: i32, cx: &mut Cx) {
         if id == BRIGHT {
             self.host.brightness(self.bright_v, true);
+        }
+        if id == NIGHT_V {
+            self.night_apply();
         }
         self.drop_tile(cx);
     }
@@ -1089,6 +1144,12 @@ impl Content for QuickPanel {
         if self.page == Page::Bt {
             return self.bt_wheel(up);
         }
+        if self.page == Page::Mix {
+            return self.mix_wheel(up);
+        }
+        if self.page == Page::Night {
+            return self.night_by(up);
+        }
         if self.page == Page::Wifi {
             let at = self.scroll.get().min(self.max_scroll.get());
             let to = if up { at.saturating_sub(1) } else { (at + 1).min(self.max_scroll.get()) };
@@ -1106,6 +1167,8 @@ impl Content for QuickPanel {
     }
 
     fn key(&mut self, vk: u32, _cx: &mut Cx) -> bool {
+        const LEFT: u32 = 0x25;
+        const RIGHT: u32 = 0x27;
         const BACKSPACE: u32 = 0x08;
         const RETURN: u32 = 0x0D;
         const ESCAPE: u32 = 0x1B;
@@ -1116,6 +1179,9 @@ impl Content for QuickPanel {
         // Esc with a tile in the hand puts it back; the panel stays
         if vk == ESCAPE && self.held.is_some_and(|h| h.live) {
             self.cancel();
+            return true;
+        }
+        if matches!(vk, LEFT | RIGHT) && self.slider_key(vk == RIGHT) {
             return true;
         }
         if self.pass.is_none() {
@@ -1158,6 +1224,15 @@ impl Content for QuickPanel {
         if id == CORNER + 1 && self.page == Page::Main {
             return Some((t!("Устройства Bluetooth", "Bluetooth devices", ja: "Bluetooth デバイス", pt: "Dispositivos Bluetooth", zh: "蓝牙设备").to_string(), self.geo().tiles[1]));
         }
+        if self.page == Page::Main {
+            let g = self.geo();
+            match id {
+                MIXER => return Some((pages::mixer_name().to_string(), g.mixer)),
+                VPN_ROW => return Some((t!("Правая кнопка: параметры VPN", "Right-click for VPN settings", ja: "右クリックで VPN の設定", pt: "Botão direito: configurações de VPN", zh: "右键单击：VPN 设置").to_string(), g.vpn)),
+                i if i == CORNER + 7 => return Some((t!("Сила ночного света", "Night light strength", ja: "夜間モードの強さ", pt: "Intensidade da luz noturna", zh: "夜间模式强度").to_string(), g.tiles[7])),
+                _ => {}
+            }
+        }
         let i = usize::try_from(id).ok().filter(|&i| i < NT && self.page == Page::Main && self.sheet().tiles[i] > 0.9)?;
         Some((label(i).to_string(), self.geo().tiles[i]))
     }
@@ -1165,10 +1240,12 @@ impl Content for QuickPanel {
     fn nav(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
         let order: Vec<i32> = match self.page {
             Page::Bt => self.bt_order(),
+            Page::Night => vec![BACK, SWITCH, NIGHT_V],
+            Page::Mix => self.mix_order(),
             Page::Main => {
                 let devices = self.lines().lines.into_iter().map(|(l, ..)| l.id()).filter(|&id| id >= 0 && self.slide.open);
                 // the tiles in the order they stand in, so the arrows go where the eye goes
-                qs_order::visible(&self.order, &self.present).into_iter().map(|i| i as i32).chain([MORE]).chain(self.has_more(1).then_some(CORNER + 1)).chain([DEVICE]).chain(devices).chain([MUTE, VOL, MIXER]).chain(self.bright.then_some(BRIGHT)).chain([MEDIA, MEDIA + 1, MEDIA + 2, GEAR]).collect()
+                qs_order::visible(&self.order, &self.present).into_iter().map(|i| i as i32).chain([MORE]).chain([1, 7].into_iter().filter(|&i| self.has_more(i)).map(|i| CORNER + i as i32)).chain((self.st.vpn.is_some() && !self.slide.open).then_some(VPN_ROW)).chain([MIXER, DEVICE]).chain(devices).chain([MUTE, VOL]).chain(self.bright.then_some(BRIGHT)).chain([MEDIA, MEDIA + 1, MEDIA + 2, GEAR]).collect()
             }
             Page::Wifi => {
                 let (card, _, rows) = self.layout();
@@ -1194,6 +1271,10 @@ impl Content for QuickPanel {
         if self.page == Page::Bt {
             self.bt_show(order[i]); // a row out of sight comes into it
         }
+        if self.page == Page::Mix {
+            self.mix_show(order[i]);
+        }
+        self.focus.set(order.get(i).copied());
         order.get(i).copied()
     }
 }

@@ -16,6 +16,9 @@ use super::panel::{Button, Content, Cx, Dir, Entry, Exit, Frame, Id, Look, Place
 
 const W: f32 = 288.0;
 const WIN_ROW: f32 = 40.0;
+/// A row of the app's own list and of the recent files, and the caption over them (`.jlg`).
+const SMALL_ROW: f32 = 32.0;
+const CAPTION: f32 = 24.0;
 
 const WIN_BASE: i32 = 0;
 // a stride of 1000 per kind of row, so a long list of windows never meets the next kind
@@ -161,12 +164,12 @@ impl JumpPanel {
         for g in d.tasks.iter().filter(|g| !g.items.is_empty()) {
             groups.push((at, first));
             first += g.items.len();
-            at += 26.0 + g.items.len() as f32 * ROW + (g.items.len() as f32 - 1.0) + 13.0;
+            at += CAPTION + g.items.len() as f32 * (SMALL_ROW + 1.0) - 1.0 + 13.0;
         }
         y[2] = at;
         if !d.recent.is_empty() {
             let n = d.recent.len() as f32;
-            at += 26.0 + n * ROW + (n - 1.0) + 13.0;
+            at += CAPTION + n * (SMALL_ROW + 1.0) - 1.0 + 13.0;
         }
         y[3] = at;
         if !d.acts.is_empty() {
@@ -244,7 +247,7 @@ impl JumpPanel {
     /// Row `n` of the app's own jump list (over all groups).
     fn task_row(&self, n: usize) -> Option<Rect> {
         let (_, (top, first)) = self.task_groups().find(|(g, (_, first))| n >= *first && n < first + g.items.len())?;
-        Some(Rect::new(PAD, top + 26.0 + (n - first) as f32 * (ROW + 1.0), W - 2.0 * PAD, ROW))
+        Some(Rect::new(PAD, top + CAPTION + (n - first) as f32 * (SMALL_ROW + 1.0), W - 2.0 * PAD, SMALL_ROW))
     }
 
     fn tasks_len(&self) -> usize {
@@ -252,7 +255,7 @@ impl JumpPanel {
     }
 
     fn recent_row(&self, i: usize) -> Rect {
-        Rect::new(PAD, self.y[2] + 26.0 + i as f32 * (ROW + 1.0), W - 2.0 * PAD, ROW)
+        Rect::new(PAD, self.y[2] + CAPTION + i as f32 * (SMALL_ROW + 1.0), W - 2.0 * PAD, SMALL_ROW)
     }
 
     fn act_row(&self, i: usize) -> Rect {
@@ -350,19 +353,19 @@ impl Content for JumpPanel {
             let rise = next(f);
             c.faded(out, |c| {
                 rise.draw(c, (mid, top), |c| {
-                    c.text_fit(&g.caption, Rect::new(PAD + 10.0, top + 4.0, W - 2.0 * PAD - 20.0, 18.0), Font::new(12.0, 500), MUTED, Align::Start);
+                    c.text_fit(&g.caption, Rect::new(PAD + 10.0, top + 4.0, W - 2.0 * PAD - 20.0, 15.0), Font::new(12.0, 500), MUTED, Align::Start);
                     for (i, t) in g.items.iter().enumerate() {
                         let r = self.task_row(first + i).unwrap_or_default();
                         let hot = f.hover(TASK_BASE + (first + i) as i32, 140, SPRING);
                         // the app's own icon of the task when it has one, else an arrow
                         let has = !t.icon.0.is_null();
-                        menu::draw_row(c, r, hot, false, if has { "" } else { TASK }, &t.title, Hint::None);
+                        small_row(c, r, hot, if has { "" } else { TASK }, &t.title);
                         if has {
-                            c.hicon(t.icon, Rect::new(r.x + 10.5, r.cy() - 8.0, 16.0, 16.0), 1.0);
+                            c.hicon(t.icon, Rect::new(r.x + 10.0, r.cy() - 8.0, 16.0, 16.0), 1.0);
                         }
                     }
-                    let y = top + 26.0 + g.items.len() as f32 * (ROW + 1.0) + 6.0 - 1.0;
-                    c.fill(Rect::new(PAD + 8.0, y, W - 2.0 * PAD - 16.0, 1.0), 0.0, Rgba::white(0.07));
+                    let y = top + CAPTION + g.items.len() as f32 * (SMALL_ROW + 1.0) + 6.0 - 1.0;
+                    c.fill(Rect::new(PAD, y, W - 2.0 * PAD, 1.0), 0.0, Rgba::white(0.07));
                 });
             });
         }
@@ -371,13 +374,13 @@ impl Content for JumpPanel {
             let rise = next(f);
             c.faded(out, |c| {
                 rise.draw(c, (mid, self.y[2]), |c| {
-                    c.text_fit(&self.caption, Rect::new(PAD + 10.0, self.y[2] + 4.0, W - 2.0 * PAD - 20.0, 18.0), Font::new(12.0, 500), MUTED, Align::Start);
+                    c.text_fit(&self.caption, Rect::new(PAD + 10.0, self.y[2] + 4.0, W - 2.0 * PAD - 20.0, 15.0), Font::new(12.0, 500), MUTED, Align::Start);
                     for (i, r) in self.d.recent.iter().enumerate() {
                         let hot = f.hover(RECENT_BASE + i as i32, 140, SPRING);
-                        menu::draw_row(c, self.recent_row(i), hot, false, if r.folder { FOLDER } else { FILE }, &r.name, Hint::None);
+                        small_row(c, self.recent_row(i), hot, if r.folder { FOLDER } else { FILE }, &r.name);
                     }
                     let y = self.y[3] - 7.0;
-                    c.fill(Rect::new(PAD + 8.0, y, W - 2.0 * PAD - 16.0, 1.0), 0.0, Rgba::white(0.07));
+                    c.fill(Rect::new(PAD, y, W - 2.0 * PAD, 1.0), 0.0, Rgba::white(0.07));
                 });
             });
         }
@@ -507,6 +510,15 @@ impl Content for JumpPanel {
     }
 }
 
+/// A row of `.jlg`: 32 high, its corners 9, the icon 16.
+fn small_row(c: &mut Canvas<'_>, r: Rect, hot: f32, icon: &'static str, label: &str) {
+    c.fill(r, 9.0, Rgba::white(0.09 * hot));
+    if !icon.is_empty() {
+        c.icon(icon, (r.x + 18.0, r.cy()), 16.0, 1.8, menu::DIM, 0.0);
+    }
+    c.text_fit(label, Rect::new(r.x + 38.0, r.y, r.w - 48.0, r.h), Font::new(13.0, 400), INK, Align::Start);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,8 +601,8 @@ mod tests {
         let g = Rc::clone(&got);
         let plain = JumpPanel::new(data(1, 2), Side::Bottom, |_| {});
         let mut p = JumpPanel::new(Data { tasks, ..data(1, 2) }, Side::Bottom, move |k| g.set(Some(k)));
-        // two captions of 26 and the rows under them, a rule of 13 after each; a group without rows takes none
-        assert_eq!(p.size.1 - plain.size.1, 2.0 * 26.0 + 3.0 * ROW + 1.0 + 2.0 * 13.0);
+        // two captions and the rows of 32 under them, a rule of 13 after each; a group without rows takes none
+        assert_eq!(p.size.1 - plain.size.1, 2.0 * 24.0 + 3.0 * 32.0 + 1.0 + 2.0 * 13.0);
         // the rows are numbered over the groups, the second group's first row is the third
         for n in 0..3 {
             let r = p.task_row(n).unwrap();

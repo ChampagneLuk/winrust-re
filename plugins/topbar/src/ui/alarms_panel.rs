@@ -18,6 +18,9 @@ const PAD: f32 = 12.0;
 const IW: f32 = W - 2.0 * PAD;
 const HEAD: f32 = 52.0;
 const SET_HEAD: f32 = 54.0;
+/// The most of the list that shows, its padding included (`max-height: 540px; padding: 8px 12px 12px`), and of the settings.
+const BODY: f32 = 8.0 + 540.0 + 12.0;
+const SET_BODY: f32 = 4.0 + 560.0 + 12.0;
 
 const T1: Rgba = Rgba::hex(0xeceef4);
 const T2: Rgba = Rgba::hex(0xa3a9b8);
@@ -481,7 +484,7 @@ impl AlarmsPanel {
         }
         let st = live::with(|s| s.clone());
         let mut head = B { g, n: Vec::new(), hits: Vec::new() };
-        let (head_h, max_body) = if self.settings { (self.head_settings(&mut head), 560.0) } else { (self.head_main(&mut head, &st, now), 540.0) };
+        let (head_h, max_body) = if self.settings { (self.head_settings(&mut head), SET_BODY) } else { (self.head_main(&mut head, &st, now), BODY) };
         let (hn, hh) = (head.n, head.hits);
         let g = head.g;
         let mut body = B { g, n: Vec::new(), hits: Vec::new() };
@@ -890,7 +893,8 @@ impl AlarmsPanel {
                 b.text(format!("{m}{cs}"), Rect::new(x + 66.0, ry, 150.0, 38.0), F_NUM_MED, c, Align::Start);
                 let tag = if best { t!("лучш", "best", ja: "最速", pt: "melhor", zh: "最快") } else if worst { t!("худш", "worst", ja: "最遅", pt: "pior", zh: "最慢") } else { "" };
                 let right = PAD + IW - 4.0 - 10.0;
-                b.text(tag, Rect::new(right - 84.0 - 10.0 - 40.0, ry, 40.0, 38.0), F_SM, c, Align::Center);
+                // a column of 20: a longer word begins at its edge and runs on
+                b.text(tag, Rect::new(right - 84.0 - 10.0 - 20.0, ry, 40.0, 38.0), F_SM, c, Align::Start);
                 let (m, cs) = sw_text(sw.laps[i]);
                 b.text(format!("{m}{cs}"), Rect::new(right - 84.0, ry, 84.0, 38.0), F_NUM, T3, Align::End);
                 ry += 38.0;
@@ -1239,7 +1243,7 @@ impl Content for AlarmsPanel {
     }
 
     fn max_size(&mut self, _g: &mut Gfx) -> Option<(f32, f32)> {
-        Some((W, (HEAD + 540.0 + 12.0).max(SET_HEAD + 560.0).min(self.room.max(300.0))))
+        Some((W, (HEAD + BODY).max(SET_HEAD + SET_BODY).min(self.room.max(300.0))))
     }
 
     fn resized(&mut self, g: &mut Gfx, _now: u64) -> Option<(f32, f32)> {

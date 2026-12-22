@@ -96,12 +96,16 @@ fn the_recycle_bin_the_icon_space_and_the_tray_size_change_the_layout() {
     let base = view(4);
     let plain = lay(&base);
     assert!(plain.rect_of(TRASH).is_none(), "off by default");
-    // the Recycle Bin stands after Task view, before Start, and is as wide as it
     // the very small bar (#1132): 36 px (the dock 46), and nothing on it is taller than it
     for (mode, thick) in [(Style::Classic, 36.0), (Style::Floating, 36.0), (Style::Dock, 46.0)] {
         assert_eq!(shape(mode, Side::Bottom, style::TINY).thick, thick);
         let tiny = lay(&View { style: mode, size: style::TINY, ..view(4) });
         assert!(tiny.items.iter().all(|i| i.rect.y >= 0.0 && i.rect.y + i.rect.h <= thick), "{mode:?} {:?}", tiny.items);
+        // its centre buttons are all as small as the app buttons, and the clock is one line: the date beside the time
+        let want = if mode == Style::Dock { (38.0, 38.0) } else { (34.0, 32.0) };
+        assert!([SEARCH, TASKVIEW, 0, 1].iter().all(|&k| tiny.rect_of(k).is_some_and(|r| (r.w, r.h) == want)), "{mode:?}");
+        let normal = lay(&View { style: mode, ..view(4) });
+        assert_eq!(tiny.rect_of(CLOCK).unwrap().w > normal.rect_of(CLOCK).unwrap().w + 30.0, mode != Style::Dock);
     }
     // another monitor's bar without Start and the clock (#1329): neither is there, the apps still are
     let less = lay(&View { start: false, clock: false, ..view(4) });
@@ -112,10 +116,11 @@ fn the_recycle_bin_the_icon_space_and_the_tray_size_change_the_layout() {
     assert!(x(POW_R) < x(POW_H) && x(POW_H) < x(POW_S));
     assert!(lay(&view(4)).rect_of(POW_H).is_none());
     let with = lay(&View { recycle: true, ..view(4) });
-    let (tv, bin) = (with.rect_of(TASKVIEW).unwrap(), with.rect_of(TRASH).unwrap());
-    assert_eq!((bin.w, bin.h), (tv.w, tv.h));
-    assert!((bin.x - (tv.x + tv.w + 4.0)).abs() < 1e-3, "{bin:?} after {tv:?}");
-    assert!(with.rect_of(0).unwrap().x > bin.x, "Start comes after it");
+    // the Recycle Bin stands before the arrow of the tray icons, after the app buttons
+    let (arrow, bin) = (with.rect_of(TAPP).unwrap(), with.rect_of(TRASH).unwrap());
+    assert_eq!((bin.w, bin.h), (38.0, 40.0));
+    assert!((arrow.x - (bin.x + bin.w + 2.0)).abs() < 1e-3, "{arrow:?} after {bin:?}");
+    assert!(with.rect_of(4).unwrap().x < bin.x, "the apps come before it");
     // the app buttons are as far apart as the row says: 8 px less and 12 px more than the design's 42
     for (gap, w) in [(-8.0, 34.0), (-4.0, 38.0), (0.0, 42.0), (6.0, 48.0), (12.0, 54.0)] {
         let l = lay(&View { app_gap: gap, ..view(4) });

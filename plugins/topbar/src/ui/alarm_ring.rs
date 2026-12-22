@@ -140,7 +140,7 @@ impl Content for RingCard {
         };
         let tx = 14.0 + 48.0 + 14.0;
         let tw = W - tx - 14.0 - 14.0 - 21.0;
-        c.text_fit(&title, Rect::new(tx, 38.0 - 21.0, tw, 20.0), Font::new(16.0, 600), T1, Align::Start);
+        c.text_fit(&title, Rect::new(tx, 38.0 - 19.0, tw, 20.0), Font::new(16.0, 600), T1, Align::Start);
         c.text_fit(&sub, Rect::new(tx, 38.0 + 3.0, tw, 16.0), Font::new(12.5, 400), T3, Align::Start);
         if !r.quiet {
             super::alarms_panel::eq(c, Rect::new(W - 14.0 - 21.0, 38.0 - 10.0, 21.0, 20.0), a.accent_text(), 4, 3.0, now);

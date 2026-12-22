@@ -25,7 +25,7 @@ pub mod keys {
     pub const NONE: i32 = -1;
     pub const SEARCH: i32 = -10;
     pub const TASKVIEW: i32 = -14;
-    /// The Recycle Bin button, after Task view.
+    /// The Recycle Bin button, before the arrow of the tray icons.
     pub const TRASH: i32 = -40;
     /// The "+N" button after the app buttons that fit: the ones that do not are in its popup.
     pub const MORE: i32 = -41;
@@ -345,7 +345,7 @@ pub struct View {
     pub buttons: [bool; 6],
     /// The size of the app icons, in dips (the "App icons" row); 0: the design's own, 30 and the dock's 40.
     pub icon: u8,
-    /// The Recycle Bin button after Task view (#956).
+    /// The Recycle Bin button before the arrow of the tray icons (#956).
     pub recycle: bool,
     /// The Hibernate button between Restart and Shut down (#1046).
     pub hibernate: bool,
@@ -568,7 +568,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     let tiny = v.size == style::TINY;
     let (app_w, app_h) = match v.glass {
         Some(g) if dock => (g.dock_app().0, g.dock_app().1),
-        _ if dock && tiny => (40.0, 42.0),
+        _ if dock && tiny => (38.0, 38.0),
         _ if dock => (52.0, 56.0),
         _ if tiny => (34.0, 32.0),
         _ => (42.0, 42.0),
@@ -579,6 +579,8 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     let b = |kind, key, idx, w: f32, h: f32, vh: f32| {
         if vert { Cell::btn(kind, key, idx, vh, bw) } else { Cell::btn(kind, key, idx, w, h) }
     };
+    // Search, Task view and Start among the app buttons are 42 square; on the very small bar as small as those (`.tiny .barc button`)
+    let (mid_w, mid_h) = if tiny && !vert { (app_w.min(42.0), app_h.min(42.0)) } else { (42.0, 42.0) };
     let mut left = Vec::new();
     if start_left(v, dock) && v.start {
         left.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
@@ -596,12 +598,11 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         (field.mb, field.ma) = (4.0, 4.0);
         mid.push(field);
     } else if v.buttons[1] {
-        mid.push(b(Kind::Search, SEARCH, 0, 42.0, 42.0, 36.0));
+        mid.push(b(Kind::Search, SEARCH, 0, mid_w, mid_h, 36.0));
     }
-    if v.buttons[2] { mid.push(b(Kind::TaskView, TASKVIEW, 0, 42.0, 42.0, 36.0)); }
-    if v.recycle { mid.push(b(Kind::Trash, TRASH, 0, 42.0, 42.0, 36.0)); }
+    if v.buttons[2] { mid.push(b(Kind::TaskView, TASKVIEW, 0, mid_w, mid_h, 36.0)); }
     if !start_left(v, dock) && v.start {
-        mid.push(b(Kind::Start, 0, 0, 42.0, 42.0, 36.0));
+        mid.push(b(Kind::Start, 0, 0, mid_w, mid_h, 36.0));
     }
     if !mid.is_empty() {
         mid.push(if vert { Cell::sep(24.0, 4.0, 4.0, 0.22, 0.25) } else { Cell::sep(22.0, 6.0, 6.0, 0.12, 0.0) });
@@ -645,6 +646,7 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
         }
         right.push(rsep());
     }
+    if v.recycle { right.push(b(Kind::Trash, TRASH, 0, 38.0, 40.0, 36.0)); } // `.rbin`
     if !v.full && v.tray2 {
         // a lighter bar with the other monitors' tray: the chosen icons (`.ti`, 34 wide), the arrow, a rule, then the clock
         for i in 0..v.tray.len() {
@@ -694,6 +696,8 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     }
     let (clock_w, clock_h) = if dock {
         (g.measure(&v.time, FONT_TIME_DOCK) + 20.0 + clock_extra, 44.0)
+    } else if tiny && !vert {
+        (g.measure(&v.time, FONT_TIME) + 8.0 + g.measure(&v.date, FONT_DATE) + 20.0 + clock_extra, 44.0) // the date beside the time
     } else {
         (g.measure(&v.time, FONT_TIME).max(g.measure(&v.date, FONT_DATE)) + 20.0 + clock_extra, 44.0)
     };
@@ -705,6 +709,12 @@ fn groups(g: &mut Gfx, v: &View, sh: &Shape, app_main: Option<f32>, clock_extra:
     let mut shd = if vert { Cell::btn(Kind::ShowDesk, SHOWDESK, 0, 18.0, sh.thick) } else { Cell::btn(Kind::ShowDesk, SHOWDESK, 0, 20.0, sh.thick) };
     (shd.mb, shd.ma) = if vert { (4.0, -2.0) } else { (2.0, -10.0) };
     right.push(shd);
+    if tiny && !vert {
+        // `.bar.tiny`: every button but those of the centre group is 32 high, the rules 18
+        for c in left.iter_mut().chain(&mut right).chain(&mut mid).filter(|c| !matches!(c.kind, Some(Kind::App | Kind::Search | Kind::TaskView | Kind::Start | Kind::ShowDesk))) {
+            c.cross = c.cross.min(if c.line.is_some() { 18.0 } else { 32.0 });
+        }
+    }
     [left, mid, right]
 }
 

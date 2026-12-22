@@ -160,6 +160,12 @@ pub(crate) unsafe fn jump_list(h: i32) {
     }
 
     let running = !wins.is_empty();
+    // the app's own tasks say "New window" already (a browser's do): not twice in one menu
+    let new_window = |acts: &[Act]| acts.first().map(|a| a.label.to_lowercase());
+    if running && matches!(what.first(), Some(A::Open)) && new_window(&acts).is_some_and(|l| task_groups.iter().flat_map(|g| &g.items).any(|t| t.title.to_lowercase() == l)) {
+        acts.remove(0);
+        what.remove(0);
+    }
     let data = Data {
         icon: wicon(icon),
         name,

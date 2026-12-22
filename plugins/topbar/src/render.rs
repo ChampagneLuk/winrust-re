@@ -343,7 +343,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
                 "charging" => charging = true,
                 "nocombine" => nocombine = true,
                 "0" | "1" | "2" | "3" => size = a.parse().unwrap_or(1),
-                "hibernate" | "nostart" | "noclock" | "traydot" => {} // v0.8.8's options of the bar: read where the view is made
+                "hibernate" | "recycle" | "nostart" | "noclock" | "traydot" => {} // v0.8.8's options of the bar: read where the view is made
                 "bottom" | "left" | "right" => side = Side::parse(a),
                 "light" | "dark" => {} // the mode: set once in main
                 "nodot" | "net" | "netoff" => {} // read above
@@ -402,7 +402,7 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
         shrink: !args.iter().any(|a| a == "noshrink"),
         start_left: args.iter().any(|a| a == "startl"),
         buttons: [true, !args.iter().any(|a| a == "nosearch"), true, true, true, true],
-        recycle: false,
+        recycle: args.iter().any(|a| a == "recycle"),
         hibernate: args.iter().any(|a| a == "hibernate"),
         start: !args.iter().any(|a| a == "nostart"),
         clock: !args.iter().any(|a| a == "noclock"),
@@ -977,6 +977,12 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             // `drag=<tile>,<slot>,<t>`: tile picked up and carried `t` (0..1) of the way to that slot
             let drag = get("drag").map(|v| v.split(',').filter_map(|n| n.parse::<f32>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 3);
             let panel = if what == "bluetooth" { panel.at_bt().scrolled(get("scroll").and_then(|v| v.parse().ok()).unwrap_or(0.0)) } else { panel };
+            // `page=night|mix`: the night light's page, the volume mixer (`mute=<n>`, `silent`)
+            let panel = match get("page") {
+                Some("night") => panel.at(qp::Page::Night),
+                Some("mix") => panel.at(qp::Page::Mix),
+                _ => panel,
+            };
             let panel = if args.iter().any(|a| a == "searching") { panel.searching() } else { panel }; // `searching`: the refresh button has just been pressed
             Box::new(match (get("ask"), get("menu"), drag) {
                 (Some(ssid), ..) => panel.asking(ssid),
@@ -990,7 +996,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             MORE_ROWS.set((n - bar.layout().hidden..n).map(|i| ui::more_popup::Row { app: view.apps[i].clone(), name: demo_app(i).0.into(), key: i as i32 + 1 }).collect());
             Box::new(ui::more_popup::MorePanel::new(|| MORE_ROWS.with_borrow(Clone::clone), |_, _| {}, 16.0 - (r.1 - p.rest.1) as f32 / scale))
         } else if what == "popups" {
-            Box::new(ui::tray_popup::TrayPanel::new(demo_cells, |_, _, _| {})) // not shown: `render_popups` takes over
+            Box::new(ui::tray_popup::TrayPanel::new(demo_cells, |_, _, _| {}, |_, _| {})) // not shown: `render_popups` takes over
         } else if what == "alarms" {
             // the design's own alarms and timers at its made-up minute (Friday 11 December 2026, 7:24:10), in one of its states
             let state = fm_state;
@@ -1166,11 +1172,11 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 auto: || Some(true),
                 act: |_| {},
                 wallpaper: || r"C:\Windows\Web\Wallpaper\Windows\img19.jpg".into(),
-                system: || System { shell: false, tray: None, search_key: true, taskmgr_key: true, clipboard: true, wsearch_off: Some(true), taskbar_hidden: true, hibernate: true },
-                displays: || vec![
-                    ui::settings_panel::Display { key: "main".into(), name: "1 · DELL U2723QE · 2560×1440".into(), main: true, primary: true, number: 1, on: true },
-                    ui::settings_panel::Display { key: "second".into(), name: "2 · Generic PnP Monitor · 1920×1080".into(), main: false, primary: false, number: 2, on: true },
-                ],
+                system: || System { shell: false, tray: None, search_key: true, taskmgr_key: true, clipboard: true, wsearch_off: Some(true), taskbar_hidden: true, hibernate: true, ..System::default() },
+                displays: if args.iter().any(|a| a == "onemon") { || vec![ui::settings_panel::Display { key: "main".into(), name: "1".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true }] } else { || vec![
+                    ui::settings_panel::Display { key: "main".into(), name: "1 · DELL U2723QE · 2560×1440".into(), main: true, primary: true, number: 1, size: (2560, 1440), on: true },
+                    ui::settings_panel::Display { key: "second".into(), name: "2 · Generic PnP Monitor · 1920×1080".into(), main: false, primary: false, number: 2, size: (1920, 1080), on: true },
+                ] },
                 glass: || [None, Some(glass::Why::Remote), Some(glass::Why::NoTransparency), Some(glass::Why::Refused), Some(glass::Why::Battery)][GLASS_WHY.load(Relaxed).min(4)],
             };
             // `settings:glass` and `settings:layout`: `gl=on|off|remote|notransp|refused|battery` (the glass and why it is solid),
@@ -1214,6 +1220,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 panel = panel.with_shot(text, (fm_state != "off", fm_state != "nowebp", fm_state == "sending"), rec, warn).scrolled(scroll);
             } else if let Some(px) = args.iter().find_map(|a| a.strip_prefix("scroll=")).and_then(|v| v.parse().ok()) {
                 panel = panel.scrolled(px); // the other long pages (`settings:glass scroll=9999`: its end)
+            }
+            if let Some(k) = args.iter().find_map(|a| a.strip_prefix("keys=")) {
+                panel = panel.with_keys(&k.replace(';', "\n")); // `settings:keys keys=search=Win+Q;clip=none`: the file of the settings' Shortcuts page
             }
             if let Some(name) = args.iter().find_map(|a| a.strip_prefix("ren=")) {
                 panel = panel.renaming(1, name); // `settings:templates tpl=3 ren=Evening`: the second template's name being typed
@@ -1315,7 +1324,10 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             DEMO.with_borrow_mut(|d| {
                 *d = (0..n_icons).map(|i| ui::tray_popup::Cell { icon: icon(exes[i % exes.len()]), tip: format!("Icon {}", i + 1), token: i, dot: false }).collect();
             });
-            Box::new(ui::tray_popup::TrayPanel::new(demo_cells, |_, _, _| {}))
+            // `lift=<icon>,<place>`: an icon carried to that place
+            let lift = args.iter().find_map(|a| a.strip_prefix("lift=")).and_then(|v| v.split_once(',')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+            let panel = ui::tray_popup::TrayPanel::new(demo_cells, |_, _, _| {}, |_, _| {});
+            Box::new(if let Some((i, to)) = lift { panel.carrying(i, to) } else { panel })
         };
         let snap = canvas.clone();
         let mut grab = |x: i32, y: i32, w: i32, h: i32| {

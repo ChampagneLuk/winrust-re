@@ -57,6 +57,12 @@ pub(crate) unsafe fn reload_resized() {
     }
 }
 
+/// The Recycle Bin's picture for its button on the bar, made once: 22 DIPs, sharp up to 200 %.
+pub(crate) fn bin_icon() -> HICON {
+    static ICON: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    *ICON.get_or_init(|| winrust_common::glass::hicon(winrust_common::glass::BINFULL, 44)) as HICON
+}
+
 /// Icon of a file, shortcut (its target's icon, no arrow) or shell item ("shell:AppsFolder\<app id>") rendered by the
 /// shell at exactly `px` pixels, the way Explorer gets its icons. Null if the shell has none.
 /// A program the board draws itself (`apps::glass_art`) gets that picture instead, at the frame's size at or above `px`.

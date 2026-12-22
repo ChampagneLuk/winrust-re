@@ -134,18 +134,34 @@ fn a_file_goes_back_only_after_a_second_click() {
     s.tick(anim::now_ms() + 15_001, &mut Cx::default());
     assert!(s.armed.is_none());
     press(&mut s, |l| l.key == "lg:t1", P_CTL);
-    // a click on another line moves the arming there
+    // a click on another line moves the arming there; its first button keeps the file where it is
     press(&mut s, |l| l.key == "lg:t4", P_CTL);
     assert!(d.log().is_empty() && s.armed.as_deref() == Some("lg:t4"));
     press(&mut s, |l| l.key == "lg:t4", P_CTL);
+    assert!(d.log().is_empty() && s.armed.is_none());
+    press(&mut s, |l| l.key == "lg:t4", P_CTL);
+    press(&mut s, |l| l.key == "lg:t4", P_CTL + 1);
     assert_eq!(d.log(), vec![r"sec_restore t4 C:\Users\Lime\Documents\invoices\december\scan-2026-11-21.pdf.js"], "the path is the log's own");
     assert_eq!(os().sec().restored, ["t4"]);
     // Windows' prompt declined: nothing is marked as restored
     let (mut s, d) = win("security");
     d.deny_admin();
     press(&mut s, |l| l.key == "lg:t1", P_CTL);
-    press(&mut s, |l| l.key == "lg:t1", P_CTL);
+    press(&mut s, |l| l.key == "lg:t1", P_CTL + 1);
     assert!(os().sec().restored.is_empty());
+}
+
+#[test]
+fn what_a_scan_found_is_said_on_top_and_on_its_line_and_both_buttons_lead_to_it() {
+    let (mut s, d) = win("security-found");
+    d.clear_log();
+    assert!(hero(&s).tone == Tone::Bad && hero(&s).title.contains('2'));
+    assert!(matches!(&hero(&s).cmd, Some((_, Cmd::SecShow(id))) if id == "n1"));
+    let quick = line(&s, "sa:quick");
+    assert!(quick.tone == Tone::Bad && matches!(quick.row, Row::Item(_, _, Cmd::SecShow(_))), "{}", quick.sub);
+    assert!(matches!(line(&s, "sa:full").row, Row::Item(_, _, Cmd::Sec(_))), "the other scans can be run");
+    press(&mut s, |l| l.key == "sa:quick", P_CTL);
+    assert_eq!((s.reveal.as_deref(), d.log().len()), (Some("lg:n1"), 0));
 }
 
 #[test]
@@ -181,7 +197,7 @@ fn no_click_asks_for_more_than_the_page_may_do() {
         let (mut s, d) = win(state);
         let n = s.pg.groups.iter().map(|g| g.rows.len()).sum::<usize>();
         for flat in 0..n {
-            for part in [P_BODY, P_CTL, P_ACT] {
+            for part in [P_BODY, P_CTL, P_CTL + 1, P_ACT] {
                 for _ in 0..2 {
                     click(&mut s, row_id(flat, part));
                 }

@@ -235,9 +235,9 @@ impl Settings {
         let age = f.tween(ID_EULA_SCRIM + 300_000, 16, 1.0, 220, SPRING);
         f.item(ID_EULA_SCRIM, win);
         c.fill(win, 0.0, Rgba::css(0, 0, 0, 0.35 * age));
-        let dw: f32 = 540.0;
-        let text_h = (h - 260.0).clamp(160.0, 320.0);
-        let dh = 22.0 + 44.0 + 12.0 + text_h + 14.0 + 32.0 + 22.0;
+        let dw: f32 = 520.0;
+        let text_h = (h - 260.0).clamp(160.0, 220.0); // `.lic`
+        let dh = 22.0 + 44.0 + 14.0 + text_h + 14.0 + 32.0 + 22.0;
         let r = Rect::new(((w - dw) / 2.0).round(), ((h - dh) / 2.0).round(), dw, dh);
         let u = &terms.ask[0];
         c.faded(age, |c| {
@@ -248,24 +248,35 @@ impl Settings {
             let mut y = r.y + 22.0;
             let t = Rect::new(r.x + 22.0, y, 44.0, 44.0);
             c.fill(t, 12.0, acc_at(0.18));
-            c.icon(look::SHIELD_INFO, (t.cx(), t.cy()), 22.0, 2.0, acc().accent_text(), 0.0);
-            c.text(t!("Условия лицензии", "Licence terms", ja: "ライセンス条項", pt: "Termos de licença", zh: "许可条款"), Rect::new(t.x + 58.0, y + 1.0, dw - 102.0, 20.0), Font::new(15.0, 600), T1, Align::Start);
+            c.icon("M7 3h7l4 4v14H6V3zM14 3v4h4M9 12h6M9 16h4", (t.cx(), t.cy()), 22.0, 1.9, acc().accent_text(), 0.0);
+            c.text(t!("Условия лицензии", "License terms", ja: "ライセンス条項", pt: "Termos de licença", zh: "许可条款"), Rect::new(t.x + 58.0, y + 1.0, dw - 102.0, 20.0), Font::new(15.0, 600), T1, Align::Start);
             c.text_fit(&u.title, Rect::new(t.x + 58.0, y + 24.0, dw - 102.0, 16.0), BODY, T3, Align::Start);
-            y += 44.0 + 12.0;
+            y += 44.0 + 14.0;
             let area = Rect::new(r.x + 22.0, y, dw - 44.0, text_h);
             c.fill(area, 10.0, look::ui::WELL);
-            let inner = Rect::new(area.x + 12.0, area.y + 8.0, area.w - 24.0, area.h - 16.0);
+            let inner = Rect::new(area.x + 16.0, area.y + 14.0, area.w - 24.0, area.h - 28.0);
+            let words = Font::new(12.5, 400);
             let body = u.eula.replace('\r', "");
-            let content = c.lines(&body, BODY, inner.w) as f32 * 19.5;
+            let content = c.lines(&body, words, inner.w - 8.0) as f32 * 19.4;
             winrust_ui::widgets::scroll::scroll(c, f, ID_EULA_SCROLL, inner, &mut terms.scroll, content, |c, _, view| {
-                c.text_wrapped(&body, Rect::new(inner.x, view.at(0.0), inner.w - 8.0, content), BODY, T2, 19.5, 0);
+                c.text_wrapped(&body, Rect::new(inner.x, view.at(0.0), inner.w - 8.0, content), words, T2, 19.4, 0);
             });
             y += text_h + 14.0;
-            let skip = t!("Пропустить это обновление", "Skip this update", ja: "この更新をスキップ", pt: "Ignorar esta atualização", zh: "跳过此更新");
+            let skip = t!("Пропустить", "Skip this update", ja: "この更新をスキップ", pt: "Ignorar", zh: "跳过此更新");
             let yes = t!("Принять и установить", "Accept and install", ja: "同意してインストール", pt: "Aceitar e instalar", zh: "接受并安装");
             let (sw, yw) = (c.measure(skip, BODY_M).ceil() + 28.0, c.measure(yes, Font::new(13.0, 600)).ceil() + 28.0);
             let yb = Rect::new(r.x + r.w - 22.0 - yw, y, yw, 32.0);
             let sb = Rect::new(yb.x - 8.0 - sw, y, sw, 32.0);
+            // the other updates that were picked wait for this answer
+            let left = terms.ids.iter().filter(|i| **i != u.id).count();
+            if left > 0 {
+                let words = if left == 1 {
+                    t!("Ещё 1 в очереди", "1 more update is waiting", ja: "ほか 1 件が待機中", pt: "Mais 1 na fila", zh: "还有 1 个更新在等待").to_string()
+                } else {
+                    tf!("Ещё {} в очереди", "{} more updates are waiting", ja: "ほか {} 件が待機中", pt: "Mais {} na fila", zh: "还有 {} 个更新在等待", left)
+                };
+                c.text_fit(&words, Rect::new(r.x + 22.0, y, sb.x - r.x - 34.0, 32.0), SMALL, T3, Align::Start);
+            }
             for (id, b, label, primary) in [(ID_EULA_SKIP, sb, skip, false), (ID_EULA_YES, yb, yes, true)] {
                 let hot = f.focusable(id, b);
                 f.hand();

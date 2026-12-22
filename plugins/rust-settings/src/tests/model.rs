@@ -1,6 +1,7 @@
 //! The model (the old tests that still apply).
 
 use super::*;
+use crate::app::Fid;
 
 #[test]
 fn toggle_state_follows_value_and_default() {
@@ -197,15 +198,25 @@ fn the_clock_is_set_by_hand_only_when_windows_does_not_and_only_to_a_moment_that
     for (d, t) in [("2026-02-29", "10:00"), ("2026-13-01", "10:00"), ("2026-04-31", "10:00"), ("1999-01-01", "10:00"), ("2026-01-01", "24:00"), ("2026-01-01", "10:60"), ("2026-01", "10:00"), ("2026-01-01-1", "10:00"), ("2026-01-01", "10"), ("+026-01-01", "10:00"), ("", "")] {
         assert_eq!(more::parse_clock(d, t), None, "{d} {t}");
     }
+    // typed in the order of the user's own dates, or year first; the parts may stand apart by a dot, a slash, a dash or a space
+    let day = |pat, date| more::typed_clock(pat, date, "9:05");
+    for (pat, date) in [("dd.MM.yyyy", "27.11.2026"), ("M/d/yyyy", "11/27/2026"), ("dd/MM/yyyy", "27-11-2026"), ("yyyy-MM-dd", "27 11 2026"), ("M/d/yyyy", "2026-11-27")] {
+        assert_eq!(day(pat, date), Ok((2026, 11, 27, 9, 5)), "{pat} {date}");
+    }
+    assert_eq!([day("dd.MM.yyyy", "31.02.2026"), day("dd.MM.yyyy", "27.11.26"), day("dd.MM.yyyy", "27.11"), more::typed_clock("dd.MM.yyyy", "27.11.2026", "25:00")], [Err(true), Err(true), Err(true), Err(false)]);
+    assert_eq!(more::typed_date("d/M/yy", 2026, 11, 7), "7/11/2026", "the field has the whole year");
     let clock = |l: &Line| l.key == "clock";
     let (s, _d) = win("time");
     assert!(s.flat_of(clock).is_none(), "Windows sets the time: nothing to change by hand");
     let (mut s, d) = win("time-manual");
-    assert_eq!((s.fields.date.text.as_str(), s.fields.time.text.as_str()), ("2026-11-27", "09:14"), "the fields start from the clock");
-    s.fields.date.set_text("2026-02-30");
+    assert_eq!((s.fields.date.text.as_str(), s.fields.time.text.as_str()), ("27.11.2026", "09:14"), "the fields start from the clock");
+    s.fields.date.set_text("30.02.2026");
     press(&mut s, clock, P_ACT);
-    assert!(d.log().is_empty() && !s.field_err.is_empty());
-    s.fields.date.set_text("2026-12-01");
+    assert!(d.log().is_empty() && s.field_err.contains("27.11.2026") && s.field_bad == Some(Fid::Date), "{}", s.field_err);
+    s.fields.date.set_text("01.12.2026");
+    s.fields.time.set_text("24:30");
+    press(&mut s, clock, P_ACT);
+    assert!(d.log().is_empty() && s.field_bad == Some(Fid::Time));
     s.fields.time.set_text("10:30");
     press(&mut s, clock, P_ACT);
     assert_eq!(d.log(), vec!["set_clock 2026-12-01T10:30"]);

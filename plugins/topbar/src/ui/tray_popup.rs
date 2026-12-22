@@ -1,5 +1,6 @@
 //! The hidden tray icons panel (the arrow on the bar): a grid of four 40 px buttons with 4 px gaps, padding 8, radius 16, on the
-//! dense glass; `qsIn` opens it. The icons are the programs' own, the clicks go to them as in the real tray.
+//! dense glass; `qsIn` opens it. The icons are the programs' own, the clicks go to them as in the real tray. An icon that is
+//! dragged goes to another place: it pales, and a line of the accent shows where it will stand.
 
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
@@ -26,15 +27,42 @@ pub struct TrayPanel {
     read: fn() -> Vec<Cell>,
     /// A click on the cell with this token; the cell's rectangle on the screen (device pixels) goes along.
     act: fn(usize, Button, (i32, i32, i32, i32)),
+    /// The icon with this token goes before the one with that (`None`: to the end).
+    put: fn(usize, Option<usize>),
+    held: Option<Held>,
     size: (f32, f32),
+}
+
+/// An icon the left button is held on.
+#[derive(Clone, Copy)]
+struct Held {
+    i: usize,
+    press: (f32, f32),
+    /// It has left its spot: a drag, not a click.
+    live: bool,
+    /// The place it would be put at, 0 to the number of icons.
+    to: Option<usize>,
 }
 
 impl TrayPanel {
     #[must_use]
-    pub fn new(read: fn() -> Vec<Cell>, act: fn(usize, Button, (i32, i32, i32, i32))) -> Self {
-        let mut p = Self { cells: read(), read, act, size: (0.0, 0.0) };
+    pub fn new(read: fn() -> Vec<Cell>, act: fn(usize, Button, (i32, i32, i32, i32)), put: fn(usize, Option<usize>)) -> Self {
+        let mut p = Self { cells: read(), read, act, put, held: None, size: (0.0, 0.0) };
         p.size = p.measure();
         p
+    }
+
+    /// For the renderer: icon `i` carried to place `to`.
+    #[must_use]
+    pub fn carrying(mut self, i: usize, to: usize) -> Self {
+        self.held = Some(Held { i, press: (0.0, 0.0), live: true, to: Some(to) });
+        self
+    }
+
+    /// The place a pointer at (`x`, `y`) means: before the icon under it, or after the last one on that one's right half.
+    fn place_at(&self, x: f32, y: f32) -> Option<usize> {
+        let i = (0..self.cells.len()).find(|&i| Self::cell_rect(i).inset(-GAP / 2.0).contains(x, y))?;
+        Some(if i + 1 == self.cells.len() && x > Self::cell_rect(i).cx() { i + 1 } else { i })
     }
 
     /// The box for the icons there are: rows of four, one row (for the line that says so) when there is none.
@@ -68,7 +96,9 @@ impl Content for TrayPanel {
 
     fn resized(&mut self, _g: &mut Gfx, _now: u64) -> Option<(f32, f32)> {
         // the icons come and go while the panel is open (a program starts, a middle click moves one to the bar): the box follows
-        self.cells = (self.read)();
+        if self.held.is_none() {
+            self.cells = (self.read)(); // (an icon in the hand keeps its number)
+        }
         let now = self.measure();
         (now != self.size).then(|| {
             self.size = now;
@@ -87,10 +117,17 @@ impl Content for TrayPanel {
             let t = f.hover(i as i32, 250, EASE);
             c.fill(r, 10.0, Rgba::white(0.1 * t));
             let px = winrust_common::style::tray_icon_dips(); // the size the bar's tray icons have (#615)
-            c.hicon(cell.icon, Rect::new(r.cx() - px / 2.0, r.cy() - px / 2.0, px, px), 1.0);
-            if cell.dot {
-                c.fill(Rect::new(r.cx() + px / 2.0 - 4.0, r.cy() - px / 2.0 - 3.0, 8.0, 8.0), 4.0, Rgba::hex(0xe5484d));
-            }
+            c.faded(if self.held.is_some_and(|h| h.live && h.i == i) { 0.35 } else { 1.0 }, |c| {
+                c.hicon(cell.icon, Rect::new(r.cx() - px / 2.0, r.cy() - px / 2.0, px, px), 1.0);
+                if cell.dot {
+                    c.fill(Rect::new(r.cx() + px / 2.0 - 4.0, r.cy() - px / 2.0 - 3.0, 8.0, 8.0), 4.0, Rgba::hex(0xe5484d));
+                }
+            });
+        }
+        // `.tri.ins::before`: 2 px of the accent in the gap before the icon
+        if let Some(to) = self.held.filter(|h| h.live).and_then(|h| h.to) {
+            let (r, x) = if to < self.cells.len() { (Self::cell_rect(to), -3.0) } else { (Self::cell_rect(to - 1), CELL + 1.0) };
+            c.fill(Rect::new(r.x + x, r.y + 6.0, 2.0, CELL - 12.0), 1.0, Rgba::colorref(winrust_common::style::pal().accent));
         }
     }
 
@@ -105,6 +142,39 @@ impl Content for TrayPanel {
         // is where), and the next icon is a click away. `panel::lend` is what keeps it open and closes it in the end.
         let screen = cx.screen_rect(Self::cell_rect(id as usize));
         cx.run(move || act(token, b, screen));
+    }
+
+    /// The click of the left button waits until it comes up: the icon may be on its way to another place.
+    fn grab(&mut self, id: i32, x: f32, y: f32) -> bool {
+        if winrust_common::style::BAR_LOCK.get() {
+            return false; // "Lock the taskbar": the icons keep their places, a click is a click
+        }
+        self.held = Some(Held { i: id as usize, press: (x, y), live: false, to: None });
+        true
+    }
+
+    fn drag(&mut self, _id: i32, x: f32, y: f32) {
+        let to = self.place_at(x, y);
+        if let Some(h) = &mut self.held {
+            h.live |= super::qs_order::is_drag(h.press, (x, y));
+            h.to = to;
+        }
+    }
+
+    fn released(&mut self, id: i32, cx: &mut Cx) {
+        let Some(h) = self.held.take() else { return };
+        if !h.live {
+            return self.click(id, Button::Left, cx);
+        }
+        // (put before itself or right after itself it stays where it is)
+        if let Some(to) = h.to.filter(|&to| to != h.i && to != h.i + 1) {
+            let (put, token, before) = (self.put, self.cells[h.i].token, self.cells.get(to).map(|c| c.token));
+            cx.run(move || put(token, before));
+        }
+    }
+
+    fn key(&mut self, vk: u32, _cx: &mut Cx) -> bool {
+        vk == 0x1B && self.held.take().is_some_and(|h| h.live) // Esc: the icon stays where it was, and the panel is open
     }
 
     fn nav(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
@@ -137,6 +207,7 @@ mod tests {
     thread_local! {
         static ICONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         static LOG: RefCell<Vec<(usize, Button, (i32, i32, i32, i32))>> = const { RefCell::new(Vec::new()) };
+        static PUT: RefCell<Vec<(usize, Option<usize>)>> = const { RefCell::new(Vec::new()) };
     }
 
     fn panel(n: usize) -> (TrayPanel, Gfx) {
@@ -145,7 +216,7 @@ mod tests {
         ICONS.set(n);
         LOG.set(Vec::new());
         let read = || (0..ICONS.get()).map(|i| Cell { icon: HICON(std::ptr::null_mut()), tip: String::new(), token: 100 + i, dot: false }).collect();
-        (TrayPanel::new(read, |t, b, r| LOG.with_borrow_mut(|l| l.push((t, b, r)))), Gfx::new(1.0).expect("direct2d"))
+        (TrayPanel::new(read, |t, b, r| LOG.with_borrow_mut(|l| l.push((t, b, r))), |t, b| PUT.with_borrow_mut(|p| p.push((t, b)))), Gfx::new(1.0).expect("direct2d"))
     }
 
     #[test]
@@ -160,6 +231,31 @@ mod tests {
         // the sixth icon: second row, second column; 40 px cells 4 apart inside 8 of padding, at 150 %
         let cell = (1000 + 78, 700 + 78, 1000 + 138, 700 + 138);
         assert_eq!(LOG.take(), [(105, Button::Left, cell), (105, Button::Right, cell), (105, Button::Middle, cell)]);
+    }
+
+    #[test]
+    fn an_icon_is_clicked_when_the_button_comes_up_and_put_elsewhere_when_it_was_dragged() {
+        let (mut p, _g) = panel(6);
+        let mid = |i: usize| (TrayPanel::cell_rect(i).cx(), TrayPanel::cell_rect(i).cy());
+        let mut go = |from: usize, (x, y): (f32, f32)| {
+            let mut cx = Cx::default();
+            assert!(p.grab(from as i32, mid(from).0, mid(from).1));
+            p.drag(from as i32, x, y);
+            p.released(from as i32, &mut cx);
+            cx.run_for_test();
+        };
+        go(5, (mid(5).0 + 2.0, mid(5).1)); // a hand is never quite still
+        assert_eq!(LOG.take().len(), 1);
+        go(4, mid(1)); // before the second
+        go(0, (mid(5).0 + 10.0, mid(5).1)); // past the last one
+        go(2, mid(3)); // before the next: where it stands
+        go(2, (500.0, 500.0)); // out of the panel
+        assert!(LOG.take().is_empty(), "a drag is not a click");
+        assert_eq!(PUT.take(), [(104, Some(101)), (100, None)]);
+        // Esc puts it back, and the panel stays
+        assert!(p.grab(1, 80.0, 28.0));
+        p.drag(1, 140.0, 28.0);
+        assert!(p.key(0x1B, &mut Cx::default()) && p.held.is_none() && !p.key(0x1B, &mut Cx::default()));
     }
 
     #[test]

@@ -196,8 +196,12 @@ pub struct Settings {
     pub field_err: String,
     /// The key of the line the error is under.
     pub field_err_key: String,
-    /// The typed name of a hidden network that turned out to be saved already: the line asks which password to use.
-    pub hidden_asked: Option<String>,
+    /// Which of a line's fields the error is about (`None`: all of them).
+    pub field_bad: Option<Fid>,
+    /// The typed name of a hidden network, and whether Windows has it saved already (asked when the name changes).
+    pub hidden_known: std::cell::RefCell<(String, bool)>,
+    /// A hidden network that is saved is to get a new password.
+    pub hidden_new: bool,
     /// (SSID, profile, made just now): a connection is being waited for.
     pub connecting: Option<(String, String, bool)>,
     /// The Bluetooth pairing that runs, or that is shown as it ended (its dialog, and the state of the device's row).
@@ -298,7 +302,9 @@ impl Settings {
             fields: Fields::new(),
             field_err: String::new(),
             field_err_key: String::new(),
-            hidden_asked: None,
+            field_bad: None,
+            hidden_known: std::cell::RefCell::default(),
+            hidden_new: false,
             connecting: None,
             pair: None,
             pair_note: None,
@@ -521,6 +527,7 @@ impl Settings {
     fn fail(&mut self, key: &str, msg: impl Into<String>) {
         self.field_err = msg.into();
         self.field_err_key = key.to_string();
+        self.field_bad = None;
     }
 
     fn open_key(&self) -> String {
@@ -719,6 +726,7 @@ impl Settings {
                     }
                     Cmd::SecSettings => _ = self.follow_link("windowsdefender://threatsettings", cx),
                     Cmd::SecStop => o.sec_stop(note()),
+                    Cmd::SecShow(id) => self.reveal = Some(format!("lg:{id}")),
                     Cmd::SecReload => {
                         o.sec_read(ping());
                         o.sec_log(ping());
@@ -886,25 +894,42 @@ impl Settings {
         }
     }
 
+    /// Whether the name typed under "Other network…" is one Windows has a password for.
+    #[must_use]
+    pub fn hidden_saved(&self) -> bool {
+        let name = &self.fields.ssid.text;
+        let mut k = self.hidden_known.borrow_mut();
+        if k.0 != *name {
+            *k = (name.clone(), !name.is_empty() && os().wifi_saved(name).is_some());
+        }
+        k.1
+    }
+
     /// "Other network…": the name leads to the connection; an empty password means an open network. A name that is saved
-    /// already connects with what is saved, and replacing it is asked for (`replace`): saving again would overwrite it.
-    fn connect_hidden(&mut self, replace: bool, cx: &mut Cx) {
+    /// already connects with what is saved, unless a new password was asked for: saving again would overwrite it.
+    fn connect_hidden(&mut self, cx: &mut Cx) {
         let s = self.fields.ssid.text.clone();
         if s.trim().is_empty() || s.len() > 32 {
             let k = self.open_key();
             self.fail(&k, t!("Имя сети: от 1 до 32 байт", "Network name: 1 to 32 bytes", ja: "ネットワーク名: 1 ～ 32 バイト", pt: "Nome da rede: de 1 a 32 bytes", zh: "网络名称：1 到 32 字节"));
             return;
         }
-        if !replace && let Some(iface) = os().wifi_saved(&s) {
-            // a password was typed: say that the name is known before anything is done with either
-            if !self.fields.pass2.text.is_empty() && self.hidden_asked.as_deref() != Some(s.as_str()) {
-                self.hidden_asked = Some(s);
-                self.field_err.clear();
-            } else if self.connect_saved(s.clone(), s, &iface, cx) {
-                self.fields.wipe_wifi();
+        if let Some(iface) = os().wifi_saved(&s) {
+            if !self.hidden_new {
+                if self.connect_saved(s.clone(), s, &iface, cx) {
+                    self.fields.wipe_wifi();
+                }
+                cx.invalidate();
+                return;
             }
-            cx.invalidate();
-            return;
+            // (an empty one would make a saved network an open one)
+            if self.fields.pass2.text.is_empty() {
+                let k = self.open_key();
+                self.fail(&k, t!("Введите новый пароль", "Type the new password", ja: "新しいパスワードを入力してください", pt: "Digite a nova senha", zh: "请输入新密码"));
+                self.field_bad = Some(Fid::Pass2);
+                cx.invalidate();
+                return;
+            }
         }
         // SAFETY: the interface id is a plain value; the zero one is what the profile code was always given for a hidden network.
         let n = wifi::Net { raw: s.as_bytes().to_vec(), ssid: s, quality: 0, connected: false, profile: None, sec: Some(wifi::Sec::Wpa2 { tkip: false }), eap: None, iface: unsafe { std::mem::zeroed() } };
@@ -932,17 +957,27 @@ impl Settings {
     /// The date and time fields hold the clock as it is now.
     pub fn fill_clock(&mut self) {
         let (y, m, d, h, min) = os().local_now();
-        self.fields.date.set_text(&format!("{y:04}-{m:02}-{d:02}"));
+        self.fields.date.set_text(&more::typed_date(&os().date_pat(), y, m, d));
         self.fields.time.set_text(&format!("{h:02}:{min:02}"));
     }
 
     /// Set in the "Date and time" line: a moment that exists goes to Windows.
-    fn save_clock(&mut self, cx: &mut Cx) {
+    pub fn save_clock(&mut self, cx: &mut Cx) {
         let (date, time) = (self.fields.date.text.clone(), self.fields.time.text.clone());
-        let Some((y, m, d, h, min)) = more::parse_clock(&date, &time) else {
-            self.fail("clock", t!("Дата как 2026-12-01, время как 14:30", "A date like 2026-12-01 and a time like 14:30", ja: "日付は 2026-12-01、時刻は 14:30 の形式で入力してください", pt: "Data como 2026-12-01 e hora como 14:30", zh: "日期格式如 2026-12-01，时间格式如 14:30"));
-            cx.invalidate();
-            return;
+        let pat = os().date_pat();
+        let (y, m, d, h, min) = match more::typed_clock(&pat, &date, &time) {
+            Ok(at) => at,
+            Err(bad_date) => {
+                let (y, m, d, ..) = os().local_now();
+                self.fail("clock", if bad_date {
+                    tf!("Такой даты нет. Пример: {}", "There is no such date. Example: {}", ja: "その日付はありません。例: {}", pt: "Essa data não existe. Exemplo: {}", zh: "没有这个日期。示例：{}", more::typed_date(&pat, y, m, d))
+                } else {
+                    t!("Время бывает от 00:00 до 23:59", "Time goes from 00:00 to 23:59", ja: "時刻は 00:00 から 23:59 までです", pt: "A hora vai de 00:00 a 23:59", zh: "时间范围为 00:00 到 23:59").to_string()
+                });
+                self.field_bad = Some(if bad_date { Fid::Date } else { Fid::Time });
+                cx.invalidate();
+                return;
+            }
         };
         os().set_clock(format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}"), note());
         (self.open, self.field_err) = (None, String::new());
@@ -1171,7 +1206,9 @@ impl Settings {
             Adapter(String),
             Forget(String, windows_sys::core::GUID),
             Disconnect(windows_sys::core::GUID),
-            Hidden(bool),
+            Hidden,
+            HiddenPass(bool),
+            Disarm,
             WuToggle(String, bool),
             WuKb(String),
             Ext(String, bool, crate::menu::Lock),
@@ -1188,8 +1225,12 @@ impl Settings {
             (Row::Flag(_, f), P_CTL) if line.on.is_some() && !line.dis => Do::Flag(f.clone()),
             (Row::Cycle(_, _, op), p) if seg && (matches!(op, Op::Topology | Op::Plan) || is_seg(*op)) => Do::Choose(*op, (p - P_SEG) as usize),
             (Row::Cycle(_, _, Op::Hidden), P_BODY) => Do::Toggle,
-            (Row::Cycle(_, _, Op::Hidden), P_ACT) => Do::Hidden(false),
-            (Row::Cycle(_, _, Op::Hidden), p) if p == P_ACT + 1 => Do::Hidden(true),
+            (Row::Cycle(_, _, Op::Hidden), P_ACT) => Do::Hidden,
+            // which password a saved hidden network gets
+            (Row::Cycle(_, _, Op::Hidden), p) if p == P_SEG || p == P_SEG + 1 => Do::HiddenPass(p > P_SEG),
+            // "Keep in quarantine", "Restore anyway"
+            (Row::Item(_, _, Cmd::SecRestore(..)), P_CTL) if self.armed.as_deref() == Some(key.as_str()) => Do::Disarm,
+            (Row::Item(_, _, cmd @ Cmd::SecRestore(..)), p) if p == P_CTL + 1 && self.armed.as_deref() == Some(key.as_str()) => Do::Cmd(cmd.clone()),
             (Row::Cycle(_, _, op), P_CTL) if listed(*op) && !matches!(op, Op::Night | Op::Topology) => Do::Pick(*op),
             (Row::Slider(..), P_MUTE) => line.mute.map_or(Do::Nothing, |(op, _)| Do::Op(op)),
             (Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_)), P_BODY) => Do::Toggle,
@@ -1227,6 +1268,7 @@ impl Settings {
                 self.field_err.clear();
                 self.armed = None;
                 self.fields.wipe_wifi();
+                self.hidden_new = false;
                 self.open = if self.open.as_deref() == Some(key.as_str()) { None } else { Some(key) };
             }
             Do::Pick(op) => {
@@ -1262,7 +1304,13 @@ impl Settings {
             }
             Do::Forget(p, iface) => self.wifi_forget(&p, &iface, cx),
             Do::Disconnect(iface) => self.wifi_disconnect(&iface, cx),
-            Do::Hidden(replace) => self.connect_hidden(replace, cx),
+            Do::Hidden => self.connect_hidden(cx),
+            Do::HiddenPass(new) => {
+                self.hidden_new = new;
+                self.field_err.clear();
+                self.fields.pass2.set_text("");
+            }
+            Do::Disarm => self.armed = None,
             Do::WuToggle(id, on) => {
                 crate::wupage::toggle(&id, on);
                 self.read_page();

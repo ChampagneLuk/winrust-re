@@ -23,7 +23,7 @@ fn a_popup_stands_above_its_button_and_answers_clicks() {
     let mut g = Gfx::new(1.0).unwrap();
     let anchor = Anchor { side: Side::Bottom, button: (1000, 846, 1032, 886), bar: (0, 846, 1440, 900), screen: (1440, 900), origin: (0, 0) };
     let mut grab = |_x, _y, w: i32, h: i32| Some(vec![0xff10_1010u32; (w * h) as usize]);
-    let mut p = Popup::new(&mut g, Box::new(TrayPanel::new(cells, |_, _, _| {})), anchor, 0, &mut grab);
+    let mut p = Popup::new(&mut g, Box::new(TrayPanel::new(cells, |_, _, _| {}, |_, _| {})), anchor, 0, &mut grab);
     let (x, y, w, h) = p.rect();
     assert_eq!((w, h), (188, 100)); // 4 columns of 40, two rows, padding 8, gap 4
     assert_eq!(y + h, 846 - 12); // 12 above the bar
@@ -43,7 +43,7 @@ fn panel_shape_is_the_box_once_the_panel_stands_still() {
     let mut g = Gfx::new(1.0).unwrap();
     let anchor = Anchor { side: Side::Bottom, button: (1000, 846, 1032, 886), bar: (0, 846, 1440, 900), screen: (1440, 900), origin: (0, 0) };
     let mut grab = |_x, _y, w: i32, h: i32| Some(vec![0xff10_1010u32; (w * h) as usize]);
-    let mut p = Popup::new(&mut g, Box::new(TrayPanel::new(cells, |_, _, _| {})), anchor, 0, &mut grab);
+    let mut p = Popup::new(&mut g, Box::new(TrayPanel::new(cells, |_, _, _| {}, |_, _| {})), anchor, 0, &mut grab);
     let (_, _, w, h) = p.rect();
     // coming in (the tray scales and fades): the whole window, the motion needs the room around the box
     assert_eq!(p.frame(&mut g, 20).shape, None);

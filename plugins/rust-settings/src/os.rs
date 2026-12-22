@@ -321,6 +321,8 @@ pub trait Os {
     fn layouts(&self) -> Vec<Layout>;
     /// The bar's clock as the formats say it now.
     fn clock_text(&self) -> String;
+    /// The user's short-date pattern, "dd.MM.yyyy".
+    fn date_pat(&self) -> String;
     fn region_text(&self) -> String;
     fn numbers_text(&self) -> String;
     /// The line under "Sync now".
@@ -930,6 +932,9 @@ impl Os for Live {
     }
     fn layouts(&self) -> Vec<Layout> {
         sysx::layouts()
+    }
+    fn date_pat(&self) -> String {
+        sysx::date_pat()
     }
     fn clock_text(&self) -> String {
         sysx::clock_text()

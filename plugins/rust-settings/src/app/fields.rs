@@ -110,7 +110,7 @@ impl Settings {
                     Vec::new()
                 }
             }
-            Row::Cycle(_, _, Op::Hidden) if self.open.as_deref() == Some(l.key.as_str()) => vec![Fid::Ssid, Fid::Pass2],
+            Row::Cycle(_, _, Op::Hidden) if self.open.as_deref() == Some(l.key.as_str()) => if self.hidden_saved() && !self.hidden_new { vec![Fid::Ssid] } else { vec![Fid::Ssid, Fid::Pass2] },
             Row::Cycle(_, _, Op::Proxy) => vec![Fid::Proxy],
             Row::Cycle(_, _, Op::Pac) => vec![Fid::Pac],
             Row::Cycle(_, _, Op::Try) => vec![Fid::Try],
@@ -125,7 +125,7 @@ impl Settings {
         match fid {
             Fid::Proxy => self.commit_proxy(false, cx),
             Fid::Pac => self.commit_proxy(true, cx),
-            Fid::Ssid | Fid::Pass2 => self.connect_hidden(false, cx),
+            Fid::Ssid | Fid::Pass2 => self.connect_hidden(cx),
             Fid::Try | Fid::Pin => {}
             Fid::Pc => self.save_rename(cx),
             Fid::Date | Fid::Time => self.save_clock(cx),

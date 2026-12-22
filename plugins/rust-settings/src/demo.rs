@@ -27,7 +27,7 @@ use winrust_common::{barmenu::{Item as BarItem, Menu as BarMenu, Row as BarRow},
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 149] = [
+pub const STATES: [&str; 152] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -40,7 +40,7 @@ pub const STATES: [&str; 149] = [
     "excl", "excl-dup", "excl-empty-name", "excl-old", "excl-none", "excl-many",
     "security", "security-attention", "security-off", "security-scanning", "security-restore-confirm", "security-restoring", "security-restored", "security-log-loading", "security-log-empty", "security-log-error",
     "keys", "keys-rows", "keys-rows-end", "keys-record", "keys-refused", "keys-taken", "keys-reset-all", "keys-reset-taken", "keys-win-i", "keys-search", "keys-none",
-    "security-other-av", "security-no-defender", "network-hidden-saved", "wu-license", "bt-device-open", "time-manual", "time-zone-auto", "display-night-limited",
+    "security-other-av", "security-no-defender", "security-found", "network-hidden-saved", "network-hidden-new", "wu-license", "bt-device-open", "time-manual", "time-wrong", "time-zone-auto", "display-night-limited",
     "live-none", "live-videos", "live-plays", "live-second", "live-paused", "live-saver", "live-failed", "live-adding", "live-volume-list",
     "live-we", "live-we-displays", "live-we-plays", "live-we-all", "live-we-starting", "live-we-silent", "live-we-reading", "live-we-empty", "live-we-long",
 ];
@@ -652,6 +652,15 @@ impl Demo {
                 (s.sec.av, s.sec.fw, s.sec.realtime, s.sec.hvci) = (Health::Poor, Health::Poor, Some(false), false);
             }
             "security-scanning" => s.sec.busy = Some(crate::security::Run::Quick),
+            "security-found" => {
+                use crate::security::{Found, Log, Run, Threat};
+                let t = |id: &str, name: &str, path: &str| Threat { id: id.into(), name: name.into(), date: "2026-12-22".into(), act: 2, action: "Quarantine".into(), path: path.into() };
+                if let Log::List(l, n) = &mut s.sec.log {
+                    l.splice(0..0, [t("n1", "Trojan:Win32/Vidar.PA!MTB", r"C:\Users\Lime\Downloads\free-fonts-pack\setup.exe"), t("n2", "PUA:Win32/InstallCore", r"C:\Users\Lime\Downloads\codec-setup.exe")]);
+                    *n += 2;
+                }
+                s.sec.found = Some(Found { run: Run::Quick, n: 2, ids: vec!["n1".into(), "n2".into()], kept: true });
+            }
             "security-restoring" => s.sec.restoring = Some("t1".into()),
             "security-restored" => s.sec.restored = vec!["t1".into()],
             "security-log-loading" => s.sec.log = crate::security::Log::Loading,
@@ -666,7 +675,7 @@ impl Demo {
                 (s.sec.av, s.sec.fw, s.sec.defender, s.sec.realtime) = (Health::Unknown, Health::Unknown, false, None);
                 (s.sec.sig, s.sec.sig_when, s.sec.log) = (String::new(), None, Log::Error);
             }
-            "time-manual" => {
+            "time-manual" | "time-wrong" => {
                 s.flags.insert(format!("{:?}", Flag::AutoTime), false);
             }
             "time-zone-auto" => {
@@ -769,7 +778,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
     let page = match name {
         "sound" | "sound-muted" => 1,
         "power" | "battery-charging" | "battery-on-battery" | "battery-low" | "battery-none" | "power-plans-many" => 2,
-        "network" | "net-wifi" | "net-ethernet" | "net-no-wifi-adapter" | "net-offline" | "net-airplane" | "wifi-password" | "wifi-connected-open" | "adapter-open" | "network-hidden" | "network-hidden-saved" | "proxy-on" => 3,
+        "network" | "net-wifi" | "net-ethernet" | "net-no-wifi-adapter" | "net-offline" | "net-airplane" | "wifi-password" | "wifi-connected-open" | "adapter-open" | "network-hidden" | "network-hidden-saved" | "network-hidden-new" | "proxy-on" => 3,
         "bluetooth" | "bt-paired" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" | "bt-device-open" => 4,
         "apps" | "apps-many" | "apps-search" | "apps-none" => 5,
         "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" | "wu-license" => crate::WU_PAGE,
@@ -784,7 +793,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
         n if n.starts_with("security") => crate::SECURITY_PAGE,
         n if n.starts_with("keys") => crate::KEYS_PAGE,
         "keyboard" => crate::KEYBOARD_PAGE,
-        "time" | "time-manual" | "time-zone-auto" => crate::TIME_PAGE,
+        "time" | "time-manual" | "time-wrong" | "time-zone-auto" => crate::TIME_PAGE,
         "about" | "about-update" => crate::ABOUT_PAGE,
         _ => 0,
     };
@@ -797,14 +806,19 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
             s.demo_open("clock", None);
             s.fill_clock();
         }
+        "time-wrong" => {
+            s.demo_open("clock", None);
+            s.fill_clock();
+            s.fields.date.set_text("31.02.2026");
+            s.save_clock(&mut winrust_ui::frame::Cx::default());
+        }
         "bt-device-open" => s.demo_open("bt:xm5", None),
         "adapter-open" => crate::toggle_adapter("Ethernet"),
         "network-hidden" => s.demo_open("wifi:other", None),
-        "network-hidden-saved" => {
+        "network-hidden-saved" | "network-hidden-new" => {
             s.demo_open("wifi:other", None);
             s.fields.ssid.set_text("Home-5G");
-            s.fields.pass2.set_text("another-password");
-            s.hidden_asked = Some("Home-5G".into());
+            s.hidden_new = name == "network-hidden-new";
         }
         "identify" => s.demo_identify = true,
         "bt-pairing" => s.pair = Some(demo_pair("px", "Pixel 8 Pro", &[(PairKind::ConfirmOnly, "")], 0)),

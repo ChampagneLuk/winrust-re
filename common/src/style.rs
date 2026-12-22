@@ -200,6 +200,8 @@ pub static SHOW_RESTART: Flag = Flag::new("show-restart.txt", true);
 pub static SHOW_SHUTDOWN: Flag = Flag::new("show-shutdown.txt", true);
 /// A Recycle Bin button after Task view (#956).
 pub static SHOW_RECYCLE: Flag = Flag::new("show-recycle.txt", false);
+/// The arrow of the hidden tray icons.
+pub static SHOW_TRAY: Flag = Flag::new("show-tray.txt", true);
 pub static BAR_BUTTONS: [&Flag; 6] = [&SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN];
 /// The clock shows seconds (#822).
 pub static CLOCK_SECONDS: Flag = Flag::new("clock-seconds.txt", false);
@@ -253,7 +255,7 @@ pub static BAR_OVER: Flag = Flag::new("bar-over.txt", false);
 /// "Lock the taskbar" of the bar's menu (#1102): the buttons and the tray icons cannot be dragged to another place.
 pub static BAR_LOCK: Flag = Flag::new("bar-lock.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 45] = [&BAR_LOCK, &BAR_OVER, &ISLAND_FULL, &ISLAND_PC, &TRAY_DOT, &SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 46] = [&BAR_LOCK, &SHOW_TRAY, &BAR_OVER, &ISLAND_FULL, &ISLAND_PC, &TRAY_DOT, &SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

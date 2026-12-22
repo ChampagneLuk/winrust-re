@@ -366,7 +366,7 @@ fn button(c: &mut Canvas<'_>, it: &Item, lay: &Layout, v: &View, live: &Live, m:
         Kind::Gear => c.icon(icons::GEAR, (cx, cy), 19.0, 1.8, ink, m.val(it.key, TURN, now)),
         Kind::Search => c.icon(icons::SEARCH, (cx, cy), 19.0, 1.9, ink, 0.0),
         Kind::TaskView => c.icon(icons::TASK_VIEW, (cx, cy), 19.0, 1.9, ink, 0.0),
-        Kind::Trash => c.icon(icons::TRASH, (cx, cy), 19.0, 1.9, ink, 0.0),
+        Kind::Trash => c.hicon(crate::wicon(crate::bin_icon()), Rect::new(cx - 11.0, cy - 11.0, 22.0, 22.0), 1.0),
         Kind::Start => {
             let k = {
                 let t = m.val(it.key, SQ, now);
@@ -563,12 +563,17 @@ fn clock(c: &mut Canvas<'_>, r: Rect, v: &View, pal: &Palette, dock: bool, vert:
     let inner = Rect::new(r.x + 10.0, r.y, r.w - 20.0 - extra, r.h);
     if dock {
         c.text(&v.time, inner, FONT_TIME_DOCK, pal.text, Align::End); // the date is hidden in the dock
+    } else if v.size == style::TINY {
+        // the very small bar: the date beside the time (`.tiny .clk`)
+        let dw = c.measure(&v.date, FONT_DATE);
+        c.text(&v.date, inner, FONT_DATE, pal.dim, Align::End);
+        c.text(&v.time, Rect::new(inner.x, inner.y, inner.w - dw - 8.0, inner.h), FONT_TIME, pal.text, Align::End);
     } else {
         let top = r.cy() - 15.5;
         c.text(&v.time, Rect::new(inner.x, top, inner.w, 15.6), FONT_TIME, pal.text, Align::End);
         c.text(&v.date, Rect::new(inner.x, top + 16.6, inner.w, 14.4), FONT_DATE, pal.dim, Align::End);
     }
-    badge(c, Rect::new(r.x + r.w - 8.0 - 18.0, r.y + 13.0, 18.0, 18.0), v, pal, m.val(CLOCK, BADGE, now));
+    badge(c, Rect::new(r.x + r.w - 8.0 - 18.0, r.cy() - 9.0, 18.0, 18.0), v, pal, m.val(CLOCK, BADGE, now));
 }
 
 /// The count of unread notifications (`.ncbadge`: the accent, 11 px bold, `badgeIn` pops it in), or the moon of Do not disturb.
@@ -677,8 +682,8 @@ fn app(c: &mut Canvas<'_>, it: &Item, a: &AppView, m: &Motion, now: u64, pal: &P
     // (the glass dock's own: 32, 40, 46 or 52, and 32 at most among the smaller buttons)
     let size = match glass {
         Some(g) if dock => if small { g.dock_app().2.min(32.0) } else { g.dock_app().2 },
-        // a very small bar (its buttons are 32 high, the dock's 42): 18 px icons, the dock's 26; a chosen size up to that room
-        _ if tiny => if icon == 0 { if dock { 26.0 } else { 18.0 } } else { f32::from(icon).min(if dock { 30.0 } else { 22.0 }) },
+        // a very small bar (its buttons are 32 high, the dock's 38): 22 px icons, the dock's 26; a chosen size up to that room
+        _ if tiny => if icon == 0 { if dock { 26.0 } else { 22.0 } } else { f32::from(icon).min(if dock { 30.0 } else { 22.0 }) },
         _ => icon_size(icon, dock, small),
     };
     let pad_b = if vert { 0.0 } else if dock { 6.0 } else { 4.0 };
