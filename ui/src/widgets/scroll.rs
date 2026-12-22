@@ -1,11 +1,13 @@
 //! A scrolled area with the mockups' thin bar (`scrollbar-width: thin`): 6 DIPs wide at rest, wider and brighter under the pointer,
-//! and it can be dragged. The wheel glides (150 ms) for a notch and follows a touchpad at once.
+//! and it can be dragged. The wheel glides (150 ms) for a notch and follows a touchpad at once; a finger on a touchscreen pans
+//! the content with it ([`panned`], `Core::pan`).
 //!
 //! The app owns a [`Scroll`] and forwards what the window tells it:
 //! * `App::wheel`: [`wheel`] (it knows where the pointer is);
 //! * `App::down(bar_id(id))`: [`bar_down`]; `App::drag(bar_id(id))`: [`bar_drag`]; `App::release(bar_id(id))`: [`bar_up`].
 
 use super::scroll_model::Scroll;
+use std::cell::Cell;
 use crate::anim::{EASE, LINEAR};
 use crate::frame::{Frame, Id};
 use crate::gfx::{Canvas, Rect, Rgba};
@@ -31,6 +33,23 @@ impl View {
     pub fn at(&self, content_y: f32) -> f32 {
         self.r.y + content_y - self.y
     }
+}
+
+thread_local! {
+    static PANNED: Cell<Option<f32>> = const { Cell::new(None) };
+}
+
+/// While a finger's pan is handed to the app as a wheel event: how far the content moves with it, DIPs (positive: the view goes
+/// down). What a notch is worth in the app does not matter then.
+#[must_use]
+pub fn panned() -> Option<f32> {
+    PANNED.get()
+}
+
+pub(crate) fn with_pan(px: f32, wheel: impl FnOnce()) {
+    PANNED.set(Some(px));
+    wheel();
+    PANNED.set(None);
 }
 
 /// The item of the bar of a scroll area named `id`.
@@ -71,6 +90,7 @@ pub(crate) fn scroll_with(c: &mut Canvas<'_>, f: &mut Frame<'_>, id: Id, r: Rect
     }
     let strip = Rect::new(r.x + r.w - STRIP, r.y + 2.0, STRIP, (r.h - 4.0).max(1.0));
     s.track = (strip.y, strip.h);
+    f.pannable(Rect::new(r.x, r.y, (r.w - STRIP).max(0.0), r.h));
     let hot = f.item(bar_id(id), strip);
     let held = f32::from(s.dragging());
     let wide = hot.hover.max(f.tween(bar_id(id), 4, held, 160, EASE));
@@ -85,7 +105,10 @@ pub fn wheel(s: &mut Scroll, pointer: Option<(f32, f32)>, dy: f32, line_h: f32, 
     if !s.area.contains(x, y) || !s.scrollable() || dy == 0.0 {
         return false;
     }
-    s.wheel(dy * 120.0, now, line_h);
+    match panned() {
+        Some(px) => s.follow(px, now),
+        None => s.wheel(dy * 120.0, now, line_h),
+    }
     true
 }
 
