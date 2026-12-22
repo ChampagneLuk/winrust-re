@@ -1,5 +1,6 @@
 use super::*;
 use winrust_common::deskmenu::{self, Cmd, IconSize, Request, Sort};
+use winrust_common::system;
 
 const CLR_NONE: isize = 0xFFFF_FFFF; // list background / text background: let the parent's wallpaper show through
 thread_local! {
@@ -218,7 +219,14 @@ fn console_dir(dir: &Path) -> bool { dir.is_absolute() && dir.is_dir() }
 
 /// cmd's arguments to start in `dir`. Inside quotes only `%` still means something to cmd (file names cannot hold `"`): each
 /// one goes outside the quotes as `^%`, so a folder named `%x%` is not expanded; /V:OFF keeps `!` plain.
-fn cmd_args(dir: &str) -> String { format!("/V:OFF /k pushd \"{}\"", dir.replace('%', "\"^%\"")) }
+fn cmd_args(dir: &str) -> String { format!("/D /V:OFF /k pushd \"{}\"", dir.replace('%', "\"^%\"")) }
+
+/// Windows PowerShell's arguments to stay open in `dir`: no profile, and only the modules an administrator installed (the
+/// user's own folder is writable without any rights, see `winrust_common::system`).
+fn ps_admin_args(dir: &str) -> String {
+    let modules = r"$env:PSModulePath=$PSHOME+'\Modules;'+[Environment]::GetFolderPath('ProgramFiles')+'\WindowsPowerShell\Modules';";
+    format!("-NoProfile -NoExit -Command \"{modules} {}\"", ps_cd(dir))
+}
 
 /// PowerShell's command to go to `dir`: a single-quoted literal path, PowerShell's four single-quote characters doubled.
 fn ps_cd(dir: &str) -> String {
@@ -230,12 +238,8 @@ fn ps_cd(dir: &str) -> String {
 /// program starts in System32 whatever folder is asked for, so the folder goes in its arguments.
 fn open_admin(h: HWND, dir: &Path, ps: bool) {
     if !console_dir(dir) { return; }
-    let mut sys = [0u16; 260];
-    let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(sys.as_mut_ptr(), 260) } as usize;
-    if n == 0 || n >= sys.len() { return; }
-    let sys = PathBuf::from(String::from_utf16_lossy(&sys[..n]));
     let d = dir.to_string_lossy();
-    let (exe, args) = if ps { (sys.join(r"WindowsPowerShell\v1.0\powershell.exe"), format!("-NoExit -Command \"{}\"", ps_cd(&d))) } else { (sys.join("cmd.exe"), cmd_args(&d)) };
+    let (exe, args) = if ps { (system::powershell_exe(), ps_admin_args(&d)) } else { (system::system32().join("cmd.exe"), cmd_args(&d)) };
     let (f, a, v, cwd) = (w(&exe.to_string_lossy()), w(&args), w("runas"), w(&d));
     let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -286,6 +290,8 @@ mod view_tests {
     fn admin_consoles_take_any_folder_name_literally() {
         use std::os::windows::process::CommandExt;
         assert_eq!(ps_cd("a’b'c"), "Set-Location -LiteralPath 'a’’b''c'"); // the console output below is ASCII only
+        // elevated: neither console runs what the user can set up without rights (cmd's AutoRun, the profile, their modules)
+        assert!(cmd_args(r"C:\").starts_with("/D ") && ps_admin_args(r"C:\").starts_with("-NoProfile "));
         let d = env::temp_dir().join(format!("rx {} a&b'c;d%PATH%e (f)^g!h$i`j", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         // the consoles print the long name: a temp dir given in 8.3 form (RUNNER~1 on CI) is spelled out first
@@ -295,7 +301,7 @@ mod view_tests {
         let out = std::process::Command::new(sys.join("cmd.exe")).raw_arg(format!("{} && cd", cmd_args(&ds))).stdin(std::process::Stdio::null()).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).lines().find(|l| !l.trim().is_empty()).map(str::trim), Some(ds.as_str()));
         let out = std::process::Command::new(sys.join(r"WindowsPowerShell\v1.0\powershell.exe"))
-            .raw_arg(format!("-NoProfile -Command \"{}; (Get-Location).Path\"", ps_cd(&ds)))
+            .raw_arg(format!("{}; (Get-Location).Path\"", ps_admin_args(&ds).replace("-NoExit ", "").trim_end_matches('"')))
             .stdin(std::process::Stdio::null()).output().unwrap();
         assert!(console_dir(&d));
         let _ = fs::remove_dir(&d);

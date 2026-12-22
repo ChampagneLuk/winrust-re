@@ -26,7 +26,6 @@ pub(crate) fn set_od_hidden(v: bool) -> Result<(), String> {
 // PowerShell only says where the profile is and whether scripts may run; the file is edited here, byte for byte. Through
 // Get-Content / Set-Content 5.1 read a UTF-8 file without a BOM as ANSI and wrote every non-Latin letter back as garbage.
 const PS_BLOCK: &str = include_str!("profile.ps1");
-const SHELLS: [&str; 2] = ["powershell", "pwsh"];
 const BEGIN: &str = "# >>> topbar >>>";
 const END: &str = "# <<< topbar <<<";
 
@@ -152,20 +151,36 @@ fn parse_profile_answer(answer: &str) -> Result<(PathBuf, bool), String> {
 }
 
 /// Where the shell's profile is and whether it may run one (Process scope is ours, not the user's: skipped).
-fn profile_of(shell: &str) -> Result<(PathBuf, bool), String> {
+fn profile_of(shell: &Path) -> Result<(PathBuf, bool), String> {
     let script = format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; {} $e=Get-ExecutionPolicy -List | Where-Object {{$_.Scope -ne 'Process' -and $_.ExecutionPolicy -ne 'Undefined'}} | Select-Object -First 1; $p; [string]$e.ExecutionPolicy", profile_path());
-    parse_profile_answer(&out(shell, &["-NoProfile", "-Command", &script])?)
+    parse_profile_answer(&ps(shell, &script)?)
 }
 
 /// Every shell's profile. Where scripts are not allowed (the Windows default is Restricted) a profile only prints an error in
 /// every new window, so there the block is not written and an earlier one is taken out (after upstream v0.8.7).
-/// Only the first shell (always present) can fail the call: a missing pwsh is not an error.
+/// Only Windows PowerShell (always present) can fail the call: a missing pwsh is not an error.
 fn profiles(install: bool) -> Result<(), String> {
-    let first = profile_of(SHELLS[0]).and_then(|(p, scripts)| edit_profile(&p, install && scripts));
-    if let Ok((p, scripts)) = profile_of(SHELLS[1]) {
-        soft(SHELLS[1], edit_profile(&p, install && scripts));
+    let windows = profile_of(&winrust_common::system::powershell_exe());
+    match winrust_common::system::pwsh_exe() {
+        Some(exe) => {
+            if let Ok((p, scripts)) = profile_of(&exe) {
+                soft("pwsh", edit_profile(&p, install && scripts));
+            }
+        }
+        // a Store or per-user pwsh is not started elevated; a block an earlier version wrote there is still taken out
+        None if !install => {
+            if let Some(p) = windows.as_ref().ok().and_then(|(p, _)| pwsh_profile(p)) {
+                soft("pwsh", edit_profile(&p, false));
+            }
+        }
+        None => {}
     }
-    first
+    windows.and_then(|(p, scripts)| edit_profile(&p, install && scripts))
+}
+
+/// pwsh's profile from Windows PowerShell's: the same file in `PowerShell` beside `WindowsPowerShell`.
+fn pwsh_profile(windows: &Path) -> Option<PathBuf> {
+    Some(windows.parent()?.parent()?.join("PowerShell").join(windows.file_name()?))
 }
 
 pub(crate) fn profile_install() -> Result<(), String> {
@@ -282,6 +297,17 @@ mod tests {
         edit_profile(&d.join("new").join("p.ps1"), false).unwrap();
         assert!(!d.join("new").join("p.ps1").exists());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// The installer is elevated (and may run from Downloads): PowerShell is never found by name.
+    #[test]
+    fn powershell_is_started_through_the_shared_helper_only() {
+        for (file, text) in [("mod.rs", include_str!("mod.rs")), ("topbar.rs", include_str!("topbar.rs"))] {
+            for bare in [concat!("run(\"", "powershell\""), concat!("out(\"", "powershell\""), concat!("[\"", "powershell\""), concat!("new(\"", "powershell\"")] {
+                assert!(!text.contains(bare), "{file}: {bare}");
+            }
+        }
+        assert_eq!(pwsh_profile(Path::new(r"D:\Docs\WindowsPowerShell\p.ps1")).unwrap(), Path::new(r"D:\Docs\PowerShell\p.ps1"));
     }
 
     #[test]

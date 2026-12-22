@@ -17,11 +17,22 @@ pub(crate) use {disk_move::*, explorer::*, journal::*, put::*, search::*, sessio
 pub(crate) fn out(prog: &str, args: &[&str]) -> Result<String, String> {
     // reg.exe: HKCU means the signed-in user's, not the elevated account's (see session.rs)
     let owned: Vec<String> = if prog == "reg" { i18n::reg::user_args(args) } else { args.iter().map(|a| a.to_string()).collect() };
-    let o = Command::new(prog).args(&owned).creation_flags(0x0800_0000).output().map_err(|e| format!("{prog}: {e}"))?;
+    let mut c = Command::new(prog);
+    c.args(&owned);
+    output(c, prog, &owned.join(" "))
+}
+
+/// A script in PowerShell (`exe`: Windows PowerShell or pwsh): no profile, the shell's own modules only (the installer is elevated).
+pub(crate) fn ps(exe: &Path, script: &str) -> Result<String, String> {
+    output(winrust_common::system::powershell_at(exe, script), &exe.display().to_string(), script)
+}
+
+fn output(mut c: Command, prog: &str, args: &str) -> Result<String, String> {
+    let o = c.creation_flags(0x0800_0000).output().map_err(|e| format!("{prog}: {e}"))?;
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).into_owned())
     } else {
-        Err(format!("{prog} {}: {}{}", owned.join(" "), String::from_utf8_lossy(&o.stdout).trim(), String::from_utf8_lossy(&o.stderr).trim()))
+        Err(format!("{prog} {args}: {}{}", String::from_utf8_lossy(&o.stdout).trim(), String::from_utf8_lossy(&o.stderr).trim()))
     }
 }
 
@@ -48,7 +59,7 @@ pub(crate) fn start_lnk(name: &str) -> PathBuf {
 }
 
 pub(crate) fn shortcut(lnk: &Path, target: &Path, args: &str) -> Result<(), String> {
-    run("powershell", &["-NoProfile", "-Command", &format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}'; $s.Arguments='{args}'; $s.Save()", lnk.display(), target.display())])
+    ps(&winrust_common::system::powershell_exe(), &format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}'; $s.Arguments='{args}'; $s.Save()", lnk.display(), target.display())).map(drop)
 }
 
 pub(crate) fn log(s: &str) {
@@ -147,7 +158,7 @@ pub(crate) fn program_files() -> PathBuf {
 pub(crate) fn checkpoint() -> Result<(), String> {
     // a stuck System Restore must not hold the whole install (after upstream #331); powershell is left to finish on its own
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(run("powershell", &["-NoProfile", "-Command", "Checkpoint-Computer -Description 'Plugin Launcher' -RestorePointType MODIFY_SETTINGS"])));
+    std::thread::spawn(move || tx.send(ps(&winrust_common::system::powershell_exe(), "Checkpoint-Computer -Description 'Plugin Launcher' -RestorePointType MODIFY_SETTINGS").map(drop)));
     rx.recv_timeout(std::time::Duration::from_secs(120)).unwrap_or_else(|_| Err("Checkpoint-Computer: > 120 s".into()))
 }
 

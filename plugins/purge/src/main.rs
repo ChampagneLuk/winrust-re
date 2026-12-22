@@ -70,7 +70,10 @@ fn run(prog: &str, args: &[&str]) -> (bool, String) {
 }
 
 fn ps(script: &str) -> (bool, String) {
-    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
+    match winrust_common::system::powershell(script).output() {
+        Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
+        Err(e) => (false, e.to_string()),
+    }
 }
 
 /// `appx|FullName|Name|NonRemovable` and `prov|PackageName|DisplayName` lines of the listing script.
@@ -104,7 +107,7 @@ fn task_exists(t: &str) -> bool {
 }
 
 fn onedrive_setup() -> Option<PathBuf> {
-    let root = PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let root = winrust_common::system::windows_dir();
     ["SysWOW64", "System32"].iter().map(|d| root.join(d).join("OneDriveSetup.exe")).find(|p| p.is_file())
 }
 

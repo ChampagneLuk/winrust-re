@@ -759,11 +759,8 @@ fn bench(drive: char, args: &[String]) -> Result<(), String> {
 const TASK: &str = "rs-search";
 
 fn ps(script: &str) -> Result<String, String> {
-    // elevated: powershell and its modules from Windows' own folder (PowerShell looks in the user's Documents first)
-    let system32 = format!(r"{}\System32", env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
-    let script = format!(r"$env:PSModulePath=$PSHOME+'\Modules'; {script}");
-    let o = std::process::Command::new(format!(r"{system32}\WindowsPowerShell\v1.0\powershell.exe"))
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    // elevated: see winrust_common::system
+    let o = winrust_common::system::powershell(script)
         .output()
         .map_err(|e| format!("cannot run powershell: {e}"))?;
     if o.status.success() {
