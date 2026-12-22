@@ -19,7 +19,7 @@ thread_local! {
     static FLY: Cell<Option<Kind>> = const { Cell::new(None) };
     static FH: Cell<HWND> = const { Cell::new(null_mut()) };
     static OVER: Cell<Option<Act>> = const { Cell::new(None) };
-    static MENU_X: Cell<i32> = const { Cell::new(0) };
+    static MENU_AT: Cell<(i32, i32)> = const { Cell::new((0, 0)) }; // the pointer when the menu was asked for
     static FIN: Cell<(i32, i32)> = const { Cell::new((0, 0)) }; // where the open flyout rests
     static T0: Cell<u64> = const { Cell::new(0) }; // when it started opening
     static GHOST: Cell<(HWND, u64, (i32, i32))> = const { Cell::new((null_mut(), 0, (0, 0))) }; // the closing flyout: window, start, position
@@ -107,16 +107,16 @@ const MW: i32 = 272; // menu width
 const MROW: i32 = 38;
 const MHEAD_H: i32 = 58;
 
-/// Menu flyout above the bar, centered on screen x `cx`. `pick` gets the index of the chosen item (not called on cancel).
-/// A right click while a menu is open replaces it.
-pub fn menu(cx: i32, head: Option<(HICON, &'static str, String, String)>, items: Vec<MItem>, pick: impl FnOnce(usize) + 'static) {
+/// Menu flyout by the bar at the pointer's screen position `at`, on its monitor. `pick` gets the index of the chosen item (not
+/// called on cancel). A right click while a menu is open replaces it.
+pub fn menu(at: (i32, i32), head: Option<(HICON, &'static str, String, String)>, items: Vec<MItem>, pick: impl FnOnce(usize) + 'static) {
     if is_open(Kind::Menu) {
         close_now();
     }
     MITEMS.set(items);
     MHEAD.set(head);
     MPICK.set(Some(Box::new(pick)));
-    MENU_X.set(if vert() { cx } else { cx - sc(MW) / 2 }); // along a side bar it holds the anchor y
+    MENU_AT.set(at);
     toggle(Kind::Menu);
 }
 
@@ -130,8 +130,32 @@ fn menu_rows() -> (Vec<(i32, i32)>, i32) {
 
 /// The height, in logical px, the menu may take: from the screen's edge (beside a side bar) or from the bar to 8 below the top.
 unsafe fn menu_room() -> i32 {
-    let dev = if vert() { GetSystemMetrics(SM_CYSCREEN) - 2 * sc(8) } else { bar_top() - dp(12.0) - sc(8) };
+    let (_, top, _, bottom) = monitor_at(MENU_AT.get());
+    let dev = bottom - top - if vert() { 2 * sc(8) } else { bar_outer() + dp(12.0) + sc(8) };
     (dev as f32 / SCALE.get()) as i32
+}
+
+/// The monitor under `at` as (left, top, right, bottom); the primary one if Windows will not tell.
+unsafe fn monitor_at(at: (i32, i32)) -> (i32, i32, i32, i32) {
+    let mut mi: MONITORINFO = zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    if GetMonitorInfoW(MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+        return (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    }
+    (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom)
+}
+
+/// Where a menu of `size` opens on the monitor `mon` for the pointer `at`: above a bottom bar, centred on the pointer; beside a
+/// side bar, level with it. `outer`: the bar's thickness with its gap; `gap` to the bar, `pad` to the monitor's other edges.
+fn menu_place(at: (i32, i32), (w, h): (i32, i32), mon: (i32, i32, i32, i32), side: i18n::style::Side, outer: i32, gap: i32, pad: i32) -> (i32, i32) {
+    use i18n::style::Side;
+    let (left, top, right, bottom) = mon;
+    let level = (at.1 - h / 2).min(bottom - h - pad).max(top + pad);
+    match side {
+        Side::Bottom => ((at.0 - w / 2).min(right - w - pad).max(left + pad), bottom - outer - gap - h),
+        Side::Left => (left + outer + gap, level),
+        Side::Right => (right - outer - gap - w, level),
+    }
 }
 
 const MIN_ROW: i32 = 24;
@@ -227,12 +251,9 @@ pub fn toggle(k: Kind) {
         HV.with_borrow_mut(|m| m.retain(|k, _| *k < 1_000_000)); // flyout keys are >= 1_000_000: no stale glow from the last panel
         OVER.set(None);
         let (w, h) = (sc(size(k).0), sc(size(k).1));
-        let sw = GetSystemMetrics(SM_CXSCREEN);
-        let x = if vert() { side_x(w) } else { match k {
-            Kind::Menu => MENU_X.get().min(sw - w - sc(8)).max(sc(8)),
-        } };
+        let at = MENU_AT.get();
+        let (x, fy) = menu_place(at, (w, h), monitor_at(at), i18n::style::side(), bar_outer(), dp(12.0), sc(8));
         let class = wide("topbar_fly");
-        let fy = if vert() && k == Kind::Menu { (MENU_X.get() - h / 2).min(GetSystemMetrics(SM_CYSCREEN) - h - sc(8)).max(sc(8)) } else { pop_y(h) }; // above the bar (below it at the top of the screen)
         let hw = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, class.as_ptr(), null(), WS_POPUP, x, fy + sc(14), w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
         if hw.is_null() {
             return;
@@ -433,6 +454,18 @@ mod tests {
             assert!(is_open(Kind::Menu) && IsWindow(FH.get()) != 0, "the press opens a real window");
             close_now();
         }
+    }
+
+    /// The main bar moved to another monitor (#1049): its tiles' menus open there, not on the primary one.
+    #[test]
+    fn a_menu_opens_on_the_monitor_under_the_pointer() {
+        use winrust_common::style::Side;
+        let mon = (1920, -200, 3840, 1000); // to the right of the primary one, and taller
+        let place = |at, side| super::menu_place(at, (272, 300), mon, side, 54, 12, 8);
+        assert_eq!(place((3830, 990), Side::Bottom), (3840 - 272 - 8, 1000 - 54 - 12 - 300));
+        assert_eq!(place((1925, 990), Side::Bottom).0, 1920 + 8);
+        assert_eq!(place((1925, -190), Side::Left), (1920 + 54 + 12, -200 + 8));
+        assert_eq!(place((3830, 990), Side::Right), (3840 - 54 - 12 - 272, 1000 - 300 - 8));
     }
 
     #[test]

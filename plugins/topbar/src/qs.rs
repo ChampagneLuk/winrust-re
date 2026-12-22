@@ -717,7 +717,7 @@ unsafe fn accessibility_menu() {
         fly::MItem::new(t!("Залипание клавиш", "Sticky keys", ja: "固定キー機能", pt: "Teclas de Aderência", zh: "粘滞键")).on(sticky).sep(),
         fly::MItem::new(t!("Фильтрация ввода", "Filter keys", ja: "フィルター キー機能", pt: "Teclas de Filtro", zh: "筛选键")).on(filter),
     ];
-    fly::menu(pt.x, None, items, move |i| unsafe {
+    fly::menu((pt.x, pt.y), None, items, move |i| unsafe {
         match i {
             0 => keys(&[VK_LWIN, VK_CONTROL, VK_RETURN]),
             1 => keys(if mag { &[VK_LWIN, VK_ESCAPE] } else { &[VK_LWIN, VK_OEM_PLUS] }),
@@ -746,7 +746,7 @@ unsafe fn night_menu() {
     let mut items = vec![fly::MItem::new(t!("Выкл.", "Off", ja: "オフ", pt: "Desligado", zh: "关")).on(now == 0)];
     items.extend(crate::quick::NIGHT_STEPS.iter().map(|&k| fly::MItem::new(night_step_label(k)).on(now == k)));
     items[1].sep = true;
-    fly::menu(pt.x, None, items, |i| {
+    fly::menu((pt.x, pt.y), None, items, |i| {
         let k = i.checked_sub(1).and_then(|i| crate::quick::NIGHT_STEPS.get(i).copied()).unwrap_or(0);
         // WinRust Settings takes a moment to switch it: not on the bar's thread
         std::thread::spawn(move || crate::quick::set_night_kelvin(k));
