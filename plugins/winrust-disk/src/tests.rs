@@ -433,3 +433,27 @@ fn a_click_on_the_legend_pins_a_category_and_another_lets_it_go_and_a_new_scan_d
     click(&mut d, ID_RESCAN, Button::Left);
     assert_eq!(d.pin_hl, None, "a new scan starts with nothing pinned");
 }
+
+#[test]
+fn the_tile_of_the_smaller_items_opens_them_and_backspace_comes_back() {
+    let (mut d, _) = disk();
+    d.max_tiles = 3;
+    d.ensure_layout(MAP);
+    let names = |d: &Disk| d.layout.as_ref().unwrap().tiles.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+    let first = names(&d);
+    assert_eq!(first.len(), 4, "three tiles and one for the rest");
+    let agg = ID_TILE + 3;
+    click(&mut d, agg, Button::Left);
+    let second = names(&d);
+    assert!(second.iter().take(3).all(|n| !first.contains(n)), "the next ones, not the same: {second:?}");
+    assert!(d.nav.at_root() && d.skip == 3);
+    assert!(key(&mut d, 0x08), "Backspace goes back a page");
+    assert_eq!((names(&d), d.skip), (first.clone(), 0));
+    // the Up button does the same, and going into a folder starts at its first page
+    click(&mut d, agg, Button::Left);
+    click(&mut d, ID_UP, Button::Left);
+    assert_eq!(d.skip, 0);
+    click(&mut d, agg, Button::Left);
+    click(&mut d, ID_CRUMB, Button::Left);
+    assert_eq!((names(&d), d.skip), (first, 0), "the folder's own crumb shows it whole again");
+}

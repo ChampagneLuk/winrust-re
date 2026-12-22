@@ -18,9 +18,9 @@ use crate::{
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list (the others it names are these again:
 /// "Done" and "None" are `drive-map`; "Normal" and "Maximized" are `drive-map` with `max`).
-pub const STATES: [&str; 14] = [
+pub const STATES: [&str; 15] = [
     "drive-map", "inside-folder", "deep-folder", "list-view", "file-selected", "category-highlight", "context-menu", "delete-dialog", "deleted-toast", "recycled-toast",
-    "scan-reading", "scan-frozen", "needs-admin", "not-ntfs",
+    "scan-reading", "scan-frozen", "needs-admin", "not-ntfs", "smaller-items",
 ];
 
 fn gb(x: f64) -> u64 {
@@ -422,6 +422,11 @@ pub fn state_of(state: &str) -> Disk {
             v.sel = find(&v, "render-final.mov");
         }
         "category-highlight" => v.pin_hl = Some(Category::Games),
+        // the second page of a folder (few tiles a page, so that there is one)
+        "smaller-items" => {
+            enter(&mut v, &USER);
+            (v.max_tiles, v.skip) = (4, 4);
+        }
         "context-menu" => v.demo = DemoHook::Menu(find(&v, "Games").unwrap_or(0)),
         "delete-dialog" | "deleted-toast" | "recycled-toast" => {
             enter(&mut v, &["Games"]);

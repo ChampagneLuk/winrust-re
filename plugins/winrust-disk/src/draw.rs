@@ -207,7 +207,7 @@ impl Disk {
         let y = BAR_H;
         // Up one level: 32 square, dim at the root
         let up = Rect::new(10.0, y + 8.0, 32.0, 32.0);
-        let at_root = self.nav.at_root();
+        let at_root = self.at_top();
         let hot = f.focusable(ID_UP, up);
         if !at_root {
             f.hand();
@@ -247,10 +247,14 @@ impl Disk {
         // the path: crumbs 30 high, a chevron between, and the folder's size in a pill after the last
         let nav = Rect::new(10.0 + 32.0 + 8.0, y, well.x - 8.0 - (10.0 + 32.0 + 8.0), TOOL_H);
         let path: Vec<u32> = self.nav.path().to_vec();
-        let labels: Vec<String> = path
+        let mut labels: Vec<String> = path
             .iter()
             .map(|&id| if id == ROOT { self.cur().map_or_else(String::new, |d| format!("{} ({}:)", d.label, d.letter)) } else { self.data.as_ref().map_or_else(String::new, |d| d.name(id).to_string()) })
             .collect();
+        // a page of smaller items is one more step of the path (the folder's own crumb leads back)
+        if self.skip > 0 {
+            labels.push(winrust_common::t!("Мелкие элементы", "Smaller items", ja: "小さい項目", pt: "Itens menores", zh: "较小的项目").to_string());
+        }
         let size_text = if self.ready() { human(self.data.as_ref().map_or(0, |d| d.size(self.nav.current()))) } else if self.scanning() { "scanning…".into() } else { "not scanned".into() };
         f.clipped(c, nav, |c, f| {
             let mut x = nav.x;
@@ -401,7 +405,7 @@ impl Disk {
                 continue;
             }
             let hot = f.item(id, r); // (the rectangle is where the tile is now, so a zoom does not stop the pointer)
-            if !agg && t.dir {
+            if agg || t.dir {
                 f.hand();
             }
             let dim = hl.is_some_and(|h| t.cat != h) || busy == Some(t.id);

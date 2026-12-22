@@ -68,7 +68,9 @@ impl App for Disk {
             i if (ID_TOP..ID_TOP + 5).contains(&i) => self.top_click((i - ID_TOP) as usize),
             i if (ID_LEGEND..ID_LEGEND + 20).contains(&i) => self.legend_click((i - ID_LEGEND) as usize),
             i if (ID_TILE..ID_TILE + 400).contains(&i) => {
-                if let Some(t) = hovered {
+                if b == Button::Left && self.tile_at(i).is_some_and(|t| t.id == crate::model::AGG) {
+                    self.page_to(self.skip + self.max_tiles);
+                } else if let Some(t) = hovered {
                     if b == Button::Right {
                         self.open_menu(Some(t), x, y, cx);
                     } else if cx.mods.ctrl {
