@@ -154,7 +154,29 @@ enum Group {
     Vbs,
 }
 
+/// The services a group disables. With [`group_regs`], the one list `--apply` writes from and `--undo` accepts.
+fn group_services(g: Group) -> Vec<(&'static str, &'static str)> {
+    match g {
+        Group::Base => services(),
+        Group::Updaters => upd_services(),
+        _ => vec![],
+    }
+}
+
+/// The registry values a group sets.
+fn group_regs(g: Group) -> Vec<(&'static str, &'static str, u32, &'static str)> {
+    match g {
+        Group::Base => regs(),
+        Group::Ntfs => ntfs_regs(),
+        Group::Background => bg_regs(),
+        Group::Vbs => vbs_regs(),
+        _ => vec![],
+    }
+}
+
 impl Group {
+    const ALL: [Group; 7] = [Group::Base, Group::Updaters, Group::Defender, Group::Ntfs, Group::Dns, Group::Background, Group::Vbs];
+
     fn parse(s: &str) -> Option<Group> {
         Some(match s {
             "updaters" => Group::Updaters,
@@ -336,14 +358,7 @@ fn strip_block(text: &str) -> String {
 
 fn plan(g: Group) {
     println!("{}", t!("Пробный запуск: ничего не изменяется. Добавьте --apply (нужны права администратора), чтобы применить, или --undo, чтобы откатить.\n", "Dry run: nothing is changed. Add --apply (admin) to do it, --undo to revert.\n", ja: "ドライ ラン: 何も変更されません。--apply (管理者) で適用、--undo で元に戻します。\n", pt: "Simulação: nada é alterado. Adicione --apply (admin) para aplicar ou --undo para reverter.\n", zh: "试运行：不会更改任何内容。加上 --apply（管理员）即可应用，--undo 则回滚。\n"));
-    let (svcs, regs) = match g {
-        Group::Base => (services(), regs()),
-        Group::Updaters => (upd_services(), vec![]),
-        Group::Ntfs => (vec![], ntfs_regs()),
-        Group::Background => (vec![], bg_regs()),
-        Group::Vbs => (vec![], vbs_regs()),
-        _ => (vec![], vec![]),
-    };
+    let (svcs, regs) = (group_services(g), group_regs(g));
     for (svc, why) in svcs {
         match start_mode(svc) {
             None => println!("{}", tf!("  служба {0:<18} отсутствует", "  service {0:<18} not present", ja: "  サービス {0:<18} が見つかりません", pt: "  serviço {0:<18} não existe", zh: "  服务 {0:<18} 不存在", svc)),
@@ -462,7 +477,7 @@ fn repair_winget_task() -> bool {
 }
 
 fn apply_updaters(log: &mut Log) -> Result<u32, String> {
-    let mut failed = apply_services(&upd_services(), log)?;
+    let mut failed = apply_services(&group_services(Group::Updaters), log)?;
     for t in updater_tasks() {
         if task_enabled(&t) != Some(true) {
             println!("{}", tf!("пропуск {t}: уже отключена", "skip   {t}: already disabled", ja: "スキップ {t}: すでに無効です", pt: "ignorar {t}: já está desativada", zh: "跳过   {t}：已禁用"));
@@ -600,13 +615,11 @@ fn apply(g: Group) -> Result<(), String> {
     let f = winrust_common::trust::append(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", path.display()))?;
     let mut log = Log(f);
     let result = (|| Ok::<u32, String>(match g {
-        Group::Base => apply_services(&services(), &mut log)? + apply_regs(&regs(), &mut log)?,
+        Group::Base => apply_services(&group_services(g), &mut log)? + apply_regs(&group_regs(g), &mut log)?,
         Group::Updaters => apply_updaters(&mut log)?,
         Group::Defender => apply_defender(&mut log)?,
-        Group::Ntfs => apply_regs(&ntfs_regs(), &mut log)?,
         Group::Dns => apply_dns(&mut log)?,
-        Group::Background => apply_regs(&bg_regs(), &mut log)?,
-        Group::Vbs => apply_regs(&vbs_regs(), &mut log)?,
+        Group::Ntfs | Group::Background | Group::Vbs => apply_regs(&group_regs(g), &mut log)?,
     }))();
     drop(log);
     // nothing was changed (all skipped, or an error before the first change): no undo file, so the group does not show as applied
@@ -633,8 +646,8 @@ fn restored(ok: bool) -> &'static str {
 fn undo_known(f: &[&str]) -> bool {
     let task = |n: &str| n.eq_ignore_ascii_case(WINGET_TASK) || UPD_TASKS.iter().any(|p| n.to_lowercase().starts_with(&p.to_lowercase()));
     match f {
-        ["svc", name, mode] => ["auto", "demand", "delayed-auto"].contains(mode) && services().iter().chain(&upd_services()).any(|(s, _)| s.eq_ignore_ascii_case(name)),
-        ["reg", key, value, old] => (*old == "-" || old.parse::<u32>().is_ok()) && regs().iter().chain(&ntfs_regs()).any(|(k, v, ..)| k.eq_ignore_ascii_case(key) && v.eq_ignore_ascii_case(value)),
+        ["svc", name, mode] => ["auto", "demand", "delayed-auto"].contains(mode) && Group::ALL.into_iter().flat_map(group_services).any(|(s, _)| s.eq_ignore_ascii_case(name)),
+        ["reg", key, value, old] => (*old == "-" || old.parse::<u32>().is_ok()) && Group::ALL.into_iter().flat_map(group_regs).any(|(k, v, ..)| k.eq_ignore_ascii_case(key) && v.eq_ignore_ascii_case(value)),
         ["task", name] => task(name),
         ["newtask", name] => name.eq_ignore_ascii_case(WINGET_TASK),
         _ => true,
@@ -1016,6 +1029,24 @@ mod tests {
         assert!(!undo_known(&l(r"reg|HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters|AutoShareWks|0")));
         assert!(!undo_known(&l(r"reg|HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection|AllowTelemetry|1 /f & calc")));
         assert!(!undo_known(&l(r"task|\Microsoft\Windows\Defrag\ScheduledDefrag")) && !undo_known(&l(r"newtask|\Evil")));
+    }
+
+    /// Every `reg` and `svc` line a group's `--apply` can write, with each old value it can hold.
+    #[test]
+    fn undo_accepts_every_line_every_group_writes() {
+        let mut lines = Vec::new();
+        for (key, value, ..) in Group::ALL.into_iter().flat_map(group_regs) {
+            lines.extend(["-", "0", "4294967295"].map(|old| format!("reg|{key}|{value}|{old}")));
+        }
+        for (svc, _) in Group::ALL.into_iter().flat_map(group_services) {
+            lines.extend(["auto", "demand", "delayed-auto"].map(|mode| format!("svc|{svc}|{mode}")));
+        }
+        for t in UPD_TASKS {
+            lines.push(format!("task|{t}"));
+        }
+        lines.extend([format!("newtask|{WINGET_TASK}"), "mpx|path|C:\\Build".into(), "mpx|proc|cargo.exe".into(), "hosts|block".into()]);
+        let refused: Vec<&String> = lines.iter().filter(|l| !undo_known(&l.splitn(4, '|').collect::<Vec<_>>())).collect();
+        assert!(refused.is_empty(), "{refused:#?}");
     }
 
     #[test]
