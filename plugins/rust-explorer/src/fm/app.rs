@@ -18,8 +18,8 @@ use winrust_ui::{
 };
 
 use super::{
-    backend::{BinDone, Do, Found},
-    live::{MSG_BIN_DONE, MSG_DONE, MSG_FOUND, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
+    backend::{BinDone, BinItem, Do, Found},
+    live::{MSG_BIN_DONE, MSG_BIN_ITEMS, MSG_DONE, MSG_FOUND, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
@@ -327,6 +327,10 @@ impl App for Fm {
     fn start(&mut self, hwnd: isize) {
         self.hwnd = hwnd;
         self.be.run(hwnd, Do::Start);
+        // the window was opened on the Recycle Bin: it is read now that there is a window to hand it to
+        if self.bin_wait {
+            let _ = self.be.bin_items(hwnd, self.bin_seq);
+        }
         // the folder was listed before the window was there: it is watched for the window now
         if !self.virtual_dir() && !self.searching() {
             self.be.run(hwnd, Do::Navigated(self.dir.clone()));
@@ -836,6 +840,11 @@ impl App for Fm {
                 // SAFETY: `wp` is the `Box<(u32, Found)>` the search's worker posted for this window, taken back exactly once.
                 let (seq, found) = unsafe { *Box::from_raw(wp as *mut (u32, Found)) };
                 self.found(seq, found, cx);
+            }
+            MSG_BIN_ITEMS => {
+                // SAFETY: `wp` is the `Box<(u32, Vec<BinItem>)>` the reading's worker posted for this window, taken back exactly once.
+                let (seq, items) = unsafe { *Box::from_raw(wp as *mut (u32, Vec<BinItem>)) };
+                self.bin_loaded(seq, items, cx);
             }
             MSG_TICK => self.job = self.be.job(),
             MSG_RELOAD | MSG_DONE => {

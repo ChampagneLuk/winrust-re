@@ -74,10 +74,32 @@ impl Fm {
         self.bin.iter().map(|i| Row { name: i.info.to_string_lossy().into_owned(), dir: i.dir, size: i.size, time: i.deleted, icon: -1, hdr: false }).collect()
     }
 
+    /// The worker has read the bin: it is shown, what was picked stays picked (or the item that took its place).
+    pub fn bin_loaded(&mut self, seq: u32, items: Vec<BinItem>, cx: &mut Cx) {
+        if !self.at_bin() || seq != self.bin_seq {
+            return;
+        }
+        self.bin_wait = false;
+        self.bin_all = items;
+        let at = self.current().or_else(|| self.list.sel.iter().next().copied()).filter(|_| !self.list.sel.is_empty());
+        self.clock = self.be.clock();
+        self.resort(cx);
+        if let Some(at) = at
+            && self.list.sel.is_empty()
+            && !self.rows.is_empty()
+        {
+            self.list.click(at.min(self.rows.len() - 1), false, false);
+            self.list.shown = None;
+        }
+    }
+
     /// The status line: "5 275 items · 12.4 GB", the count of what the filter leaves, or that the bin is empty.
     #[must_use]
     pub fn bin_status(&self) -> String {
         let (shown, all) = (self.bin.len(), self.bin_all.len());
+        if all == 0 && self.bin_wait {
+            return t!("Чтение…", "Loading\u{2026}", ja: "読み込んでいます…", pt: "Carregando\u{2026}", zh: "正在加载…").into();
+        }
         if all == 0 {
             return t!("Пусто", "Empty", ja: "空", pt: "Vazia", zh: "空").into();
         }
@@ -225,7 +247,7 @@ impl Fm {
     pub fn bin_actions(&self) -> Vec<MenuItem> {
         let some = !self.bin.is_empty();
         let all = if self.bin_filtering() { t!("Восстановить найденное", "Restore found", ja: "見つかった項目を元に戻す", pt: "Restaurar encontrados", zh: "还原找到的项目") } else { t!("Восстановить всё", "Restore all", ja: "すべて元に戻す", pt: "Restaurar tudo", zh: "全部还原") };
-        let mut empty = MenuItem::new(if self.bin_all.is_empty() { t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空") } else { t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站") }).icon(DEL_IC).value(F_BIN_EMPTY);
+        let mut empty = MenuItem::new(if self.bin_all.is_empty() && !self.bin_wait { t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空") } else { t!("Очистить корзину", "Empty Recycle Bin", ja: "ごみ箱を空にする", pt: "Esvaziar Lixeira", zh: "清空回收站") }).icon(DEL_IC).value(F_BIN_EMPTY);
         if self.bin_all.is_empty() {
             empty = empty.disabled(true);
         } else {

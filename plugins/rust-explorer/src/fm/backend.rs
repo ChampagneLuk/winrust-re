@@ -228,9 +228,11 @@ pub trait Backend: Send + Sync {
     fn clip_files(&self) -> Option<(Vec<PathBuf>, bool)> {
         None
     }
-    /// What the Recycle Bin holds (the bin is a place of the window like This PC: it is no folder).
-    fn bin_items(&self) -> Vec<BinItem> {
-        Vec::new()
+    /// What the Recycle Bin holds (the bin is a place of the window like This PC: it is no folder). None: a worker reads it and the
+    /// window gets `MSG_BIN_ITEMS` with a `Box<(u32, Vec<BinItem>)>`, `seq` and the items (nothing is started while there is no
+    /// window yet: `owner` 0); the made-up machine answers at once.
+    fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
+        Some(Vec::new())
     }
     fn run(&self, owner: isize, d: Do);
 }
@@ -401,8 +403,11 @@ impl Backend for Real {
         f._bitfield & 0x20 == 0 // fDoubleClickInWebView, the 6th flag
     }
 
-    fn bin_items(&self) -> Vec<BinItem> {
-        crate::recycle::list()
+    fn bin_items(&self, owner: isize, seq: u32) -> Option<Vec<BinItem>> {
+        if owner != 0 {
+            super::live::read_bin(owner, seq);
+        }
+        None
     }
 
     fn run(&self, owner: isize, d: Do) {

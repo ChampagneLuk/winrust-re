@@ -218,6 +218,9 @@ pub struct Fm {
     /// header. Empty away from the bin.
     pub bin_all: Vec<BinItem>,
     pub bin: Vec<BinItem>,
+    /// The number of the last reading of the bin asked for, and whether it is still awaited.
+    pub bin_seq: u32,
+    pub bin_wait: bool,
     /// What the search box asks of the bin (it filters, as typed): empty for all.
     pub bin_filter: String,
     /// The items a question of the bin is about (their `$I` files), or the files the question of Shift+Del is about.
@@ -333,6 +336,8 @@ impl Fm {
             drives: Vec::new(),
             bin_all: Vec::new(),
             bin: Vec::new(),
+            bin_seq: 0,
+            bin_wait: false,
             bin_filter: String::new(),
             bin_ask: Vec::new(),
             list: ListState::default(),
@@ -658,7 +663,13 @@ impl Fm {
                 self.bin_filter.clear();
                 self.srch.set_text("");
             }
-            self.bin_all = self.be.bin_items();
+            self.bin_seq = self.bin_seq.wrapping_add(1);
+            // until a worker has read it, what was on screen stays (the first visit shows nothing yet)
+            let got = self.be.bin_items(self.hwnd, self.bin_seq);
+            self.bin_wait = got.is_none();
+            if let Some(items) = got {
+                self.bin_all = items;
+            }
             self.drives.clear();
             self.dir = dir;
             self.clock = self.be.clock();
@@ -687,6 +698,7 @@ impl Fm {
             self.dir = dir;
         }
         if was_bin && !self.at_bin() {
+            self.bin_wait = false;
             self.bin.clear();
             self.bin_all.clear();
             if !self.bin_filter.is_empty() {

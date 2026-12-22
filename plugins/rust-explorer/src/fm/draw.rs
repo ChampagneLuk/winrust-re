@@ -897,7 +897,9 @@ impl Fm {
     }
 
     fn empty_state(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect) {
-        let (title, sub, btn, kind): (String, String, Option<&str>, IconKind) = if self.at_bin() && !self.bin_filtering() {
+        let (title, sub, btn, kind): (String, String, Option<&str>, IconKind) = if self.at_bin() && self.bin_wait && self.bin_all.is_empty() {
+            (t!("Чтение…", "Loading\u{2026}", ja: "読み込んでいます…", pt: "Carregando\u{2026}", zh: "正在加载…").into(), String::new(), None, IconKind::Bin)
+        } else if self.at_bin() && !self.bin_filtering() {
             (
                 t!("Корзина пуста", "Recycle Bin is empty", ja: "ごみ箱は空です", pt: "A Lixeira está vazia", zh: "回收站为空").into(),
                 t!("Удалённые файлы появятся здесь и останутся, пока вы не очистите корзину", "Deleted files show up here and stay until you empty it", ja: "削除したファイルはここに表示され、ごみ箱を空にするまで残ります", pt: "Os arquivos excluídos aparecem aqui até você esvaziar a Lixeira", zh: "删除的文件会显示在这里，直到你清空回收站").into(),

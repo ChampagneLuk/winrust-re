@@ -752,8 +752,8 @@ impl Backend for Barred {
     fn bar(&self) -> bool {
         true
     }
-    fn bin_items(&self) -> Vec<BinItem> {
-        self.0.bin_items()
+    fn bin_items(&self, owner: isize, seq: u32) -> Option<Vec<BinItem>> {
+        self.0.bin_items(owner, seq)
     }
     fn places(&self) -> Places {
         self.0.places()
@@ -960,6 +960,39 @@ fn a_search_answer_that_comes_later_is_taken_only_for_the_search_still_on_screen
     t.fm.found(third, found(&[r"C:\late.txt"]), &mut cx);
     assert_eq!(t.names(), shown);
     assert!(!t.fm.searching());
+}
+
+#[test]
+fn the_bin_is_on_screen_at_once_and_filled_when_it_has_been_read() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut t = T::new("folder");
+    t.fake.slow.store(true, Relaxed);
+    let mut cx = Cx::default();
+    t.fm.go(bin_dir(), &mut cx);
+    assert!(t.fm.at_bin() && t.fm.bin_wait && t.fm.rows.is_empty());
+    let all = t.fake.bin.lock().unwrap().clone();
+    let seq = t.fm.bin_seq;
+    t.fm.bin_loaded(seq.wrapping_sub(1), all.clone(), &mut cx);
+    assert!(t.fm.rows.is_empty(), "an older reading is dropped");
+    t.fm.bin_loaded(seq, all.clone(), &mut cx);
+    assert!(!t.fm.bin_wait);
+    assert_eq!(t.fm.rows.len(), all.len());
+    // read again after one is gone: the list stays meanwhile, then the one that took its place is picked
+    let second = t.fm.row_path(1).to_string_lossy().into_owned();
+    t.fm.select_names(std::slice::from_ref(&second));
+    t.fm.reload(&mut cx);
+    assert_eq!((t.fm.rows.len(), t.fm.one()), (all.len(), Some(1)));
+    let left: Vec<BinItem> = all.iter().filter(|i| i.info.to_string_lossy() != second).cloned().collect();
+    t.fm.bin_loaded(t.fm.bin_seq, left, &mut cx);
+    assert_eq!((t.fm.rows.len(), t.fm.one()), (all.len() - 1, Some(1)));
+    // left before the answer: nothing of the bin comes into the folder
+    t.fm.reload(&mut cx);
+    let seq = t.fm.bin_seq;
+    t.fm.go(PathBuf::from(r"C:\Windows"), &mut cx);
+    let shown = t.names();
+    t.fm.bin_loaded(seq, all, &mut cx);
+    assert_eq!(t.names(), shown);
+    assert!(!t.fm.bin_wait && t.fm.bin.is_empty());
 }
 
 #[test]

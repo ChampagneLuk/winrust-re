@@ -20,9 +20,9 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 26] = [
+pub const STATES: [&str; 27] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
-    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching",
+    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -391,8 +391,8 @@ impl Backend for Fake {
         self.clip.lock().unwrap().clone()
     }
 
-    fn bin_items(&self) -> Vec<BinItem> {
-        self.bin.lock().unwrap().clone()
+    fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
+        (!self.slow.load(Relaxed)).then(|| self.bin.lock().unwrap().clone())
     }
 
     fn run(&self, _owner: isize, d: Do) {
@@ -484,6 +484,11 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
         }
     }
     match state {
+        "recycle-bin-loading" => {
+            fake.slow.store(true, Relaxed);
+            go(&mut fm, "bin", &mut cx);
+            fm.tabs = vec![bin_dir()];
+        }
         "searching" => {
             fake.slow.store(true, Relaxed);
             fm.srch.set_text("report");

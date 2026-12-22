@@ -57,6 +57,8 @@ pub const MSG_SAY: u32 = WM_APP + 26;
 pub const MSG_CLIPCUE: u32 = WM_APP + 27;
 /// A search is done: `wp` is a `Box<(u32, Found)>`, its number and what it found.
 pub const MSG_FOUND: u32 = WM_APP + 28;
+/// The Recycle Bin has been read: `wp` is a `Box<(u32, Vec<BinItem>)>`, the number of the asking and the items.
+pub const MSG_BIN_ITEMS: u32 = WM_APP + 29;
 /// WM_CLIPBOARDUPDATE, which `AddClipboardFormatListener` makes the window get.
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 /// Posted to wake the subclass so that it runs what was queued.
@@ -529,6 +531,14 @@ pub fn search(owner: isize, seq: u32, dir: PathBuf, q: String) {
     std::thread::spawn(move || {
         let found = crate::search_rows(&dir, &q, &|| crate::search::LATEST.load(Relaxed) != seq);
         post_boxed(owner, MSG_FOUND, (seq, found));
+    });
+}
+
+/// Reads the Recycle Bin of every drive on a thread of its own: a big one takes seconds.
+pub fn read_bin(owner: isize, seq: u32) {
+    std::thread::spawn(move || {
+        let items = crate::recycle::list();
+        post_boxed(owner, MSG_BIN_ITEMS, (seq, items));
     });
 }
 
