@@ -210,6 +210,29 @@ pub(crate) fn tree_size(p: &std::path::Path, stale: &dyn Fn() -> bool) -> u64 {
     n
 }
 
+/// [`tree_size`] that keeps out of a copy's way: while `busy` it waits, and a walk that a copy began under is made again.
+/// None: nobody waits for it any more.
+fn size_when_idle(p: &std::path::Path, busy: &dyn Fn() -> bool, stale: &dyn Fn() -> bool) -> Option<u64> {
+    loop {
+        while busy() && !stale() {
+            // ponytail: looked at twice a second while a copy runs (on this worker only, nothing is painted); an event of the copier would do
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        // a walk that was cut short is half a size, even when the copy is over before the walk is
+        let cut = std::cell::Cell::new(false);
+        let n = tree_size(p, &|| {
+            cut.set(cut.get() || busy());
+            cut.get() || stale()
+        });
+        if stale() {
+            return None;
+        }
+        if !cut.get() {
+            return Some(n);
+        }
+    }
+}
+
 /// Fills the Size column of the folders in `dir` in the background, one folder at a time; a new listing stops it.
 /// shortcut: walks with read_dir (no MFT, no cache); a drive root or a spinning disk is skipped, because walking trees there is the whole
 /// disk seeking. One worker for all listings (a walk of an old listing ends at its next step, then the new one's names are taken).
@@ -223,9 +246,7 @@ pub(crate) fn folder_sizes(h: HWND, dir: PathBuf, names: Vec<String>) {
             for (era, hw, dir, names) in rx {
                 let stale = || GEN.load(Relaxed) != era;
                 for name in names {
-                    if stale() { break; }
-                    let n = tree_size(&dir.join(&name), &stale);
-                    if stale() { break; }
+                    let Some(n) = size_when_idle(&dir.join(&name), &jobs::busy, &stale) else { break };
                     unsafe { PostMessageW(hw as HWND, WM_DIRSIZE, Box::into_raw(Box::new((era, name, n))) as usize, 0) };
                 }
             }
@@ -299,6 +320,25 @@ mod tests {
         bin_first(&mut v);
         assert_eq!(names(&v), [recycle::NAME, "A", "1.txt"]);
         assert!(!v[0].dir && !v[0].hdr && v[0].size == 0);
+    }
+
+    #[test]
+    fn a_folder_is_measured_after_the_copy_not_during_it() {
+        use std::cell::Cell;
+        let d = std::env::temp_dir().join(format!("rx-sizes-test-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a"), [0u8; 100]).unwrap();
+        fs::write(d.join("b"), [0u8; 23]).unwrap();
+        // a copy runs for the first two looks, and again while the first walk is under way
+        let looks = Cell::new(0);
+        let busy = || {
+            looks.set(looks.get() + 1);
+            matches!(looks.get(), 1 | 2 | 4)
+        };
+        assert_eq!(size_when_idle(&d, &busy, &|| false), Some(123));
+        assert!(looks.get() > 4, "walked again after the copy");
+        assert_eq!(size_when_idle(&d, &|| true, &|| true), None, "left: it does not wait for the copy");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
