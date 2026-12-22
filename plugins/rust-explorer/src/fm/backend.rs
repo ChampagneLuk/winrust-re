@@ -260,10 +260,6 @@ pub trait Backend: Send + Sync {
     fn bin_items(&self, _owner: isize, _seq: u32) -> Option<Vec<BinItem>> {
         Some(Vec::new())
     }
-    /// Alt, or Ctrl and Shift together, are held: a drag makes shortcuts.
-    fn link_keys(&self) -> bool {
-        false
-    }
     /// The program a command of the address box stands for (Windows' folders and the PATH), if there is one.
     fn program(&self, _name: &str) -> Option<PathBuf> {
         None
@@ -454,13 +450,6 @@ impl Backend for Real {
 
     fn program(&self, name: &str) -> Option<PathBuf> {
         crate::program_on_path(name)
-    }
-
-    fn link_keys(&self) -> bool {
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
-        // SAFETY: plain queries of keys.
-        let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
-        down(VK_MENU) || (down(VK_CONTROL) && down(VK_SHIFT))
     }
 
     fn run(&self, owner: isize, d: Do) {

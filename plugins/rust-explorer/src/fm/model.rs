@@ -310,6 +310,8 @@ pub struct Fm {
     pub fx_run: std::cell::Cell<bool>,
     /// The last drag makes shortcuts (Alt).
     pub fx_link: std::cell::Cell<bool>,
+    /// Alt, or Ctrl and Shift together, are held over the drag (`App::drag_keys`).
+    pub link_keys: bool,
     /// F11: the window is full screen.
     pub full: bool,
     /// The step of the icons view's size (`zoom::SCALE`), and the wheel notches Ctrl+wheel has not made a step of yet.
@@ -427,6 +429,7 @@ impl Fm {
             fx_move: std::cell::Cell::new(false),
             fx_run: std::cell::Cell::new(false),
             fx_link: std::cell::Cell::new(false),
+            link_keys: false,
             full: false,
             tile: super::zoom::DEFAULT,
             zoom_rest: 0.0,

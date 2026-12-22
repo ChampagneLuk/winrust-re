@@ -940,6 +940,10 @@ impl App for Fm {
         }
     }
 
+    fn drag_keys(&mut self, ctrl: bool, shift: bool, alt: bool) {
+        self.link_keys = alt || (ctrl && shift);
+    }
+
     fn drag_over(&mut self, paths: &[String], x: f32, y: f32) -> bool {
         // a stay over another tab shows it, so that what is dragged can go into one of its folders
         if let Some(i) = self.tab_dwell_due(x, y, now_ms()) {
@@ -966,7 +970,7 @@ impl App for Fm {
             return ok;
         }
         // with Alt a shortcut is made, also of what lies there already
-        let link = self.be.link_keys() && at.is_some();
+        let link = self.link_keys && at.is_some();
         self.fx_link.set(link);
         if link {
             let ok = at.as_ref().map(|d| self.drop_path(d)).is_some_and(|to| to != pc_dir() && to != bin_dir());
