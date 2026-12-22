@@ -308,6 +308,9 @@ fn from_self(work: &Path) -> Result<String, String> {
     }
     // swapping debloat.exe does not touch the task it made; a failure is tried again with the rest on the next run
     errs.extend(debloat_repair().err());
+    // v0.8.9 to v0.8.12 wrote a task definition Windows refused: such an install has none. Here, not in `update`: from those
+    // versions the new code runs only as `autoupdate apply`
+    errs.extend(register_missing(autoupdate_enabled(), crate::task::exists(TASK), enable).err());
     let msg = if done.is_empty() { String::new() } else { tf!("{own}: обновлено {}", "{own}: updated {}", ja: "{own}: {} を更新しました", pt: "{own}: atualizado {}", zh: "{own}：已更新 {}", done.join(", ")) };
     if errs.is_empty() {
         let _ = fs::write(home().join("plugins.txt"), own); // failed files are retried on the next run
@@ -436,9 +439,14 @@ fn flag_is_on(reg_query: &str) -> bool {
     i18n::reg::value(reg_query).is_none_or(|(_, d)| d != "0x0" && d != "0")
 }
 
+/// The `AutoUpdate` value, see [`autoupdate_enabled`].
+fn write_flag(on: bool) -> Result<(), String> {
+    run("reg", &["add", ARP, "/v", "AutoUpdate", "/t", "REG_DWORD", "/d", if on { "1" } else { "0" }, "/f"])
+}
+
 /// `autoupdate on|off`: keeps the choice in the flag and sets the scheduled task to match.
 pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
-    run("reg", &["add", ARP, "/v", "AutoUpdate", "/t", "REG_DWORD", "/d", if on { "1" } else { "0" }, "/f"])?;
+    write_flag(on)?;
     if on {
         enable()?; // registers the task again (and finds the flag on)
     } else {
@@ -449,7 +457,24 @@ pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
     Ok(msg.into())
 }
 
+/// Automatic updates are on and there is no task to run them: one is registered.
+fn register_missing(on: bool, exists: bool, register: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    if on && !exists { register() } else { Ok(()) }
+}
+
+/// The task could not be set up and none is there: the switch, all that Settings and the bar read, must not say "on".
+fn enabled_or_off(r: Result<(), String>, exists: impl FnOnce() -> bool, switch_off: impl FnOnce()) -> Result<(), String> {
+    if r.is_err() && !exists() {
+        switch_off();
+    }
+    r
+}
+
 fn enable() -> Result<(), String> {
+    enabled_or_off(try_enable(), || crate::task::exists(TASK), || soft(t!("переключатель автообновления остался включённым", "the automatic update switch stayed on", ja: "自動更新のスイッチはオンのままです", pt: "a chave de atualização automática continuou ligada", zh: "自动更新开关仍为开启"), write_flag(false)))
+}
+
+fn try_enable() -> Result<(), String> {
     let me = env::current_exe().map_err(|e| e.to_string())?;
     fs::create_dir_all(home()).map_err(|e| e.to_string())?;
     let same = me.canonicalize().ok().zip(self_exe().canonicalize().ok()).is_some_and(|(a, b)| a == b);
@@ -487,6 +512,31 @@ mod tests {
         log.borrow_mut().clear();
         assert!(restart(|| false, || tell('s'), || true).is_err() && log.borrow().is_empty(), "the old one stays: no start beside it");
         assert!(restart(|| true, || tell('s'), || false).is_err() && log.borrow().len() == 5, "given up after five tries");
+    }
+
+    #[test]
+    fn a_missing_task_is_registered_while_updates_are_on() {
+        let asked = std::cell::Cell::new(0);
+        let register = |r: Result<(), &'static str>| {
+            let asked = &asked;
+            move || {
+                asked.set(asked.get() + 1);
+                r.map_err(str::to_string)
+            }
+        };
+        assert!(register_missing(true, false, register(Ok(()))).is_ok() && asked.get() == 1);
+        assert!(register_missing(false, false, register(Ok(()))).is_ok(), "switched off: none");
+        assert!(register_missing(true, true, register(Ok(()))).is_ok() && asked.get() == 1, "there already");
+        assert_eq!(register_missing(true, false, register(Err("refused"))), Err("refused".into()));
+    }
+
+    #[test]
+    fn a_refused_registration_is_told_and_the_switch_does_not_stay_on() {
+        let off = std::cell::Cell::new(false);
+        assert!(enabled_or_off(Ok(()), || false, || off.set(true)).is_ok() && !off.get());
+        // an older task still stands behind the switch
+        assert!(enabled_or_off(Err("x".into()), || true, || off.set(true)).is_err() && !off.get());
+        assert!(enabled_or_off(Err("x".into()), || false, || off.set(true)).is_err() && off.get());
     }
 
     #[test]
