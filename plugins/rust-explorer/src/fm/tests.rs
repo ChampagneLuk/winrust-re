@@ -1205,6 +1205,37 @@ fn the_new_menu_makes_a_registered_type_and_opens_its_name() {
 }
 
 #[test]
+fn a_tab_pulled_off_the_strip_leaves_for_a_window_of_its_own_and_one_let_go_here_is_taken() {
+    let mut t = T::new("folder");
+    t.fm.geo.tabs = vec![Rect::new(10.0, 7.0, 160.0, 32.0), Rect::new(172.0, 7.0, 160.0, 32.0)];
+    t.fm.geo.size = (1100.0, 700.0);
+    let id = ID_TAB + 1;
+    let mut cx = Cx::default();
+    t.calls();
+    // a small move down is still the strip: no window
+    t.fm.down(id, Button::Left, 200.0, 20.0, &mut cx);
+    t.fm.drag(id, 200.0, 60.0, &mut cx);
+    t.fm.release(id, &mut cx);
+    assert_eq!((t.fm.tabs.len(), t.calls().len()), (2, 0));
+    // far down: the tab goes, the window keeps the other
+    t.fm.down(id, Button::Left, 200.0, 20.0, &mut cx);
+    t.fm.drag(id, 200.0, 300.0, &mut cx);
+    assert!(t.fm.tab_out);
+    t.fm.release(id, &mut cx);
+    assert_eq!(t.calls(), [r#"TearTab("C:\\Users\\Alex\\Downloads")"#]);
+    assert_eq!((t.fm.tabs.len(), t.fm.active, t.fm.tab_out), (1, 0, false));
+    // the only tab stays
+    t.fm.down(ID_TAB, Button::Left, 20.0, 20.0, &mut cx);
+    t.fm.drag(ID_TAB, 20.0, 500.0, &mut cx);
+    t.fm.release(ID_TAB, &mut cx);
+    assert_eq!(t.fm.tabs.len(), 1);
+    assert!(t.calls().is_empty());
+    // another window's tab, let go over this one
+    t.fm.tab_take(PathBuf::from(r"C:\Windows"), &mut cx);
+    assert_eq!((t.fm.tabs.len(), t.fm.active, t.dir().as_str()), (2, 1, r"C:\Windows"));
+}
+
+#[test]
 fn shift_moves_across_drives_ctrl_copies_on_one_and_ctrl_wins_over_shift() {
     let mut t = T::new("folder");
     t.fm.geo.crumbs = vec![(ID_CRUMB, Rect::new(180.0, 60.0, 60.0, 26.0), PathBuf::from(r"D:\"))];

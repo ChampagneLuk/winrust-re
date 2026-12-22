@@ -321,6 +321,8 @@ pub struct Fm {
     pub clip: super::clipcue::ClipCue,
     /// A tab being dragged by the pointer: its index.
     pub tab_drag: Option<usize>,
+    /// The tab in the hand is off the strip: let go there, it becomes a window of its own (or goes to the window under it).
+    pub tab_out: bool,
     /// Files are dragged over this tab (not the shown one) since this time (ms); `u64::MAX` once it was asked to open.
     pub tab_dwell: Option<(usize, u64)>,
     /// When the folder last changed (the rows come in over 260 ms), and whether the first frame of that has been seen.
@@ -428,6 +430,7 @@ impl Fm {
             pin_moved: false,
             clip: super::clipcue::ClipCue::default(),
             tab_drag: None,
+            tab_out: false,
             tab_dwell: None,
             nav_at: 0,
             nav_fresh: false,
@@ -975,6 +978,25 @@ impl Fm {
             self.tab_recall();
         } else {
             cx.invalidate();
+        }
+    }
+
+    /// Tab `i` was let go far from the strip: it leaves this window. The only tab stays (the window itself is dragged by its caption).
+    pub fn tab_tear(&mut self, i: usize, cx: &mut Cx) {
+        if self.tabs.len() < 2 || i >= self.tabs.len() {
+            return;
+        }
+        let dir = if i == self.active { self.dir.clone() } else { self.tabs[i].clone() };
+        self.be.run(self.hwnd, Do::TearTab(dir));
+        self.tab_close(i, cx);
+    }
+
+    /// A tab another window let go over this one: it is added and shown.
+    pub fn tab_take(&mut self, dir: PathBuf, cx: &mut Cx) {
+        let n = self.tabs.len();
+        self.tab_open(dir, cx);
+        if self.tabs.len() > n {
+            self.tab_select(n, cx);
         }
     }
 

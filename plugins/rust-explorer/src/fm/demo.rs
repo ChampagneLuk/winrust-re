@@ -20,9 +20,9 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 31] = [
+pub const STATES: [&str; 32] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copying", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
-    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts", "new-menu", "view-menu",
+    "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts", "new-menu", "view-menu", "tab-tear",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -558,6 +558,8 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
             fm.hook = Hook::FolderMenu;
         }
         "view-menu" => fm.hook = Hook::ViewMenu,
+        // the second tab in the hand, pulled off the strip
+        "tab-tear" => (fm.tab_drag, fm.tab_out) = (Some(1), true),
         "new-menu" => {
             let t = |ext: &str, name: &str| super::newtypes::NewType { ext: ext.into(), name: name.into(), make: super::newtypes::Make::Empty };
             fm.new_types = vec![t(".zip", "Compressed (zipped) folder"), t(".xlsx", "Microsoft Excel Worksheet"), t(".docx", "Microsoft Word Document"), t(".rtf", "Rich Text Document")];

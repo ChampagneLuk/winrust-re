@@ -19,7 +19,7 @@ use winrust_ui::{
 
 use super::{
     backend::{BinDone, BinItem, Do, Found, NewType},
-    live::{MSG_BIN_DONE, MSG_BIN_ITEMS, MSG_DONE, MSG_FOUND, MSG_NEWTYPES, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
+    live::{MSG_BIN_DONE, MSG_BIN_ITEMS, MSG_DONE, MSG_FOUND, MSG_NEWTYPES, MSG_TAKETAB, MSG_DRAG_DONE, MSG_MENU_OWN, MSG_BACK, MSG_FORWARD, MSG_NET, MSG_NEWTAB, MSG_TAB_HOP,MSG_OPEN,MSG_OPENED, MSG_REGISTER, MSG_PLACES, MSG_CLIPCUE, MSG_SAY, MSG_RELOAD, MSG_RENAME, MSG_THUMB, MSG_TICK, MSG_WATCH, ThumbMsg},
     model::*,
 };
 
@@ -249,6 +249,14 @@ impl Fm {
         self.drop_at(x, y).filter(|d| !matches!(d, DropAt::Program(..))).map(|d| self.drop_path(&d)).filter(|p| *p != pc_dir() && *p != bin_dir())
     }
 
+    /// The pointer moved with a tab in its hand: along the strip the tab changes places, far from it the tab is on its way out.
+    fn move_tab(&mut self, x: f32, y: f32) {
+        self.tab_out = self.tabs.len() > 1 && (y > super::draw::CAPTION_H + 48.0 || y < -48.0 || x < -48.0 || x > self.geo.size.0 + 48.0);
+        if !self.tab_out {
+            self.drag_tab(x);
+        }
+    }
+
     /// Where a drop at `(x, y)` would land, if anywhere: a crumb or place, a folder row, or the folder shown.
     fn drop_at(&self, x: f32, y: f32) -> Option<DropAt> {
         // a tab takes files into its own folder (the shown one is the folder shown: a drop there is a drop "here")
@@ -437,7 +445,7 @@ impl App for Fm {
                 r.field.mouse_drag(x, now);
             }
         } else if self.tab_drag.is_some() {
-            self.drag_tab(x);
+            self.move_tab(x, y);
         } else if let Some((k, px, py)) = self.pin_press
             && id == ID_PLACE + k as Id
             && (self.pin_moved || winrust_ui::widgets::list_model::drag_threshold(x - px, y - py))
@@ -487,7 +495,11 @@ impl App for Fm {
         {
             r.field.mouse_up();
         }
-        self.tab_drag = None;
+        if let Some(i) = self.tab_drag.take()
+            && std::mem::take(&mut self.tab_out)
+        {
+            self.tab_tear(i, cx);
+        }
         if !self.dragging {
             self.press = None;
         }
@@ -797,6 +809,12 @@ impl App for Fm {
                 // SAFETY: `wp` is the `Box<(PathBuf, bool)>` the login's worker posted for this window, taken back exactly once.
                 let (p, ok) = unsafe { *Box::from_raw(wp as *mut (PathBuf, bool)) };
                 self.net_done(p, ok, cx);
+            }
+            MSG_TAKETAB => {
+                // SAFETY: `lp` is the `Box<PathBuf>` the subclass posted for this window, taken back exactly once.
+                let p = unsafe { *Box::from_raw(lp as *mut PathBuf) };
+                self.tab_take(p, cx);
+                super::live::raise(self.hwnd);
             }
             MSG_NEWTAB => {
                 // SAFETY: `lp` is the `Box<PathBuf>` the bar's menu posted for this message, taken back exactly once.

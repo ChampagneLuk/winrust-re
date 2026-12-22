@@ -133,6 +133,8 @@ pub enum Do {
     /// Shift+Del, after the window's question was answered: deleted for good, past the Recycle Bin.
     Purge { paths: Vec<PathBuf>, dir: PathBuf },
     Props(PathBuf),
+    /// A tab holding `dir` was pulled off the window: the file manager window under the pointer takes it, else a new one opens.
+    TearTab(PathBuf),
     /// Windows' one Properties window for several items.
     PropsOf(Vec<PathBuf>),
     /// Ctrl+Z / Ctrl+Y: the last file operation of this program is undone, or done again (`crate::undo`). The window is told what came

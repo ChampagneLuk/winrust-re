@@ -203,6 +203,7 @@ impl Fm {
         c.fill(Rect::new(side_w - 1.0, TOP, 1.0, body_h), 0.0, accent().alpha(0.6 * grip.hover.max(f32::from(self.side_grab))));
         self.caption(c, f, w);
         self.toolbar(c, f, w);
+        self.tear_hint(c, f);
         self.demo_ids(c, f);
     }
 
@@ -215,6 +216,18 @@ impl Fm {
 
     // -----------------------------------------------------------------------------------------------------------------
     // the caption: tabs
+
+    /// Under the pointer while a tab is off the strip: what letting go does.
+    fn tear_hint(&self, c: &mut Canvas<'_>, f: &Frame<'_>) {
+        let (Some(_), true) = (self.tab_drag, self.tab_out) else { return };
+        let label = t!("Отпустите: вкладка откроется в своём окне", "Release to open the tab in its own window", ja: "放すとタブが別のウィンドウで開きます", pt: "Solte para abrir a guia em outra janela", zh: "松开即可在新窗口中打开标签页");
+        let w = c.measure(label, SMALL).ceil() + 24.0;
+        let r = Rect::new((f.size.0 - w) / 2.0, CAPTION_H + 10.0, w, 30.0);
+        c.shadow(r, 8.0, 4.0, 14.0, Rgba::css(0, 0, 0, 0.4));
+        c.fill(r, 8.0, BAR);
+        c.ring(r, 8.0, 1.0, accent().alpha(0.6));
+        c.text(label, r, SMALL, T1, Align::Center);
+    }
 
     fn caption(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, w: f32) {
         let bar = Rect::new(0.0, 0.0, w, CAPTION_H);
@@ -255,7 +268,8 @@ impl Fm {
             }
             let dragging = self.tab_drag == Some(i);
             if dragging {
-                c.ring(r, 9.0, 1.0, accent().alpha(0.5));
+                // off the strip it is on its way out: the ring says it is in the hand
+                c.ring(r, 9.0, if self.tab_out { 2.0 } else { 1.0 }, accent().alpha(if self.tab_out { 1.0 } else { 0.5 }));
             }
             plates_icon(c, kinds[i], (r.x + 10.0 + 8.0, r.cy()), 16.0);
             let label_w = (tw - 10.0 - 16.0 - 8.0 - 8.0 - 22.0 - 4.0).max(0.0);
