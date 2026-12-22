@@ -53,8 +53,37 @@ pub(crate) fn shortcut(lnk: &Path, target: &Path, args: &str) -> Result<(), Stri
 
 pub(crate) fn log(s: &str) {
     let d = program_data().join("plugin-launcher");
-    let _ = fs::create_dir_all(&d);
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(d.join("install.log")) {
+    // SYSTEM and administrators append here, and any user can make this folder first: once a run it becomes the
+    // administrators' own, with nothing granted to whoever made it
+    static OWNED: std::sync::Once = std::sync::Once::new();
+    OWNED.call_once(|| {
+        unlink(&d);
+        let _ = fs::create_dir_all(&d);
+        let dir = d.display().to_string();
+        let _ = run("icacls", &[&dir, "/setowner", "*S-1-5-32-544", "/Q"]);
+        let _ = run("icacls", &[&dir, "/reset", "/Q"]); // drops the entries somebody added
+        let _ = run("icacls", &[&dir, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "/Q"]);
+    });
+    append_log(&d, s);
+}
+
+/// A link waiting where a folder or file of ours goes is removed, never followed: the elevated writer would write wherever it
+/// points. The link's target is left alone.
+fn unlink(p: &Path) {
+    if fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
+        let _ = fs::remove_dir(p).or_else(|_| fs::remove_file(p));
+    }
+}
+
+fn append_log(d: &Path, s: &str) {
+    unlink(d);
+    let _ = fs::create_dir_all(d);
+    let file = d.join("install.log");
+    unlink(&file);
+    if fs::symlink_metadata(d).is_ok_and(|m| m.file_type().is_symlink()) {
+        return; // the link could not be removed: no log rather than a write somewhere else
+    }
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(file) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let _ = writeln!(f, "[{t}] {s}"); // shortcut: unix seconds, no date formatting; upgrade if the log gets read by humans a lot
     }
@@ -155,6 +184,25 @@ fn check_uninstall_dependency(name: &str, explorer_installed: bool) -> Result<()
         return Err(t!("сначала удалите rust-explorer: без topbar после отключения Explorer не будет панели", "remove rust-explorer first: without topbar there will be no bar while Explorer is disabled", ja: "先に rust-explorer を削除してください。topbar がないとエクスプローラーが無効の間バーがなくなります", pt: "remova o rust-explorer primeiro: sem a topbar não haverá barra enquanto o Explorer estiver desativado", zh: "请先移除 rust-explorer：没有 topbar，Explorer 被禁用时将没有任务栏").into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod log_tests {
+    /// A junction needs no rights: any user can put one where the elevated installer and the SYSTEM updater write their log.
+    #[test]
+    fn the_log_is_not_written_through_a_link() {
+        let d = std::env::temp_dir().join(format!("winrust-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (target, folder) = (d.join("somebody-else"), d.join("plugin-launcher"));
+        std::fs::create_dir_all(&target).unwrap();
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&folder).arg(&target).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        super::append_log(&folder, "line");
+        assert!(!target.join("install.log").exists(), "written into the junction's target");
+        assert!(std::fs::read_to_string(folder.join("install.log")).unwrap().ends_with("line\n"));
+        assert!(target.is_dir(), "the target itself is left alone");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(test)]
