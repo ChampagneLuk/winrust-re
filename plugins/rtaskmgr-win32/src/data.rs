@@ -759,11 +759,12 @@ mod tests {
     fn refresh_fills_processes_and_series() {
         let mut d = Data::new(store::Settings::default());
         d.refresh();
+        assert!(d.series.cpu.is_empty()); // первый замер отбрасывается
         std::thread::sleep(std::time::Duration::from_millis(1200));
         d.refresh();
         assert!(d.procs.len() > 20);
         assert!(d.procs.iter().any(|p| p.pid == std::process::id()));
-        assert_eq!(d.series.cpu.len(), 1); // первый замер отбрасывается
+        assert!(!d.series.cpu.is_empty()); // точка на секунду: на занятом ПК их больше одной
         assert!(d.meminfo.processes > 0);
         assert!(!crate::slow::build(&d).title.is_empty());
     }

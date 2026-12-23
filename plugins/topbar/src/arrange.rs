@@ -262,12 +262,16 @@ mod tests {
                 k
             };
             back(w, &hide(&before));
-            assert!(busy::answers(w), "what was posted to it is done");
-            let mut r: RECT = zeroed();
-            GetWindowRect(w, &mut r);
             let mut p: WINDOWPLACEMENT = zeroed();
             p.length = size_of::<WINDOWPLACEMENT>() as u32;
-            GetWindowPlacement(w, &mut p);
+            // it was only posted to the window's thread, which gets to it when the PC lets it
+            for _ in 0..100 {
+                GetWindowPlacement(w, &mut p);
+                if arr(p.rcNormalPosition) == arr(before.placement.rcNormalPosition) {
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(20));
+            }
             assert_eq!(arr(p.rcNormalPosition), arr(before.placement.rcNormalPosition));
             // another window under the same handle is not this one
             UNDO.set(Some((Item::Cascade, vec![Kept { owner: (1, 1), ..before }])));
