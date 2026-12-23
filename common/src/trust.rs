@@ -12,7 +12,8 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, LocalFree},
     Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, Authorization::{GetSecurityInfo, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE},
-        DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
+        CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID, SetTokenInformation,
+        TOKEN_ADJUST_DEFAULT, TOKEN_OWNER, TOKEN_QUERY, TokenOwner,
         TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinCreatorOwnerSid, WinLocalSystemSid,
     },
     Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, GetFinalPathNameByHandleW},
@@ -152,10 +153,36 @@ pub fn read(path: &Path) -> io::Result<String> {
     Ok(s)
 }
 
+/// Makes the administrators, not the user, the owner of what this elevated process creates from here on. Windows does so by itself,
+/// but not where UAC is off: a file made there was the user's, and [`open`] refused our own settings the next time.
+fn as_administrators() {
+    if !crate::proc::elevated() {
+        return;
+    }
+    // SAFETY: the SID is made in a buffer of the greatest size a SID has, the token is closed once.
+    unsafe {
+        let (mut sid, mut n) = ([0u64; 9], 72u32);
+        let mut t: HANDLE = null_mut();
+        if CreateWellKnownSid(WinBuiltinAdministratorsSid, null_mut(), sid.as_mut_ptr().cast(), &mut n) != 0
+            && OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &mut t) != 0
+        {
+            let owner = TOKEN_OWNER { Owner: sid.as_mut_ptr().cast() };
+            SetTokenInformation(t, TokenOwner, (&raw const owner).cast(), size_of::<TOKEN_OWNER>() as u32);
+            CloseHandle(t);
+        }
+    }
+}
+
+/// A new file for [`append`] and [`write`].
+fn create(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    as_administrators();
+    options.create_new(true).open(path)
+}
+
 /// To add to a file that passes [`open`], or to a new one.
 pub fn append(path: &Path) -> io::Result<File> {
     match open(path, OpenOptions::new().append(true)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => OpenOptions::new().append(true).create_new(true).open(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => create(path, OpenOptions::new().append(true)),
         r => r,
     }
 }
@@ -163,7 +190,7 @@ pub fn append(path: &Path) -> io::Result<File> {
 /// Puts `text` in place of what a file holds that passes [`open`], or into a new one.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
     let mut f = match open(path, OpenOptions::new().write(true)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => OpenOptions::new().write(true).create_new(true).open(path)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => create(path, OpenOptions::new().write(true))?,
         r => r?,
     };
     f.set_len(0)?;
