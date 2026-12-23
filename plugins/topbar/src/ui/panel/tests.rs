@@ -136,3 +136,33 @@ fn start_stands_in_the_middle_of_the_screen_and_search_hangs_from_its_top_over_a
     assert_eq!(pixels, search.surfaces().0.pixels(), "an opacity-only exit reuses its pixels");
     assert!(search.frame(&mut g, 5200).done);
 }
+
+/// The room a menu keeps beside it for its submenu is a part of its window that nobody sees, and it caught the clicks: one next to
+/// the menu neither closed it nor reached the desktop.
+#[test]
+fn a_click_beside_a_menu_closes_it_and_the_room_for_its_submenu_catches_nothing_while_that_is_closed() {
+    use crate::ui::desk_menu::{Corner, DeskPanel, State, TERM_ROW};
+    use winrust_common::deskmenu::{IconSize, Sort};
+    // SAFETY: COM for WIC on this test thread.
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+    let mut g = Gfx::new(1.0).unwrap();
+    let anchor = Anchor { side: Side::Bottom, button: (600, 100, 601, 101), bar: (0, 846, 1440, 900), screen: (1440, 900), origin: (0, 0) };
+    let mut grab = |_x, _y, w: i32, h: i32| Some(vec![0xff10_1010u32; (w * h) as usize]);
+    let st = State { sort: Sort::Name, size: IconSize::Large, auto: true, shown: true, recording: false, disk: None, term: true };
+    let mut p = Popup::new(&mut g, Box::new(DeskPanel::new(st, (600, 100), Corner { up: false, left: false }, false, |_| {})), anchor, 0, &mut grab);
+    let (x, y, w, h) = p.rect();
+    let at_rest = p.frame(&mut g, 5000);
+    let (mx, my) = (x - at_rest.win.0, y - at_rest.win.1);
+    let r = at_rest.shape.expect("only the menu itself catches the mouse");
+    assert_eq!((r.x, r.y, r.w, r.h), (mx, my, w, h));
+    // the submenu is open: the window needs all its room, and a click on none of the two still closes
+    p.set_hover(Some(TERM_ROW));
+    p.frame(&mut g, 6000);
+    let open = p.frame(&mut g, 7000);
+    assert_eq!(open.shape, None);
+    assert!(!p.button(mx + w + 3, my + h - 90, Button::Left).close, "between the menu and its submenu");
+    assert!(!p.button(mx + 2, my + 2, Button::Left).close, "the menu's own edge");
+    for b in [Button::Left, Button::Right, Button::Middle] {
+        assert!(p.button(mx - 40, my + 50, b).close && p.button(mx + 50, my + h + 40, b).close);
+    }
+}

@@ -374,6 +374,15 @@ pub trait Content {
     fn reach(&self) -> f32 {
         0.0
     }
+    /// Something is drawn beyond the box now (a submenu, as long as any of it shows): the window needs all of its room, and catches the
+    /// mouse in all of it. At other times it is cut to the box, and a click beside the menu goes to what is there.
+    fn beyond(&self) -> bool {
+        self.reach() > 0.0
+    }
+    /// The point is on what the content draws beyond its box, or on the way there: a click on it does not close the panel.
+    fn covers(&self, _x: f32, _y: f32) -> bool {
+        false
+    }
     /// The box is several cards one above another (the notification centre over the calendar), in the box's own DIPs: each has
     /// its own glass, rings and shadow and the gaps between them let the screen through. Empty: the box is one card.
     fn cards(&self) -> Vec<Rect> {
@@ -767,6 +776,8 @@ impl Popup {
             if b == Button::Left {
                 self.content.drag(id, lx, ly); // a slider takes the value under the pointer at once
             }
+        } else if !Rect::new(0.0, 0.0, self.size.0, self.size.1).contains(lx, ly) && !self.content.covers(lx, ly) {
+            cx.close(); // the room around the box is a part of the window that nobody sees: a click there is a click elsewhere
         }
         cx
     }
@@ -1114,7 +1125,7 @@ impl Popup {
         let shadow_k = if pose.clip.is_some() { open } else { pose.opacity };
         // standing still: the box (rounded), not the room around it that the motion needed; the window has no per-pixel hit test
         // (not while the content changes its size: a region set now would cut the frame that is still on its way to the screen)
-        let shape = (self.closing.is_none() && at_rest(&pose) && self.content.reach() <= 0.0 && !self.content.animating(now)).then(|| {
+        let shape = (self.closing.is_none() && at_rest(&pose) && !self.content.beyond() && !self.content.animating(now)).then(|| {
             let px = |d: f32| (d * s).round() as i32;
             Rgn { x: px(mx), y: px(my), w: px(w), h: px(h), r: px(look.radius) }
         });

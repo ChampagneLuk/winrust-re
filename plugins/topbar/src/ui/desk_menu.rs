@@ -234,6 +234,8 @@ pub struct DeskPanel {
     at: (i32, i32),
     corner: Corner,
     sub_open: Cell<bool>,
+    /// Some of the submenu was in the last frame.
+    sub_shown: Cell<bool>,
     /// What the pointer (or the keys) was on in the last frame: the submenu opens and goes when that changes.
     last_hover: Cell<Option<i32>>,
     pick: Rc<dyn Fn(Pick)>,
@@ -244,7 +246,7 @@ impl DeskPanel {
     /// to the left of the box ([`sub_left`]).
     #[must_use]
     pub fn new(st: State, at: (i32, i32), corner: Corner, sub_left: bool, pick: impl Fn(Pick) + 'static) -> Self {
-        Self { st, lay: layout(st.disk.is_some(), st.term, sub_left), at, corner, sub_open: Cell::new(false), last_hover: Cell::new(None), pick: Rc::new(pick) }
+        Self { st, lay: layout(st.disk.is_some(), st.term, sub_left), at, corner, sub_open: Cell::new(false), sub_shown: Cell::new(false), last_hover: Cell::new(None), pick: Rc::new(pick) }
     }
 
     /// The box's size in DIPs (what [`place`] needs before the box has a place).
@@ -383,6 +385,14 @@ impl Content for DeskPanel {
         SUB_GAP + SUB_W + SUB_SHADOW
     }
 
+    fn beyond(&self) -> bool {
+        self.sub_open.get() || self.sub_shown.get()
+    }
+
+    fn covers(&self, x: f32, y: f32) -> bool {
+        self.sub_open.get() && self.lay.sub.inset(-SUB_GAP).contains(x, y)
+    }
+
     fn settle(&self) -> u32 {
         500
     }
@@ -511,6 +521,7 @@ impl Content for DeskPanel {
     /// nearer the menu in .18 s (`dsubIn`). The rows of the administrator consoles end in a chip: a shield and "Admin".
     fn overlay(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
         let shown = f.tween(SUB_T, 1, f32::from(self.sub_open.get()), 180, SNAP);
+        self.sub_shown.set(shown > 0.002);
         if shown <= 0.002 {
             return;
         }

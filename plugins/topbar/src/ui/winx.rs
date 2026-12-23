@@ -132,6 +132,8 @@ pub struct WinxPanel {
     /// The row that opens the submenu.
     shut: Option<usize>,
     sub_open: Cell<bool>,
+    /// Some of the submenu was in the last frame.
+    sub_shown: Cell<bool>,
     pick: Rc<dyn Fn(Pick)>,
 }
 
@@ -193,7 +195,7 @@ impl WinxPanel {
                 }
             }
         }
-        Self { tiles, rows, sub, tile_at, row_at, rules: rule_ys, sub_rules: sub_rule_ys, sub_at, card, size: (W, height), side, shut, sub_open: Cell::new(false), pick: Rc::new(pick) }
+        Self { tiles, rows, sub, tile_at, row_at, rules: rule_ys, sub_rules: sub_rule_ys, sub_at, card, size: (W, height), side, shut, sub_open: Cell::new(false), sub_shown: Cell::new(false), pick: Rc::new(pick) }
     }
 
     /// The id of the row that opens the submenu.
@@ -293,6 +295,14 @@ impl Content for WinxPanel {
         SUB_GAP + SUB_W + SUB_SHADOW
     }
 
+    fn beyond(&self) -> bool {
+        self.sub_open.get() || self.sub_shown.get()
+    }
+
+    fn covers(&self, x: f32, y: f32) -> bool {
+        self.sub_open.get() && self.card.inset(-SUB_GAP).contains(x, y)
+    }
+
     fn settle(&self) -> u32 {
         500
     }
@@ -340,6 +350,7 @@ impl Content for WinxPanel {
     fn overlay(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
         let open = f32::from(self.sub_open.get());
         let shown = f.tween(SUB_T, 1, open, 140, EASE);
+        self.sub_shown.set(shown > 0.002);
         let slide = f.tween(SUB_T, 2, open, 180, SPRING);
         if shown <= 0.002 {
             return;
