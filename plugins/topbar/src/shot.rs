@@ -626,7 +626,9 @@ mod tests {
         icacls(&f, &["/grant", "*S-1-1-0:(F)"]);
         assert!(super::foreign(&f));
         super::save(&f, "copy = 1\r\n").unwrap();
-        assert!(!super::foreign(&f));
+        // (GitHub's runners refuse this file: who owns it there and who may write it)
+        let who = |a: &[&str]| winrust_common::system::tool(a[0]).args(&a[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        assert!(!super::foreign(&f), "elevated {}\n{}{}{}", winrust_common::proc::elevated(), who(&["icacls", &f.to_string_lossy()]), who(&["cmd", "/c", "dir", "/q", &dir.to_string_lossy()]), who(&["whoami", "/groups"]));
         assert_eq!(winrust_common::trust::read(&f).unwrap(), "copy = 1\r\n", "nothing of the planted file is kept");
         std::fs::remove_dir_all(&dir).unwrap();
     }
