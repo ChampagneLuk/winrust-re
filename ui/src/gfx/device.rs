@@ -26,6 +26,18 @@ pub(super) struct Dev {
     pub(super) targets: RefCell<HashMap<isize, Tgt>>,
 }
 
+impl Drop for Dev {
+    /// DirectComposition lets go of what its windows showed at the next commit only. Without one more it held the device for good, and
+    /// the GPU driver its threads (54 with NVIDIA's) for every thread of ours that had shown a window and ended.
+    fn drop(&mut self) {
+        self.targets.get_mut().clear();
+        if let Some(dc) = &self.dcomp {
+            // SAFETY: a plain call on the device; one that is lost just refuses it.
+            let _ = unsafe { dc.Commit() };
+        }
+    }
+}
+
 /// What a window of ours shows through DirectComposition, and what was last told to it (calls with nothing new are skipped).
 pub(super) struct Tgt {
     _target: IDCompositionTarget,
@@ -249,7 +261,8 @@ pub fn use_hardware() -> bool {
     true
 }
 
-/// The GPU went away (or a test says so): every device-bound thing is rebuilt on its next frame.
+/// The GPU went away (or a test says so): every device-bound thing is rebuilt on its next frame. A thread that showed windows and ends
+/// calls it too, last of all: left to the end of the thread, the devices go under the loader's lock, where a driver cannot end its threads.
 pub fn lose_device() {
     GEN.set(GEN.get() + 1);
     DEV.set(None);

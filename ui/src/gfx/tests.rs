@@ -299,3 +299,59 @@ fn a_picture_file_covers_its_box_at_every_scale() {
     }
     let _ = std::fs::remove_file(f);
 }
+
+fn threads_of_this_process() -> usize {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next}, Threading::GetCurrentProcessId},
+    };
+    // SAFETY: a snapshot of our own, closed once, and a plain C struct.
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        let mut e: THREADENTRY32 = std::mem::zeroed();
+        e.dwSize = size_of::<THREADENTRY32>() as u32;
+        let (mut n, mut more) = (0, Thread32First(s, &mut e) != 0);
+        while more {
+            n += usize::from(e.th32OwnerProcessID == GetCurrentProcessId());
+            more = Thread32Next(s, &mut e) != 0;
+        }
+        CloseHandle(s);
+        n
+    }
+}
+
+/// Every screenshot has a thread with windows and devices of its own. DirectComposition kept the device of one that had ended, and
+/// NVIDIA's driver 54 threads with it: the bar grew by them with each screenshot. In a process of its own: the other tests have devices too.
+#[test]
+fn a_thread_that_showed_a_window_leaves_no_device_behind() {
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_EX_TOOLWINDOW, WS_POPUP};
+    const ALONE: &str = "WINRUST_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let name = std::thread::current().name().expect("the test's name").to_string();
+        assert!(std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name]).env(ALONE, "1").status().unwrap().success());
+        return;
+    }
+    let shown = || {
+        std::thread::spawn(|| {
+            // SAFETY: COM for WIC, and a window of this thread far off the screen, never shown.
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
+            compose_windows();
+            let hwnd = unsafe { CreateWindowExW(WINDOW_EX_STYLE(window_ex()) | WS_EX_TOOLWINDOW, windows::core::w!("STATIC"), None, WS_POPUP, -5000, -5000, 64, 32, None, None, None, None).unwrap() };
+            let (mut g, mut s) = (Gfx::new(1.0).unwrap(), Surface::composed());
+            frame(&mut g, &mut s);
+            s.present(hwnd, -5000, -5000, 255);
+            commit();
+            unsafe { DestroyWindow(hwnd).unwrap() };
+            forget_window(hwnd);
+            drop((g, s));
+            lose_device();
+        })
+        .join()
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        threads_of_this_process()
+    };
+    let first = shown();
+    let last = (0..3).map(|_| shown()).last().unwrap();
+    assert!(last < first + 10, "{first} threads after the first window, {last} after the fourth");
+}

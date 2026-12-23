@@ -377,6 +377,7 @@ fn thread_main() {
         }
         HOST.set(None); // the windows go before the thread's devices do
         DestroyWindow(ctl);
+        gfx::lose_device();
     }
 }
 
