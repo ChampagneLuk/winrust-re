@@ -25,6 +25,8 @@ struct Host {
     lent: Option<(u32, u64)>,
     /// The program's window the lent panel was last put behind.
     under: isize,
+    /// A mouse button was down at the last look at a panel without the focus ([`look`]).
+    down: bool,
 }
 
 const WM_IME_STARTCOMPOSITION: u32 = 0x010D; // not exported under the enabled features
@@ -94,6 +96,80 @@ unsafe fn lent_now(panel: HWND) -> Lent {
             SetWindowPos(shadow, panel, 0, 0, 0, 0, f);
         }
         v
+    }
+}
+
+/// What becomes of a panel that wanted the focus and has none, by one look at the input. Windows does not always give it (the
+/// desktop's menu opens for a click that went to another program), and what has no focus never hears that it lost it: a click
+/// elsewhere left the menu on the screen. `focused`: it has the focus by now; `lent`: see [`lend`]; `pressed`: a mouse button
+/// went down since the last look, `ours`: over a window of the bar, which answers for itself.
+fn stray_verdict(focused: bool, lent: bool, esc: bool, pressed: bool, ours: bool) -> Lent {
+    match () {
+        () if focused || lent => Lent::Back,
+        () if esc || (pressed && !ours) => Lent::Close,
+        () => Lent::Stay,
+    }
+}
+
+/// The mouse buttons and Esc: whether a button is down, whether one went down since the last call, and the same for Esc.
+fn keys_now() -> (bool, bool, bool) {
+    // SAFETY: plain queries. The low bit is a press since the last query, so a click between two looks is seen.
+    let k = |v: i32| unsafe { GetAsyncKeyState(v) } as u16;
+    let b = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|v| k(i32::from(v)));
+    (b.iter().any(|v| v & 0x8000 != 0), b.iter().any(|v| v & 1 != 0), k(VK_ESCAPE as i32) & 0x8001 != 0)
+}
+
+/// Looks after a panel that was opened for the keyboard but did not get it, until it has the focus or is closed.
+fn watch_stray(panel: HWND) {
+    // a dialog stays whatever is clicked
+    let wants = with(|h| h.popup.as_ref().is_some_and(|p| p.activates() && !p.is_closing() && !p.is_modal())).unwrap_or(false);
+    // SAFETY: the foreground window, and a timer on our own window.
+    if wants && !NO_FOCUS.load(Relaxed) && unsafe { GetForegroundWindow() } != panel {
+        let (down, ..) = keys_now(); // what was pressed before now is not for this panel
+        with(|h| h.down = down);
+        unsafe { SetTimer(panel, 8, 50, None) };
+    }
+}
+
+/// One look at a panel without the focus (timer 8).
+fn look(panel: HWND) {
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentProcessId,
+        UI::WindowsAndMessaging::{GetCursorPos, GetWindowThreadProcessId, WindowFromPoint},
+    };
+    let (down, clicked, esc) = keys_now();
+    let Some((was, lent, drag)) = with(|h| {
+        let was = std::mem::replace(&mut h.down, down);
+        h.popup.as_ref().filter(|p| !p.is_closing()).map(|p| (was, h.lent.is_some(), p.keeps_open_on_drag()))
+    })
+    .flatten() else {
+        return kill_timer(panel, 8);
+    };
+    // SAFETY: plain queries into locals.
+    let (focused, ours) = unsafe {
+        let (mut pt, mut pid) = (POINT { x: 0, y: 0 }, 0u32);
+        GetCursorPos(&mut pt);
+        GetWindowThreadProcessId(WindowFromPoint(pt), &mut pid);
+        (GetForegroundWindow() == panel, pid == GetCurrentProcessId())
+    };
+    match stray_verdict(focused, lent, esc, clicked || (down && !was), ours) {
+        Lent::Stay => {}
+        Lent::Back => {
+            kill_timer(panel, 8);
+            if lent && !focused {
+                // SAFETY: a timer on our own window: the program the panel was lent to is looked at from here on.
+                unsafe { SetTimer(panel, 7, 50, None) };
+            }
+        }
+        Lent::Close => {
+            kill_timer(panel, 8);
+            if drag && down && !esc {
+                // SAFETY: as above: a file may be on its way here, the panel waits for the button (as when it loses the focus).
+                unsafe { SetTimer(panel, 6, 150, None) };
+            } else {
+                lost_focus();
+            }
+        }
     }
 }
 
@@ -225,6 +301,7 @@ pub fn init(hi: HINSTANCE, scale: f32, bar: HWND, notify: fn()) -> bool {
         thumbs: Thumbs::new(live),
         lent: None,
         under: 0,
+        down: false,
     }));
     true
 }
@@ -270,6 +347,7 @@ pub fn open(content: Box<dyn Content>, anchor: Anchor) {
         h.live();
         (h.notify)();
     });
+    watch_stray(hwnd());
 }
 
 /// A click on the panel's own bar button: closes the panel if it is open, opens it otherwise. `build` makes the content
@@ -665,6 +743,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             }
         }
+        WM_TIMER if wp == 8 => look(hwnd),
         WM_TIMER if wp == 6 => {
             // SAFETY: reading the button state and the foreground window.
             if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } >= 0 {
@@ -674,6 +753,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
             }
         }
+        m if m == winrust_common::fg::WM_FORCE => winrust_common::fg::take_foreground(hwnd), // `fg::force` asks a window of ours this way
         crate::pacing::FRAME => {
             if crate::pacing::received(hwnd as isize) {
                 with(|h| h.frame(now()));
@@ -718,6 +798,17 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panel_that_got_no_focus_goes_with_a_click_elsewhere_or_esc() {
+        assert_eq!(stray_verdict(false, false, false, false, false), Lent::Stay, "the pointer elsewhere is no click");
+        assert_eq!(stray_verdict(false, false, false, true, false), Lent::Close);
+        assert_eq!(stray_verdict(false, false, false, true, true), Lent::Stay, "a click on the menu, or on the bar");
+        assert_eq!(stray_verdict(false, false, true, false, true), Lent::Close);
+        // with the focus, or lent to a tray icon's program, others look after it
+        assert_eq!(stray_verdict(true, false, false, true, false), Lent::Back);
+        assert_eq!(stray_verdict(false, true, false, true, false), Lent::Back);
+    }
 
     #[test]
     fn a_lent_panel_waits_for_the_programs_menu_and_closes_for_esc_another_program_or_a_real_window() {
