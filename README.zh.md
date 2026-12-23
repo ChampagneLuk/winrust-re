@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/logo.svg" alt="WinRust RE 标志" width="64" valign="middle"> WinRust RE
+  <img src="assets/icons/svg/app.svg" alt="WinRust RE 标志" width="72" valign="middle"> WinRust RE
 </h1>
 
 <p align="center">
