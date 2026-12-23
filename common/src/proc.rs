@@ -222,6 +222,13 @@ pub fn elevated() -> bool {
     }
 }
 
+/// Whether UAC (Admin Approval Mode) is enabled (`EnableLUA != 0`). When UAC is off, every process of an
+/// administrator account runs elevated and no non-elevated split token exists in the session.
+#[must_use]
+pub fn uac_enabled() -> bool {
+    crate::reg::get_dword(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "EnableLUA") != Some(0)
+}
+
 /// Whether process `pid` runs elevated; None when its token cannot be read.
 pub fn process_elevated(pid: u32) -> Option<bool> {
     use windows_sys::Win32::{Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation}, System::Threading::{OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION}};
@@ -433,6 +440,9 @@ pub fn start_shell_explorer() -> std::io::Result<()> {
         return Command::new(explorer).spawn().map(|_| ());
     }
     if spawn_as_user(explorer, &[]).is_ok() {
+        return Ok(());
+    }
+    if crate::launch::start_as_session_user(&format!("\"{}\"", explorer.display())) {
         return Ok(());
     }
     crate::system::tool("runas.exe").args(["/trustlevel:0x20000"]).arg(explorer).creation_flags(0x0800_0000).status().map(|_| ())

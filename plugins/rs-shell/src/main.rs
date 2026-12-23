@@ -281,8 +281,51 @@ fn log(msg: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("log.txt")) { let _ = writeln!(f, "[{t}] {msg}"); }
 }
 
+/// Whether a Winlogon `Shell` value points to `rs-shell.exe` directly (plain, quoted, or 8.3 short path).
+fn is_rs_shell_value(shell: Option<&str>) -> bool {
+    shell.is_some_and(|s| s.trim().trim_matches('"').to_ascii_lowercase().ends_with("rs-shell.exe"))
+}
+
+/// Whether Windows is configured to start `rs-shell.exe` directly as the shell (HKCU overrides HKLM).
+fn winlogon_is_rs_shell() -> bool {
+    const WL: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+    let shell = reg::get_text(&format!(r"HKCU\{WL}"), "Shell").or_else(|| reg::get_text(&format!(r"HKLM\{WL}"), "Shell"));
+    is_rs_shell_value(shell.as_deref())
+}
+
+/// Process-lifetime single-instance guard (`Local\rs-shell-single`) so shell mode and `--overlay` never run side by side.
+struct SingleGuard(windows_sys::Win32::Foundation::HANDLE);
+
+impl Drop for SingleGuard {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+fn acquire_single_instance() -> Option<SingleGuard> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError},
+        System::Threading::CreateMutexW,
+    };
+    unsafe {
+        let h = CreateMutexW(ptr::null(), 0, wide("Local\\rs-shell-single").as_ptr());
+        if h.is_null() {
+            return None;
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(h);
+            return None;
+        }
+        Some(SingleGuard(h))
+    }
+}
+
 fn run_shell() {
     unsafe { windows_sys::Win32::System::Console::FreeConsole() };
+    let Some(_guard) = acquire_single_instance() else {
+        log("start skipped: rs-shell is already running");
+        return;
+    };
     log("start");
     watch_stray_windows(); // Explorer is gone here: keep its dialogs (the "open this file" chooser) on screen (#191)
     // without explorer a minimized window is drawn as a little caption stub on the desktop (apps started with
@@ -297,6 +340,11 @@ fn run_shell() {
     let desktop_up = || unsafe { !FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr()).is_null() };
     log(&format!("desktop exe {} exists={} up={}", desktop.display(), desktop.exists(), desktop_up()));
     if desktop.exists() && !desktop_up() { log(&format!("desktop spawn -> {:?}", quiet(&desktop).arg("--desktop").spawn().map(|_| ()))); }
+    // UWP CoreWindow apps (Microsoft Store, etc.) time out with 0x80040905 without Explorer unless ShellAppRuntime is running
+    let sar = winrust_common::system::system32().join("ShellAppRuntime.exe");
+    if sar.is_file() && winrust_common::proc::pids("ShellAppRuntime.exe").is_empty() {
+        log(&format!("ShellAppRuntime spawn -> {:?}", quiet(&sar).spawn().map(|_| ())));
+    }
     let list = autostart();
     log(&format!("autostart: {} entries", list.len()));
     list.iter().for_each(|c| launch(c));
@@ -593,6 +641,14 @@ fn start_shell_explorer() {
 
 fn overlay() {
     unsafe { windows_sys::Win32::System::Console::FreeConsole() };
+    if winlogon_is_rs_shell() {
+        log("overlay skipped: Winlogon Shell is already rs-shell.exe");
+        return;
+    }
+    let Some(_guard) = acquire_single_instance() else {
+        log("overlay skipped: rs-shell is already running");
+        return;
+    };
     let replace = replace_on();
     log(&format!("overlay start (replace explorer: {replace})"));
     let policy = DesktopPolicy::current();
@@ -787,6 +843,16 @@ fn main() {
 mod tests {
     use super::{exe_path, may_end_explorer, to_bmp};
     use std::time::Duration;
+    #[test]
+    fn recognizes_rs_shell_as_winlogon_shell() {
+        use super::is_rs_shell_value;
+        assert!(is_rs_shell_value(Some(r"C:\PROGRA~1\rust-explorer\rs-shell.exe")));
+        assert!(is_rs_shell_value(Some(r#""C:\Program Files\rust-explorer\rs-shell.exe""#)));
+        assert!(is_rs_shell_value(Some("rs-shell.exe")));
+        assert!(!is_rs_shell_value(Some("explorer.exe")));
+        assert!(!is_rs_shell_value(None));
+    }
+
     #[test]
     fn native_desktop_overrides_replacement_and_prevents_our_desktop() {
         use super::DesktopPolicy;

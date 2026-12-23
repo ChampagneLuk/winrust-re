@@ -90,19 +90,29 @@ fn is_windows_settings(aumid: &str) -> bool {
     aumid.to_lowercase().starts_with("windows.immersivecontrolpanel_")
 }
 
+/// Command line for the `topbar --activate <id>` helper (quotes in `aumid` stripped so they cannot break quoting).
+fn activate_helper_line(exe: &std::path::Path, aumid: &str) -> String {
+    format!("\"{}\" --activate \"{}\"", exe.display(), aumid.replace('"', ""))
+}
+
 /// Starts a Store app by its app id. false = it did not start (the caller falls back to explorer).
 /// The activation manager starts the app with the CALLER's token. The bar runs elevated (the logon task), so a Store app opened from
 /// it (Terminal, Notepad) came up as administrator, and an elevated app cannot receive files dragged in from normal windows (UIPI).
-/// Elevated, the bar therefore has `topbar --activate <id>` do it with the desktop user's token, and never with its own admin one:
-/// when that helper cannot start, false lets the caller's fallback run (after upstream #910). Waits for the helper: a thread of its own.
+/// Elevated, the bar therefore has `topbar --activate <id>` do it with the desktop user's token (via rs-shell/rust-explorer or else
+/// sihost.exe's session token, as `edit_picture` does). When UAC is off (`EnableLUA = 0`) no non-elevated split token exists in the
+/// session, so if both helpers fail to start we activate directly instead of falling back to `explorer.exe shell:AppsFolder\...`
+/// ("Class not registered" without Explorer as shell). Waits for the helper: a thread of its own.
 unsafe fn activate_app(aumid: &str) -> bool {
     if winrust_common::proc::elevated() {
         let Ok(exe) = std::env::current_exe() else { return false };
         AllowSetForegroundWindow(ASFW_ANY); // the helper's app has to come to the front
-        return match winrust_common::proc::spawn_as_user(&exe, &["--activate".to_string(), aumid.to_string()]) {
-            Ok(helper) => !helper.wait_for(15_000) || helper.exit_code() == 0, // still working after 15 s: the app is slow, not failed
-            Err(_) => false,
-        };
+        let helper = winrust_common::proc::spawn_as_user(&exe, &["--activate".to_string(), aumid.to_string()])
+            .ok()
+            .or_else(|| winrust_common::launch::session_process(&activate_helper_line(&exe, aumid)));
+        if let Some(helper) = helper {
+            return !helper.wait_for(15_000) || helper.exit_code() == 0; // still working after 15 s: the app is slow, not failed
+        }
+        return !winrust_common::proc::uac_enabled() && activate_here(aumid);
     }
     activate_here(aumid)
 }
@@ -511,13 +521,21 @@ pub(crate) unsafe fn start_menu() {
 mod tests {
     #[test]
     fn the_activation_helper_gets_the_app_id_after_its_flag() {
-        use super::activate_request;
+        use super::{activate_helper_line, activate_request};
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(activate_request(&args(&["topbar.exe", "--activate", "Pkg_8wekyb3d8bbwe!App"])), Some("Pkg_8wekyb3d8bbwe!App"));
         assert_eq!(activate_request(&args(&["topbar.exe", "--activate"])), None);
         assert_eq!(activate_request(&args(&["topbar.exe", "--activate", " "])), None);
         assert_eq!(activate_request(&args(&["topbar.exe"])), None);
         assert_eq!(activate_request(&args(&["topbar.exe", "--render", "a.png"])), None);
+        assert_eq!(
+            activate_helper_line(std::path::Path::new(r"C:\Program Files\topbar\topbar.exe"), r#"Microsoft.WindowsStore_8wekyb3d8bbwe!App"#),
+            r#""C:\Program Files\topbar\topbar.exe" --activate "Microsoft.WindowsStore_8wekyb3d8bbwe!App""#
+        );
+        assert_eq!(
+            activate_helper_line(std::path::Path::new(r"C:\topbar.exe"), r#"bad"id"#),
+            r#""C:\topbar.exe" --activate "badid""#
+        );
     }
 
     #[test]
