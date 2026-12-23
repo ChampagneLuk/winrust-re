@@ -115,6 +115,8 @@ const GO_APPBTN: i32 = 45;
 const GO_SHOT: i32 = 46;
 const GO_GLASS: i32 = 47;
 const GO_CAL: i32 = 48;
+/// The search field of the main page.
+const SEARCH_FIELD: i32 = 49;
 const GLASS_ON: i32 = 1100; // the glass material: the switch of the layout page, + 1 the one of its own page
 const GLASS_FLAG: i32 = 1102; // + 0 the lit edge, 1 no blur on battery, 2 lift on hover, 3 the name above the icon
 const GLASS_DENSITY: i32 = 1110; // + the place in `style::GlassDensity::ALL`
@@ -463,8 +465,8 @@ enum K {
     Hit,
     /// A switch of a group: the label and the line under it as they wrap, the keys of a shortcut before the switch.
     Switch { label: Vec<String>, sub: Vec<String>, kbd: Vec<String>, on: bool, off: bool },
-    /// The search field of the main page and what is typed in it.
-    Search(String),
+    /// The search field of the main page, its text, focus state and select-all highlight.
+    Search { q: String, focus: bool, all: bool },
     /// A tile of the main page: a page's name and what it holds now (`dots`: the three colours of the bar instead).
     Tile { icon: &'static str, label: &'static str, sum: String, dots: bool },
     /// Updates and Troubleshooting under the tiles.
@@ -662,6 +664,10 @@ pub struct SettingsPanel {
     upd: Upd,
     /// What is typed in the search field of the main page.
     query: String,
+    /// Whether the search field has been focused explicitly by click or typing.
+    search_focus: bool,
+    /// Whether Ctrl+A selected the current search query.
+    search_all: bool,
     items: Vec<Item>,
     size: (f32, f32),
     sys: System,
@@ -705,6 +711,8 @@ impl SettingsPanel {
             tiled: false,
             upd: Upd::Idle,
             query: String::new(),
+            search_focus: false,
+            search_all: false,
             items: Vec::new(),
             size: (W, MAIN_H),
             sys,
@@ -789,6 +797,8 @@ impl SettingsPanel {
         self.from_hub = forward && self.page == Page::Main;
         self.page = page;
         self.query.clear();
+        self.search_focus = false;
+        self.search_all = false;
         self.dir = Some(forward);
         self.page_at = None;
         self.open = None;
@@ -860,7 +870,7 @@ impl SettingsPanel {
         b.put(0, Rect::new(PAD, PAD, CW, 60.0), K::Header);
         b.stage = 1;
         // `.bsq`: 36 high, 6 from the panel's padding; its cross is 24 px, 6 from the field's right edge
-        b.put(0, Rect::new(14.0, 68.0, 364.0, 36.0), K::Search(self.query.clone()));
+        b.put(SEARCH_FIELD, Rect::new(14.0, 68.0, 364.0, 36.0), K::Search { q: self.query.clone(), focus: self.search_focus, all: self.search_all });
         if !self.query.is_empty() {
             b.put(CLEAR, Rect::new(348.0, 74.0, 24.0, 24.0), K::Hit);
         }
@@ -1626,12 +1636,24 @@ impl SettingsPanel {
         let n = self.themes.len();
         let version = format!("v{}", self.info.version);
         let pages = [
-            (GO_COLORS, PALETTE, t!("Цвета и прозрачность", "Colors and transparency", ja: "色と透明度", pt: "Cores e transparência", zh: "颜色与透明度"), String::new()),
-            (GO_TEMPLATES, GRID, t!("Шаблоны", "Templates", ja: "テンプレート", pt: "Modelos", zh: "模板"), if n > 0 { n.to_string() } else { String::new() }),
-            (GO_LANG, GLOBE, t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言"), lang().name().to_string()),
-            (GO_UPD, DOWNLOAD, updates_name(), version),
+            (
+                GO_COLORS,
+                PALETTE,
+                t!("Цвета и прозрачность", "Colors and transparency", ja: "色と透明度", pt: "Cores e transparência", zh: "颜色与透明度"),
+                String::new(),
+                t!("Непрозрачность панели Акцент", "Bar opacity Accent", ja: "不透明度 アクセント", pt: "Opacidade Destaque", zh: "不透明度 强调色"),
+            ),
+            (
+                GO_TEMPLATES,
+                GRID,
+                t!("Шаблоны", "Templates", ja: "テンプレート", pt: "Modelos", zh: "模板"),
+                if n > 0 { n.to_string() } else { String::new() },
+                t!("Тема Внешний вид Светлая Тёмная Авто", "Theme Appearance Light Dark Auto", ja: "テーマ 外観 ライト ダーク 自動", pt: "Tema Aparência Claro Escuro Auto", zh: "主题 外观 浅色 深色 自动"),
+            ),
+            (GO_LANG, GLOBE, t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言"), lang().name().to_string(), ""),
+            (GO_UPD, DOWNLOAD, updates_name(), version, ""),
         ];
-        let rows: Vec<R> = pages.into_iter().filter(|(_, _, label, val)| has(&[label, val])).map(|(id, icon, label, val)| R::Link(id, Row::new(icon, label).val(Val::Text(val)))).collect();
+        let rows: Vec<R> = pages.into_iter().filter(|(_, _, label, val, extra)| has(&[label, val, extra])).map(|(id, icon, label, val, _)| R::Link(id, Row::new(icon, label).val(Val::Text(val)))).collect();
         if !rows.is_empty() {
             out.push(Grp { title: t!("Разделы", "Pages", ja: "ページ", pt: "Páginas", zh: "页面"), rows });
         }
@@ -1944,14 +1966,33 @@ impl Content for SettingsPanel {
         if self.page != Page::Main {
             return;
         }
+        self.search_focus = true;
         self.shot.scroll = 0.0; // what is found stands from the top
         match ch {
-            '\u{8}' => _ = self.query.pop(),
-            '\u{7f}' => {
-                let end = self.query.trim_end().len();
-                self.query.truncate(self.query[..end].rfind(' ').map_or(0, |i| i + 1));
+            '\u{1}' => self.search_all = !self.query.is_empty(),
+            '\u{8}' => {
+                if std::mem::take(&mut self.search_all) {
+                    self.query.clear();
+                } else {
+                    self.query.pop();
+                }
             }
-            ch if !ch.is_control() && self.query.chars().count() < 40 => self.query.push(ch),
+            '\u{7f}' => {
+                if std::mem::take(&mut self.search_all) {
+                    self.query.clear();
+                } else {
+                    let end = self.query.trim_end().len();
+                    self.query.truncate(self.query[..end].rfind(' ').map_or(0, |i| i + 1));
+                }
+            }
+            ch if !ch.is_control() => {
+                if std::mem::take(&mut self.search_all) {
+                    self.query.clear();
+                }
+                if self.query.chars().count() < 40 {
+                    self.query.push(ch);
+                }
+            }
             _ => {}
         }
     }
@@ -1970,10 +2011,12 @@ impl Content for SettingsPanel {
         }
         let used = self.page == Page::Main && !self.query.is_empty();
         self.query.clear();
+        self.search_focus = false;
+        self.search_all = false;
         used
     }
 
-    /// The caret of the search field blinks while something is typed in it.
+    /// The caret of the search field blinks while it is focused or has text.
     fn pulse(&self) -> u32 {
         if self.page == Page::Shot {
             return self.shot.pulse();
@@ -1984,7 +2027,7 @@ impl Content for SettingsPanel {
         if self.ren.is_some() || self.arm.is_some() {
             return 106;
         }
-        if self.page == Page::Main && !self.query.is_empty() { 106 } else { 0 }
+        if self.page == Page::Main && (self.search_focus || !self.query.is_empty()) { 106 } else { 0 }
     }
 
     /// The Screenshots page is longer than the panel: the wheel moves what is under its head.
@@ -2013,6 +2056,23 @@ impl Content for SettingsPanel {
     fn key(&mut self, vk: u32, cx: &mut Cx) -> bool {
         if vk == 0x0D && self.ren.is_some() {
             self.rename(cx);
+            return true;
+        }
+        if self.page == Page::Main && cx.mods.ctrl && vk == 0x56 {
+            if let Some(text) = winrust_ui::window::clipboard_text(crate::ui::panel::hwnd() as _) {
+                self.search_focus = true;
+                self.shot.scroll = 0.0;
+                if std::mem::take(&mut self.search_all) {
+                    self.query.clear();
+                }
+                let room = 40usize.saturating_sub(self.query.chars().count());
+                self.query.extend(text.trim().chars().filter(|c| !c.is_control()).take(room));
+            }
+            return true;
+        }
+        if self.page == Page::Main && vk == 0x2E && std::mem::take(&mut self.search_all) {
+            self.query.clear();
+            self.shot.scroll = 0.0;
             return true;
         }
         self.page == Page::Calendar && self.cal.key(vk, cx.mods.ctrl)
@@ -2119,9 +2179,21 @@ impl Content for SettingsPanel {
         if id < TPL_ACT || id >= TPL_ACT + 3 * MAX_TEMPLATES as i32 {
             self.arm = None;
         }
+        if id != SEARCH_FIELD && id != CLEAR {
+            self.search_focus = false;
+            self.search_all = false;
+        }
         match id {
             BACK => self.go(if self.from_hub { Page::Main } else if self.page == Page::Shot { Page::Keys } else if self.page == Page::Calendar { Page::Widgets } else if self.page == Page::Reset { Page::Help } else if matches!(self.page, Page::Buttons | Page::Displays | Page::Glass) { Page::Layout } else if self.page == Page::AppButtons { Page::Windows } else { Page::Main }, false),
-            CLEAR => self.query.clear(),
+            SEARCH_FIELD => {
+                self.search_focus = true;
+                self.search_all = false;
+            }
+            CLEAR => {
+                self.query.clear();
+                self.search_all = false;
+                self.search_focus = true;
+            }
             i if (THEME..THEME + 3).contains(&i) => {
                 style::set_style(style::ALL[(i - THEME) as usize]);
                 self.relook(cx);
@@ -2471,7 +2543,7 @@ impl Content for SettingsPanel {
     }
 
     fn nav(&self, from: Option<i32>, dir: Dir) -> Option<i32> {
-        let order: Vec<i32> = self.items.iter().filter(|it| it.id != 0).map(|it| it.id).collect();
+        let order: Vec<i32> = self.items.iter().filter(|it| it.id != 0 && it.id != SEARCH_FIELD).map(|it| it.id).collect();
         let n = order.len();
         let at = from.and_then(|f| order.iter().position(|&o| o == f));
         let i = match (at, dir) {
