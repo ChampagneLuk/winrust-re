@@ -186,21 +186,28 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
                 }
             });
         }
-        K::Search(q) => {
-            // `.bsq`; once something is typed the field shows its focus (`:focus-within`), the caret and the cross
-            let on = !q.is_empty();
-            c.fill(r, 11.0, Rgba::white(if on { 0.08 } else { 0.06 }));
-            if on {
+        K::Search { q, focus, all } => {
+            // `.bsq`; when focused or non-empty the field shows its accent ring and blinking caret; when non-empty also the cross
+            let has_text = !q.is_empty();
+            let active = *focus || has_text;
+            let hot = f.hover(it.id, 140, EASE);
+            c.fill(r, 11.0, Rgba::white(if active { 0.08 } else { 0.06 + 0.02 * hot }));
+            if active {
                 c.ring(r, 11.0, 1.5, d.accent.fade(0.65));
             } else {
-                c.ring(r, 11.0, 1.0, Rgba::white(0.06));
+                c.ring(r, 11.0, 1.0, Rgba::white(0.06 + 0.08 * hot));
             }
-            c.icon(SEARCH, (r.x + 11.0 + 7.5, r.cy()), 15.0, 2.0, DIM, 0.0);
+            c.icon(SEARCH, (r.x + 11.0 + 7.5, r.cy()), 15.0, 2.0, if active { SOFT } else { DIM }, 0.0);
             let tx = Rect::new(r.x + 34.0, r.y, r.w - 34.0 - 38.0, r.h);
-            if on {
+            if has_text {
                 let w = c.measure(q, BODY);
                 let shown = Rect::new(tx.x - (w - tx.w + 2.0).max(0.0), tx.y, w.max(tx.w), tx.h);
-                c.clipped(tx, |c| c.text(q, shown, BODY, INK, Align::Start));
+                c.clipped(tx, |c| {
+                    if *all {
+                        c.fill(Rect::new(shown.x, r.cy() - 9.0, w, 18.0), 2.0, d.accent.alpha(0.45));
+                    }
+                    c.text(q, shown, BODY, INK, Align::Start);
+                });
                 if (d.now / 530).is_multiple_of(2) {
                     c.fill(Rect::new(tx.x + w.min(tx.w - 2.0) + 1.0, r.cy() - 8.0, 1.0, 16.0), 0.0, INK);
                 }
@@ -209,6 +216,9 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
                 c.icon(CROSS, (x.cx(), x.cy()), 11.0, 2.6, SOFT, 0.0);
             } else {
                 c.text(t!("Поиск настроек", "Search settings", ja: "設定を検索", pt: "Pesquisar configurações", zh: "搜索设置"), tx, BODY, DIM, Align::Start);
+                if *focus && (d.now / 530).is_multiple_of(2) {
+                    c.fill(Rect::new(tx.x, r.cy() - 8.0, 1.0, 16.0), 0.0, INK);
+                }
             }
         }
         K::Tile { icon, label, sum, dots } => {

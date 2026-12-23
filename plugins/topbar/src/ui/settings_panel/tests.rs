@@ -128,7 +128,7 @@ fn the_main_page_answers_hits_and_keys() {
     p.size(&mut g);
     assert_eq!(p.hit(100.0, 150.0), Some(THEME)); // the first theme card
     assert_eq!(p.hit(100.0, 324.5), None); // the rule
-    assert_eq!(p.hit(100.0, 86.0), None); // the search field: typing goes to it, a click does nothing
+    assert_eq!(p.hit(100.0, 86.0), Some(SEARCH_FIELD)); // the search field focuses when clicked
     // the Appearance row: Light, Dark, Auto in a 262 px control that ends 6 px short of the panel's padding
     assert_eq!([120.0, 250.0, 374.0].map(|x| p.hit(x, 294.0)), [Some(APPEARANCE), Some(APPEARANCE + 1), Some(APPEARANCE + 2)]);
     assert_eq!(p.hit(112.0, 294.0), None);
@@ -262,8 +262,30 @@ fn the_search_finds_switches_by_page_and_they_switch_where_they_are_found() {
     // nothing found: the hub does not come back, a line says so
     let mut p = p.typed("no such setting");
     p.size(&mut g);
-    assert!(p.items.iter().all(|it| it.id == 0 || it.id == CLEAR));
+    assert!(p.items.iter().all(|it| it.id == 0 || it.id == CLEAR || it.id == SEARCH_FIELD));
     assert!(p.escape() && p.query.is_empty() && !p.escape()); // Esc empties the field, the next one closes the panel
+}
+
+#[test]
+fn the_search_field_focuses_on_click_and_supports_select_all_and_keywords() {
+    let mut g = gfx();
+    let mut p = panel(Page::Main, 0);
+    let mut cx = Cx::default();
+    p.size(&mut g);
+    assert_eq!(p.pulse(), 0);
+    p.click(SEARCH_FIELD, Button::Left, &mut cx);
+    assert!(p.search_focus && p.pulse() == 106);
+    t!("непрозрачность", "opacity", ja: "不透明度", pt: "opacidade", zh: "不透明度").chars().for_each(|ch| p.text(ch, &mut cx));
+    assert_eq!(ids(&p.found(&p.query)), [GO_COLORS]);
+    assert!(ids(&p.found(t!("внешний вид", "appearance", ja: "外観", pt: "aparência", zh: "外观"))).contains(&GO_TEMPLATES));
+    p.text('\u{1}', &mut cx); // Ctrl+A
+    assert!(p.search_all);
+    p.text('x', &mut cx);
+    assert_eq!(p.query, "x");
+    p.click(CLEAR, Button::Left, &mut cx);
+    assert!(p.query.is_empty() && p.search_focus && p.pulse() == 106);
+    p.click(THEME, Button::Left, &mut cx);
+    assert!(!p.search_focus && p.pulse() == 0);
 }
 
 #[test]
@@ -378,7 +400,7 @@ fn id_ranges() -> Vec<(&'static str, i32, usize)> {
         "GO_COLORS" GO_COLORS, 1; "GO_TEMPLATES" GO_TEMPLATES, 1; "GO_LANG" GO_LANG, 1; "GO_LAYOUT" GO_LAYOUT, 1; "TILE" TILE, 1;
         "GO_WIDGETS" GO_WIDGETS, 1; "GO_UPD" GO_UPD, 1; "GO_RESET" GO_RESET, 1; "GO_WINDOWS" GO_WINDOWS, 1; "GO_KEYS" GO_KEYS, 1;
         "GO_SYSTEM" GO_SYSTEM, 1; "GO_HELP" GO_HELP, 1; "CLEAR" CLEAR, 1; "GO_BUTTONS" GO_BUTTONS, 1; "GO_DISPLAYS" GO_DISPLAYS, 1;
-        "GO_APPBTN" GO_APPBTN, 1; "GO_SHOT" GO_SHOT, 1; "GO_GLASS" GO_GLASS, 1; "GO_CAL" GO_CAL, 1;
+        "GO_APPBTN" GO_APPBTN, 1; "GO_SHOT" GO_SHOT, 1; "GO_GLASS" GO_GLASS, 1; "GO_CAL" GO_CAL, 1; "SEARCH_FIELD" SEARCH_FIELD, 1;
         "GLASS_ON" GLASS_ON, 2; "GLASS_FLAG" GLASS_FLAG, 4; "GLASS_DENSITY" GLASS_DENSITY, style::GlassDensity::ALL.len();
         "GLASS_TINT" GLASS_TINT, style::GlassTint::ALL.len(); "DOCK_ICON" DOCK_ICON, style::DockIcon::ALL.len();
         "DOCK_SEARCH" DOCK_SEARCH, style::DockSearch::ALL.len(); "DOCK_FULL" DOCK_FULL, style::DockFull::ALL.len();

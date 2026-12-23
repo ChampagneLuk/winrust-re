@@ -154,6 +154,33 @@ pub fn start_with_args(exe: &str, args: &str) -> bool {
     start_line(&line, exe, &line_params(&line))
 }
 
+/// Formats `exe` and each pre-split argument with Win32 command-line quoting.
+#[must_use]
+pub fn format_command_line(exe: &str, args: &[String]) -> String {
+    std::iter::once(exe).chain(args.iter().map(String::as_str)).map(quoted_arg).collect::<Vec<_>>().join(" ")
+}
+
+/// Starts `exe` with pre-split arguments `args` using the desktop user's normal token (without explorer.exe).
+pub fn start_exe_args(exe: &str, args: &[String]) -> bool {
+    let line = format_command_line(exe, args);
+    start_line(&line, exe, &line_params(&line))
+}
+
+/// Opens a shortcut, document, or URI with the desktop user's normal token without invoking explorer.exe.
+pub fn open_shell_target(target: &str) -> bool {
+    let target = target.trim();
+    if target.is_empty() {
+        return false;
+    }
+    if elevated() {
+        if !target.contains('"') && session_starts(&shell_line(target, "")) {
+            return true;
+        }
+        return !crate::proc::uac_enabled() && shell_execute_noasync(target);
+    }
+    shell_execute_noasync(target)
+}
+
 /// [`as_session_user`] for the rest of the crate: a command line started with the session's normal token from an elevated caller
 /// (false when nothing was started, as when the caller is not elevated).
 pub fn start_as_session_user(cmdline: &str) -> bool {
@@ -339,7 +366,7 @@ pub fn new_instance(exe: &str, args: &str, shortcut: &str) -> bool {
     if !exe.is_empty() && start_line(&shortcut_line(exe, args), exe, args) {
         return true;
     }
-    !shortcut.is_empty() && Command::new(crate::proc::system_explorer()).arg(shortcut).spawn().is_ok()
+    !shortcut.is_empty() && open_shell_target(shortcut)
 }
 
 fn start_line(line: &str, exe: &str, params: &str) -> bool {
@@ -422,6 +449,25 @@ fn shell_execute(target: &str) -> bool {
     unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) as isize > 32 }
 }
 
+/// Synchronous `ShellExecuteExW("open", target)` (`SEE_MASK_NOASYNC`) so short-lived helpers finish hand-off before exiting.
+fn shell_execute_noasync(target: &str) -> bool {
+    use windows_sys::Win32::{
+        UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+        UI::WindowsAndMessaging::SW_SHOWNORMAL,
+    };
+    let (verb, file) = (crate::wide("open"), crate::wide(target));
+    // SAFETY: plain C struct with NUL-terminated strings that outlive the call.
+    unsafe {
+        let mut x: SHELLEXECUTEINFOW = std::mem::zeroed();
+        x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        x.fMask = SEE_MASK_NOASYNC;
+        x.lpVerb = verb.as_ptr();
+        x.lpFile = file.as_ptr();
+        x.nShow = SW_SHOWNORMAL;
+        ShellExecuteExW(&mut x) != 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{file_command_lines, is_program, line_params, quoted_arg, shortcut_line};
@@ -499,6 +545,11 @@ mod tests {
         // a quote or a backslash before one in the path is made safe
         assert_eq!(quoted_arg(r#"a"b"#), r#""a\"b""#);
         assert_eq!(quoted_arg(r"C:\dir\"), r#""C:\dir\\""#);
+        assert_eq!(
+            super::format_command_line(r"C:\Program Files\Browser\app.exe", &["--url".into(), "https://example.com/?a=1&b=2".into()]),
+            r#""C:\Program Files\Browser\app.exe" "--url" "https://example.com/?a=1&b=2""#
+        );
+        assert!(!super::open_shell_target("   "));
     }
 
 

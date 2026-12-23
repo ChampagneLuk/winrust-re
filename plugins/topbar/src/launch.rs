@@ -90,19 +90,29 @@ fn is_windows_settings(aumid: &str) -> bool {
     aumid.to_lowercase().starts_with("windows.immersivecontrolpanel_")
 }
 
+/// Command line for the `topbar --activate <id>` helper (quotes in `aumid` stripped so they cannot break quoting).
+fn activate_helper_line(exe: &std::path::Path, aumid: &str) -> String {
+    format!("\"{}\" --activate \"{}\"", exe.display(), aumid.replace('"', ""))
+}
+
 /// Starts a Store app by its app id. false = it did not start (the caller falls back to explorer).
 /// The activation manager starts the app with the CALLER's token. The bar runs elevated (the logon task), so a Store app opened from
 /// it (Terminal, Notepad) came up as administrator, and an elevated app cannot receive files dragged in from normal windows (UIPI).
-/// Elevated, the bar therefore has `topbar --activate <id>` do it with the desktop user's token, and never with its own admin one:
-/// when that helper cannot start, false lets the caller's fallback run (after upstream #910). Waits for the helper: a thread of its own.
+/// Elevated, the bar therefore has `topbar --activate <id>` do it with the desktop user's token (via rs-shell/rust-explorer or else
+/// sihost.exe's session token, as `edit_picture` does). When UAC is off (`EnableLUA = 0`) no non-elevated split token exists in the
+/// session, so if both helpers fail to start we activate directly instead of falling back to `explorer.exe shell:AppsFolder\...`
+/// ("Class not registered" without Explorer as shell). Waits for the helper: a thread of its own.
 unsafe fn activate_app(aumid: &str) -> bool {
     if winrust_common::proc::elevated() {
         let Ok(exe) = std::env::current_exe() else { return false };
         AllowSetForegroundWindow(ASFW_ANY); // the helper's app has to come to the front
-        return match winrust_common::proc::spawn_as_user(&exe, &["--activate".to_string(), aumid.to_string()]) {
-            Ok(helper) => !helper.wait_for(15_000) || helper.exit_code() == 0, // still working after 15 s: the app is slow, not failed
-            Err(_) => false,
-        };
+        let helper = winrust_common::proc::spawn_as_user(&exe, &["--activate".to_string(), aumid.to_string()])
+            .ok()
+            .or_else(|| winrust_common::launch::session_process(&activate_helper_line(&exe, aumid)));
+        if let Some(helper) = helper {
+            return !helper.wait_for(15_000) || helper.exit_code() == 0; // still working after 15 s: the app is slow, not failed
+        }
+        return !winrust_common::proc::uac_enabled() && activate_here(aumid);
     }
     activate_here(aumid)
 }
@@ -165,6 +175,56 @@ pub(crate) unsafe fn edit_here(path: &str) -> bool {
         })
 }
 
+/// Command line for the `topbar --open <target>` helper using standard Win32 argv quoting.
+fn open_helper_line(exe: &std::path::Path, target: &str) -> String {
+    winrust_common::launch::format_command_line(&exe.to_string_lossy(), &["--open".to_string(), target.to_string()])
+}
+
+/// `topbar --open <target>`: the target after the flag, None without one.
+pub(crate) fn open_request(args: &[String]) -> Option<&str> {
+    let i = args.iter().position(|a| a == "--open")?;
+    args.get(i + 1).map(String::as_str).filter(|t| !t.trim().is_empty())
+}
+
+/// Opens a shortcut (.lnk), document, or URI with this process's own token via ShellExecuteExW (without invoking explorer.exe).
+pub(crate) unsafe fn open_here(target: &str) -> bool {
+    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    let verb = wide("open");
+    let file = wide(target);
+    let mut x: SHELLEXECUTEINFOW = zeroed();
+    x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    x.fMask = SEE_MASK_NOASYNC;
+    (x.lpVerb, x.lpFile, x.nShow) = (verb.as_ptr(), file.as_ptr(), SW_SHOWNORMAL);
+    ShellExecuteExW(&mut x) != 0
+}
+
+/// Opens a shortcut, document, or URI off the bar's UI thread with the desktop user's normal token (no explorer.exe).
+fn open_as_user(target: String) {
+    std::thread::spawn(move || {
+        // SAFETY: lets the opened window come to the front; STA COM is initialized for this thread alone.
+        unsafe {
+            AllowSetForegroundWindow(ASFW_ANY);
+            if winrust_common::proc::elevated() {
+                if let Ok(exe) = std::env::current_exe() {
+                    let started = winrust_common::proc::spawn_as_user(&exe, &["--open".to_string(), target.clone()]).is_ok()
+                        || winrust_common::launch::start_as_session_user(&open_helper_line(&exe, &target));
+                    if started {
+                        return;
+                    }
+                }
+                if winrust_common::proc::uac_enabled() {
+                    return; // with UAC on and no non-elevated session token, never leak elevated rights via ShellExecute
+                }
+            }
+            let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).is_ok();
+            let _ = open_here(&target);
+            if com {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    });
+}
+
 /// Opens a file, shortcut, URI or program with the desktop user's normal token: the bar itself may run elevated (see the
 /// launcher), and everything started from it must not inherit that.
 pub(crate) unsafe fn open(path: &[u16]) {
@@ -180,13 +240,19 @@ pub(crate) unsafe fn open(path: &[u16]) {
     if p.to_lowercase().starts_with("ms-settings:") {
         return winrust_common::settings::open(&p); // needs Explorer as shell: it is started for the time Settings is open
     }
-    // rust-explorer replaces Explorer: its pin, a folder and an explorer.exe command line open in it, not in a second file manager
-    if let Some(exe) = file_manager::replacement()
-        && let Some(target) = file_manager::target(&p, &exe)
-    {
-        AllowSetForegroundWindow(ASFW_ANY); // its window comes to the front
-        if target.launch(&exe) {
-            return;
+    // rust-explorer replaces Explorer: its pin, a folder, This PC, Recycle Bin, and explorer.exe command lines open in it
+    if let Some(exe) = file_manager::replacement() {
+        if file_manager::is_recycle_bin(&p) {
+            AllowSetForegroundWindow(ASFW_ANY);
+            if file_manager::launch_bin(&exe) {
+                return;
+            }
+        }
+        if let Some(target) = file_manager::target(&p, &exe) {
+            AllowSetForegroundWindow(ASFW_ANY); // its window comes to the front
+            if target.launch(&exe) {
+                return;
+            }
         }
     }
     // Store (MSIX) apps: by app id through the activation manager. A path into the protected package folder ("no app
@@ -204,7 +270,7 @@ pub(crate) unsafe fn open(path: &[u16]) {
             // SAFETY: COM is initialised for this thread alone and released before it ends.
             unsafe {
                 let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok();
-                if !activate_app(&id) {
+                if !activate_app(&id) && winrust_common::settings::explorer_shell() {
                     let _ = Command::new(winrust_common::proc::system_explorer()).arg(&p).spawn();
                 }
                 if com {
@@ -220,25 +286,18 @@ pub(crate) unsafe fn open(path: &[u16]) {
         winrust_common::launch::program(&p);
         return;
     }
-    // Everything else through explorer.exe: it hands paths, shortcuts, shell addresses and URIs to the shell with the
-    // desktop user's normal token. ShellExecuteW from here would inherit this bar's admin rights, and an elevated app
-    // cannot receive files dragged in from normal windows (UIPI), and PrtSc / Win+Shift+S (ms-screenclip:) do not work
-    // when started elevated. With an argument and no explorer shell running, explorer.exe hands the target to its COM
-    // host and does not become a shell or raise a taskbar.
-    //
-    // A web link goes to the default browser itself, with the user's token: by the command registered for the link's own
-    // scheme, with its flags, as the shell would run it. When there is no such command (a Store browser, which is started
-    // by its class and not by a command line) or it does not start, through explorer.exe like the rest.
+    // A web or Steam link goes directly to the registered handler with the user's normal token (falling back to the session
+    // token when UAC is off so it never spawns explorer.exe).
     if let Some(scheme) = web_scheme(&p)
         && let Some((exe, args)) = handler_start(handler_command(scheme).as_deref(), &p)
-        && winrust_common::proc::spawn_as_user(std::path::Path::new(&exe), &args).is_ok()
+        && (winrust_common::proc::spawn_as_user(std::path::Path::new(&exe), &args).is_ok()
+            || winrust_common::launch::start_exe_args(&exe, &args))
     {
         return;
     }
-    use std::os::windows::process::CommandExt;
-    if Command::new(winrust_common::proc::system_explorer()).raw_arg(explorer_arg(&p)).spawn().is_err() {
-        ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&p).as_ptr(), null(), null(), SW_SHOWNORMAL);
-    }
+    // Everything else (shortcuts, documents, other URIs) goes through `topbar --open` with the desktop user's normal token
+    // instead of `explorer.exe <target>`, avoiding both privilege leak and resident DCOM `explorer.exe /factory,... -Embedding` hosts.
+    open_as_user(p);
 }
 
 /// The scheme of an address that is started by the command registered for its scheme: the web (`http`, `https`: the default
@@ -345,6 +404,7 @@ fn handler_start(command: Option<&str>, url: &str) -> Option<(String, Vec<String
 /// what the standard quoting gives for an argument without spaces) lost everything from the `=` on and opened Documents, and
 /// so did a folder with a comma in its name. In quotes it is one target, whatever is in it. A quote cannot be in a path or in
 /// an address that is written out properly (`%22`): one that is there is dropped, so nothing can end the quoting early.
+#[allow(dead_code)]
 fn explorer_arg(target: &str) -> String {
     format!("\"{}\"", target.replace('"', ""))
 }
@@ -511,13 +571,39 @@ pub(crate) unsafe fn start_menu() {
 mod tests {
     #[test]
     fn the_activation_helper_gets_the_app_id_after_its_flag() {
-        use super::activate_request;
+        use super::{activate_helper_line, activate_request};
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(activate_request(&args(&["topbar.exe", "--activate", "Pkg_8wekyb3d8bbwe!App"])), Some("Pkg_8wekyb3d8bbwe!App"));
         assert_eq!(activate_request(&args(&["topbar.exe", "--activate"])), None);
         assert_eq!(activate_request(&args(&["topbar.exe", "--activate", " "])), None);
         assert_eq!(activate_request(&args(&["topbar.exe"])), None);
         assert_eq!(activate_request(&args(&["topbar.exe", "--render", "a.png"])), None);
+        assert_eq!(
+            activate_helper_line(std::path::Path::new(r"C:\Program Files\topbar\topbar.exe"), r#"Microsoft.WindowsStore_8wekyb3d8bbwe!App"#),
+            r#""C:\Program Files\topbar\topbar.exe" --activate "Microsoft.WindowsStore_8wekyb3d8bbwe!App""#
+        );
+        assert_eq!(
+            activate_helper_line(std::path::Path::new(r"C:\topbar.exe"), r#"bad"id"#),
+            r#""C:\topbar.exe" --activate "badid""#
+        );
+    }
+
+    #[test]
+    fn the_open_helper_parses_and_quotes_targets_safely() {
+        use super::{open_helper_line, open_request};
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(open_request(&args(&["topbar.exe", "--open", r"C:\Users\Me\App.lnk"])), Some(r"C:\Users\Me\App.lnk"));
+        assert_eq!(open_request(&args(&["topbar.exe", "--open"])), None);
+        assert_eq!(open_request(&args(&["topbar.exe", "--open", "  "])), None);
+        assert_eq!(open_request(&args(&["topbar.exe"])), None);
+        assert_eq!(
+            open_helper_line(std::path::Path::new(r"C:\Program Files\topbar\topbar.exe"), r"C:\Users\Me\My App.lnk"),
+            r#""C:\Program Files\topbar\topbar.exe" "--open" "C:\Users\Me\My App.lnk""#
+        );
+        assert_eq!(
+            open_helper_line(std::path::Path::new(r"C:\topbar.exe"), r"C:\Dir\"),
+            r#""C:\topbar.exe" "--open" "C:\Dir\\""#
+        );
     }
 
     #[test]

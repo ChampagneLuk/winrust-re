@@ -314,7 +314,7 @@ pub fn open(content: Box<dyn Content>, anchor: Anchor) {
         // SAFETY: waits for the compositor to take the old panel off the screen, so the grab below does not see it.
         unsafe { DwmFlush() };
     }
-    with(|h| {
+    let focus_target = with(|h| {
         let t = now();
         let Host { gfx, grab, .. } = h;
         let mut grabber = |x, y, w, ht| if grab.grab(x, y, w, ht) { Some(grab.pixels().to_vec()) } else { None };
@@ -341,12 +341,15 @@ pub fn open(content: Box<dyn Content>, anchor: Anchor) {
             SetWindowPos(h.panel, HWND_TOPMOST, 0, 0, 0, 0, flags | SWP_SHOWWINDOW);
         }
         h.stack();
-        if act && !NO_FOCUS.load(Relaxed) {
-            winrust_common::fg::force(h.panel); // WM_ACTIVATE tells us when the user clicks elsewhere, and Esc needs the focus
-        }
         h.live();
         (h.notify)();
-    });
+        (act && !NO_FOCUS.load(Relaxed)).then_some(h.panel)
+    })
+    .flatten();
+    // Outside `with(|h| ...)`: `fg::force` synchronously sends `WM_ACTIVATE` / `WM_FORCE` to `proc`, which borrows `HOST`.
+    if let Some(panel) = focus_target {
+        winrust_common::fg::force(panel); // WM_ACTIVATE tells us when the user clicks elsewhere, and typing/Esc need the focus
+    }
     watch_stray(hwnd());
 }
 
@@ -595,6 +598,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         // SAFETY: a plain query.
         WM_MOUSELEAVE => hovered(|p| p.leave(unsafe { GetCapture() } == hwnd)),
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+            let wants_focus = with(|h| h.popup.as_ref().is_some_and(|p| p.activates() && !p.is_closing())).unwrap_or(false);
+            if wants_focus && !NO_FOCUS.load(Relaxed) {
+                // SAFETY: plain queries of foreground/focus window handles.
+                let needs = unsafe {
+                    GetForegroundWindow() != hwnd
+                        || windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() != hwnd
+                };
+                if needs {
+                    winrust_common::fg::force(hwnd);
+                }
+            }
             let (x, y) = xy(lp);
             let b = match msg {
                 WM_LBUTTONDOWN => Button::Left,

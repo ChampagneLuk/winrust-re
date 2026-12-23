@@ -183,15 +183,25 @@ pub(crate) fn rx_install() -> Result<(), String> {
             run("reg", &["add", &c, "/ve", "/t", "REG_SZ", "/d", &format!("\"{}\" \"%1\"", fm.display()), "/f"])?;
             run("reg", &["add", &c, "/v", "DelegateExecute", "/t", "REG_SZ", "/d", "", "/f"])?;
         }
-        // A logon task starts the overlay right at sign-in; Explorer runs the Run key only after its own startup delay (~20 s of
-        // plain Windows on screen). Limited run level: the shell side must never run elevated. Fallback: the Run key.
-        let task_ok = user_task("rs-overlay", &sh, "--overlay", false, crate::task::When::Logon).is_ok();
-        if task_ok {
+        // When the user already replaced Winlogon\Shell with rs-shell.exe, do not create or re-enable the \rs-overlay logon task
+        // (which would launch a second rs-shell --overlay alongside the real shell at the next sign-in).
+        let direct_shell = winlogon_is_rs_shell();
+        let task_ok = if direct_shell {
+            let _ = crate::task::delete("rs-overlay");
             let _ = run("reg", &["delete", RUN_KEY, "/v", "rs-overlay", "/f"]);
+            false
         } else {
-            WARN.lock().unwrap().push(t!("задача rs-overlay не создана: запуск через Run, с задержкой Windows", "rs-overlay task was not created: it starts via Run, with a Windows startup delay", ja: "rs-overlay タスクを作成できませんでした: Windows の起動遅延付きで Run 経由で起動します", pt: "a tarefa rs-overlay não foi criada: ela inicia pelo Run, com o atraso de inicialização do Windows", zh: "rs-overlay 计划任务未创建：它将通过 Run 启动，会有 Windows 启动延迟").into());
-            run("reg", &["add", RUN_KEY, "/v", "rs-overlay", "/t", "REG_SZ", "/d", &format!("\"{}\" --overlay", sh.display()), "/f"])?;
-        }
+            // A logon task starts the overlay right at sign-in; Explorer runs the Run key only after its own startup delay (~20 s of
+            // plain Windows on screen). Limited run level: the shell side must never run elevated. Fallback: the Run key.
+            let ok = user_task("rs-overlay", &sh, "--overlay", false, crate::task::When::Logon).is_ok();
+            if ok {
+                let _ = run("reg", &["delete", RUN_KEY, "/v", "rs-overlay", "/f"]);
+            } else {
+                WARN.lock().unwrap().push(t!("задача rs-overlay не создана: запуск через Run, с задержкой Windows", "rs-overlay task was not created: it starts via Run, with a Windows startup delay", ja: "rs-overlay タスクを作成できませんでした: Windows の起動遅延付きで Run 経由で起動します", pt: "a tarefa rs-overlay não foi criada: ela inicia pelo Run, com o atraso de inicialização do Windows", zh: "rs-overlay 计划任务未创建：它将通过 Run 启动，会有 Windows 启动延迟").into());
+                run("reg", &["add", RUN_KEY, "/v", "rs-overlay", "/t", "REG_SZ", "/d", &format!("\"{}\" --overlay", sh.display()), "/f"])?;
+            }
+            ok
+        };
         // on by default, but an update keeps the user's choice (after upstream #387)
         if fresh || reg_dword(RX_SWITCH, "ReplaceExplorer").is_none() {
             run("reg", &["add", RX_SWITCH, "/v", "ReplaceExplorer", "/t", "REG_DWORD", "/d", "1", "/f"])?;
@@ -202,27 +212,54 @@ pub(crate) fn rx_install() -> Result<(), String> {
         }
         // the bar's Start panel and the search list Start Menu shortcuts only: without one rust-explorer has no entry (and no icon) there
         soft(t!("ярлык «Rust Explorer» в меню Пуск не создан", "Start menu shortcut 'Rust Explorer' was not created", ja: "スタート メニューのショートカット「Rust Explorer」を作成できませんでした", pt: "O atalho 'Rust Explorer' do menu Iniciar não foi criado", zh: "开始菜单快捷方式「Rust Explorer」未创建"), shortcut(&start_lnk("Rust Explorer"), &fm, ""));
-        // Start it now, with the user's normal token. The logon task does exactly that (the user's limited token, --overlay);
-        // `explorer.exe <shortcut>` is only the fallback: with Explorer not the shell it shows "File system error
-        // (-2147219195)" instead of opening the shortcut.
-        let lnk = rx_lnk();
-        let _ = fs::create_dir_all(lnk.parent().unwrap());
-        soft(t!("overlay не запущен сейчас: он стартует при следующем входе", "overlay is not running now: it starts at the next logon", ja: "オーバーレイは現在動作していません: 次回のログオン時に起動します", pt: "o overlay não está em execução agora: ele inicia no próximo logon", zh: "rs-overlay 当前未运行：它会在下次登录时启动"), shortcut(&lnk, &sh, "--overlay"));
-        if !(task_ok && crate::task::run("rs-overlay").is_ok()) {
-            let _ = Command::new(winrust_common::proc::system_explorer()).arg(&lnk).spawn();
+        if direct_shell {
+            // Respawn the desktop surface without starting a duplicate --overlay shell.
+            let _ = winrust_common::proc::spawn_as_user(&fm, &["--desktop".to_string()])
+                .ok()
+                .or_else(|| winrust_common::launch::session_process(&format!("\"{}\" --desktop", fm.display())));
+        } else {
+            // Start it now, with the user's normal token. The logon task does exactly that (the user's limited token, --overlay);
+            // `explorer.exe <shortcut>` is only the fallback: with Explorer not the shell it shows "File system error
+            // (-2147219195)" instead of opening the shortcut.
+            let lnk = rx_lnk();
+            let _ = fs::create_dir_all(lnk.parent().unwrap());
+            soft(t!("overlay не запущен сейчас: он стартует при следующем входе", "overlay is not running now: it starts at the next logon", ja: "オーバーレイは現在動作していません: 次回のログオン時に起動します", pt: "o overlay não está em execução agora: ele inicia no próximo logon", zh: "rs-overlay 当前未运行：它会在下次登录时启动"), shortcut(&lnk, &sh, "--overlay"));
+            if !(task_ok && crate::task::run("rs-overlay").is_ok()) {
+                let _ = Command::new(winrust_common::proc::system_explorer()).arg(&lnk).spawn();
+            }
         }
         Ok(())
     });
     // An update that failed after the overlay was stopped (the antivirus took the new rs-shell.exe, a registry write was denied):
     // the installed one is started again instead of leaving the session without its desktop until the next sign-in.
-    if r.is_err() && stopped && !fresh && rx_dir().join("rs-shell.exe").is_file() && crate::task::run("rs-overlay").is_err() {
-        let _ = Command::new(winrust_common::proc::system_explorer()).arg(rx_lnk()).spawn();
+    if r.is_err() && stopped && !fresh && rx_dir().join("rs-shell.exe").is_file() {
+        if winlogon_is_rs_shell() {
+            let fm = rx_dir().join("rust-explorer.exe");
+            if fm.is_file() {
+                let _ = winrust_common::proc::spawn_as_user(&fm, &["--desktop".to_string()])
+                    .ok()
+                    .or_else(|| winrust_common::launch::session_process(&format!("\"{}\" --desktop", fm.display())));
+            }
+        } else if crate::task::run("rs-overlay").is_err() {
+            let _ = Command::new(winrust_common::proc::system_explorer()).arg(rx_lnk()).spawn();
+        }
     }
     r
 }
 
 fn is_our_folder_handler(query: Result<String, String>) -> bool {
     query.is_ok_and(|c| c.to_lowercase().contains("rust-explorer"))
+}
+
+fn is_rs_shell_value(shell: Option<&str>) -> bool {
+    shell.is_some_and(|s| s.trim().trim_matches('"').to_ascii_lowercase().ends_with("rs-shell.exe"))
+}
+
+fn winlogon_is_rs_shell() -> bool {
+    const WL: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+    let shell = winrust_common::reg::get_text(&format!(r"HKCU\{WL}"), "Shell")
+        .or_else(|| winrust_common::reg::get_text(&format!(r"HKLM\{WL}"), "Shell"));
+    is_rs_shell_value(shell.as_deref())
 }
 
 pub(crate) fn rx_uninstall() -> Result<(), String> {
@@ -281,5 +318,14 @@ mod folder_tests {
         assert!(!is_our_folder_handler(Ok("C:\\OtherManager\\open.exe".into())));
         assert!(!is_our_folder_handler(Err("query failed".into())));
         assert!(is_our_folder_handler(Ok("C:\\rust-explorer\\rust-explorer.exe".into())));
+    }
+
+    #[test]
+    fn detects_rs_shell_in_winlogon_shell() {
+        use super::is_rs_shell_value;
+        assert!(is_rs_shell_value(Some(r"C:\PROGRA~1\rust-explorer\rs-shell.exe")));
+        assert!(is_rs_shell_value(Some(r#""C:\Program Files\rust-explorer\rs-shell.exe""#)));
+        assert!(!is_rs_shell_value(Some("explorer.exe")));
+        assert!(!is_rs_shell_value(None));
     }
 }

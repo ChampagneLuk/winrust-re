@@ -51,8 +51,39 @@ pub(crate) unsafe fn is_alias(link: Option<&[u16]>, exe: &str, args: &str, id: &
             || (windows_explorer(exe) && link.is_none_or(|lnk| link_path(lnk).is_some_and(|p| windows_explorer(&p)))))
 }
 
-/// What opening `path` (a shortcut, a folder, `/select,file`) asks of a file manager, None when it is not for one.
+/// Whether `path` names the Windows "This PC" namespace (`shell:MyComputerFolder` or its CLSID).
+fn is_this_pc(path: &str) -> bool {
+    let p = path.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    matches!(
+        p.as_str(),
+        "shell:mycomputerfolder" | "::{20d04fe0-3aea-1069-a2d8-08002b30309d}" | "shell:::{20d04fe0-3aea-1069-a2d8-08002b30309d}"
+    )
+}
+
+/// Whether `path` names the Windows Recycle Bin namespace (`shell:RecycleBinFolder` or its CLSID).
+pub(crate) fn is_recycle_bin(path: &str) -> bool {
+    let p = path.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    matches!(
+        p.as_str(),
+        "shell:recyclebinfolder"
+            | "::{645ff040-5081-101b-9f08-00aa002f954e}"
+            | "shell:::{645ff040-5081-101b-9f08-00aa002f954e}"
+            | "::{645ff040-5081-101b-9f08-00aa002e3085}"
+    )
+}
+
+/// Starts `rust-explorer.exe --bin` with the desktop user's normal token (no explorer.exe).
+pub(crate) fn launch_bin(exe: &std::path::Path) -> bool {
+    let args = ["--bin".to_string()];
+    winrust_common::proc::spawn_as_user(exe, &args).is_ok()
+        || winrust_common::launch::start_exe_args(&exe.to_string_lossy(), &args)
+}
+
+/// What opening `path` (a shortcut, a folder, `/select,file`, or This PC) asks of a file manager, None when it is not for one.
 pub(crate) unsafe fn target(path: &str, installed: &std::path::Path) -> Option<Target> {
+    if is_this_pc(path) {
+        return Some(Target::Default);
+    }
     if path.to_lowercase().ends_with(".lnk") {
         let lnk = wide(path);
         let direct = link_path(&lnk)?;
@@ -79,4 +110,20 @@ pub(crate) unsafe fn window(w: HWND, exe: &str) -> bool {
     let mut class = [0; 32];
     let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
     String::from_utf16_lossy(&class[..n]) == "RustExplorer"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_recycle_bin, is_this_pc};
+
+    #[test]
+    fn recognizes_this_pc_and_recycle_bin_shell_addresses() {
+        assert!(is_this_pc("shell:MyComputerFolder"));
+        assert!(is_this_pc("shell:mycomputerfolder\\"));
+        assert!(is_this_pc("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"));
+        assert!(!is_this_pc("shell:ControlPanelFolder"));
+        assert!(is_recycle_bin("shell:RecycleBinFolder"));
+        assert!(is_recycle_bin("::{645FF040-5081-101B-9F08-00AA002F954E}"));
+        assert!(!is_recycle_bin("shell:Downloads"));
+    }
 }
