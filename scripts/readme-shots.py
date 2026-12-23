@@ -15,6 +15,7 @@ Needs Pillow with WebP (pip install pillow); run it with the normal python (not 
 Never pass `real` to the Start launcher or render `search`: those show this machine's own apps, files and account.
 """
 import argparse
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -38,8 +39,8 @@ RENDERS = [
     ("quick-drag", "topbar.exe", ["quick", "floating", "drag=5,1,0.55"], "--render-panel"),
     # the gear's panel over the floating bar: the three shapes, the accent, light or dark, the bar's place and tiling
     ("bar-settings", "topbar.exe", ["settings:main", "floating"], "--render-panel"),
-    # the screenshot picker over its made-up desktop
-    ("shot", "topbar.exe", ["shot"], "--render-panel"),
+    # the screenshot picker over its made-up desktop, the region marked up
+    ("shot", "topbar.exe", ["shot-marks"], "--render-panel"),
     # whole screens on one of the demo's wallpapers ({wall}: dark and light): the Win+V card, the calendar with made-up events next
     # to the clock, the screenshot settings, and the glass dock under its own settings page (`whole` comes before `dock`)
     ("clipboard", "topbar.exe", ["clipboard", "state=three", "floating", "whole", "wall={wall}", "width=960", "height=600", "apps=5"], "--render-panel"),
@@ -51,6 +52,10 @@ RENDERS = [
     ("explorer-images", "rust-explorer.exe", ["state=images"], "--render"),
     # search results with the chips that pick the folder, its drive or the whole PC
     ("explorer-search", "rust-explorer.exe", ["state=search"], "--render"),
+    # a copy under way: its panel with the speed, the time left, Pause and Cancel
+    ("explorer-copy", "rust-explorer.exe", ["state=copy-details"], "--render"),
+    ("settings-live", "rust-settings.exe", ["state=live-plays"], "--render"),
+    ("settings-keys", "rust-settings.exe", ["state=keys-rows"], "--render"),
     ("settings-security", "rust-settings.exe", ["state=security"], "--render"),
     ("settings-bt-pair", "rust-settings.exe", ["state=bt-pair-compare"], "--render"),
     ("tm-processes", "rtaskmgr-win32.exe", ["state=processes"], "--render"),
@@ -72,6 +77,9 @@ WINDOWS = {
     "explorer": "explorer-images",
     "settings": "settings-bt-pair",
     "explorer-search": "explorer-search",
+    "explorer-copy": "explorer-copy",
+    "wallpapers": "settings-live",
+    "shortcuts": "settings-keys",
     "security": "settings-security",
     "taskmgr": "tm-processes",
     "taskmgr-speed": "tm-speed",
@@ -89,11 +97,15 @@ SCREENS = ("clipboard", "calendar", "shot-settings", "glass")
 
 
 def render_all(bin_dir: Path, shots: Path):
+    # settings folders of their own: no picture shows, or writes to, what this PC's user has set
+    own = shots / "settings"
+    own.mkdir(exist_ok=True)
+    env = {**os.environ, **{k: str(own) for k in ("ProgramData", "APPDATA", "LOCALAPPDATA")}}
     for name, exe, args, flag in RENDERS:
         for sfx, extra in (("", []), ("-light", ["light"])):
             out = shots / f"{name}{sfx}.png"
             at = [x.replace("{wall}", "sea" if sfx else "main") for x in args]
-            subprocess.run([str(bin_dir / exe), flag, str(out), *at, f"scale={SCALE}", *extra], check=True)
+            subprocess.run([str(bin_dir / exe), flag, str(out), *at, f"scale={SCALE}", *extra], check=True, env=env)
             if not out.is_file():
                 raise SystemExit(f"{exe} drew nothing for {name}{sfx}")
 

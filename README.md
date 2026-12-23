@@ -59,13 +59,13 @@ Press Win and Start fills the screen: your desktops along the top, a search for 
 
 ### A bar your way
 
-Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out. An optional Dynamic Island shows what is playing, the clock and your next reminder, and beside a maximized window it folds to a thin line. Apps that do not fit get smaller icons, then go under "+N"; drop files on an app's button to open them in it.
+Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out. An optional Dynamic Island shows what is playing, the clock and your next reminder, and beside a maximized window it folds to a thin line. Apps that do not fit get smaller icons, then go under "+N"; drop files on an app's button to open them in it. Windows snapped beside each other come back together from an app's preview, and you choose what is in the bar's right-click menu.
 
 [Source →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="The bar's settings panel open above the floating bar: the Classic, Floating and Dock shapes, five accent colours, Light, Dark or Auto, and tiles for colours, templates, bar layout, widgets and tray, windows, shortcuts, integration and language"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="The bar's settings panel open above the floating bar: the Classic, Floating and Dock shapes, five accent colours, Light, Dark or Auto, and tiles for colours, templates, bar layout, displays, app buttons, widgets and tray, windows, shortcuts, integration and language"></picture>
 </td>
 </tr>
 <tr>
@@ -87,7 +87,7 @@ Switch it on and the desktop shows through the bar, blurred: three densities, fo
 
 ### Quick settings
 
-Wi-Fi, Bluetooth, night light, sound, what is playing and the battery are one click away on the bar. Drag a tile to where you want it; the panel remembers the order. There is a VPN tile where there is a VPN, night light strengths and the volume mixer.
+Wi-Fi, Bluetooth, night light, sound, what is playing and the battery are one click away on the bar. Drag a tile to where you want it; the panel remembers the order. Bluetooth has a page of its own with each device's charge, and a VPN, the night light's strength and the volume mixer are there too.
 
 [Source →](plugins/topbar/src/ui/quick_popup.rs)
 
@@ -169,6 +169,20 @@ Search runs in the background, takes * and ?, and looks in this folder, its driv
 <tr>
 <td width="50%" valign="middle">
 
+### Copies you can pause
+
+A copy shows its file, speed, time left and queue, with Pause and Cancel. What failed stays listed with the reason, and Retry copies only what did not arrive.
+
+[Source →](plugins/rust-explorer/src/fm/jobview.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-copy-light.webp"><img src="docs/screenshots/explorer-copy.webp" width="100%" alt="The file manager copying a folder: a panel at the bottom with the current file, 315 of 684 files, the speed, the time left and Pause and Cancel buttons"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Settings
 
 Change resolution, scale, brightness and HDR, switch sound devices and set each app's loudness, join Wi-Fi and pair Bluetooth, comparing the code before anything connects. A change of resolution or scale goes back after 15 seconds unless you keep it.
@@ -178,6 +192,34 @@ Change resolution, scale, brightness and HDR, switch sound devices and set each 
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="The Bluetooth page of Settings asking whether a phone shows the same six-digit code before pairing, with Cancel and Codes match buttons"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Your own keys
+
+Change, switch off or put back the shortcuts of WinRust on one page. A combination that Windows needs or another action has is refused, with the reason.
+
+[Source →](common/src/keys.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shortcuts-light.webp"><img src="docs/screenshots/shortcuts.webp" width="100%" alt="The Shortcuts page of Settings: a list of actions, each with its key combination and a Change button"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Live wallpapers
+
+A video of your own behind the desktop icons, another one on each display. It stands still under a full-screen window, on a locked screen and in battery saver. With Wallpaper Engine installed, its wallpapers can be picked here too.
+
+[Source →](plugins/rs-wallpaper)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/wallpapers-light.webp"><img src="docs/screenshots/wallpapers.webp" width="100%" alt="The Personalization page of Settings: a live wallpaper called Northern lights over the bay plays on display 1, with its size, volume and speed"></picture>
 </td>
 </tr>
 <tr>
@@ -241,13 +283,13 @@ Notepad, Calculator, Event Viewer, Device Manager, Registry Editor and Disk Mana
 
 ### Screenshots and recording
 
-Press Win+Shift+S to snip a region, a window or the whole screen, or Win+Shift+R to record it as MP4, your microphone included if you like. The picker never shows up in the recording.
+Press Win+Shift+S to snip a region, a window or the whole screen, or Win+Shift+R to record it as MP4, your microphone included if you like. The picker never shows up in the recording. Mark a region up with a pen, boxes, arrows and blur before you take it, pin it on top of the windows, or copy the text in it.
 
 [Source →](plugins/topbar/src/snip.rs)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="The screenshot picker over a dimmed desktop: a selected region with its size, the Region, Window and Full screen choices at the top, and Copy and Done next to the selection"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="The screenshot picker over a dimmed desktop: a selected region with its size, marked up with a red box, a yellow arrow, a blue line and a blurred spot, the Region, Window and Full screen choices at the top, and Copy and Done next to the selection"></picture>
 </td>
 </tr>
 <tr>
@@ -352,7 +394,7 @@ Switch on the programs you want, with a live preview of each, in one of five lan
 - **On the bar**: marks under running apps, a colour per app; badges programs put on their icons, Discord's unread count and a dot when an app asks for attention; the network's speed and, if you switch it on, the GPU beside the load, each with a card of details.
 - **Emoji and symbols**: Win+. or Win+; opens a picker with skin tones, symbols, search and recent picks, and inserts into the window you were typing in, with no Explorer needed.
 - **Windows at hand**: Task view with every window as a live picture, Alt+Tab, jump lists and previews on the bar's buttons, Win+X, Win+1..9, and without Explorer Win+arrows, Win+M and Win+Home. Dragging a window to a screen edge or corner shows where it will land.
-- **Keys of our own**: Ctrl+Alt+T opens the Terminal (so does "Open in Terminal" in the file manager), Ctrl+Alt+W tiles the open windows, ` in the file manager opens a terminal in that folder, and without Explorer three fingers on a touchpad open search, show the desktop or switch windows.
+- **Keys of our own**: Win+T or Ctrl+Alt+T opens the Terminal (so does "Open in Terminal" in the file manager), Ctrl+Alt+W tiles the open windows, ` in the file manager opens a terminal in that folder, and without Explorer three fingers on a touchpad open search, show the desktop or switch windows.
 - **Your look**: Light, Dark or Auto, five accents or any colour, the bar's opacity and size, auto-hide, templates that save a whole look, animations full, reduced or off, five languages switched live, and icons of our own for every program and for Windows' tools on the bar.
 - **Signed updates**: a scheduled task checks this repository's releases, verifies an ed25519-signed manifest and every file's SHA-256, and never installs an older build.
 - **A shell without Explorer**: rs-shell keeps the session (desktop, autostart, sign-in) and reshell keeps Win+D, Win+E and Win+I working and, if the bar ever crashes, brings the taskbar back and starts the bar again.
@@ -380,7 +422,7 @@ If UAC asks for another administrator's password, your own settings still go to 
 | rtaskmgr | `taskmgr.exe` is redirected to it (the system file is untouched); installs rs-du; the Speed page's switches are opt-in and undone on uninstall |
 | topbar | Hides the stock taskbar; installs reshell, rs-du and an optional PowerShell profile block (`zoxide`, `rg`, `eza`, `bat`, idle if missing) |
 | rust-explorer | Folders open in it; Explorer stops being the shell (and comes back if the bar fails); on fresh installs adjusts InventorySvc, DoSvc and the svchost split threshold when their values can be backed up. Requires topbar |
-| Settings, Terminal, Disk, Photo viewer, Video player | Nothing but their files and a Start shortcut, and for the viewer and the player an "Open with" entry |
+| Settings, Terminal, Disk, Photo viewer, Video player | Nothing but their files and a Start shortcut, and for the viewer and the player an "Open with" entry; while a live wallpaper is chosen, its player starts at sign-in |
 | Windows tools: Notepad, Calculator, Registry Editor, Event Viewer, Device Manager, Disk Management (optional) | Each in a folder of its own with a Start shortcut. `notepad.exe`, `calc.exe`, `regedit.exe` and `eventvwr.exe` are redirected to them (the system files are untouched), and Event Viewer, Device Manager and Disk Management also open from their `.msc` files: while one of them is installed, a small rs-mmc stands in for `mmc.exe` and hands every other console to the real one. A redirect is written only after the new exe has started once, and uninstalling puts the earlier value back |
 | debloat (command line) | Services and policies; old values saved and restored on uninstall |
 | purge (command line) | **Irreversible.** Removes the bundled apps for all users and from the image; `purge.exe` alone only lists |
@@ -436,8 +478,8 @@ One machine (Windows 11, Ryzen laptop, NTFS SSD); orders of magnitude, not lab r
 | Copy 5,000 small files, ~160 MB (own copier vs IFileOperation) | 16.3 s | 2.3 s | **7× faster** |
 | Pack the same files into a ZIP (vs `Compress-Archive`) | 48.4 s | 0.75 s | **64× faster** |
 | Copy one 1 GB file | 0.58 s | 0.60 s | the same |
-| File manager exe | 3,280 KB (explorer.exe) | 2,440 KB | 26% smaller |
-| Task Manager exe | 5,791 KB (Taskmgr.exe) | 1,985 KB | 66% smaller |
+| File manager exe | 3,280 KB (explorer.exe) | 2,512 KB | 23% smaller |
+| Task Manager exe | 5,791 KB (Taskmgr.exe) | 2,020 KB | 65% smaller |
 
 The search reads a ready-made MFT index (about 50 MB of memory) while `dir` walks the disk. The copier and ZIP figures come from `cargo test -p rust-explorer --release bench -- --ignored`.
 
@@ -449,7 +491,7 @@ The search reads a ready-made MFT index (about 50 MB of memory) while `dir` walk
 src/          the installer (plugin-launcher.exe, shipped as WinRust.exe): PLUGINS table, install/, update/, ui/
 common/       winrust-common: languages (t!/tf!), styles and palettes, registry, processes, MFT reader
 ui/           winrust-ui: window host, Direct2D/DirectComposition renderer, widgets, --render/--selftest/--bench
-plugins/      one crate per program: topbar, rust-explorer, rs-shell, rust-settings, rtaskmgr-win32, winrust-disk, photoview,
+plugins/      one crate per program: topbar, rust-explorer, rs-shell, rust-settings, rs-wallpaper, rtaskmgr-win32, winrust-disk, photoview,
               videoview, rust-term, rust-search (own workspace), rs-du, debloat, purge,
               rs-notepad, rs-calc, rs-events, rs-devices, rs-regedit, rs-diskmgmt, rs-mmc (the Windows tools)
 ReShell/      reshell: desktop hotkeys and the bar's watchdog

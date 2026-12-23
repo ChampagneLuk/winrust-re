@@ -59,13 +59,13 @@
 
 ### 随心的任务栏
 
-选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。可选的灵动岛会显示正在播放的内容、时钟和下一个提醒，在最大化窗口旁则收成一条细线。放不下的应用图标会变小，再放不下就收进“+N”；把文件拖到应用按钮上即可用它打开。
+选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。可选的灵动岛会显示正在播放的内容、时钟和下一个提醒，在最大化窗口旁则收成一条细线。放不下的应用图标会变小，再放不下就收进“+N”；把文件拖到应用按钮上即可用它打开。并排贴靠的窗口可以从应用预览里一起恢复，任务栏右键菜单里有什么也由你决定。
 
 [源码 →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="任务栏设置面板展开在浮动任务栏上方：Classic、Floating 和 Dock 三种形态，五种强调色，浅色、深色或自动，以及颜色、模板、任务栏布局、小组件与托盘、窗口、快捷键、集成和语言的入口"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="任务栏设置面板展开在浮动任务栏上方：Classic、Floating 和 Dock 三种形态，五种强调色，浅色、深色或自动，以及颜色、模板、任务栏布局、显示器、应用按钮、小组件与托盘、窗口、快捷键、集成和语言的入口"></picture>
 </td>
 </tr>
 <tr>
@@ -87,7 +87,7 @@
 
 ### 快速设置
 
-Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任务栏上点一下就到。把磁贴拖到你想要的位置，面板会记住顺序。有 VPN 时会出现 VPN 磁贴，还有夜间模式强度和音量合成器。
+Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任务栏上点一下就到。把磁贴拖到你想要的位置，面板会记住顺序。蓝牙有自己的页面，显示每个设备的电量；VPN、夜间模式强度和音量合成器也都在这里。
 
 [源码 →](plugins/topbar/src/ui/quick_popup.rs)
 
@@ -169,6 +169,20 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 <tr>
 <td width="50%" valign="middle">
 
+### 可以暂停的复制
+
+显示当前文件、速度、剩余时间和队列，可以暂停和取消。失败的文件连同原因留在列表里，“重试”只复制没有到达的文件。
+
+[源码 →](plugins/rust-explorer/src/fm/jobview.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-copy-light.webp"><img src="docs/screenshots/explorer-copy.webp" width="100%" alt="文件管理器正在复制文件夹：底部面板显示当前文件、684 个文件中的 315 个、速度、剩余时间以及 Pause 和 Cancel 按钮"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 设置
 
 调整分辨率、缩放、亮度和 HDR，切换声音设备并设置每个应用的音量，连接 Wi-Fi，配对蓝牙时先核对配对码再连接。分辨率或缩放的更改如果不确认，15 秒后会自动恢复。
@@ -178,6 +192,34 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="设置中的蓝牙页面在配对前询问手机是否显示相同的六位数配对码，并有 Cancel 和 Codes match 按钮"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 自己的快捷键
+
+在一个页面里更改、关闭或恢复 WinRust 的快捷键。Windows 需要的组合或已被其他操作占用的组合会被拒绝，并说明原因。
+
+[源码 →](common/src/keys.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shortcuts-light.webp"><img src="docs/screenshots/shortcuts.webp" width="100%" alt="设置中的 Shortcuts 页面：操作列表，每项都有按键组合和 Change 按钮"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 动态壁纸
+
+把你自己的视频放在桌面图标后面，每台显示器可以不同。在全屏窗口下、锁屏时和省电模式下会停住。装有 Wallpaper Engine 时，也可以在这里选择它的壁纸。
+
+[源码 →](plugins/rs-wallpaper)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/wallpapers-light.webp"><img src="docs/screenshots/wallpapers.webp" width="100%" alt="设置中的 Personalization 页面：显示器 1 正在播放动态壁纸 Northern lights over the bay，下面是大小、音量和速度"></picture>
 </td>
 </tr>
 <tr>
@@ -241,13 +283,13 @@ Windows 安全中心报告的状态、Defender 的快速、完整和文件夹扫
 
 ### 截图与录屏
 
-按 Win+Shift+S 截取区域、窗口或整个屏幕，按 Win+Shift+R 录制为 MP4，可以选择同时录下麦克风。选择框永远不会出现在录像里。
+按 Win+Shift+S 截取区域、窗口或整个屏幕，按 Win+Shift+R 录制为 MP4，可以选择同时录下麦克风。选择框永远不会出现在录像里。截取之前可以用画笔、方框、箭头和模糊标注选区，把它固定在窗口最前，或复制其中的文字。
 
 [源码 →](plugins/topbar/src/snip.rs)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="变暗桌面上的截图选择器：选中的区域及其尺寸，顶部有 Region、Window、Full screen 选项，选区旁有 Copy 和 Done"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="变暗桌面上的截图选择器：选中的区域及其尺寸，上面有红色方框、黄色箭头、蓝色线条和一处模糊，顶部有 Region、Window、Full screen 选项，选区旁有 Copy 和 Done"></picture>
 </td>
 </tr>
 <tr>
@@ -352,7 +394,7 @@ Windows 安全中心报告的状态、Defender 的快速、完整和文件夹扫
 - **任务栏上**：运行中应用下方的标记（每个应用一种颜色）、程序加在图标上的角标、Discord 的未读数、应用请求注意时的小圆点，以及负载旁边的网速和（开启后）GPU，各带详情卡片。
 - **表情和符号**：Win+. 或 Win+; 打开选择器，有肤色、符号、搜索和最近使用，并插入你正在输入的窗口，不需要资源管理器。
 - **窗口触手可及**：任务视图把每个窗口显示为实时画面，Alt+Tab，任务栏按钮上的跳转列表和预览，Win+X，Win+1..9，没有资源管理器时还有 Win+方向键、Win+M 和 Win+Home。把窗口拖到屏幕边缘或角落时，会显示它将停在哪里。
-- **我们自己的快捷键**：Ctrl+Alt+T 打开终端（文件管理器里的"在终端中打开"也一样），Ctrl+Alt+W 平铺打开的窗口，在文件管理器中按 ` 在当前文件夹打开终端，没有资源管理器时，触控板三指可以打开搜索、显示桌面或切换窗口。
+- **我们自己的快捷键**：Win+T 或 Ctrl+Alt+T 打开终端（文件管理器里的"在终端中打开"也一样），Ctrl+Alt+W 平铺打开的窗口，在文件管理器中按 ` 在当前文件夹打开终端，没有资源管理器时，触控板三指可以打开搜索、显示桌面或切换窗口。
 - **你的外观**：浅色、深色或自动，五种强调色或任意颜色，任务栏的不透明度和大小，自动隐藏，保存整套外观的模板，动画完整、减弱或关闭，五种语言即时切换，每个程序和任务栏上的 Windows 工具都有我们自己的图标。
 - **签名更新**：计划任务检查本仓库的发布版本，验证 ed25519 签名的清单和每个文件的 SHA-256，绝不安装更旧的版本。
 - **不需要资源管理器的外壳**：rs-shell 维持会话（桌面、自启动、登录），reshell 让 Win+D、Win+E 和 Win+I 照常工作，并在任务栏崩溃时恢复系统任务栏，再重新启动任务栏。
@@ -380,7 +422,7 @@ Windows 安全中心报告的状态、Defender 的快速、完整和文件夹扫
 | rtaskmgr | `taskmgr.exe` 被重定向到它（系统文件不变）；安装 rs-du；加速页面的开关需主动开启，卸载时撤销 |
 | topbar | 隐藏系统任务栏；安装 reshell、rs-du 和可选的 PowerShell 配置文件片段（`zoxide`、`rg`、`eza`、`bat`，缺少时不起作用） |
 | rust-explorer | 文件夹在它里面打开；资源管理器不再是外壳（任务栏出错时会恢复）；全新安装时，在能备份原值的前提下调整 InventorySvc、DoSvc 和 svchost 拆分阈值。需要 topbar |
-| 设置、终端、Disk、照片查看器、视频播放器 | 只有自己的文件和一个开始菜单快捷方式，照片查看器和视频播放器各有一个"打开方式"条目 |
+| 设置、终端、Disk、照片查看器、视频播放器 | 只有自己的文件和一个开始菜单快捷方式，照片查看器和视频播放器各有一个"打开方式"条目；选了动态壁纸时，其播放器会在登录时启动 |
 | Windows 工具：记事本、计算器、注册表编辑器、事件查看器、设备管理器、磁盘管理（可选） | 每个都有自己的文件夹和一个开始菜单快捷方式。`notepad.exe`、`calc.exe`、`regedit.exe` 和 `eventvwr.exe` 被重定向到它们（系统文件不变），事件查看器、设备管理器和磁盘管理也能从各自的 `.msc` 打开：只要其中一个已安装，就由小巧的 rs-mmc 代替 `mmc.exe`，并把其他所有控制台交给真正的 mmc。重定向只在新 exe 成功启动一次之后才写入，卸载时恢复之前的值 |
 | debloat（命令行） | 服务和策略；旧值会保存，卸载时恢复 |
 | purge（命令行） | **不可撤销。** 为所有用户并从系统映像中删除预装应用；单独运行 `purge.exe` 只会列出 |
@@ -436,8 +478,8 @@ flowchart LR
 | 复制 5,000 个小文件，约 160 MB（自研复制器对比 IFileOperation） | 16.3 s | 2.3 s | **快 7 倍** |
 | 把同样的文件打包成 ZIP（对比 `Compress-Archive`） | 48.4 s | 0.75 s | **快 64 倍** |
 | 复制一个 1 GB 的文件 | 0.58 s | 0.60 s | 相同 |
-| 文件管理器 exe | 3,280 KB（explorer.exe） | 2,440 KB | 小 26% |
-| 任务管理器 exe | 5,791 KB（Taskmgr.exe） | 1,985 KB | 小 66% |
+| 文件管理器 exe | 3,280 KB（explorer.exe） | 2,512 KB | 小 23% |
+| 任务管理器 exe | 5,791 KB（Taskmgr.exe） | 2,020 KB | 小 65% |
 
 搜索读取现成的 MFT 索引（约 50 MB 内存），而 `dir` 要遍历磁盘。复制和 ZIP 的数据来自 `cargo test -p rust-explorer --release bench -- --ignored`。
 
@@ -449,7 +491,7 @@ flowchart LR
 src/          安装程序（plugin-launcher.exe，发布为 WinRust.exe）：PLUGINS 表、install/、update/、ui/
 common/       winrust-common：语言（t!/tf!）、样式与配色、注册表、进程、MFT 读取
 ui/           winrust-ui：窗口宿主、Direct2D/DirectComposition 渲染器、控件、--render/--selftest/--bench
-plugins/      每个程序一个 crate：topbar、rust-explorer、rs-shell、rust-settings、rtaskmgr-win32、winrust-disk、photoview、
+plugins/      每个程序一个 crate：topbar、rust-explorer、rs-shell、rust-settings、rs-wallpaper、rtaskmgr-win32、winrust-disk、photoview、
               videoview、rust-term、rust-search（独立 workspace）、rs-du、debloat、purge、
               rs-notepad、rs-calc、rs-events、rs-devices、rs-regedit、rs-diskmgmt、rs-mmc（Windows 工具）
 ReShell/      reshell：桌面快捷键和任务栏看门狗

@@ -59,13 +59,13 @@ Win キーを押すとスタートが画面を覆います。上にはデスク�
 
 ### 思いどおりのバー
 
-Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。任意の Dynamic Island が、再生中のもの、時計、次のリマインダーを表示し、最大化したウィンドウの横では細い線にたたまれます。収まらないアプリはアイコンが小さくなり、それでも入らなければ「+N」にまとまります。アプリのボタンにファイルをドロップすると、そのアプリで開きます。
+Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。任意の Dynamic Island が、再生中のもの、時計、次のリマインダーを表示し、最大化したウィンドウの横では細い線にたたまれます。収まらないアプリはアイコンが小さくなり、それでも入らなければ「+N」にまとまります。アプリのボタンにファイルをドロップすると、そのアプリで開きます。並べてスナップしたウィンドウはアプリのプレビューからまとめて戻せ、バーの右クリック メニューの中身も選べます。
 
 [ソース →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="バーの設定パネルがフローティング バーの上に開いた様子。Classic・Floating・Dock の形、5 つのアクセント色、ライト・ダーク・自動、そして色、テンプレート、バーのレイアウト、ウィジェットとトレイ、ウィンドウ、ショートカット、連携、言語の項目"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="バーの設定パネルがフローティング バーの上に開いた様子。Classic・Floating・Dock の形、5 つのアクセント色、ライト・ダーク・自動、そして色、テンプレート、バーのレイアウト、ディスプレイ、アプリのボタン、ウィジェットとトレイ、ウィンドウ、ショートカット、連携、言語の項目"></picture>
 </td>
 </tr>
 <tr>
@@ -87,7 +87,7 @@ Classic、Floating、Dock の形を選び、各モニターの下・左・右に
 
 ### クイック設定
 
-Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッテリーがバーからワンクリック。タイルをドラッグして好きな場所に置けば、その順番を覚えています。VPN があれば VPN タイルが出て、夜間モードの強さと音量ミキサーも使えます。
+Wi-Fi、Bluetooth、夜間モード、音量、再生中のメディア、バッテリーがバーからワンクリック。タイルをドラッグして好きな場所に置けば、その順番を覚えています。Bluetooth には各デバイスの電池残量が見える専用ページがあり、VPN、夜間モードの強さ、音量ミキサーもここにあります。
 
 [ソース →](plugins/topbar/src/ui/quick_popup.rs)
 
@@ -169,6 +169,20 @@ Google、iCloud、Outlook のカレンダーや任意の .ics フィードの iC
 <tr>
 <td width="50%" valign="middle">
 
+### 一時停止できるコピー
+
+コピー中のファイル、速度、残り時間、待ち行列が見え、一時停止とキャンセルもできます。失敗したファイルは理由とともに残り、「再試行」は届かなかったものだけをコピーします。
+
+[ソース →](plugins/rust-explorer/src/fm/jobview.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-copy-light.webp"><img src="docs/screenshots/explorer-copy.webp" width="100%" alt="フォルダーをコピー中のファイル マネージャー。下のパネルに現在のファイル、684 個中 315 個、速度、残り時間、Pause と Cancel のボタン"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 設定
 
 解像度、拡大率、明るさ、HDR、サウンド デバイスの切り替えとアプリごとの音量、Wi-Fi への接続、そして接続前にコードを照合する Bluetooth のペアリング。解像度や拡大率の変更は、確定しなければ 15 秒で元に戻ります。
@@ -178,6 +192,34 @@ Google、iCloud、Outlook のカレンダーや任意の .ics フィードの iC
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="設定の Bluetooth ページで、スマートフォンに同じ 6 桁のコードが出ているかを尋ねるダイアログと Cancel・Codes match ボタン"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### 自分のショートカット
+
+WinRust のショートカットを 1 つのページで変更、オフ、元に戻すことができます。Windows に必要な組み合わせや使用中の組み合わせは、理由を示して受け付けません。
+
+[ソース →](common/src/keys.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shortcuts-light.webp"><img src="docs/screenshots/shortcuts.webp" width="100%" alt="設定の Shortcuts ページ。操作の一覧と、それぞれのキーの組み合わせと Change ボタン"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### ライブ壁紙
+
+自分の動画をデスクトップ アイコンの後ろに、ディスプレイごとに再生します。全画面のウィンドウの下、ロック画面、バッテリー節約中は止まります。Wallpaper Engine があれば、その壁紙もここで選べます。
+
+[ソース →](plugins/rs-wallpaper)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/wallpapers-light.webp"><img src="docs/screenshots/wallpapers.webp" width="100%" alt="設定の Personalization ページ。ディスプレイ 1 でライブ壁紙 Northern lights over the bay を再生中。下にサイズ、音量、速度"></picture>
 </td>
 </tr>
 <tr>
@@ -241,13 +283,13 @@ Windows セキュリティの報告、Defender のクイック・フル・フォ
 
 ### スクリーンショットと録画
 
-Win+Shift+S で領域・ウィンドウ・画面全体を切り取り、Win+Shift+R で MP4 に録画、マイクの音も入れられます。選択の枠が録画に写り込むことはありません。
+Win+Shift+S で領域・ウィンドウ・画面全体を切り取り、Win+Shift+R で MP4 に録画、マイクの音も入れられます。選択の枠が録画に写り込むことはありません。撮る前に領域へペン、枠、矢印、ぼかしを入れたり、ウィンドウの手前に固定したり、中の文字をコピーしたりできます。
 
 [ソース →](plugins/topbar/src/snip.rs)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="暗くしたデスクトップの上のスクリーンショット選択。選んだ領域とそのサイズ、上に Region・Window・Full screen、選択の横に Copy と Done"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="暗くしたデスクトップの上のスクリーンショット選択。選んだ領域とそのサイズ、赤い枠・黄色い矢印・青い線・ぼかしの書き込み、上に Region・Window・Full screen、選択の横に Copy と Done"></picture>
 </td>
 </tr>
 <tr>
@@ -352,7 +394,7 @@ Windows 自身のコーデックで動く小さなプレーヤー: シーク時�
 - **バーの上で**: 実行中のアプリの下のマーク（色はアプリごと）、プログラムがアイコンに付けるバッジ、Discord の未読数、アプリが注意を求めるときの点、負荷の横のネットワーク速度と、オンにすれば GPU（それぞれ詳細カード付き）。
 - **絵文字と記号**: Win+. または Win+; で、スキン トーン、記号、検索、最近使ったものを備えたピッカーが開き、入力中のウィンドウに挿入します。エクスプローラーは不要です。
 - **ウィンドウを手元に**: すべてのウィンドウをライブ表示するタスク ビュー、Alt+Tab、バーのボタンのジャンプ リストとプレビュー、Win+X、Win+1..9、エクスプローラーなしでは Win+矢印、Win+M、Win+Home。ウィンドウを画面の端や角へドラッグすると、置かれる場所が表示されます。
-- **独自のショートカット**: Ctrl+Alt+T でターミナル（ファイル マネージャーの「ターミナルで開く」も同じ）、Ctrl+Alt+W で開いているウィンドウを並べ、ファイル マネージャーの ` でそのフォルダーのターミナルが開きます。エクスプローラーなしではタッチパッドの 3 本指で検索、デスクトップ表示、ウィンドウの切り替え。
+- **独自のショートカット**: Win+T または Ctrl+Alt+T でターミナル（ファイル マネージャーの「ターミナルで開く」も同じ）、Ctrl+Alt+W で開いているウィンドウを並べ、ファイル マネージャーの ` でそのフォルダーのターミナルが開きます。エクスプローラーなしではタッチパッドの 3 本指で検索、デスクトップ表示、ウィンドウの切り替え。
 - **自分好みの見た目**: ライト・ダーク・自動、5 つのアクセントか任意の色、バーの不透明度とサイズ、自動的に隠す、見た目をまるごと保存するテンプレート、アニメーションはフル・控えめ・オフ、5 言語をその場で切り替え、すべてのプログラムとバー上の Windows ツールに独自のアイコン。
 - **署名付きの更新**: スケジュール タスクがこのリポジトリのリリースを確認し、ed25519 で署名されたマニフェストと各ファイルの SHA-256 を検証し、古いビルドは決して入れません。
 - **エクスプローラーなしのシェル**: rs-shell がセッション（デスクトップ、スタートアップ、サインイン）を保ち、reshell が Win+D・Win+E・Win+I を動かし、バーが落ちたらタスク バーを戻してバーを起動し直します。
@@ -380,7 +422,7 @@ UAC が別の管理者のパスワードを求めても、ユーザーごとの�
 | rtaskmgr | `taskmgr.exe` をこれにリダイレクト（システム ファイルはそのまま）。rs-du を入れる。スピード ページのスイッチはオプトインで、アンインストールで戻る |
 | topbar | 標準のタスク バーを隠す。reshell、rs-du、任意の PowerShell プロファイル ブロック（`zoxide`、`rg`、`eza`、`bat`、なければ何もしない）を入れる |
 | rust-explorer | フォルダーがこれで開く。エクスプローラーはシェルでなくなる（バーが失敗すれば戻る）。新規インストールでは、値をバックアップできる場合に InventorySvc、DoSvc と svchost の分割しきい値を調整。topbar が必要 |
-| 設定、ターミナル、Disk、フォト ビューアー、ビデオ プレーヤー | 自分のファイルとスタートのショートカットだけ。ビューアーとプレーヤーは「プログラムから開く」にも登録 |
+| 設定、ターミナル、Disk、フォト ビューアー、ビデオ プレーヤー | 自分のファイルとスタートのショートカットだけ。ビューアーとプレーヤーは「プログラムから開く」にも登録。ライブ壁紙を選んでいる間は、そのプレーヤーがサインイン時に起動 |
 | Windows ツール: メモ帳、電卓、レジストリ エディター、イベント ビューアー、デバイス マネージャー、ディスクの管理（任意） | それぞれ専用のフォルダーとスタートのショートカット。`notepad.exe`、`calc.exe`、`regedit.exe`、`eventvwr.exe` をこれらにリダイレクト（システム ファイルはそのまま）。イベント ビューアー、デバイス マネージャー、ディスクの管理は `.msc` からも開きます。そのうち 1 つでも入っている間は、小さな rs-mmc が `mmc.exe` の代わりに動き、ほかのコンソールは本物に渡します。リダイレクトは新しい exe を 1 度起動できてから書き込み、アンインストールで以前の値に戻します |
 | debloat（コマンド ライン） | サービスとポリシー。元の値を保存し、アンインストールで戻す |
 | purge（コマンド ライン） | **元に戻せません。** 同梱アプリを全ユーザーとイメージから削除。`purge.exe` だけなら一覧を表示するのみ |
@@ -436,8 +478,8 @@ flowchart LR
 | 小さなファイル 5,000 個、約 160 MB のコピー（独自のコピー機能と IFileOperation） | 16.3 秒 | 2.3 秒 | **7 倍速い** |
 | 同じファイルを ZIP に圧縮（`Compress-Archive` と比較） | 48.4 秒 | 0.75 秒 | **64 倍速い** |
 | 1 GB のファイル 1 個のコピー | 0.58 秒 | 0.60 秒 | 同じ |
-| ファイル マネージャーの exe | 3,280 KB（explorer.exe） | 2,440 KB | 26% 小さい |
-| タスク マネージャーの exe | 5,791 KB（Taskmgr.exe） | 1,985 KB | 66% 小さい |
+| ファイル マネージャーの exe | 3,280 KB（explorer.exe） | 2,512 KB | 23% 小さい |
+| タスク マネージャーの exe | 5,791 KB（Taskmgr.exe） | 2,020 KB | 65% 小さい |
 
 検索は用意済みの MFT インデックス（メモリ約 50 MB）を読み、`dir` はディスクをたどります。コピーと ZIP の数値は `cargo test -p rust-explorer --release bench -- --ignored` によるものです。
 
@@ -449,7 +491,7 @@ flowchart LR
 src/          インストーラー（plugin-launcher.exe、リリースでは WinRust.exe）: PLUGINS 表、install/、update/、ui/
 common/       winrust-common: 言語（t!/tf!）、スタイルとパレット、レジストリ、プロセス、MFT リーダー
 ui/           winrust-ui: ウィンドウ ホスト、Direct2D/DirectComposition レンダラー、ウィジェット、--render/--selftest/--bench
-plugins/      プログラムごとのクレート: topbar、rust-explorer、rs-shell、rust-settings、rtaskmgr-win32、winrust-disk、photoview、
+plugins/      プログラムごとのクレート: topbar、rust-explorer、rs-shell、rust-settings、rs-wallpaper、rtaskmgr-win32、winrust-disk、photoview、
               videoview、rust-term、rust-search（独自のワークスペース）、rs-du、debloat、purge、
               rs-notepad、rs-calc、rs-events、rs-devices、rs-regedit、rs-diskmgmt、rs-mmc（Windows ツール）
 ReShell/      reshell: デスクトップのホットキーとバーの監視

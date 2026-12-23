@@ -59,13 +59,13 @@ Aperte Win e o Iniciar ocupa a tela: suas áreas de trabalho no topo, uma busca 
 
 ### Uma barra do seu jeito
 
-Escolha Classic, Floating ou Dock, na borda de baixo, da esquerda ou da direita de cada monitor, e arraste os fixados para reordenar. Sobre um vídeo em tela cheia, pare o ponteiro na borda e ela aparece. Uma Dynamic Island opcional mostra o que está tocando, o relógio e o próximo lembrete, e ao lado de uma janela maximizada ela se recolhe numa linha fina. Apps que não cabem ganham ícones menores e depois vão para o "+N"; solte arquivos no botão de um app para abri-los nele.
+Escolha Classic, Floating ou Dock, na borda de baixo, da esquerda ou da direita de cada monitor, e arraste os fixados para reordenar. Sobre um vídeo em tela cheia, pare o ponteiro na borda e ela aparece. Uma Dynamic Island opcional mostra o que está tocando, o relógio e o próximo lembrete, e ao lado de uma janela maximizada ela se recolhe numa linha fina. Apps que não cabem ganham ícones menores e depois vão para o "+N"; solte arquivos no botão de um app para abri-los nele. Janelas encaixadas lado a lado voltam juntas pela prévia de um app, e você escolhe o que há no menu do botão direito da barra.
 
 [Código →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="O painel de configurações da barra aberto acima da barra flutuante: as formas Classic, Floating e Dock, cinco cores de destaque, claro, escuro ou automático e blocos para cores, modelos, layout da barra, widgets e bandeja, janelas, atalhos, integração e idioma"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="O painel de configurações da barra aberto acima da barra flutuante: as formas Classic, Floating e Dock, cinco cores de destaque, claro, escuro ou automático e blocos para cores, modelos, layout da barra, telas, botões dos apps, widgets e bandeja, janelas, atalhos, integração e idioma"></picture>
 </td>
 </tr>
 <tr>
@@ -87,7 +87,7 @@ Ligue e a área de trabalho aparece desfocada através da barra: três densidade
 
 ### Configurações rápidas
 
-Wi-Fi, Bluetooth, luz noturna, som, o que está tocando e a bateria ficam a um clique na barra. Arraste um bloco para onde quiser; o painel lembra a ordem. Há um bloco de VPN onde existe VPN, a intensidade da luz noturna e o mixer de volume.
+Wi-Fi, Bluetooth, luz noturna, som, o que está tocando e a bateria ficam a um clique na barra. Arraste um bloco para onde quiser; o painel lembra a ordem. O Bluetooth tem uma página própria com a carga de cada dispositivo, e a VPN, a intensidade da luz noturna e o mixer de volume também estão ali.
 
 [Código →](plugins/topbar/src/ui/quick_popup.rs)
 
@@ -169,6 +169,20 @@ A busca roda em segundo plano, aceita * e ? e procura nesta pasta, na unidade ou
 <tr>
 <td width="50%" valign="middle">
 
+### Cópias que você pausa
+
+A cópia mostra o arquivo, a velocidade, o tempo restante e a fila, com Pausar e Cancelar. O que falhou fica na lista com o motivo, e Tentar novamente copia só o que não chegou.
+
+[Código →](plugins/rust-explorer/src/fm/jobview.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/explorer-copy-light.webp"><img src="docs/screenshots/explorer-copy.webp" width="100%" alt="O gerenciador de arquivos copiando uma pasta: um painel embaixo com o arquivo atual, 315 de 684 arquivos, a velocidade, o tempo restante e os botões Pause e Cancel"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Configurações
 
 Mude resolução, escala, brilho e HDR, troque o dispositivo de som e ajuste o volume de cada app, entre no Wi-Fi e pareie Bluetooth conferindo o código antes de conectar. Uma mudança de resolução ou de escala volta sozinha em 15 segundos se você não a mantiver.
@@ -178,6 +192,34 @@ Mude resolução, escala, brilho e HDR, troque o dispositivo de som e ajuste o v
 </td>
 <td width="50%">
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="A página Bluetooth das Configurações perguntando se o celular mostra o mesmo código de seis dígitos antes de parear, com os botões Cancel e Codes match"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Seus próprios atalhos
+
+Mude, desligue ou restaure os atalhos do WinRust numa só página. Uma combinação de que o Windows precisa ou que outra ação já usa é recusada, com o motivo.
+
+[Código →](common/src/keys.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/shortcuts-light.webp"><img src="docs/screenshots/shortcuts.webp" width="100%" alt="A página Shortcuts das Configurações: uma lista de ações, cada uma com sua combinação de teclas e um botão Change"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Papéis de parede animados
+
+Um vídeo seu atrás dos ícones da área de trabalho, outro em cada tela. Ele para sob uma janela em tela cheia, na tela bloqueada e na economia de bateria. Com o Wallpaper Engine instalado, os papéis de parede dele também podem ser escolhidos aqui.
+
+[Código →](plugins/rs-wallpaper)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/wallpapers-light.webp"><img src="docs/screenshots/wallpapers.webp" width="100%" alt="A página Personalization das Configurações: o papel de parede animado Northern lights over the bay na tela 1, com tamanho, volume e velocidade"></picture>
 </td>
 </tr>
 <tr>
@@ -241,13 +283,13 @@ Bloco de Notas, Calculadora, Visualizador de Eventos, Gerenciador de Dispositivo
 
 ### Capturas e gravação
 
-Aperte Win+Shift+S para recortar uma área, uma janela ou a tela inteira, ou Win+Shift+R para gravar em MP4, com o microfone se quiser. O seletor nunca aparece na gravação.
+Aperte Win+Shift+S para recortar uma área, uma janela ou a tela inteira, ou Win+Shift+R para gravar em MP4, com o microfone se quiser. O seletor nunca aparece na gravação. Marque a área com caneta, caixas, setas e desfoque antes de capturar, fixe-a por cima das janelas ou copie o texto dela.
 
 [Código →](plugins/topbar/src/snip.rs)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="O seletor de captura sobre a área de trabalho escurecida: uma área selecionada com o tamanho, as opções Region, Window e Full screen no topo e Copy e Done ao lado da seleção"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/capture-light.webp"><img src="docs/screenshots/capture.webp" width="100%" alt="O seletor de captura sobre a área de trabalho escurecida: uma área selecionada com o tamanho, marcada com uma caixa vermelha, uma seta amarela, uma linha azul e um trecho desfocado, as opções Region, Window e Full screen no topo e Copy e Done ao lado da seleção"></picture>
 </td>
 </tr>
 <tr>
@@ -352,7 +394,7 @@ Ligue os programas que quiser, com uma prévia ao vivo de cada um, em um de cinc
 - **Na barra**: marcas sob os apps em execução, uma cor por app; selos que os programas põem nos ícones, a contagem de não lidas do Discord e um ponto quando um app pede atenção; a velocidade da rede e, se você ligar, a GPU ao lado da carga, cada uma com um cartão de detalhes.
 - **Emoji e símbolos**: Win+. ou Win+; abre um seletor com tons de pele, símbolos, busca e escolhas recentes, e insere na janela em que você estava digitando, sem precisar do Explorer.
 - **Janelas à mão**: Visão de tarefas com cada janela ao vivo, Alt+Tab, listas de atalhos e prévias nos botões da barra, Win+X, Win+1..9 e, sem o Explorer, Win+setas, Win+M e Win+Home. Ao arrastar uma janela para uma borda ou um canto da tela, aparece onde ela vai parar.
-- **Atalhos nossos**: Ctrl+Alt+T abre o Terminal (assim como "Abrir no Terminal" no gerenciador de arquivos), Ctrl+Alt+W organiza as janelas abertas, ` no gerenciador de arquivos abre um terminal na pasta, e, sem o Explorer, três dedos no touchpad abrem a busca, mostram a área de trabalho ou trocam de janela.
+- **Atalhos nossos**: Win+T ou Ctrl+Alt+T abre o Terminal (assim como "Abrir no Terminal" no gerenciador de arquivos), Ctrl+Alt+W organiza as janelas abertas, ` no gerenciador de arquivos abre um terminal na pasta, e, sem o Explorer, três dedos no touchpad abrem a busca, mostram a área de trabalho ou trocam de janela.
 - **O seu visual**: claro, escuro ou automático, cinco cores de destaque ou qualquer cor, a opacidade e o tamanho da barra, ocultar automaticamente, modelos que salvam um visual inteiro, animações completas, reduzidas ou desligadas, cinco idiomas trocados na hora e ícones próprios para cada programa e para as ferramentas do Windows na barra.
 - **Atualizações assinadas**: uma tarefa agendada verifica as versões deste repositório, confere um manifesto assinado com ed25519 e o SHA-256 de cada arquivo, e nunca instala uma build mais antiga.
 - **Um shell sem o Explorer**: o rs-shell mantém a sessão (área de trabalho, inicialização, login) e o reshell mantém Win+D, Win+E e Win+I funcionando e, se a barra cair, traz a barra de tarefas de volta e inicia a barra de novo.
@@ -380,7 +422,7 @@ Se o UAC pedir a senha de outro administrador, as suas configurações ainda vã
 | rtaskmgr | `taskmgr.exe` é redirecionado para ele (o arquivo do sistema fica intacto); instala o rs-du; as chaves da página Velocidade são opcionais e desfeitas na desinstalação |
 | topbar | Esconde a barra de tarefas padrão; instala reshell, rs-du e um bloco opcional no perfil do PowerShell (`zoxide`, `rg`, `eza`, `bat`, inativo se faltarem) |
 | rust-explorer | As pastas abrem nele; o Explorer deixa de ser o shell (e volta se a barra falhar); em instalações novas ajusta InventorySvc, DoSvc e o limite de divisão do svchost quando seus valores podem ser salvos. Requer o topbar |
-| Configurações, Terminal, Disk, visualizador de fotos, player de vídeo | Só os próprios arquivos e um atalho no Iniciar, e para o visualizador e o player uma entrada em "Abrir com" |
+| Configurações, Terminal, Disk, visualizador de fotos, player de vídeo | Só os próprios arquivos e um atalho no Iniciar, e para o visualizador e o player uma entrada em "Abrir com"; enquanto há um papel de parede animado escolhido, o player dele inicia no login |
 | Ferramentas do Windows: Bloco de Notas, Calculadora, Editor do Registro, Visualizador de Eventos, Gerenciador de Dispositivos, Gerenciamento de Disco (opcionais) | Cada uma numa pasta própria com um atalho no Iniciar. `notepad.exe`, `calc.exe`, `regedit.exe` e `eventvwr.exe` são redirecionados para elas (os arquivos do sistema ficam intactos), e o Visualizador de Eventos, o Gerenciador de Dispositivos e o Gerenciamento de Disco também abrem pelos seus `.msc`: enquanto um deles estiver instalado, um pequeno rs-mmc faz as vezes do `mmc.exe` e entrega todo outro console ao real. O redirecionamento só é gravado depois que o novo exe iniciou uma vez, e a desinstalação devolve o valor anterior |
 | debloat (linha de comando) | Serviços e políticas; valores antigos salvos e restaurados na desinstalação |
 | purge (linha de comando) | **Irreversível.** Remove os apps que vêm com o Windows de todos os usuários e da imagem; `purge.exe` sozinho só lista |
@@ -436,8 +478,8 @@ Uma máquina (Windows 11, notebook Ryzen, SSD NTFS); ordens de grandeza, não re
 | Copiar 5.000 arquivos pequenos, ~160 MB (copiador próprio vs IFileOperation) | 16,3 s | 2,3 s | **7× mais rápido** |
 | Compactar os mesmos arquivos em ZIP (vs `Compress-Archive`) | 48,4 s | 0,75 s | **64× mais rápido** |
 | Copiar um arquivo de 1 GB | 0,58 s | 0,60 s | igual |
-| Exe do gerenciador de arquivos | 3.280 KB (explorer.exe) | 2.440 KB | 26% menor |
-| Exe do Gerenciador de Tarefas | 5.791 KB (Taskmgr.exe) | 1.985 KB | 66% menor |
+| Exe do gerenciador de arquivos | 3.280 KB (explorer.exe) | 2.512 KB | 23% menor |
+| Exe do Gerenciador de Tarefas | 5.791 KB (Taskmgr.exe) | 2.020 KB | 65% menor |
 
 A busca lê um índice MFT pronto (cerca de 50 MB de memória), enquanto o `dir` percorre o disco. Os números de cópia e ZIP vêm de `cargo test -p rust-explorer --release bench -- --ignored`.
 
@@ -449,7 +491,7 @@ A busca lê um índice MFT pronto (cerca de 50 MB de memória), enquanto o `dir`
 src/          o instalador (plugin-launcher.exe, publicado como WinRust.exe): tabela PLUGINS, install/, update/, ui/
 common/       winrust-common: idiomas (t!/tf!), estilos e paletas, registro, processos, leitor de MFT
 ui/           winrust-ui: host de janela, renderizador Direct2D/DirectComposition, widgets, --render/--selftest/--bench
-plugins/      um crate por programa: topbar, rust-explorer, rs-shell, rust-settings, rtaskmgr-win32, winrust-disk, photoview,
+plugins/      um crate por programa: topbar, rust-explorer, rs-shell, rust-settings, rs-wallpaper, rtaskmgr-win32, winrust-disk, photoview,
               videoview, rust-term, rust-search (workspace próprio), rs-du, debloat, purge,
               rs-notepad, rs-calc, rs-events, rs-devices, rs-regedit, rs-diskmgmt, rs-mmc (as ferramentas do Windows)
 ReShell/      reshell: atalhos da área de trabalho e o vigia da barra
