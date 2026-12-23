@@ -219,6 +219,7 @@ mod tests {
         write(&f, "x").unwrap();
         if crate::proc::elevated() {
             // the temp folder grants the user: what an administrator's file in ProgramData has
+            icacls(&f, &["/reset"]); // the temp folder of GitHub's runners gives the user rights that are not inherited
             icacls(&f, &["/inheritance:r", "/grant:r", "*S-1-5-32-544:F", "*S-1-5-18:F"]);
         }
         assert_eq!(read(&f).unwrap(), "x");

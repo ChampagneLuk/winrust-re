@@ -619,6 +619,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         if winrust_common::proc::elevated() {
             // as %ProgramData%: what an administrator makes here is the administrators' alone
+            icacls(&dir, &["/reset"]); // the temp folder of GitHub's runners gives the user rights that are not inherited
             icacls(&dir, &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"]);
         }
         let f = dir.join("shot.txt");
@@ -626,9 +627,7 @@ mod tests {
         icacls(&f, &["/grant", "*S-1-1-0:(F)"]);
         assert!(super::foreign(&f));
         super::save(&f, "copy = 1\r\n").unwrap();
-        // (GitHub's runners refuse this file: who owns it there and who may write it)
-        let who = |a: &[&str]| winrust_common::system::tool(a[0]).args(&a[1..]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-        assert!(!super::foreign(&f), "elevated {}\n{}{}{}", winrust_common::proc::elevated(), who(&["icacls", &f.to_string_lossy()]), who(&["cmd", "/c", "dir", "/q", &dir.to_string_lossy()]), who(&["whoami", "/groups"]));
+        assert!(!super::foreign(&f));
         assert_eq!(winrust_common::trust::read(&f).unwrap(), "copy = 1\r\n", "nothing of the planted file is kept");
         std::fs::remove_dir_all(&dir).unwrap();
     }
