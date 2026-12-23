@@ -704,3 +704,17 @@ fn a_pinned_picture_keeps_its_proportions_and_its_least_and_greatest_size() {
     assert!(chip.x + chip.w == 392.0 && chip.w > 28.0 && close.x + close.w == 388.0);
     assert_eq!(tiny.chip(&mut |t, f| text_w(t, f)).0.w, 28.0);
 }
+
+#[test]
+fn closing_stops_requesting_frames_after_fade_and_reports_closed() {
+    let mut s = picker(Mode::Region);
+    s.flash(1000);
+    assert!(!s.flash_done(1100));
+    assert!(s.flash_done(1320));
+    s.close(1330);
+    assert!(!s.flash_done(1400));
+    assert!(!s.closed(1400));
+    assert!(s.busy(1400));
+    assert!(s.closed(1490));
+    assert!(!s.busy(1490), "after the 160 ms fade, pacing must stop so WM_TIMER is never starved");
+}

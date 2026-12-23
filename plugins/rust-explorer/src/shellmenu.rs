@@ -405,6 +405,7 @@ where
         if let Some(mut be) = backend {
             let every = Duration::from_millis(u64::from(EVERY));
             let mut next = Instant::now() + every;
+            let mut ran = false;
             'life: loop {
                 let ms = if be.watching() { next.saturating_duration_since(Instant::now()).as_millis() as u32 } else { u32::MAX };
                 wait(&cs, ms);
@@ -418,6 +419,7 @@ where
                             next = Instant::now() + every;
                         }
                         Cmd::Run(hw, id, session) => {
+                            ran = true;
                             if !be.run(HWND(hw as *mut c_void), id, session) {
                                 let (wp, lp) = Act::Item(0).encode(session);
                                 // SAFETY: a plain message to the desktop's window: it reloads its list
@@ -433,6 +435,14 @@ where
                         rs.set();
                     }
                     next = Instant::now() + every;
+                }
+            }
+            if ran {
+                // Keep the STA apartment pumping briefly so async shell verbs (e.g. PreviousVersions) can unmarshal before CoUninitialize().
+                let until = Instant::now() + Duration::from_millis(1500);
+                while Instant::now() < until {
+                    let left = until.saturating_duration_since(Instant::now()).as_millis().max(1) as u32;
+                    wait(&cs, left.min(100));
                 }
             }
             drop(be);
@@ -550,6 +560,18 @@ enum Late {
     Failed,
 }
 
+/// Collects the command IDs of any shell `properties` items so they run on the long-lived UI STA thread instead of a dying worker.
+fn collect_props(items: &[ShellItem], out: &mut HashSet<u32>) {
+    for it in items {
+        if it.id != 0 && it.verb.eq_ignore_ascii_case("properties") {
+            out.insert(it.id);
+        }
+        if let filemenu::Sub::Items(children) = &it.sub {
+            collect_props(children, out);
+        }
+    }
+}
+
 struct Live {
     /// When the menu was offered: one that has been up for longer than [`MENU_UP`] is taken for gone (the bar died with it open).
     since: Instant,
@@ -558,6 +580,7 @@ struct Live {
     paths: Vec<PathBuf>,
     worker: Option<Worker>,
     late: Late,
+    props: HashSet<u32>,
 }
 
 thread_local! {
@@ -587,6 +610,7 @@ impl Live {
                     if !matches!(self.late, Late::Waiting) { continue; }
                     match items {
                         Some(items) => {
+                            collect_props(&items, &mut self.props);
                             self.late = Late::Ready(items.clone());
                             out.push((MORE_SUB, items));
                         }
@@ -596,7 +620,10 @@ impl Live {
                         }
                     }
                 }
-                Reply::Sub(h, items) => out.push((h, items)),
+                Reply::Sub(h, items) => {
+                    collect_props(&items, &mut self.props);
+                    out.push((h, items));
+                }
             }
         }
         out
@@ -666,9 +693,11 @@ fn offer_now(hw: *mut c_void, dir: &Path, paths: &[PathBuf], key_at: Option<(i32
     if one && !crate::recycle::is_bin(&paths[0]) { flags |= rq::CAN_RENAME; }
     if one && paths[0].is_dir() && crate::pins::pins().contains(&paths[0]) { flags |= rq::PINNED; }
     let id = new_session();
+    let mut props = HashSet::new();
+    collect_props(&items, &mut props);
     let req = Request { session: id, at, flags, paths: paths.iter().map(|p| p.to_string_lossy().into_owned()).collect(), items };
     // kept before the bar is asked: its first message back can come while it is still answering
-    SESSION.set(Some(Live { since: Instant::now(), id, dir: dir.to_path_buf(), paths: paths.to_vec(), worker, late }));
+    SESSION.set(Some(Live { since: Instant::now(), id, dir: dir.to_path_buf(), paths: paths.to_vec(), worker, late, props }));
     // SAFETY: a timer of the window that is handling the click: it drains what the worker says
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(hw, TIMER, EVERY, None) };
     if filemenu::ask(hw, &req) { return true; }
@@ -837,7 +866,7 @@ fn own(w: &dyn Win, hw: *mut c_void, s: &Live, id: u32) {
     match id {
         syn::OPEN => for p in &s.paths { w.open(hw, p.clone()) },
         syn::RUNAS => if let [p] = s.paths.as_slice() { crate::run_as(hw, p) },
-        syn::PROPS => if let [p] = s.paths.as_slice() { crate::properties(p) },
+        syn::PROPS => open_properties(hw, &s.paths),
         syn::DELETE => {
             // the shell's own confirmation and undo, as the Delete key has them
             let _ = crate::undo::recycle(hw, &s.paths);
@@ -846,6 +875,19 @@ fn own(w: &dyn Win, hw: *mut c_void, s: &Live, id: u32) {
         syn::CUT | syn::COPY => _ = crate::sh::clip_set(hw, &s.paths, id == syn::CUT),
         _ => {}
     }
+}
+
+/// Opens Properties on the long-lived UI STA thread (`ShellExecuteExW` for one item, `SHMultiFileProperties` for several),
+/// avoiding the COM apartment teardown error that happens if `IContextMenu::InvokeCommand("properties")` runs on a worker that exits right after.
+fn open_properties(hw: *mut c_void, paths: &[PathBuf]) {
+    if paths.is_empty() { return; }
+    let before = crate::sh::top_windows();
+    if let [p] = paths {
+        crate::properties(p);
+    } else {
+        crate::sh::properties_of(hw, paths);
+    }
+    crate::sh::keep_on_screen(before);
 }
 
 /// What the bar chose, for the desktop. `lp` is the menu's session: an answer for a menu that has been replaced is ignored.
@@ -876,6 +918,7 @@ pub(crate) fn act_with(w: &dyn Win, hw: *mut c_void, wp: usize, lp: isize) {
     let Some(s) = SESSION.with_borrow_mut(|c| if c.as_ref().is_some_and(|s| s.id == session) { c.take() } else { None }) else { return };
     match a {
         Act::Item(id) if id >= syn::OPEN => own(w, hw, &s, id),
+        Act::Item(id) if s.props.contains(&id) => open_properties(hw, &s.paths),
         Act::Item(id) => {
             // the shell's own: run on its worker (which tells the window to reload when it is done); the menu is let go after
             if let Some(w) = &s.worker { w.send(Cmd::Run(hw as isize, id, session)); }
@@ -1001,7 +1044,7 @@ mod tests {
             Some((Box::new(Quiet) as Box<dyn Backend>, vec![ShellItem::new(7, "open", "Open")]))
         });
         assert!(matches!(await_built(&w, Duration::from_millis(50)), Built::Slow));
-        let mut live = Live { since: Instant::now(), id: 1, dir: PathBuf::new(), paths: vec![], worker: Some(w), late: Late::Waiting };
+        let mut live = Live { since: Instant::now(), id: 1, dir: PathBuf::new(), paths: vec![], worker: Some(w), late: Late::Waiting, props: HashSet::new() };
         assert_eq!(live.fill(MORE_SUB), None, "not there yet: the bar spins");
         let end = Instant::now() + Duration::from_secs(5);
         let mut news = Vec::new();
@@ -1021,6 +1064,22 @@ mod tests {
             got = live.drain();
         }
         assert_eq!(got[0].0, 3);
+    }
+
+    #[test]
+    fn properties_ids_are_tracked_from_initial_and_late_menus() {
+        let mut props = HashSet::new();
+        let initial = vec![ShellItem::new(1, "open", "Open"), ShellItem::new(20, "Properties", "Properties")];
+        collect_props(&initial, &mut props);
+        assert!(props.contains(&20) && !props.contains(&1));
+        let w = spawn(|| Some((Box::new(Quiet) as Box<dyn Backend>, vec![ShellItem::new(42, "properties", "Properties")])));
+        let mut live = Live { since: Instant::now(), id: 1, dir: PathBuf::new(), paths: vec![], worker: Some(w), late: Late::Waiting, props };
+        let end = Instant::now() + Duration::from_secs(5);
+        while !live.props.contains(&42) && Instant::now() < end {
+            wait(&live.worker.as_ref().unwrap().rep_sig, 50);
+            let _ = live.drain();
+        }
+        assert!(live.props.contains(&42));
     }
 
     #[test]
