@@ -32,6 +32,8 @@
 
 <p align="center"><sub>Every picture on this page is drawn by the programs themselves, headless, from their demo data (<a href="scripts/readme-shots.py">scripts/readme-shots.py</a>), and follows your GitHub theme.</sub></p>
 
+<p align="center">Started as a fork of WinRust, today a project of its own. <a href="#winrust-re-and-winrust">How the two relate →</a></p>
+
 > [!WARNING]
 > WinRust RE turns off Windows Search, hides the taskbar and can take Explorer's place as the shell. The exe is not code-signed, so SmartScreen will warn you. A restore point is made before install if System Protection is on, and every change is undone on uninstall, but try it on a spare machine or a VM first.
 >
@@ -534,9 +536,22 @@ Adding a plugin: a crate in `plugins/`, a line in `payload.txt`, an install/unin
 
 ---
 
+## WinRust RE and WinRust
+
+WinRust RE started in November 2026 as a fork of [WinRust](https://github.com/HuhDept/WinRust). Today it is a project of its own.
+
+| | |
+|---|---|
+| **Code** | About 280,000 lines of Rust. The fork began with 45,000, and more than half of those are gone. |
+| **Design** | Our own look, the same in every window, on a drawing layer of our own. |
+| **Decisions** | Our own plans, code structure, releases and version numbers. |
+| **License and rules** | [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as they stand in this repository. If WinRust changes its license, notices or policies, ours stay the same. |
+
+When an idea or a fix of theirs suits us, we take it and note it in the code. Bugs and ideas for WinRust RE go to [our issues](https://github.com/limeflash/winrust-re/issues).
+
 ## Credits
 
-WinRust RE is a fork of [WinRust](https://github.com/HuhDept/WinRust) by Lemxy and HuhDept. The installer's foundations, rust-search, the file copier and much of the system work come from that project and its [contributors](CONTRIBUTORS.md). Bugs and ideas for WinRust RE go to [our issues](https://github.com/limeflash/winrust-re/issues).
+WinRust RE grew out of [WinRust](https://github.com/HuhDept/WinRust) by Lemxy and HuhDept. The installer's foundations, rust-search, the file copier and much of the early system work come from that project and its [contributors](CONTRIBUTORS.md). Thank you!
 
 ## License
 

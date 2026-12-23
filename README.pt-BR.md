@@ -32,6 +32,8 @@
 
 <p align="center"><sub>Todas as imagens desta página são desenhadas pelos próprios programas, sem janela, a partir dos dados de demonstração (<a href="scripts/readme-shots.py">scripts/readme-shots.py</a>), e seguem o tema do seu GitHub.</sub></p>
 
+<p align="center">Começou como um fork do WinRust e hoje é um projeto próprio. <a href="#winrust-re-e-winrust">Como os dois se relacionam →</a></p>
+
 > [!WARNING]
 > O WinRust RE desliga a Pesquisa do Windows, esconde a barra de tarefas e pode substituir o Explorer como shell. O exe não tem assinatura de código, então o SmartScreen vai avisar. Um ponto de restauração é criado antes da instalação se a Proteção do Sistema estiver ativa, e toda mudança é desfeita na desinstalação, mas teste primeiro num PC reserva ou numa VM.
 >
@@ -534,9 +536,22 @@ Para adicionar um plugin: um crate em `plugins/`, uma linha em `payload.txt`, um
 
 ---
 
+## WinRust RE e WinRust
+
+O WinRust RE começou em novembro de 2026 como um fork do [WinRust](https://github.com/HuhDept/WinRust). Hoje é um projeto próprio.
+
+| | |
+|---|---|
+| **Código** | Cerca de 280.000 linhas de Rust. O fork começou com 45.000, e mais da metade delas já não existe. |
+| **Design** | Um visual próprio, igual em todas as janelas, sobre uma camada de desenho nossa. |
+| **Decisões** | Planos, estrutura do código, versões e numeração próprios. |
+| **Licença e regras** | [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE-APACHE), como consta neste repositório. Se o WinRust mudar a licença, os avisos ou as regras dele, os nossos continuam iguais. |
+
+Quando uma ideia ou correção de lá nos serve, nós a pegamos e anotamos isso no código. Bugs e ideias sobre o WinRust RE vão para as [nossas issues](https://github.com/limeflash/winrust-re/issues).
+
 ## Créditos
 
-O WinRust RE é um fork do [WinRust](https://github.com/HuhDept/WinRust), de Lemxy e HuhDept. A base do instalador, o rust-search, o copiador de arquivos e boa parte do trabalho de sistema vêm desse projeto e dos seus [colaboradores](CONTRIBUTORS.md). Bugs e ideias para o WinRust RE vão para as [nossas issues](https://github.com/limeflash/winrust-re/issues).
+O WinRust RE nasceu do [WinRust](https://github.com/HuhDept/WinRust), de Lemxy e HuhDept. A base do instalador, o rust-search, o copiador de arquivos e boa parte do trabalho inicial de sistema vêm desse projeto e dos seus [colaboradores](CONTRIBUTORS.md). Obrigado!
 
 ## Licença
 

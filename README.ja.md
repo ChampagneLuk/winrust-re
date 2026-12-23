@@ -32,6 +32,8 @@
 
 <p align="center"><sub>このページの画像はすべて、プログラム自身がウィンドウを出さずにデモ データから描いたものです（<a href="scripts/readme-shots.py">scripts/readme-shots.py</a>）。GitHub のテーマに合わせて切り替わります。</sub></p>
 
+<p align="center">WinRust のフォークとして始まり、今は独立したプロジェクトです。<a href="#winrust-re-と-winrust">両者の関係 →</a></p>
+
 > [!WARNING]
 > WinRust RE は Windows Search を無効にし、タスク バーを隠し、エクスプローラーに代わってシェルになることもできます。exe はコード署名されていないため、SmartScreen の警告が出ます。システムの保護が有効なら、インストール前に復元ポイントが作られ、アンインストールですべての変更が元に戻りますが、まずは予備の PC か仮想マシンで試してください。
 >
@@ -534,9 +536,22 @@ plugin-launcher autoupdate on|off            (自動更新のスイッチ)
 
 ---
 
+## WinRust RE と WinRust
+
+WinRust RE は 2026 年 11 月に [WinRust](https://github.com/HuhDept/WinRust) のフォークとして始まりました。今は独立したプロジェクトです。
+
+| | |
+|---|---|
+| **コード** | Rust で約 280,000 行。フォーク時は 45,000 行で、その半分以上はもう残っていません。 |
+| **デザイン** | すべてのウィンドウに共通する独自の見た目と、独自の描画レイヤー。 |
+| **方針** | ロードマップ、コードの構成、リリース、バージョン番号はすべて独自です。 |
+| **ライセンスと規則** | このリポジトリにあるとおり、[MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) です。WinRust がライセンス、声明、規則を変えても、こちらは変わりません。 |
+
+私たちに合うアイデアや修正は取り入れ、コードに記しています。WinRust RE の不具合やアイデアは[こちらの issues](https://github.com/limeflash/winrust-re/issues) へ。
+
 ## クレジット
 
-WinRust RE は Lemxy と HuhDept の [WinRust](https://github.com/HuhDept/WinRust) のフォークです。インストーラーの土台、rust-search、ファイルのコピー機能、システム周りの作業の多くは、そのプロジェクトと[コントリビューター](CONTRIBUTORS.md)によるものです。WinRust RE へのバグ報告やアイデアは[こちらの issues](https://github.com/limeflash/winrust-re/issues) へ。
+WinRust RE は Lemxy と HuhDept の [WinRust](https://github.com/HuhDept/WinRust) から生まれました。インストーラーの土台、rust-search、ファイルのコピー機能、初期のシステム周りの作業の多くは、そのプロジェクトと[コントリビューター](CONTRIBUTORS.md)によるものです。ありがとうございます。
 
 ## ライセンス
 

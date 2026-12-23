@@ -32,6 +32,8 @@
 
 <p align="center"><sub>本页所有图片都由程序自己在无窗口模式下用演示数据绘制（<a href="scripts/readme-shots.py">scripts/readme-shots.py</a>），并跟随你的 GitHub 主题切换。</sub></p>
 
+<p align="center">最初是 WinRust 的分支，如今是独立的项目。<a href="#winrust-re-与-winrust">两者的关系 →</a></p>
+
 > [!WARNING]
 > WinRust RE 会关闭 Windows 搜索、隐藏任务栏，还可以代替资源管理器成为外壳。exe 没有代码签名，所以 SmartScreen 会发出警告。如果已开启系统保护，安装前会创建还原点，卸载时会撤销所有改动，但请先在备用电脑或虚拟机上试用。
 >
@@ -534,9 +536,22 @@ plugin-launcher autoupdate on|off            (自动更新的开关)
 
 ---
 
+## WinRust RE 与 WinRust
+
+WinRust RE 始于 2026 年 11 月，最初是 [WinRust](https://github.com/HuhDept/WinRust) 的分支，如今是独立的项目。
+
+| | |
+|---|---|
+| **代码** | 约 280,000 行 Rust。分支时只有 45,000 行，其中一半以上已不复存在。 |
+| **设计** | 所有窗口统一的自有外观，以及自己的绘制层。 |
+| **决策** | 自己的计划、代码结构、发布和版本号。 |
+| **许可证与规则** | 以本仓库所载为准：[MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。即使 WinRust 更改其许可证、声明或规则，我们的也不变。 |
+
+适合我们的想法或修复会借鉴过来，并在代码中注明。WinRust RE 的问题和想法请提交到[我们的 issues](https://github.com/limeflash/winrust-re/issues)。
+
 ## 致谢
 
-WinRust RE 是 Lemxy 和 HuhDept 的 [WinRust](https://github.com/HuhDept/WinRust) 的分支。安装程序的基础、rust-search、文件复制器以及大部分系统层面的工作来自该项目及其[贡献者](CONTRIBUTORS.md)。WinRust RE 的问题和想法请提交到[我们的 issues](https://github.com/limeflash/winrust-re/issues)。
+WinRust RE 由 Lemxy 和 HuhDept 的 [WinRust](https://github.com/HuhDept/WinRust) 发展而来。安装程序的基础、rust-search、文件复制器以及早期大部分系统层面的工作来自该项目及其[贡献者](CONTRIBUTORS.md)。谢谢！
 
 ## 许可证
 
