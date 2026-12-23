@@ -211,11 +211,25 @@ fn is_explorer_shell_value(shell: Option<&str>) -> bool {
     shell.is_none_or(|s| s.trim().is_empty() || s.to_ascii_lowercase().trim_matches('"').ends_with("explorer.exe"))
 }
 
-/// Whether Windows starts Explorer as this user's shell (HKCU Winlogon\Shell overrides HKLM; rs-shell's user mode sets it).
-fn explorer_is_configured_shell() -> bool {
+/// What Windows starts as this user's shell (HKCU Winlogon\Shell overrides HKLM; rs-shell's user mode sets it).
+fn configured_shell() -> Option<String> {
     const WL: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
-    let shell = crate::reg::get_text(&format!(r"HKCU\{WL}"), "Shell").or_else(|| crate::reg::get_text(&format!(r"HKLM\{WL}"), "Shell"));
-    is_explorer_shell_value(shell.as_deref())
+    crate::reg::get_text(&format!(r"HKCU\{WL}"), "Shell").or_else(|| crate::reg::get_text(&format!(r"HKLM\{WL}"), "Shell"))
+}
+
+fn explorer_is_configured_shell() -> bool {
+    is_explorer_shell_value(configured_shell().as_deref())
+}
+
+/// Whether a Winlogon `Shell` value starts rs-shell (a plain, quoted or short path).
+fn is_rs_shell_value(shell: Option<&str>) -> bool {
+    shell.is_some_and(|s| s.trim().trim_matches('"').rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("rs-shell.exe")))
+}
+
+/// Windows starts rs-shell itself as the shell: its overlay has nothing to do then.
+#[must_use]
+pub fn rs_shell_is_configured() -> bool {
+    is_rs_shell_value(configured_shell().as_deref())
 }
 
 /// Explorer is the shell and its own taskbar is up.
@@ -483,6 +497,13 @@ pub fn open_and_wait(uri: &str) {
 mod tests {
     use super::{Win, frame_of, is_explorer_shell_value, own_page, settings_window, shows, w};
     use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+
+    #[test]
+    fn rs_shell_is_known_as_the_shell_by_its_file_name() {
+        use super::is_rs_shell_value as is;
+        assert!(is(Some(r"C:\PROGRA~1\rust-explorer\rs-shell.exe")) && is(Some(r#""C:\Program Files\rust-explorer\rs-shell.exe""#)) && is(Some("RS-Shell.exe")));
+        assert!(!is(Some("explorer.exe")) && !is(Some(r"C:\x\notrs-shell.exe")) && !is(None));
+    }
 
     fn h(n: usize) -> HWND {
         n as HWND

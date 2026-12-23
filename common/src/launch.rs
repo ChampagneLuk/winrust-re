@@ -166,19 +166,35 @@ pub fn start_exe_args(exe: &str, args: &[String]) -> bool {
     start_line(&line, exe, &line_params(&line))
 }
 
-/// Opens a shortcut, document, or URI with the desktop user's normal token without invoking explorer.exe.
-pub fn open_shell_target(target: &str) -> bool {
-    let target = target.trim();
-    if target.is_empty() {
-        return false;
+/// Opens a shortcut, a document or an address with the desktop user's normal token, through Explorer when the short way fails.
+fn open_target(target: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    let opened = if elevated() { !target.contains('"') && session_starts(&shell_line(target, "")) } else { shell_open(target) };
+    // in quotes: Explorer reads a bare argument as options, and a comma or `=` in a name ended it
+    opened || Command::new(crate::proc::system_explorer()).raw_arg(format!("\"{}\"", target.replace('"', ""))).spawn().is_ok()
+}
+
+/// The shell's "open" of a shortcut, a document or an address, with this process's own token. Finished when it returns, so a helper may
+/// end after it. `false`: nothing was opened and nothing was said, the caller goes another way. A user who answers No to Windows'
+/// question (UAC) has had an answer: that is not a failure.
+pub fn shell_open(target: &str) -> bool {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_CANCELLED, GetLastError},
+        UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+        UI::WindowsAndMessaging::SW_SHOWNORMAL,
+    };
+    let (verb, file) = (crate::wide("open"), crate::wide(target));
+    // a document is opened in its own folder, not in the caller's (System32); a shortcut brings its own
+    let dir = std::path::Path::new(target).parent().filter(|d| d.is_absolute()).map(|d| crate::wide(&d.to_string_lossy()));
+    // SAFETY: a plain C struct with NUL-terminated strings that outlive the call.
+    unsafe {
+        let mut x: SHELLEXECUTEINFOW = std::mem::zeroed();
+        x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        x.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        (x.lpVerb, x.lpFile, x.nShow) = (verb.as_ptr(), file.as_ptr(), SW_SHOWNORMAL);
+        x.lpDirectory = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+        ShellExecuteExW(&mut x) != 0 || GetLastError() == ERROR_CANCELLED
     }
-    if elevated() {
-        if !target.contains('"') && session_starts(&shell_line(target, "")) {
-            return true;
-        }
-        return !crate::proc::uac_enabled() && shell_execute_noasync(target);
-    }
-    shell_execute_noasync(target)
 }
 
 /// [`as_session_user`] for the rest of the crate: a command line started with the session's normal token from an elevated caller
@@ -366,7 +382,7 @@ pub fn new_instance(exe: &str, args: &str, shortcut: &str) -> bool {
     if !exe.is_empty() && start_line(&shortcut_line(exe, args), exe, args) {
         return true;
     }
-    !shortcut.is_empty() && open_shell_target(shortcut)
+    !shortcut.is_empty() && open_target(shortcut)
 }
 
 fn start_line(line: &str, exe: &str, params: &str) -> bool {
@@ -447,25 +463,6 @@ fn shell_execute(target: &str) -> bool {
     use crate::wide;
     let (verb, file) = (wide("open"), wide(target));
     unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) as isize > 32 }
-}
-
-/// Synchronous `ShellExecuteExW("open", target)` (`SEE_MASK_NOASYNC`) so short-lived helpers finish hand-off before exiting.
-fn shell_execute_noasync(target: &str) -> bool {
-    use windows_sys::Win32::{
-        UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
-        UI::WindowsAndMessaging::SW_SHOWNORMAL,
-    };
-    let (verb, file) = (crate::wide("open"), crate::wide(target));
-    // SAFETY: plain C struct with NUL-terminated strings that outlive the call.
-    unsafe {
-        let mut x: SHELLEXECUTEINFOW = std::mem::zeroed();
-        x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-        x.fMask = SEE_MASK_NOASYNC;
-        x.lpVerb = verb.as_ptr();
-        x.lpFile = file.as_ptr();
-        x.nShow = SW_SHOWNORMAL;
-        ShellExecuteExW(&mut x) != 0
-    }
 }
 
 #[cfg(test)]
@@ -549,7 +546,11 @@ mod tests {
             super::format_command_line(r"C:\Program Files\Browser\app.exe", &["--url".into(), "https://example.com/?a=1&b=2".into()]),
             r#""C:\Program Files\Browser\app.exe" "--url" "https://example.com/?a=1&b=2""#
         );
-        assert!(!super::open_shell_target("   "));
+    }
+
+    #[test]
+    fn what_cannot_be_opened_is_said_so_without_a_dialog() {
+        assert!(!super::shell_open(r"C:\no\such\folder\nothing.lnk"));
     }
 
 

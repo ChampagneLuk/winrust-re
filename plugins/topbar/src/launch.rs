@@ -186,41 +186,45 @@ pub(crate) fn open_request(args: &[String]) -> Option<&str> {
     args.get(i + 1).map(String::as_str).filter(|t| !t.trim().is_empty())
 }
 
-/// Opens a shortcut (.lnk), document, or URI with this process's own token via ShellExecuteExW (without invoking explorer.exe).
-pub(crate) unsafe fn open_here(target: &str) -> bool {
-    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
-    let verb = wide("open");
-    let file = wide(target);
-    let mut x: SHELLEXECUTEINFOW = zeroed();
-    x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-    x.fMask = SEE_MASK_NOASYNC;
-    (x.lpVerb, x.lpFile, x.nShow) = (verb.as_ptr(), file.as_ptr(), SW_SHOWNORMAL);
-    ShellExecuteExW(&mut x) != 0
+/// Gives this process the environment a new sign-in would have. The bar's own is as old as the bar, and what the helper starts gets the
+/// helper's: a program installed since would not be on the PATH of a terminal opened from the bar.
+pub(crate) fn fresh_environment() {
+    use windows_sys::Win32::{
+        Security::{TOKEN_DUPLICATE, TOKEN_QUERY},
+        System::{
+            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock, SetEnvironmentStringsW},
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+    // SAFETY: the token and the block are released once; the block is what SetEnvironmentStringsW reads (NUL-ended strings, one more NUL).
+    unsafe {
+        let (mut token, mut block) = (null_mut(), null_mut());
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) == 0 {
+            return;
+        }
+        if CreateEnvironmentBlock(&mut block, token, 0) != 0 {
+            SetEnvironmentStringsW(block.cast_const().cast());
+            DestroyEnvironmentBlock(block);
+        }
+        CloseHandle(token);
+    }
 }
 
-/// Opens a shortcut, document, or URI off the bar's UI thread with the desktop user's normal token (no explorer.exe).
+/// Opens a shortcut, a document or an address off the bar's thread with the desktop user's normal token: `topbar --open` does it.
+/// Not `explorer.exe <target>` at once: where Explorer is not the shell that leaves an explorer.exe behind (after PR #4). It is
+/// still the way when the helper could not open it: Explorer then opens it, asks for a program or says what is wrong.
 fn open_as_user(target: String) {
+    use std::os::windows::process::CommandExt;
     std::thread::spawn(move || {
-        // SAFETY: lets the opened window come to the front; STA COM is initialized for this thread alone.
-        unsafe {
-            AllowSetForegroundWindow(ASFW_ANY);
-            if winrust_common::proc::elevated() {
-                if let Ok(exe) = std::env::current_exe() {
-                    let started = winrust_common::proc::spawn_as_user(&exe, &["--open".to_string(), target.clone()]).is_ok()
-                        || winrust_common::launch::start_as_session_user(&open_helper_line(&exe, &target));
-                    if started {
-                        return;
-                    }
-                }
-                if winrust_common::proc::uac_enabled() {
-                    return; // with UAC on and no non-elevated session token, never leak elevated rights via ShellExecute
-                }
-            }
-            let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).is_ok();
-            let _ = open_here(&target);
-            if com {
-                windows::Win32::System::Com::CoUninitialize();
-            }
+        // SAFETY: lets the opened window come to the front.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        let helper = std::env::current_exe().ok().and_then(|exe| {
+            let user = winrust_common::proc::spawn_as_user(&exe, &["--open".to_string(), target.clone()]).ok();
+            user.or_else(|| winrust_common::launch::session_process(&open_helper_line(&exe, &target)))
+        });
+        // still at it after 15 s: the program is slow, or Windows is asking something
+        if !helper.is_some_and(|h| !h.wait_for(15_000) || h.exit_code() == 0) {
+            let _ = Command::new(winrust_common::proc::system_explorer()).raw_arg(explorer_arg(&target)).spawn();
         }
     });
 }
@@ -270,7 +274,7 @@ pub(crate) unsafe fn open(path: &[u16]) {
             // SAFETY: COM is initialised for this thread alone and released before it ends.
             unsafe {
                 let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok();
-                if !activate_app(&id) && winrust_common::settings::explorer_shell() {
+                if !activate_app(&id) { // Explorer says what is wrong
                     let _ = Command::new(winrust_common::proc::system_explorer()).arg(&p).spawn();
                 }
                 if com {
@@ -295,8 +299,9 @@ pub(crate) unsafe fn open(path: &[u16]) {
     {
         return;
     }
-    // Everything else (shortcuts, documents, other URIs) goes through `topbar --open` with the desktop user's normal token
-    // instead of `explorer.exe <target>`, avoiding both privilege leak and resident DCOM `explorer.exe /factory,... -Embedding` hosts.
+    // Everything else (shortcuts, documents, other addresses). ShellExecuteW from here would inherit this bar's admin rights, and an
+    // elevated app cannot receive files dragged in from normal windows (UIPI), and PrtSc / Win+Shift+S (ms-screenclip:) do not work
+    // when started elevated.
     open_as_user(p);
 }
 
@@ -404,7 +409,6 @@ fn handler_start(command: Option<&str>, url: &str) -> Option<(String, Vec<String
 /// what the standard quoting gives for an argument without spaces) lost everything from the `=` on and opened Documents, and
 /// so did a folder with a comma in its name. In quotes it is one target, whatever is in it. A quote cannot be in a path or in
 /// an address that is written out properly (`%22`): one that is there is dropped, so nothing can end the quoting early.
-#[allow(dead_code)]
 fn explorer_arg(target: &str) -> String {
     format!("\"{}\"", target.replace('"', ""))
 }
@@ -586,6 +590,21 @@ mod tests {
             activate_helper_line(std::path::Path::new(r"C:\topbar.exe"), r#"bad"id"#),
             r#""C:\topbar.exe" --activate "badid""#
         );
+    }
+
+    /// In a process of its own: the environment is the whole process's.
+    #[test]
+    fn the_open_helper_has_the_environment_of_today() {
+        const MARK: &str = "WINRUST_STALE_ENVIRONMENT";
+        if std::env::var_os(MARK).is_some() {
+            super::fresh_environment();
+            assert!(std::env::var_os(MARK).is_none(), "what the bar had is gone");
+            assert!(std::env::var("PATH").is_ok_and(|p| p.to_lowercase().contains("system32")) && std::env::var_os("USERPROFILE").is_some());
+            return;
+        }
+        let name = std::thread::current().name().expect("the test's name").to_string();
+        let ok = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name]).env(MARK, "1").status().unwrap().success();
+        assert!(ok);
     }
 
     #[test]

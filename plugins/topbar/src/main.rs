@@ -792,10 +792,11 @@ fn run() {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             quit(if edit_here(f) { 0 } else { 1 });
         }
-        // `topbar --open <target>`: opens a shortcut, file, or URI with the desktop user's token without invoking explorer.exe
+        // `topbar --open <target>`: the same for a shortcut, a document or an address (launch::open_as_user)
         if let Some(target) = open_request(&argv) {
+            fresh_environment();
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            quit(if open_here(target) { 0 } else { 1 });
+            quit(if winrust_common::launch::shell_open(target) { 0 } else { 1 });
         }
         if std::env::args().any(|a| a == "--restore") {
             // the windows a killed bar had hidden for its desktops: shown when the bar ends for good (uninstall, the give-back to

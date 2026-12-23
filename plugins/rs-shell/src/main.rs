@@ -11,7 +11,7 @@
 // shortcuts: Win+D only minimizes ordinary top-level windows (no per-monitor / virtual-desktop logic),
 // Run/Startup entries are started through `cmd /c start` (Task Manager's disabled list in StartupApproved is honoured; no
 // RunOnce, no startup-delay rules), topbar's "open" still shells out to explorer.exe for /select; upgrade when those matter.
-use std::{collections::{HashMap, HashSet}, os::windows::process::CommandExt, path::PathBuf, process::Command, ptr, thread, time::{Duration, Instant}};
+use std::{collections::HashSet, os::windows::process::CommandExt, path::PathBuf, process::Command, ptr, thread, time::{Duration, Instant}};
 use windows_sys::{core::BOOL, Win32::{Foundation::{HWND, LPARAM, RECT}, UI::{Input::KeyboardAndMouse::{MOD_NOREPEAT, MOD_WIN, RegisterHotKey}, WindowsAndMessaging::*}}};
 use winrust_common::reg;
 
@@ -281,51 +281,34 @@ fn log(msg: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("log.txt")) { let _ = writeln!(f, "[{t}] {msg}"); }
 }
 
-/// Whether a Winlogon `Shell` value points to `rs-shell.exe` directly (plain, quoted, or 8.3 short path).
-fn is_rs_shell_value(shell: Option<&str>) -> bool {
-    shell.is_some_and(|s| s.trim().trim_matches('"').to_ascii_lowercase().ends_with("rs-shell.exe"))
-}
-
-/// Whether Windows is configured to start `rs-shell.exe` directly as the shell (HKCU overrides HKLM).
-fn winlogon_is_rs_shell() -> bool {
-    const WL: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
-    let shell = reg::get_text(&format!(r"HKCU\{WL}"), "Shell").or_else(|| reg::get_text(&format!(r"HKLM\{WL}"), "Shell"));
-    is_rs_shell_value(shell.as_deref())
-}
-
-/// Process-lifetime single-instance guard (`Local\rs-shell-single`) so shell mode and `--overlay` never run side by side.
-struct SingleGuard(windows_sys::Win32::Foundation::HANDLE);
-
-impl Drop for SingleGuard {
-    fn drop(&mut self) {
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-    }
-}
-
-fn acquire_single_instance() -> Option<SingleGuard> {
+/// One rs-shell in a session, as the shell or as the overlay: `false` = another one runs. The mark goes with the process. A copy an
+/// update has just ended is waited for, and a mark that cannot be made at all is no reason to leave the user without a shell.
+fn only_one() -> bool {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError},
         System::Threading::CreateMutexW,
     };
-    unsafe {
-        let h = CreateMutexW(ptr::null(), 0, wide("Local\\rs-shell-single").as_ptr());
-        if h.is_null() {
-            return None;
-        }
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+    let name = wide("Local\\rs-shell-single");
+    for _ in 0..30 {
+        // SAFETY: a named object of our own; a handle to somebody else's is closed again.
+        unsafe {
+            let h = CreateMutexW(ptr::null(), 0, name.as_ptr());
+            if h.is_null() || GetLastError() != ERROR_ALREADY_EXISTS {
+                return true;
+            }
             CloseHandle(h);
-            return None;
         }
-        Some(SingleGuard(h))
+        thread::sleep(Duration::from_millis(100));
     }
+    false
 }
 
 fn run_shell() {
     unsafe { windows_sys::Win32::System::Console::FreeConsole() };
-    let Some(_guard) = acquire_single_instance() else {
+    if !only_one() {
         log("start skipped: rs-shell is already running");
         return;
-    };
+    }
     log("start");
     watch_stray_windows(); // Explorer is gone here: keep its dialogs (the "open this file" chooser) on screen (#191)
     // without explorer a minimized window is drawn as a little caption stub on the desktop (apps started with
@@ -394,85 +377,11 @@ fn hotkey_loop() {
 /// desktops shown (a plain `--restore` leaves them hidden for the next bar, which takes them back onto their desktops).
 const GIVE_BACK: [&str; 2] = ["--restore", "--show-hidden"];
 
-/// How long a DCOM-launched `explorer.exe /factory,... -Embedding` host must stay without any visible window before reaping.
-const COM_HOST_IDLE: Duration = Duration::from_secs(15);
-
-/// Tracks DCOM-launched Explorer COM hosts and returns PIDs that stayed idle with no visible windows past [`COM_HOST_IDLE`].
-#[derive(Default)]
-struct ComHostReaper {
-    idle_since: HashMap<u32, Instant>,
-}
-
-impl ComHostReaper {
-    fn tick(&mut self, now: Instant, enabled: bool, candidates: &[(u32, bool)]) -> Vec<u32> {
-        if !enabled {
-            self.idle_since.clear();
-            return Vec::new();
-        }
-        self.idle_since.retain(|pid, _| candidates.iter().any(|&(c, _)| c == *pid));
-        let mut reap = Vec::new();
-        for &(pid, has_visible) in candidates {
-            if has_visible {
-                self.idle_since.remove(&pid);
-                continue;
-            }
-            let since = *self.idle_since.entry(pid).or_insert(now);
-            if now.saturating_duration_since(since) >= COM_HOST_IDLE {
-                self.idle_since.remove(&pid);
-                reap.push(pid);
-            }
-        }
-        reap
-    }
-}
-
-/// Process IDs that currently own at least one visible top-level window (including minimized windows).
-fn pids_with_visible_windows() -> HashSet<u32> {
-    unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
-        if unsafe { IsWindowVisible(h) } != 0 {
-            let mut pid = 0u32;
-            unsafe { GetWindowThreadProcessId(h, &mut pid) };
-            if pid != 0 {
-                unsafe { (*(l as *mut HashSet<u32>)).insert(pid) };
-            }
-        }
-        1
-    }
-    let mut set = HashSet::new();
-    unsafe { EnumWindows(Some(cb), &mut set as *mut _ as LPARAM) };
-    set
-}
-
-/// Ends idle `explorer.exe /factory,... -Embedding` hosts left behind by external apps once they hold no visible windows.
-fn reap_idle_com_hosts(reaper: &mut ComHostReaper) {
-    let enabled = !winrust_common::settings::explorer_lent() && !winrust_common::settings::explorer_shell();
-    if !enabled {
-        reaper.tick(Instant::now(), false, &[]);
-        return;
-    }
-    let hosts = winrust_common::proc::com_host_explorers();
-    if hosts.is_empty() {
-        reaper.tick(Instant::now(), true, &[]);
-        return;
-    }
-    let visible = pids_with_visible_windows();
-    let candidates: Vec<(u32, bool)> = hosts.into_iter().map(|pid| (pid, visible.contains(&pid))).collect();
-    for pid in reaper.tick(Instant::now(), true, &candidates) {
-        winrust_common::proc::kill(pid);
-        log(&format!("idle explorer COM host stopped: pid={pid}"));
-    }
-}
-
 /// Keeps topbar alive; if it will not stay up, hands the session to explorer.exe and ends the shell.
 fn supervise() {
     let (mut starts, mut since, mut misses) = (0, Instant::now(), 0);
-    let (mut com_reaper, mut com_tick) = (ComHostReaper::default(), 0u8);
     loop {
         unsafe { EnumWindows(Some(park), 0) };
-        com_tick = (com_tick + 1) % 3;
-        if com_tick == 0 {
-            reap_idle_com_hosts(&mut com_reaper);
-        }
         if bar_up() { misses = 0; } else { misses += 1; }
         if misses >= 6 { // ~6 s: the loop ticks every second now
             if since.elapsed() > Duration::from_secs(120) { (starts, since) = (0, Instant::now()); }
@@ -715,14 +624,14 @@ fn start_shell_explorer() {
 
 fn overlay() {
     unsafe { windows_sys::Win32::System::Console::FreeConsole() };
-    if winlogon_is_rs_shell() {
+    if winrust_common::settings::rs_shell_is_configured() {
         log("overlay skipped: Winlogon Shell is already rs-shell.exe");
         return;
     }
-    let Some(_guard) = acquire_single_instance() else {
+    if !only_one() {
         log("overlay skipped: rs-shell is already running");
         return;
-    };
+    }
     let replace = replace_on();
     log(&format!("overlay start (replace explorer: {replace})"));
     let policy = DesktopPolicy::current();
@@ -778,7 +687,6 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
     // (what runs already is not a start: `last` moves only when a new child shows up)
     let (mut kids, mut last) = (if replace { winrust_common::proc::children(&winrust_common::proc::shell_explorers()) } else { vec![] }, began);
     let mut seen = HashSet::new();
-    let mut com_reaper = ComHostReaper::default();
     loop {
         thread::sleep(Duration::from_secs(3));
         // native desktop: the desktop is Explorer's, so it is brought back when it is gone (not at once: it may be restarting)
@@ -823,9 +731,6 @@ fn overlay_watch(policy: DesktopPolicy, desktop: PathBuf, up: impl Fn() -> bool)
             }
         } else {
             (orphan, dmiss) = (0, 0);
-        }
-        if replace && killed {
-            reap_idle_com_hosts(&mut com_reaper);
         }
         if dmiss >= 2 { log(&format!("desktop respawn -> {:?}", quiet(&desktop).arg("--desktop").spawn().map(|_| ()))); dmiss = 0; }
         if bar_up() {
@@ -921,16 +826,6 @@ fn main() {
 mod tests {
     use super::{exe_path, may_end_explorer, to_bmp};
     use std::time::Duration;
-    #[test]
-    fn recognizes_rs_shell_as_winlogon_shell() {
-        use super::is_rs_shell_value;
-        assert!(is_rs_shell_value(Some(r"C:\PROGRA~1\rust-explorer\rs-shell.exe")));
-        assert!(is_rs_shell_value(Some(r#""C:\Program Files\rust-explorer\rs-shell.exe""#)));
-        assert!(is_rs_shell_value(Some("rs-shell.exe")));
-        assert!(!is_rs_shell_value(Some("explorer.exe")));
-        assert!(!is_rs_shell_value(None));
-    }
-
     #[test]
     fn native_desktop_overrides_replacement_and_prevents_our_desktop() {
         use super::DesktopPolicy;
@@ -1085,28 +980,5 @@ mod tests {
         bad[4] = 0xFF;
         assert_eq!(super::parse_lnk_target(&bad), None);
         assert_eq!(super::parse_lnk_target(b"not a lnk"), None);
-    }
-    #[test]
-    fn reaps_idle_explorer_com_hosts_only_after_idle_grace_with_no_visible_windows() {
-        use std::time::{Duration, Instant};
-        let mut r = super::ComHostReaper::default();
-        let t0 = Instant::now();
-        // Visible window: never reaped
-        assert!(r.tick(t0, true, &[(100, true)]).is_empty());
-        assert!(r.tick(t0 + Duration::from_secs(30), true, &[(100, true)]).is_empty());
-        // Window goes away -> starts idle timer, not reaped before COM_HOST_IDLE
-        assert!(r.tick(t0 + Duration::from_secs(31), true, &[(100, false)]).is_empty());
-        assert!(r.tick(t0 + Duration::from_secs(45), true, &[(100, false)]).is_empty());
-        // Another visible window resets the idle timer
-        assert!(r.tick(t0 + Duration::from_secs(45), true, &[(100, true)]).is_empty());
-        assert!(r.tick(t0 + Duration::from_secs(46), true, &[(100, false)]).is_empty());
-        assert!(r.tick(t0 + Duration::from_secs(60), true, &[(100, false)]).is_empty());
-        // Disabled (e.g., Settings lend active) resets timers and reaps nothing
-        assert!(r.tick(t0 + Duration::from_secs(62), false, &[(100, false)]).is_empty());
-        assert!(r.tick(t0 + Duration::from_secs(63), true, &[(100, false)]).is_empty());
-        // Reaped once continuously idle for COM_HOST_IDLE (15 s)
-        assert_eq!(r.tick(t0 + Duration::from_secs(78), true, &[(100, false), (200, true)]), vec![100]);
-        // Disappeared PID is dropped cleanly
-        assert!(r.tick(t0 + Duration::from_secs(79), true, &[]).is_empty());
     }
 }

@@ -185,7 +185,7 @@ pub(crate) fn rx_install() -> Result<(), String> {
         }
         // When the user already replaced Winlogon\Shell with rs-shell.exe, do not create or re-enable the \rs-overlay logon task
         // (which would launch a second rs-shell --overlay alongside the real shell at the next sign-in).
-        let direct_shell = winlogon_is_rs_shell();
+        let direct_shell = winrust_common::settings::rs_shell_is_configured();
         let task_ok = if direct_shell {
             let _ = crate::task::delete("rs-overlay");
             let _ = run("reg", &["delete", RUN_KEY, "/v", "rs-overlay", "/f"]);
@@ -233,7 +233,7 @@ pub(crate) fn rx_install() -> Result<(), String> {
     // An update that failed after the overlay was stopped (the antivirus took the new rs-shell.exe, a registry write was denied):
     // the installed one is started again instead of leaving the session without its desktop until the next sign-in.
     if r.is_err() && stopped && !fresh && rx_dir().join("rs-shell.exe").is_file() {
-        if winlogon_is_rs_shell() {
+        if winrust_common::settings::rs_shell_is_configured() {
             let fm = rx_dir().join("rust-explorer.exe");
             if fm.is_file() {
                 let _ = winrust_common::proc::spawn_as_user(&fm, &["--desktop".to_string()])
@@ -249,17 +249,6 @@ pub(crate) fn rx_install() -> Result<(), String> {
 
 fn is_our_folder_handler(query: Result<String, String>) -> bool {
     query.is_ok_and(|c| c.to_lowercase().contains("rust-explorer"))
-}
-
-fn is_rs_shell_value(shell: Option<&str>) -> bool {
-    shell.is_some_and(|s| s.trim().trim_matches('"').to_ascii_lowercase().ends_with("rs-shell.exe"))
-}
-
-fn winlogon_is_rs_shell() -> bool {
-    const WL: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
-    let shell = winrust_common::reg::get_text(&format!(r"HKCU\{WL}"), "Shell")
-        .or_else(|| winrust_common::reg::get_text(&format!(r"HKLM\{WL}"), "Shell"));
-    is_rs_shell_value(shell.as_deref())
 }
 
 pub(crate) fn rx_uninstall() -> Result<(), String> {
@@ -318,14 +307,5 @@ mod folder_tests {
         assert!(!is_our_folder_handler(Ok("C:\\OtherManager\\open.exe".into())));
         assert!(!is_our_folder_handler(Err("query failed".into())));
         assert!(is_our_folder_handler(Ok("C:\\rust-explorer\\rust-explorer.exe".into())));
-    }
-
-    #[test]
-    fn detects_rs_shell_in_winlogon_shell() {
-        use super::is_rs_shell_value;
-        assert!(is_rs_shell_value(Some(r"C:\PROGRA~1\rust-explorer\rs-shell.exe")));
-        assert!(is_rs_shell_value(Some(r#""C:\Program Files\rust-explorer\rs-shell.exe""#)));
-        assert!(!is_rs_shell_value(Some("explorer.exe")));
-        assert!(!is_rs_shell_value(None));
     }
 }
