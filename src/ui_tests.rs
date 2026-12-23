@@ -207,9 +207,9 @@ fn the_switch_of_the_language_changes_the_texts_and_the_title_and_says_what_it_d
     let mut a = app(&be);
     let cx = click(&mut a, ID_LANG + 1);
     assert_eq!(a.lang, Lang::Ru);
-    assert_eq!(a.title(), "Установка WinRust");
+    assert_eq!(a.title(), "Установка WinRust:RE");
     assert_eq!(toasts(&cx).len(), 1);
-    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Title(t) if t == "Установка WinRust")));
+    assert!(cx.reqs.iter().any(|r| matches!(r, Req::Title(t) if t == "Установка WinRust:RE")));
     let (label, _) = a.install_button();
     assert_eq!(label, "Установить 8 модулей");
 }

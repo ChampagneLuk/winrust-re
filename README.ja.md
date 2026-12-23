@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/icons/svg/app.svg" alt="WinRust RE のロゴ" width="72" valign="middle"> WinRust RE
+  <img src="assets/icons/svg/app.svg" alt="WinRust:RE のロゴ" width="72" valign="middle"> WinRust:RE
 </h1>
 
 <p align="center">
@@ -21,23 +21,23 @@
   タスク バー、スタート、エクスプローラー、設定、タスク マネージャー、Windows Search を、GPU で描く小さなネイティブ プログラムとして作り直し、独自のターミナルと、任意で入れられる 6 つの Windows ツールも加えました。.NET も WebView も使いません。どのウィンドウも数十ミリ秒で開き、ライトでもダークでも同じデザインでそろい、インストーラーが変えたものはボタンひとつで元に戻ります。
 </p>
 
-<h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>WinRust RE をダウンロード</ins></a> &nbsp;·&nbsp; <a href="#インストール"><ins>インストール</ins></a> &nbsp;·&nbsp; <a href="#機能"><ins>ツアー →</ins></a></h3>
+<h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>WinRust:RE をダウンロード</ins></a> &nbsp;·&nbsp; <a href="#インストール"><ins>インストール</ins></a> &nbsp;·&nbsp; <a href="#機能"><ins>ツアー →</ins></a></h3>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-light.webp">
-    <img src="docs/screenshots/hero.webp" width="960" alt="画面全体を覆う WinRust RE のスタート。上に 3 つのデスクトップ、その下に検索欄、アプリのタブ、フォルダーを含むアプリのグリッド、最近使ったファイル、下端にバー">
+    <img src="docs/screenshots/hero.webp" width="960" alt="画面全体を覆う WinRust:RE のスタート。上に 3 つのデスクトップ、その下に検索欄、アプリのタブ、フォルダーを含むアプリのグリッド、最近使ったファイル、下端にバー">
   </picture>
 </p>
 
 <p align="center"><sub>このページの画像はすべて、プログラム自身がウィンドウを出さずにデモ データから描いたものです（<a href="scripts/readme-shots.py">scripts/readme-shots.py</a>）。GitHub のテーマに合わせて切り替わります。</sub></p>
 
-<p align="center">WinRust のフォークとして始まり、今は独立したプロジェクトです。<a href="#winrust-re-と-winrust">両者の関係 →</a></p>
+<p align="center">WinRust のフォークとして始まり、今は独立したプロジェクトです。<a href="#winrustre-と-winrust">両者の関係 →</a></p>
 
 > [!WARNING]
-> WinRust RE は Windows Search を無効にし、タスク バーを隠し、エクスプローラーに代わってシェルになることもできます。exe はコード署名されていないため、SmartScreen の警告が出ます。システムの保護が有効なら、インストール前に復元ポイントが作られ、アンインストールですべての変更が元に戻りますが、まずは予備の PC か仮想マシンで試してください。
+> WinRust:RE は Windows Search を無効にし、タスク バーを隠し、エクスプローラーに代わってシェルになることもできます。exe はコード署名されていないため、SmartScreen の警告が出ます。システムの保護が有効なら、インストール前に復元ポイントが作られ、アンインストールですべての変更が元に戻りますが、まずは予備の PC か仮想マシンで試してください。
 >
-> **ダウンロードは [GitHub Releases](https://github.com/limeflash/winrust-re/releases) からのみ。** WinRust RE に公式サイトはありません。`winrust.com` は当プロジェクトとは無関係です。
+> **ダウンロードは [GitHub Releases](https://github.com/limeflash/winrust-re/releases) からのみ。** WinRust:RE に公式サイトはありません。`winrust.com` は当プロジェクトとは無関係です。
 
 ## 機能
 
@@ -474,7 +474,7 @@ flowchart LR
 
 1 台のマシン（Windows 11、Ryzen ノート、NTFS の SSD）での計測です。桁の目安であり、厳密な実験値ではありません。
 
-| 項目 | Windows | WinRust RE | |
+| 項目 | Windows | WinRust:RE | |
 |---|---|---|---|
 | C: 全体からファイルを探す（rust-search と、1 フォルダーへの `dir /s`） | 8,340 ms | 45 ms | **185 倍速い** |
 | 小さなファイル 5,000 個、約 160 MB のコピー（独自のコピー機能と IFileOperation） | 16.3 秒 | 2.3 秒 | **7 倍速い** |
@@ -536,9 +536,9 @@ plugin-launcher autoupdate on|off            (自動更新のスイッチ)
 
 ---
 
-## WinRust RE と WinRust
+## WinRust:RE と WinRust
 
-WinRust RE は 2026 年 11 月に [WinRust](https://github.com/HuhDept/WinRust) のフォークとして始まりました。今は独立したプロジェクトです。
+WinRust:RE は 2026 年 11 月に [WinRust](https://github.com/HuhDept/WinRust) のフォークとして始まりました。今は独立したプロジェクトです。
 
 | | |
 |---|---|
@@ -547,11 +547,11 @@ WinRust RE は 2026 年 11 月に [WinRust](https://github.com/HuhDept/WinRust) 
 | **方針** | ロードマップ、コードの構成、リリース、バージョン番号はすべて独自です。 |
 | **ライセンスと規則** | このリポジトリにあるとおり、[MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) です。WinRust がライセンス、声明、規則を変えても、こちらは変わりません。 |
 
-私たちに合うアイデアや修正は取り入れ、コードに記しています。WinRust RE の不具合やアイデアは[こちらの issues](https://github.com/limeflash/winrust-re/issues) へ。
+私たちに合うアイデアや修正は取り入れ、コードに記しています。WinRust:RE の不具合やアイデアは[こちらの issues](https://github.com/limeflash/winrust-re/issues) へ。
 
 ## クレジット
 
-WinRust RE は Lemxy と HuhDept の [WinRust](https://github.com/HuhDept/WinRust) から生まれました。インストーラーの土台、rust-search、ファイルのコピー機能、初期のシステム周りの作業の多くは、そのプロジェクトと[コントリビューター](CONTRIBUTORS.md)によるものです。ありがとうございます。
+WinRust:RE は Lemxy と HuhDept の [WinRust](https://github.com/HuhDept/WinRust) から生まれました。インストーラーの土台、rust-search、ファイルのコピー機能、初期のシステム周りの作業の多くは、そのプロジェクトと[コントリビューター](CONTRIBUTORS.md)によるものです。ありがとうございます。
 
 ## ライセンス
 

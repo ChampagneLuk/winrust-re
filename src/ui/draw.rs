@@ -148,8 +148,8 @@ impl Installer {
         c.hicon(mark(), Rect::new(17.0, 12.0, 32.0, 32.0), 1.0);
         // the name, the version and the line under them
         let name_f = Font::new(15.0, 600).tracking(-0.01);
-        let nw = c.measure("WinRust", name_f).ceil();
-        c.text("WinRust", Rect::new(58.0, 10.5, nw + 2.0, 18.0), name_f, T1, Align::Start);
+        let nw = c.measure("WinRust:RE", name_f).ceil();
+        c.text("WinRust:RE", Rect::new(58.0, 10.5, nw + 2.0, 18.0), name_f, T1, Align::Start);
         let mut x = 58.0 + nw + 8.0;
         x += pill(c, x, 19.5, 18.0, 7.0, 9.0, &self.version, Font::new(11.0, 500), Rgba::white(0.07), T2) + 8.0;
         if let Some(v) = self.newer_version() {

@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/icons/svg/app.svg" alt="WinRust RE logo" width="72" valign="middle"> WinRust RE
+  <img src="assets/icons/svg/app.svg" alt="WinRust:RE logo" width="72" valign="middle"> WinRust:RE
 </h1>
 
 <p align="center">
@@ -21,23 +21,23 @@
   The taskbar, Start, File Explorer, Settings, Task Manager and Windows Search, redone as small native programs drawn on the GPU, plus a terminal of our own and six optional Windows tools. No .NET, no WebView: every window opens in tens of milliseconds, all of them share one design in light or dark, and whatever the installer changes comes back with one button.
 </p>
 
-<h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>Download WinRust RE</ins></a> &nbsp;·&nbsp; <a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#features"><ins>Take the tour →</ins></a></h3>
+<h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>Download WinRust:RE</ins></a> &nbsp;·&nbsp; <a href="#install"><ins>Install</ins></a> &nbsp;·&nbsp; <a href="#features"><ins>Take the tour →</ins></a></h3>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-light.webp">
-    <img src="docs/screenshots/hero.webp" width="960" alt="The WinRust RE Start launcher covering the screen: three desktops in a row at the top, the search field, tabs of apps, a grid of apps with folders among them, the files opened last, and the bar along the bottom">
+    <img src="docs/screenshots/hero.webp" width="960" alt="The WinRust:RE Start launcher covering the screen: three desktops in a row at the top, the search field, tabs of apps, a grid of apps with folders among them, the files opened last, and the bar along the bottom">
   </picture>
 </p>
 
 <p align="center"><sub>Every picture on this page is drawn by the programs themselves, headless, from their demo data (<a href="scripts/readme-shots.py">scripts/readme-shots.py</a>), and follows your GitHub theme.</sub></p>
 
-<p align="center">Started as a fork of WinRust, today a project of its own. <a href="#winrust-re-and-winrust">How the two relate →</a></p>
+<p align="center">Started as a fork of WinRust, today a project of its own. <a href="#winrustre-and-winrust">How the two relate →</a></p>
 
 > [!WARNING]
-> WinRust RE turns off Windows Search, hides the taskbar and can take Explorer's place as the shell. The exe is not code-signed, so SmartScreen will warn you. A restore point is made before install if System Protection is on, and every change is undone on uninstall, but try it on a spare machine or a VM first.
+> WinRust:RE turns off Windows Search, hides the taskbar and can take Explorer's place as the shell. The exe is not code-signed, so SmartScreen will warn you. A restore point is made before install if System Protection is on, and every change is undone on uninstall, but try it on a spare machine or a VM first.
 >
-> **Download only from [GitHub Releases](https://github.com/limeflash/winrust-re/releases).** WinRust RE has no website: `winrust.com` is not ours.
+> **Download only from [GitHub Releases](https://github.com/limeflash/winrust-re/releases).** WinRust:RE has no website: `winrust.com` is not ours.
 
 ## Features
 
@@ -474,7 +474,7 @@ flowchart LR
 
 One machine (Windows 11, Ryzen laptop, NTFS SSD); orders of magnitude, not lab results.
 
-| What | Windows | WinRust RE | |
+| What | Windows | WinRust:RE | |
 |---|---|---|---|
 | Find a file anywhere on C: (rust-search vs `dir /s` over one folder) | 8,340 ms | 45 ms | **185× faster** |
 | Copy 5,000 small files, ~160 MB (own copier vs IFileOperation) | 16.3 s | 2.3 s | **7× faster** |
@@ -536,9 +536,9 @@ Adding a plugin: a crate in `plugins/`, a line in `payload.txt`, an install/unin
 
 ---
 
-## WinRust RE and WinRust
+## WinRust:RE and WinRust
 
-WinRust RE started in November 2026 as a fork of [WinRust](https://github.com/HuhDept/WinRust). Today it is a project of its own.
+WinRust:RE started in November 2026 as a fork of [WinRust](https://github.com/HuhDept/WinRust). Today it is a project of its own.
 
 | | |
 |---|---|
@@ -547,11 +547,11 @@ WinRust RE started in November 2026 as a fork of [WinRust](https://github.com/Hu
 | **Decisions** | Our own plans, code structure, releases and version numbers. |
 | **License and rules** | [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as they stand in this repository. If WinRust changes its license, notices or policies, ours stay the same. |
 
-When an idea or a fix of theirs suits us, we take it and note it in the code. Bugs and ideas for WinRust RE go to [our issues](https://github.com/limeflash/winrust-re/issues).
+When an idea or a fix of theirs suits us, we take it and note it in the code. Bugs and ideas for WinRust:RE go to [our issues](https://github.com/limeflash/winrust-re/issues).
 
 ## Credits
 
-WinRust RE grew out of [WinRust](https://github.com/HuhDept/WinRust) by Lemxy and HuhDept. The installer's foundations, rust-search, the file copier and much of the early system work come from that project and its [contributors](CONTRIBUTORS.md). Thank you!
+WinRust:RE grew out of [WinRust](https://github.com/HuhDept/WinRust) by Lemxy and HuhDept. The installer's foundations, rust-search, the file copier and much of the early system work come from that project and its [contributors](CONTRIBUTORS.md). Thank you!
 
 ## License
 

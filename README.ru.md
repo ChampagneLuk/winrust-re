@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/icons/svg/app.svg" alt="Логотип WinRust RE" width="72" valign="middle"> WinRust RE
+  <img src="assets/icons/svg/app.svg" alt="Логотип WinRust:RE" width="72" valign="middle"> WinRust:RE
 </h1>
 
 <p align="center">
@@ -21,23 +21,23 @@
   Панель задач, «Пуск», Проводник, Параметры, Диспетчер задач и поиск Windows — заново, в виде маленьких нативных программ, которые рисует видеокарта, и в придачу свой терминал и шесть необязательных программ Windows. Никакого .NET и WebView: любое окно открывается за десятки миллисекунд, у всех один дизайн, светлый или тёмный, а всё, что изменил установщик, возвращается одной кнопкой.
 </p>
 
-<h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>Скачать WinRust RE</ins></a> &nbsp;·&nbsp; <a href="#установка"><ins>Установка</ins></a> &nbsp;·&nbsp; <a href="#возможности"><ins>Обзор →</ins></a></h3>
+<h3 align="center"><a href="https://github.com/limeflash/winrust-re/releases/latest"><ins>Скачать WinRust:RE</ins></a> &nbsp;·&nbsp; <a href="#установка"><ins>Установка</ins></a> &nbsp;·&nbsp; <a href="#возможности"><ins>Обзор →</ins></a></h3>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-light.webp">
-    <img src="docs/screenshots/hero.webp" width="960" alt="«Пуск» WinRust RE на весь экран: сверху три рабочих стола, под ними поле поиска, вкладки приложений, сетка приложений с папками, недавние файлы и панель внизу">
+    <img src="docs/screenshots/hero.webp" width="960" alt="«Пуск» WinRust:RE на весь экран: сверху три рабочих стола, под ними поле поиска, вкладки приложений, сетка приложений с папками, недавние файлы и панель внизу">
   </picture>
 </p>
 
 <p align="center"><sub>Все картинки на этой странице нарисованы самими программами, без окна, по их демо-данным (<a href="scripts/readme-shots.py">scripts/readme-shots.py</a>), и подстраиваются под тему GitHub.</sub></p>
 
-<p align="center">Начинался как форк WinRust, сегодня это самостоятельный проект. <a href="#winrust-re-и-winrust">Как они связаны →</a></p>
+<p align="center">Начинался как форк WinRust, сегодня это самостоятельный проект. <a href="#winrustre-и-winrust">Как они связаны →</a></p>
 
 > [!WARNING]
-> WinRust RE отключает поиск Windows, прячет панель задач и может заменить Проводник в роли оболочки. Exe не подписан, поэтому SmartScreen будет предупреждать. Перед установкой создаётся точка восстановления, если включена защита системы, а при удалении всё откатывается, но сначала попробуйте на запасном компьютере или в виртуальной машине.
+> WinRust:RE отключает поиск Windows, прячет панель задач и может заменить Проводник в роли оболочки. Exe не подписан, поэтому SmartScreen будет предупреждать. Перед установкой создаётся точка восстановления, если включена защита системы, а при удалении всё откатывается, но сначала попробуйте на запасном компьютере или в виртуальной машине.
 >
-> **Скачивайте только из [GitHub Releases](https://github.com/limeflash/winrust-re/releases).** Сайта у WinRust RE нет: `winrust.com` не наш.
+> **Скачивайте только из [GitHub Releases](https://github.com/limeflash/winrust-re/releases).** Сайта у WinRust:RE нет: `winrust.com` не наш.
 
 ## Возможности
 
@@ -474,7 +474,7 @@ flowchart LR
 
 Один компьютер (Windows 11, ноутбук на Ryzen, NTFS на SSD); порядок величин, а не лабораторные замеры.
 
-| Что | Windows | WinRust RE | |
+| Что | Windows | WinRust:RE | |
 |---|---|---|---|
 | Найти файл на всём C: (rust-search против `dir /s` по одной папке) | 8 340 мс | 45 мс | **в 185 раз быстрее** |
 | Скопировать 5 000 мелких файлов, ~160 МБ (свой копировщик против IFileOperation) | 16,3 с | 2,3 с | **в 7 раз быстрее** |
@@ -536,9 +536,9 @@ plugin-launcher autoupdate on|off            (переключатель авт�
 
 ---
 
-## WinRust RE и WinRust
+## WinRust:RE и WinRust
 
-WinRust RE начался в ноябре 2026 года как форк [WinRust](https://github.com/HuhDept/WinRust). Сегодня это самостоятельный проект.
+WinRust:RE начался в ноябре 2026 года как форк [WinRust](https://github.com/HuhDept/WinRust). Сегодня это самостоятельный проект.
 
 | | |
 |---|---|
@@ -547,11 +547,11 @@ WinRust RE начался в ноябре 2026 года как форк [WinRust
 | **Решения** | Свои планы, структура кода, релизы и номера версий. |
 | **Лицензия и правила** | [MIT](LICENSE-MIT) или [Apache-2.0](LICENSE-APACHE), как записано в этом репозитории. Если WinRust поменяет свою лицензию, заявления или правила, наши останутся прежними. |
 
-Если идея или исправление оттуда нам подходит, берём и отмечаем это в коде. Ошибки и идеи по WinRust RE пишите в [наши issues](https://github.com/limeflash/winrust-re/issues).
+Если идея или исправление оттуда нам подходит, берём и отмечаем это в коде. Ошибки и идеи по WinRust:RE пишите в [наши issues](https://github.com/limeflash/winrust-re/issues).
 
 ## Благодарности
 
-WinRust RE вырос из [WinRust](https://github.com/HuhDept/WinRust) от Lemxy и HuhDept. Основа установщика, rust-search, копировщик файлов и большая часть ранней системной работы пришли из этого проекта и от его [участников](CONTRIBUTORS.md). Спасибо!
+WinRust:RE вырос из [WinRust](https://github.com/HuhDept/WinRust) от Lemxy и HuhDept. Основа установщика, rust-search, копировщик файлов и большая часть ранней системной работы пришли из этого проекта и от его [участников](CONTRIBUTORS.md). Спасибо!
 
 ## Лицензия
 

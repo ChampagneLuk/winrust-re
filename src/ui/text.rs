@@ -28,7 +28,7 @@ pub fn t(l: Lang) -> &'static T {
 }
 
 strings! {
-    window: ["WinRust Setup", "Установка WinRust", "WinRust セットアップ", "Instalação da WinRust", "WinRust 安装程序"],
+    window: ["WinRust:RE Setup", "Установка WinRust:RE", "WinRust:RE セットアップ", "Instalação da WinRust:RE", "WinRust:RE 安装程序"],
     tagline: ["A Windows shell written in Rust", "Оболочка Windows на Rust", "Rust 製の Windows シェル", "Um shell do Windows escrito em Rust", "用 Rust 编写的 Windows 外壳"],
     close: ["Close", "Закрыть", "閉じる", "Fechar", "关闭"],
     update: ["Update", "Обновить", "更新", "Atualizar", "更新"],
@@ -153,7 +153,7 @@ strings! {
         "O erro aparece abaixo. O resto foi concluído; volte para tentar de novo.",
         "错误显示在下方。其余部分已完成；可以返回重试。"
     ],
-    done_rollback: ["WinRust has been removed", "WinRust удалён", "WinRust を削除しました", "A WinRust foi removida", "WinRust 已移除"],
+    done_rollback: ["WinRust:RE has been removed", "WinRust:RE удалён", "WinRust:RE を削除しました", "A WinRust:RE foi removida", "WinRust:RE 已移除"],
     done_rollback_sub: [
         "Windows Search, the stock Task Manager, the taskbar and Explorer are back.",
         "Вернулись поиск Windows, стандартный диспетчер задач, панель задач и Проводник.",
@@ -183,7 +183,7 @@ strings! {
         "只有这个窗口切换了：无法写入 %ProgramData%\\WinRust\\lang.txt。"
     ],
     cancel_btn: ["Cancel", "Отмена", "キャンセル", "Cancelar", "取消"],
-    rm_title: ["Remove WinRust?", "Удалить WinRust?", "WinRust を削除しますか?", "Remover a WinRust?", "移除 WinRust？"],
+    rm_title: ["Remove WinRust:RE?", "Удалить WinRust:RE?", "WinRust:RE を削除しますか?", "Remover a WinRust:RE?", "移除 WinRust:RE？"],
     rm_text: [
         "All components will be removed. Windows Search, the stock Task Manager, the taskbar and regular Explorer come back.",
         "Все компоненты будут удалены. Вернутся поиск Windows, стандартный диспетчер задач, панель задач и обычный Проводник.",
@@ -192,7 +192,7 @@ strings! {
         "所有组件都将被移除。Windows 搜索、系统自带的任务管理器、任务栏和常规资源管理器都会恢复。"
     ],
     rm_ok: ["Remove all", "Удалить всё", "すべて削除", "Remover tudo", "全部移除"],
-    up_title: ["Update WinRust?", "Обновить WinRust?", "WinRust を更新しますか?", "Atualizar a WinRust?", "更新 WinRust？"],
+    up_title: ["Update WinRust:RE?", "Обновить WinRust:RE?", "WinRust:RE を更新しますか?", "Atualizar a WinRust:RE?", "更新 WinRust:RE？"],
     up_text: [
         "The installed components will be reinstalled from this version of the installer. Settings are kept.",
         "Установленные компоненты будут переустановлены из этой версии установщика. Настройки сохранятся.",
