@@ -168,23 +168,60 @@ pub fn kill(pid: u32) {
     }
 }
 
-/// An explorer.exe started with no path: the one that runs as the shell. Folder windows (started with a path) and the COM host
-/// (`/factory ... -Embedding`) are other explorer.exe processes and must stay.
-fn is_shell_cmdline(c: &str) -> bool {
-    // The program is the whole first token (quoted or not) and nothing follows it but an optional /NoUACCheck: a folder window
-    // `explorer.exe /select,C:\Windows\explorer.exe` or `explorer.exe C:\x\explorer.exe` merely ends in the right letters.
+/// If `c` starts with an `explorer.exe` image token (quoted or not, bare or full path), returns the remaining arguments.
+fn is_explorer_image(c: &str) -> Option<&str> {
     let c = c.trim();
     let (image, rest) = match c.strip_prefix('"') {
         Some(q) => q.split_once('"').unwrap_or((q, "")),
         None => c.split_once(char::is_whitespace).unwrap_or((c, "")),
     };
     let image = image.to_ascii_lowercase();
-    (image == "explorer.exe" || image.ends_with(r"\explorer.exe")) && rest.split_whitespace().all(|a| a.eq_ignore_ascii_case("/nouaccheck") || a.eq_ignore_ascii_case("/loadsavedwindows")) // #512: after a restart
+    (image == "explorer.exe" || image.ends_with(r"\explorer.exe")).then_some(rest)
+}
+
+/// An explorer.exe started with no path: the one that runs as the shell. Folder windows (started with a path) and the COM host
+/// (`/factory ... -Embedding`) are other explorer.exe processes and must stay.
+fn is_shell_cmdline(c: &str) -> bool {
+    // The program is the whole first token (quoted or not) and nothing follows it but an optional /NoUACCheck: a folder window
+    // `explorer.exe /select,C:\Windows\explorer.exe` or `explorer.exe C:\x\explorer.exe` merely ends in the right letters.
+    is_explorer_image(c)
+        .is_some_and(|rest| rest.split_whitespace().all(|a| a.eq_ignore_ascii_case("/nouaccheck") || a.eq_ignore_ascii_case("/loadsavedwindows"))) // #512: after a restart
+}
+
+/// An explorer.exe COM host launched by DCOM (`/factory,{CLSID} -Embedding`).
+#[must_use]
+pub fn is_com_host_cmdline(c: &str) -> bool {
+    let Some(rest) = is_explorer_image(c) else { return false };
+    let (mut factory, mut embedding) = (false, false);
+    for a in rest.split_whitespace() {
+        let low = a.to_ascii_lowercase();
+        if low.starts_with("/factory,") || low.starts_with("-factory,") {
+            factory = true;
+        } else if low == "-embedding" || low == "/embedding" {
+            embedding = true;
+        }
+    }
+    factory && embedding
 }
 
 /// Pids of the explorer.exe processes that are a shell.
 pub fn shell_explorers() -> Vec<u32> {
     pids("explorer.exe").into_iter().filter(|&p| cmdline(p).is_some_and(|c| is_shell_cmdline(&c))).collect()
+}
+
+/// Pids of DCOM-launched `explorer.exe /factory,... -Embedding` hosts in the current session.
+pub fn com_host_explorers() -> Vec<u32> {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let session_of = |p: u32| {
+        let mut s = u32::MAX;
+        // SAFETY: plain out-parameter.
+        (unsafe { ProcessIdToSessionId(p, &mut s) } != 0).then_some(s)
+    };
+    let mine = session_of(std::process::id());
+    pids("explorer.exe")
+        .into_iter()
+        .filter(|&p| mine.is_none_or(|m| session_of(p) == Some(m)) && cmdline(p).is_some_and(|c| is_com_host_cmdline(&c)))
+        .collect()
 }
 
 /// How many shell Explorers were ended.
@@ -472,6 +509,20 @@ mod tests {
         assert!(!is_shell_cmdline(""));
         assert!(!is_shell_cmdline(r"C:\Windows\explorer.exe /factory,{5BD95610-9434-43C2-886C-57852CC8A120} -Embedding"));
         assert!(!is_shell_cmdline(r"C:\Windows\explorer.exe ms-settings:"));
+    }
+
+    #[test]
+    fn detects_explorer_com_host_command_lines() {
+        use super::is_com_host_cmdline;
+        assert!(is_com_host_cmdline(r"C:\Windows\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding"));
+        assert!(is_com_host_cmdline(r#""C:\Windows\Explorer.EXE" /factory,{682159d9-c321-47ca-b3f1-30e36b2ec8b9} -Embedding"#));
+        assert!(is_com_host_cmdline(r"C:\Windows\explorer.exe /factory,{5BD95610-9434-43C2-886C-57852CC8A120} -Embedding"));
+        assert!(is_com_host_cmdline(r"explorer.exe /factory,{ceff45ee-c862-41de-aee2-a022c81eda92} /Embedding"));
+        assert!(!is_com_host_cmdline(r"C:\Windows\explorer.exe"));
+        assert!(!is_com_host_cmdline(r"C:\Windows\explorer.exe /NoUACCheck"));
+        assert!(!is_com_host_cmdline(r"C:\Windows\explorer.exe /select,C:\file.txt"));
+        assert!(!is_com_host_cmdline(r"C:\tools\notexplorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding"));
+        assert!(!is_com_host_cmdline(r"C:\Windows\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b}"));
     }
 
     #[test]

@@ -250,7 +250,7 @@ fn act(a: Act) {
             Act::ShotOpenFolder => {
                 let dir = shot::folder(&shot::cfg());
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = Command::new(winrust_common::proc::system_explorer()).arg(dir).spawn();
+                open(&wide(&dir.to_string_lossy()));
             }
             Act::LookExport(n) => {
                 let msg = export_look(n);

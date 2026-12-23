@@ -792,6 +792,11 @@ fn run() {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             quit(if edit_here(f) { 0 } else { 1 });
         }
+        // `topbar --open <target>`: opens a shortcut, file, or URI with the desktop user's token without invoking explorer.exe
+        if let Some(target) = open_request(&argv) {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            quit(if open_here(target) { 0 } else { 1 });
+        }
         if std::env::args().any(|a| a == "--restore") {
             // the windows a killed bar had hidden for its desktops: shown when the bar ends for good (uninstall, the give-back to
             // Explorer); a plain --restore (an update, the watchdog's restart) leaves them to the bar that starts next
