@@ -10,6 +10,7 @@ macro_rules! art {
 }
 
 art!(
+    APPS = "../../assets/icons/apps.ico",
     BACKUP = "../../assets/icons/backup.ico",
     BIN = "../../assets/icons/bin.ico",
     BINFULL = "../../assets/icons/binfull.ico",
@@ -35,6 +36,8 @@ art!(
     MOVIES = "../../assets/icons/movies.ico",
     MUSIC = "../../assets/icons/music.ico",
     NARRATOR = "../../assets/icons/narrator.ico",
+    NETWORK = "../../assets/icons/network.ico",
+    N_KEYS = "../../assets/icons/n_keys.ico",
     NOTEPAD = "../../assets/icons/notepad.ico",
     OSK = "../../assets/icons/osk.ico",
     PAINT = "../../assets/icons/paint.ico",
@@ -42,6 +45,7 @@ art!(
     PERFMON = "../../assets/icons/perfmon.ico",
     PHONE = "../../assets/icons/phone.ico",
     PHOTO = "../../assets/icons/photo.ico",
+    POWER = "../../assets/icons/power.ico",
     POWERSHELL = "../../assets/icons/powershell.ico",
     RECORDER = "../../assets/icons/recorder.ico",
     REGEDIT = "../../assets/icons/regedit.ico",
@@ -49,6 +53,7 @@ art!(
     RESMON = "../../assets/icons/resmon.ico",
     RUN = "../../assets/icons/run.ico",
     SCHEDULER = "../../assets/icons/scheduler.ico",
+    SCREEN = "../../assets/icons/screen.ico",
     SECURITY = "../../assets/icons/security.ico",
     SERVICES = "../../assets/icons/services.ico",
     SETTINGS = "../../assets/icons/settings.ico",
