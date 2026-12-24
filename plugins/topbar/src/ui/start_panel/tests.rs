@@ -1155,9 +1155,372 @@ fn the_launcher_waits_for_the_lookup_of_uninstall_and_acts_on_its_answer_only_if
     assert!(p.pending.is_none() && !cx.close_asked());
 }
 
+// ---- the compact size ----
+
+/// The compact launcher on a screen, with the bar at a side; `left`: the Start button stands at the bar's left end.
+fn compact_on(state: &str, screen: (f32, f32), side: Side, left: bool) -> StartPanel {
+    StartPanel::with_data(demo::board(state, 1), side, 56.0).compact_on(true, left, None).on_screen(screen)
+}
+
+fn compact() -> StartPanel {
+    compact_on("default", (1440.0, 900.0), Side::Bottom, false)
+}
+
+fn card(p: &StartPanel) -> Rect {
+    p.lay.card.expect("the launcher is a card")
+}
+
+fn within(a: Rect, b: Rect) -> bool {
+    a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.w <= b.x + b.w + 0.5 && a.y + a.h <= b.y + b.h + 0.5
+}
+
+#[test]
+fn the_card_stands_over_the_bar_as_high_as_the_screen_allows() {
+    let at = |screen, side, left| {
+        let p = compact_on("default", screen, side, left);
+        let k = card(&p);
+        ((k.x, k.y, k.w, k.h), p.lay.rows, p.lay.shelf)
+    };
+    assert_eq!(at((1440.0, 900.0), Side::Bottom, false), ((400.0, 118.0, 640.0, 714.0), 4, true));
+    assert_eq!(at((1440.0, 900.0), Side::Bottom, true).0.0, 12.0, "over a Start button at the left it stands at the left");
+    assert_eq!(at((1440.0, 900.0), Side::Left, false).0, (68.0, 93.0, 640.0, 714.0));
+    assert_eq!(at((1440.0, 900.0), Side::Right, false).0, (732.0, 93.0, 640.0, 714.0));
+    assert_eq!(at((1280.0, 720.0), Side::Bottom, false), ((320.0, 28.0, 640.0, 624.0), 4, false), "a low screen has no recent files");
+    assert_eq!(at((1280.0, 600.0), Side::Bottom, false), ((320.0, 12.0, 640.0, 520.0), 3, false), "a lower one a row less");
+}
+
+#[test]
+fn everything_of_the_card_is_in_it_on_any_screen_and_beside_any_bar() {
+    for screen in [(1440.0, 900.0), (2560.0, 1440.0), (1280.0, 720.0), (1024.0, 600.0), (800.0, 480.0), (560.0, 900.0)] {
+        for (side, left) in [(Side::Bottom, false), (Side::Bottom, true), (Side::Left, false), (Side::Right, false)] {
+            let p = compact_on("default", screen, side, left);
+            let (k, at) = (card(&p), format!("{screen:?} {side:?} {left}"));
+            assert!(within(k, p.lay.area), "{at}: the card is on the screen, off the bar");
+            let foot = p.lay.foot();
+            let mut parts = vec![p.lay.field(), p.lay.tabs_row(), p.lay.grid(), p.list_rect(), foot];
+            parts.extend(p.foot_rects());
+            if p.lay.shelf {
+                parts.extend((0..p.shelf_n()).map(|n| p.shelf_card(n)));
+            }
+            for r in parts {
+                assert!(within(r, k), "{at}: {r:?} in {k:?}");
+            }
+            let grid = p.lay.grid();
+            assert!(p.lay.rows >= 2 && p.lay.cols >= 3 && grid.y + grid.h <= foot.y, "{at}: the apps end over the foot");
+        }
+    }
+}
+
+#[test]
+fn a_click_beside_the_card_closes_it_and_one_between_its_things_does_not() {
+    let mut p = compact();
+    assert_eq!((p.hit(100.0, 400.0), p.hit(720.0, 60.0)), (Some(VEIL), Some(VEIL)));
+    assert!(click(&mut p, (100.0, 400.0)).close_asked());
+    let mut p = compact();
+    let k = card(&p);
+    assert!(!click(&mut p, (k.x + 6.0, k.y + 300.0)).close_asked(), "the card's own margin is not a way out");
+    let paint = middle(p.lay.cell(cell_named(&p, "Paint"), 0.0));
+    assert!(click(&mut p, paint).close_asked(), "an app opens and the card goes");
+    // a click on the card's own ground takes a name that is being typed
+    let mut p = compact();
+    let n = p.tabs.tabs.len();
+    let add = middle(p.add_rect());
+    click(&mut p, add);
+    type_in(&mut p, "Games");
+    click(&mut p, (k.x + 6.0, k.y + 300.0));
+    assert_eq!(p.tabs.tabs.len(), n + 1);
+}
+
+#[test]
+fn the_card_has_no_desktops_and_two_recent_files_and_its_apps_turn_in_pages_of_six_columns() {
+    let mut p = compact_on("default", (1440.0, 900.0), Side::Bottom, false);
+    assert!(p.desk_rects().0.is_empty() && p.shelf_n() == 2);
+    assert_eq!((p.lay.cols, p.pages()), (6, 2));
+    assert_eq!(p.nav(Some(0), Dir::Down), Some(6), "the arrows go six to a row");
+    p.wheel(720.0, 400.0, false);
+    assert_eq!(p.page, 1);
+    let all = middle(p.show_all_rect());
+    click(&mut p, all);
+    assert!(p.recent_view && p.recent_rows().iter().all(|r| r.1.x >= card(&p).x), "\"Show all\" lists the files in the card");
+    assert!(p.escape() && !p.recent_view);
+}
+
+#[test]
+fn the_picker_takes_the_place_of_the_recent_files_and_a_field_without_a_match_offers_to_clear_it() {
+    let mut p = compact();
+    let k = card(&p);
+    p.show_tab(Some(0));
+    let work = middle(p.chip(1).unwrap());
+    right_click(&mut p, work);
+    choose(&mut p, G_GRID);
+    assert_eq!((p.picking, p.lay.rows, p.lay.shelf), (Some(0), 5, false));
+    assert_eq!(card(&p).h, k.h, "the card stays as it is");
+    type_in(&mut p, "zzz");
+    let clear = middle(p.clear_pick_rect().expect("no app matches"));
+    click(&mut p, clear);
+    assert!(p.query.is_empty() && !p.cells.is_empty() && p.clear_pick_rect().is_none());
+    let done = middle(p.pick_done_rect());
+    click(&mut p, done);
+    assert_eq!((p.picking, p.lay.rows, p.lay.shelf), (None, 4, true), "and the recent files are back");
+}
+
+#[test]
+fn a_folder_of_the_card_opens_in_the_grids_place_and_scrolls() {
+    let mut p = compact_on("fo16", (1280.0, 600.0), Side::Bottom, false);
+    let at = middle(p.lay.cell(cell_named(&p, "Everything else"), 0.0));
+    click(&mut p, at);
+    let slot = p.folder.expect("the folder is open");
+    let b = p.folder_box(slot).unwrap().0;
+    assert!(within(b, card(&p)));
+    assert_eq!(p.hit_folder_card(b, b.x + 40.0, p.kids_view(b).y + 30.0), KID);
+    // sixteen apps are three rows; on the lowest screens there is room for fewer
+    let mut p = compact_on("fo16", (1280.0, 480.0), Side::Bottom, false);
+    p.open_folder(slot, false);
+    let b = p.folder_box(slot).unwrap().0;
+    assert!(p.kids_scroll_max(slot) > 0.0);
+    let v = p.kids_view(b);
+    p.wheel(v.cx(), v.cy(), false);
+    assert!(p.folder_scroll > 0.0, "the wheel scrolls it");
+    p.reveal_kid(0);
+    assert_eq!(p.folder_scroll, 0.0, "and the keys bring the app they are on into view");
+    p.reveal_kid(15);
+    assert!(within(p.kid_cell(b, 15, p.folder_scroll), v));
+    // the way back
+    let back = middle(p.folder_head(b).0);
+    click(&mut p, back);
+    assert!(p.folder.is_none());
+}
+
+#[test]
+fn an_app_held_at_the_edge_of_the_page_turns_it() {
+    let mut p = compact();
+    let paint = cell_named(&p, "Paint");
+    let from = middle(p.lay.cell(paint, 0.0));
+    let mut cx = press(&mut p, from);
+    assert!(p.edge_rect(1).is_some() && p.edge_rect(-1).is_none(), "the first page has only the next one");
+    let edge = middle(p.edge_rect(1).unwrap());
+    p.drag(paint as i32, edge.0, edge.1);
+    assert_eq!(p.drag.as_ref().and_then(|d| d.over), Some(Drop::Edge(1)));
+    p.hold_edge(1000);
+    p.hold_edge(1500);
+    assert_eq!(p.page, 0, "not yet");
+    p.hold_edge(1600);
+    assert_eq!(p.page, 1);
+    p.hold_edge(1700);
+    p.hold_edge(9000);
+    assert_eq!(p.page, 1, "there is no page after the last");
+    // a drop on another app of that page makes a folder of the two
+    let last = p.cells.len() - 1;
+    let to = middle(p.lay.cell(last, 1.0));
+    p.drag(paint as i32, to.0, to.1);
+    assert_eq!(p.drag.as_ref().and_then(|d| d.over), Some(Drop::Cell(last)));
+    p.released(paint as i32, &mut cx);
+    assert!(p.folder.is_some());
+    // let go on the edge itself: nothing happens
+    let mut p = compact();
+    let n = p.cells.len();
+    press(&mut p, from);
+    p.drag(paint as i32, edge.0, edge.1);
+    p.released(paint as i32, &mut Cx::default());
+    assert!(p.drag.is_none() && p.folder.is_none() && p.cells.len() == n);
+}
+
+#[test]
+fn the_power_button_of_the_card_opens_a_menu_of_its_own_over_it() {
+    let mut p = compact();
+    let power = middle(p.foot_rects()[2]);
+    assert!(!click(&mut p, power).close_asked());
+    let rows = p.menu_rows();
+    assert_eq!(p.menu.as_ref().unwrap().rows.iter().filter(|r| matches!(r, MenuRow::Item { act: Act::Power(_), .. })).count(), 4);
+    assert!(rows.iter().all(|r| within(r.1, card(&p)) && r.1.y + r.1.h <= p.lay.foot().y));
+    assert!(p.escape() && p.menu.is_none());
+    // on the made-up machine nothing is locked or shut down
+    click(&mut p, power);
+    let cx = click(&mut p, middle(rows[0].1));
+    assert!(cx.close_asked() && cx.then.is_none());
+}
+
+#[test]
+fn uninstall_asks_in_the_card_and_only_its_red_button_goes_on() {
+    let ask = || {
+        let mut p = compact();
+        p.removal = pretend_removal;
+        let paint = middle(p.lay.cell(cell_named(&p, "Paint"), 0.0));
+        right_click(&mut p, paint);
+        assert!(!choose(&mut p, G_TRASH).close_asked());
+        assert!(p.ask.is_some() && p.menu.is_none());
+        p
+    };
+    let mut p = ask();
+    let (b, no, yes) = p.ask_rects().unwrap();
+    assert!(within(b, card(&p)) && within(no, b) && within(yes, b));
+    click(&mut p, (b.cx(), b.y + 60.0));
+    assert!(p.ask.is_some(), "a click on the question itself answers nothing");
+    type_in(&mut p, "x");
+    assert!(p.query.is_empty(), "nor does typing go to the field under it");
+    assert!(!click(&mut p, middle(no)).close_asked() && p.ask.is_none());
+    // Esc and Enter are the safe answer; the keys have to be moved to the other one
+    let mut p = ask();
+    assert!(p.escape() && p.ask.is_none());
+    let mut p = ask();
+    let mut cx = Cx::default();
+    p.enter(None, Mods::default(), &mut cx);
+    assert!(p.ask.is_none() && !cx.close_asked());
+    let mut p = ask();
+    assert_eq!((p.nav(None, Dir::Right), p.nav(Some(ASK_YES), Dir::Left)), (Some(ASK_YES), Some(ASK_NO)));
+    p.keys.set(true);
+    p.enter(Some(ASK_YES), Mods::default(), &mut cx);
+    assert!(cx.close_asked() && cx.then.is_none(), "on the made-up machine nothing is removed");
+}
+
+#[test]
+fn the_search_of_the_card_has_six_apps_to_a_row_two_cards_and_ends_over_the_foot() {
+    let mut p = compact();
+    type_in(&mut p, "c");
+    let (v, k) = (p.list_view(), card(&p));
+    assert!(within(v, k) && v.y + v.h <= p.lay.foot().y);
+    assert!(p.found.top && p.spots.iter().filter(|r| r.y == p.spots[1].y).count() == 6, "the apps stand under the top hit");
+    assert!(p.spots.iter().all(|r| r.x >= k.x && r.x + r.w <= k.x + k.w));
+    let first = p.spots[0];
+    assert_eq!(p.hit(first.x + 60.0, v.y + first.y + 30.0), Some(RESULT), "the top hit answers the pointer where it is drawn");
+    assert!(p.escape() && p.query.is_empty());
+    type_in(&mut p, "pho");
+    let cards: Vec<Rect> = p.spots.iter().copied().filter(|r| r.w == 296.0).collect();
+    assert!(cards.len() >= 2 && cards.iter().any(|r| r.x > k.cx()), "files and settings are cards, two to a row");
+}
+
+#[test]
+fn the_tip_of_the_first_run_goes_and_the_recent_files_take_its_place() {
+    let mut p = compact_on("first", (1440.0, 900.0), Side::Bottom, false);
+    assert!(p.welcome() && p.lay.shelf);
+    let got = p.got_it_rect();
+    assert!(within(got, p.tip_line()) && within(p.tip_line(), card(&p)));
+    click(&mut p, middle(got));
+    assert!(!p.welcome());
+}
+
+#[test]
+fn a_popup_of_the_card_draws_every_state_dims_nothing_and_leaves_the_rest_of_the_screen_free() {
+    // SAFETY: COM for WIC on this test thread.
+    unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).ok().ok() };
+    use crate::ui::panel::{Anchor, Popup};
+    for scale in [1.0f32, 1.5] {
+        let mut g = Gfx::new(scale).unwrap();
+        let px = |v: f32| (v * scale).round() as i32;
+        // a second monitor to the right of a 1440 wide one
+        let anchor = Anchor { side: Side::Bottom, button: (px(552.0), px(852.0), px(594.0), px(894.0)), bar: (0, px(844.0), px(1440.0), px(900.0)), screen: (px(1440.0), px(900.0)), origin: (1440, 0) };
+        let mut grab = |_x, _y, w: i32, h: i32| Some(vec![0xff10_1010u32; (w * h) as usize]);
+        for state in ["default", "page2", "work", "many", "picker", "addtab", "rename", "empty", "fo2", "fo9", "fo16", "foren", "drag-tab", "drag-plus", "drag-app", "menu-edge", "menu-edge-folders", "menu-left", "power", "ask", "first", "recent", "norec", "kb", "toast"] {
+            let panel = StartPanel::with_data(demo::board(if state == "foren" { "fo4" } else { state }, 1), Side::Bottom, 56.0).compact_on(true, false, None).on_screen((1440.0, 900.0)).in_state(state);
+            let mut p = Popup::new(&mut g, Box::new(panel), anchor, 0, &mut grab);
+            let shown = p.frame(&mut g, 0);
+            assert!(shown.busy && !shown.done && shown.scrim.is_none(), "{state}: it comes in, over a screen that is not dimmed");
+            let shown = p.frame(&mut g, 9000);
+            assert!(shown.scrim.is_none() && !shown.busy, "{state}: nothing moves once it has settled");
+        }
+        for q in ["s", "blue", "zzqx", "> ping 1.1.1.1"] {
+            let panel = compact().typed(q);
+            let mut p = Popup::new(&mut g, Box::new(panel), anchor, 0, &mut grab);
+            p.frame(&mut g, 0);
+            assert!(!p.frame(&mut g, 9000).busy, "{q}");
+        }
+    }
+}
+
 // ---- Steam games ----
 
 /// The launcher over the made-up machine with its three made-up games; the machine's own answer to "can it be removed" is a game's.
+/// "All apps" with the folders of Windows' own Start menu.
+fn win_panel() -> StartPanel {
+    let mut p = StartPanel::with_data(demo::board("win", 3), Side::Bottom, 56.0).windows_folders_on(true);
+    p.fit((1440.0, 900.0));
+    p
+}
+
+fn kids(p: &StartPanel, folder: &str) -> Vec<String> {
+    match &p.cells[cell_named(p, folder)] {
+        Cell::Folder { apps, .. } => apps.iter().map(|a| a.name.clone()).collect(),
+        Cell::App(_) => panic!("{folder} is an app"),
+    }
+}
+
+fn has_cell(p: &StartPanel, name: &str) -> bool {
+    p.cells.iter().any(|c| match c {
+        Cell::App(a) => a.name == name,
+        Cell::Folder { name: n, .. } => n == name,
+    })
+}
+
+#[test]
+fn the_folders_of_windows_stand_in_all_apps_with_the_apps_the_users_own_folders_leave() {
+    let p = win_panel();
+    // where the first of its apps would stand; the Control Panel is in the user's Utilities and stays there
+    assert_eq!(kids(&p, "Windows Tools"), ["Registry Editor", "Event Viewer", "Disk Management", "Device Manager", "Services"]);
+    assert_eq!((cell_named(&p, "Windows Tools"), cell_named(&p, "7-Zip"), cell_named(&p, "Notepad")), (15, 16, 17));
+    assert!(kids(&p, "Utilities").contains(&"Control Panel".to_string()));
+    assert!(!has_cell(&p, "Git"), "both its apps are in the user's Developer");
+    assert!(matches!(&p.cells[cell_named(&p, "Blender")], Cell::App(_)), "a folder of one app is no folder");
+    assert_eq!(p.tabs.all.len(), 3, "none of them is the user's");
+    // a tab of the user's has none of them, and neither has a launcher with the switch off
+    let mut tab = win_panel();
+    tab.show_tab(Some(0));
+    assert!(!has_cell(&tab, "Windows Tools"));
+    let off = StartPanel::with_data(demo::board("win", 3), Side::Bottom, 56.0);
+    assert!(!has_cell(&off, "Windows Tools") && has_cell(&off, "Services"));
+}
+
+#[test]
+fn unpacking_a_folder_of_windows_or_taking_an_app_out_of_it_is_remembered() {
+    let mut p = win_panel();
+    let at = middle(p.lay.cell(cell_named(&p, "Windows Tools"), 0.0));
+    right_click(&mut p, at);
+    choose(&mut p, G_UNPACK);
+    assert!(!has_cell(&p, "Windows Tools") && has_cell(&p, "Services") && has_cell(&p, "7-Zip"));
+    p.fill();
+    assert!(!has_cell(&p, "Windows Tools"), "it does not come back");
+    // of two apps one leaves: the other stands loose as well, a folder of one is none
+    let mut p = win_panel();
+    let slot = match &p.cells[cell_named(&p, "7-Zip")] { Cell::Folder { slot, .. } => *slot, Cell::App(_) => unreachable!() };
+    p.open_folder(slot, false);
+    let app = p.folder_cell(slot).unwrap().2[1].clone();
+    p.act(Act::RemoveFromFolder(slot, app), &mut Cx::default());
+    assert!(!has_cell(&p, "7-Zip") && has_cell(&p, "7-Zip Help") && has_cell(&p, "7-Zip File Manager"));
+    assert_eq!((p.folder, p.tabs.loose.len()), (None, 1));
+}
+
+#[test]
+fn a_folder_of_windows_that_is_renamed_or_given_an_app_becomes_the_users() {
+    let mut p = win_panel();
+    let slot = match &p.cells[cell_named(&p, "Windows Tools")] { Cell::Folder { slot, .. } => *slot, Cell::App(_) => unreachable!() };
+    // looked at and left as it is: still Windows'
+    p.open_folder(slot, true);
+    p.enter(None, Mods::default(), &mut Cx::default());
+    assert_eq!(p.tabs.all.len(), 3);
+    p.open_folder(slot, true);
+    type_in(&mut p, "Admin");
+    p.enter(None, Mods::default(), &mut Cx::default());
+    assert_eq!((kids(&p, "Admin").len(), has_cell(&p, "Windows Tools"), p.tabs.all.len()), (5, false, 4));
+    assert!(p.folder.is_some_and(|s| p.folder_cell(s).is_some_and(|f| f.1 == "Admin")), "it stays open under its new name");
+    p.close_folder();
+    // an app dropped on the other one
+    let paint = p.base.iter().find(|a| a.name == "Paint").cloned().unwrap();
+    let onto = cell_named(&p, "7-Zip");
+    p.drop_on(paint, Drop::Cell(onto));
+    assert_eq!(kids(&p, "7-Zip"), ["7-Zip File Manager", "7-Zip Help", "Paint"]);
+    assert_eq!(p.tabs.all.len(), 5);
+}
+
+#[test]
+fn an_app_pinned_to_start_stands_loose_whatever_folder_windows_has_it_in() {
+    let mut p = win_panel();
+    let i = p.base.iter().position(|a| a.name == "Services").unwrap();
+    let app = p.base.remove(i);
+    p.base.insert(0, app);
+    p.pinned = 1;
+    p.update();
+    assert_eq!((cell_named(&p, "Services"), kids(&p, "Windows Tools").len()), (0, 4));
+}
+
 fn games_panel() -> StartPanel {
     let mut p = StartPanel::with_data(demo::data("games", 3), Side::Bottom, 56.0);
     p.removal = |a| apps::steam_id(&a.path).map(Removal::Steam);

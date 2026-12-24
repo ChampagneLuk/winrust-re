@@ -517,8 +517,9 @@ pub(crate) unsafe fn start_toggle() {
 }
 
 /// "Uninstall" of a Store app in the Start menu: the bar's own question, whose button removes it for this user (on a thread of
-/// its own; the app list is read again when it is gone).
-pub(crate) unsafe fn remove_confirm(name: String, family: String) {
+/// its own; the app list is read again when it is gone). `asked`: the compact Start has asked it already, so this only shows how
+/// it goes.
+pub(crate) unsafe fn remove_confirm(name: String, family: String, asked: bool) {
     ui::panel::toggle(ui::panel::Id::Remove, || {
         let a = anchor(0)?;
         let start = move || {
@@ -533,7 +534,8 @@ pub(crate) unsafe fn remove_confirm(name: String, family: String) {
             });
             rx
         };
-        Some((Box::new(ui::remove_popup::RemovePanel::new(&name, start)), a))
+        let panel = ui::remove_popup::RemovePanel::new(&name, start);
+        Some((Box::new(if asked { panel.confirmed() } else { panel }), a))
     });
 }
 

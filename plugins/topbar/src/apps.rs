@@ -46,6 +46,36 @@ fn is_start_entry(p: &std::path::Path) -> bool {
     p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk") || x.eq_ignore_ascii_case("appref-ms"))
 }
 
+/// The names Windows shows for the folders of its Start menu where they are not the folders' own ("Accessibility" is "Специальные
+/// возможности" on a Russian Windows): by the folder's own name, lower case. Set by `load`.
+static FOLDER_NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// The folder of Windows' Start menu a shortcut lies in: its first folder under `Start Menu\Programs` (deeper ones are flattened, as
+/// Windows does) and the length of the path up to it. `None`: it lies in no folder, or it is no shortcut (a Store app, a game).
+fn start_folder(path: &str) -> Option<(&str, usize)> {
+    const ROOT: &str = r"\start menu\programs\";
+    let at = path.to_ascii_lowercase().find(ROOT)? + ROOT.len();
+    let (dir, _) = path[at..].split_once('\\')?;
+    Some((dir, at + dir.len()))
+}
+
+/// The name of the folder Windows' own Start menu has the app in, if it has it in one.
+pub fn win_folder(app: &App) -> Option<String> {
+    let path = crate::wstr_of(&app.path);
+    let (dir, _) = start_folder(&path)?;
+    Some(FOLDER_NAMES.lock().unwrap().as_ref().and_then(|m| m.get(&dir.to_lowercase()).cloned()).unwrap_or_else(|| dir.to_string()))
+}
+
+/// The name the shell shows for a folder (the one its desktop.ini gives it).
+fn shown_name(dir: &str) -> Option<String> {
+    use windows_sys::Win32::UI::Shell::{SHFILEINFOW, SHGFI_DISPLAYNAME, SHGetFileInfoW};
+    // SAFETY: the path is terminated, the structure lives through the call.
+    unsafe {
+        let mut sfi: SHFILEINFOW = std::mem::zeroed();
+        (SHGetFileInfoW(wide(dir).as_ptr(), 0, &mut sfi, size_of::<SHFILEINFOW>() as u32, SHGFI_DISPLAYNAME) != 0).then(|| crate::wstr_of(&sfi.szDisplayName)).filter(|n| !n.is_empty())
+    }
+}
+
 /// Background: collects the Start menu shortcuts and the Store apps, then warms the icons of what is pinned.
 pub fn load() {
     fn walk(dir: &std::path::Path, depth: u8, out: &mut Vec<(String, Vec<u16>)>) {
@@ -93,6 +123,14 @@ pub fn load() {
     *PANELS.lock().unwrap() = classic_panels(&names, &sys32.to_string_lossy(), |p| std::path::Path::new(p).is_file()).into_iter().filter(|(_, p)| !replaced_console(p)).map(|(n, p)| (n, wide(&p))).collect();
     // where each app stands in "All apps" is settled before the list is published, so the first open is already in order
     *RANKS.lock().unwrap() = Some(rank_all(&v, &targets));
+    let mut names = HashMap::new();
+    for (_, p) in &v {
+        let path = crate::wstr_of(p);
+        if let Some((dir, end)) = start_folder(&path) {
+            names.entry(dir.to_lowercase()).or_insert_with(|| shown_name(&path[..end]).unwrap_or_else(|| dir.to_string()));
+        }
+    }
+    *FOLDER_NAMES.lock().unwrap() = Some(names);
     *APPS.lock().unwrap() = v;
     GEN.fetch_add(1, Rlx);
     ui::panel::refresh(); // a panel that opened before the list was ready fills in
@@ -1551,6 +1589,18 @@ mod tests {
         }
         for no in [r"C:\Start Menu\Programs\Tool.url", r"C:\Start Menu\Programs\desktop.ini", r"C:\Start Menu\Programs\appref-ms"] {
             assert!(!is_start_entry(Path::new(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn an_app_is_in_the_first_folder_under_programs_and_a_store_app_in_none() {
+        let dir = |p: &str| start_folder(p).map(|f| (f.0.to_string(), p[..f.1].to_string()));
+        let root = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
+        assert_eq!(dir(&format!(r"{root}\Git\Git Bash.lnk")), Some(("Git".into(), format!(r"{root}\Git"))));
+        assert_eq!(dir(&format!(r"{root}\Windows Kits\Debuggers\WinDbg.lnk")).unwrap().0, "Windows Kits");
+        assert_eq!(dir(r"c:\users\a\appdata\roaming\microsoft\windows\START MENU\programs\Игры\Шахматы.lnk").unwrap().0, "Игры");
+        for none in [&format!(r"{root}\Firefox.lnk"), r"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App", "steam://rungameid/1", r"D:\Tools\a\b.exe"] {
+            assert_eq!(dir(none), None, "{none}");
         }
     }
 

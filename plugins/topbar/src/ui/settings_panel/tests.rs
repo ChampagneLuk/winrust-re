@@ -153,8 +153,8 @@ fn every_setting_of_the_old_pages_is_on_a_page() {
     assert_eq!(cats.iter().map(|c| c.page).collect::<Vec<_>>(), [Page::Layout, Page::Displays, Page::AppButtons, Page::Widgets, Page::Windows, Page::Keys, Page::System, Page::Help, Page::Buttons, Page::Glass]);
     let on = |page: Page| ids(&cats.iter().find(|c| c.page == page).unwrap().groups);
     // (a switch that the dock or a vertical bar greys out answers 0, so the count is what is asserted for those)
-    assert_eq!(on(Page::Layout).len(), 12); // position, size; hide, no room from windows, buttons left, Start left; the links to the buttons' page and the displays'; the length, the icons that shrink; the glass and its page
-    for id in [SIDE, SIZE, AUTOHIDE, GO_BUTTONS, GO_DISPLAYS, GLASS_ON, GO_GLASS] {
+    assert_eq!(on(Page::Layout).len(), 14); // position, size; hide, no room from windows, buttons left, Start left, Start's size and Windows' folders in it; the links to the buttons' page and the displays'; the length, the icons that shrink; the glass and its page
+    for id in [SIDE, SIZE, AUTOHIDE, START_SIZE, START_FOLD, GO_BUTTONS, GO_DISPLAYS, GLASS_ON, GO_GLASS] {
         assert!(on(Page::Layout).contains(&id), "{id}");
     }
     // the displays page: where the main bar is, all displays, apps on, other bars, then what the other monitors have and a switch
@@ -406,7 +406,7 @@ fn id_ranges() -> Vec<(&'static str, i32, usize)> {
         "DOCK_SEARCH" DOCK_SEARCH, style::DockSearch::ALL.len(); "DOCK_FULL" DOCK_FULL, style::DockFull::ALL.len();
         "COLOR_ROW" COLOR_ROW, 7; "CHIP" CHIP, 140; "OPACITY" OPACITY, OPACITIES.len(); "RESET_COLORS" RESET_COLORS, 1;
         "TEMPLATE" TEMPLATE, MAX_TEMPLATES; "TPL_ACT" TPL_ACT, 3 * MAX_TEMPLATES; "SAVE" SAVE, 1; "FOLLOW" FOLLOW, 1; "FOLLOW_DARK" FOLLOW_DARK, 1;
-        "FIXED" FIXED, 1; "IMPORT" IMPORT, 1; "MON_PIC" MON_PIC, 8; "SHOW_TRAY" SHOW_TRAY, 1; "NAME_FIELD" NAME_FIELD, 1; "LANG" LANG, 5;
+        "FIXED" FIXED, 1; "IMPORT" IMPORT, 1; "MON_PIC" MON_PIC, 8; "SHOW_TRAY" SHOW_TRAY, 1; "START_SIZE" START_SIZE, 2; "START_FOLD" START_FOLD, 1; "NAME_FIELD" NAME_FIELD, 1; "LANG" LANG, 5;
         "SIDE" SIDE, 3; "SIZE" SIZE, style::BAR_SIZES.len(); "APPEARANCE" APPEARANCE, ModePref::ALL.len();
         "BEHAVIOR" BEHAVIOR, SWITCHES as usize; "SHOW_ALL" SHOW_ALL, 1; "APPS_ON" APPS_ON, 2; "OTHER_BARS" OTHER_BARS, 2;
         "APP_ICON" APP_ICON, style::APP_ICON_SIZES.len(); "AUTOHIDE" AUTOHIDE, style::AutoHide::ALL.len(); "ISLAND" ISLAND, 1;
@@ -483,7 +483,7 @@ fn own(id: i32) -> &'static [&'static str] {
         (WIN_D, 2, &["win-d-primary.txt"]), (SECOND_START, 1, &["second-start.txt"]), (SECOND_PINS, 1, &["second-pins.txt"]),
         (SECOND_CLOCK, 1, &["second-clock.txt"]), (TRAY_DOT, 1, &["tray-dot.txt"]), (ISLAND_DELAY, 3, &["island-delay.txt"]),
         (ISLAND_FULL, 1, &["island-full.txt"]), (ISLAND_PC, 1, &["island-pc.txt"]), (DEV_BATTERY, 3, &["device-battery.txt"]), (BAR_OVER, 1, &["bar-over.txt"]), (BAR_HOST, 6, &["topbar-bar-monitor.txt"]),
-        (MON_PIC, 8, &["topbar-hidden-monitors.txt"]), (SHOW_TRAY, 1, &["show-tray.txt"]),
+        (MON_PIC, 8, &["topbar-hidden-monitors.txt"]), (SHOW_TRAY, 1, &["show-tray.txt"]), (START_SIZE, 2, &["start-compact.txt"]), (START_FOLD, 1, &["start-folders.txt"]),
     ];
     table.iter().find(|(first, n, _)| (*first..*first + *n as i32).contains(&id)).map_or(&[], |r| r.2)
 }

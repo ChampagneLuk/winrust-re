@@ -7,8 +7,12 @@ impl Content for StartPanel {
     }
 
     /// The veil: `rgba(5,7,12,.56)` over the screen blurred 32 and saturated 1.25 (denser on the light style: `--veilA`). The
-    /// cards on it have no glass of their own: what is under them is blurred already.
+    /// cards on it have no glass of their own: what is under them is blurred already. The compact size has no veil: its card
+    /// alone is of glass (see `card_look`).
     fn look(&self) -> Look {
+        if self.compact {
+            return self.card_look();
+        }
         Look {
             radius: 0.0,
             tint: Rgba::css(5, 7, 12, if style::light() { 0.84 } else { 0.56 }),
@@ -20,6 +24,19 @@ impl Content for StartPanel {
             shadow: Shadow { dy: 0.0, blur: 0.0, color: Rgba::TRANSPARENT },
             scrim: None,
         }
+    }
+
+    fn light(&self) -> Option<bool> {
+        self.glass.filter(|_| self.compact).map(|g| g.light())
+    }
+
+    fn cards(&self) -> Vec<Rect> {
+        self.lay.card.into_iter().collect()
+    }
+
+    /// A menu and the app in the pointer's hand may leave the compact card.
+    fn beyond(&self) -> bool {
+        self.compact && (self.menu.is_some() || self.drag.as_ref().is_some_and(|d| d.live))
     }
 
     /// The whole screen: the bar stays above it (and takes its own clicks), the launcher keeps to the rest.
@@ -38,17 +55,30 @@ impl Content for StartPanel {
         }
     }
 
-    /// `veilIn`: the veil fades in over .2 s; what stands on it zooms in by itself (see `draw`).
+    /// `veilIn`: the veil fades in over .2 s; what stands on it zooms in by itself (see `draw`). The compact card comes 18 px from
+    /// the bar in .28 s (`cIn`).
     fn entry(&self) -> Entry {
+        if self.compact {
+            let (dx, dy) = self.bar_shift(18.0);
+            return Entry { from: Pose { opacity: 0.0, dx, dy, k: 1.0, clip: None }, dur: 280, ease: POP, origin: Origin::Frac(0.5, 0.5) };
+        }
         Entry { from: Pose { opacity: 0.0, dx: 0.0, dy: 0.0, k: 1.0, clip: None }, dur: 200, ease: EASE, origin: Origin::Frac(0.5, 0.5) }
     }
 
-    /// `zoomOut`: gone in .16 s.
+    /// `zoomOut`: gone in .16 s (the compact card goes back .6 of its way: `cOut`).
     fn exit(&self) -> Exit {
+        if self.compact {
+            let (dx, dy) = self.bar_shift(18.0 * 0.6);
+            return Exit { to: Pose { opacity: 0.0, dx, dy, k: 1.0, clip: None }, dur: 160, ease: EXIT, origin: Origin::Frac(0.5, 0.5) };
+        }
         Exit { to: Pose { opacity: 0.0, dx: 0.0, dy: 0.0, k: 1.0, clip: None }, dur: 160, ease: EXIT, origin: Origin::Frac(0.5, 0.5) }
     }
 
-    fn size(&mut self, _g: &mut Gfx) -> (f32, f32) {
+    fn size(&mut self, g: &mut Gfx) -> (f32, f32) {
+        if self.compact && (self.px - g.scale()).abs() > f32::EPSILON {
+            self.px = g.scale();
+            self.relay();
+        }
         self.screen
     }
 
@@ -115,6 +145,7 @@ impl Content for StartPanel {
                 }
                 Some(h) if self.searching() && (QUICK..QUICK + 4).contains(&h) => self.sel = 0,
                 Some(h) if (0..self.cells.len() as i32).contains(&h) && self.folder.is_none() => self.page = h as usize / self.lay.per_page(),
+                Some(h) if (KID..F_CLOSE).contains(&h) && self.keys.get() && self.is_compact() => self.reveal_kid((h - KID) as usize),
                 Some(h) if (R_OPEN..R_FOLDER).contains(&h) && self.recent_view => {
                     // a row the keys reached beyond the list's foot: the list scrolls until it is in view
                     let (i, order) = ((h - R_OPEN) as usize, self.recent_indices());
@@ -144,7 +175,12 @@ impl Content for StartPanel {
             t.t0.get_or_insert(f.now);
         }
         self.fresh = false;
+        self.hold_edge(f.now);
         let accent = Rgba::colorref(pal().accent);
+        if let Some(k) = self.lay.card {
+            // the panel's own pose brings the card in and takes it away: nothing here zooms
+            return self.draw_card(c, f, accent, k);
+        }
         // `zoomIn`: what stands on the veil comes from 1.045 to its size in .28 s; `zoomOut`: it goes to 1.035 in .16 s
         let (dur, _) = anim::timing(style::anim(), 280, 0);
         let e = if dur == 0 { 1.0 } else { SNAP.ease((f.age as f32 / dur as f32).min(1.0)) };
@@ -165,91 +201,24 @@ impl Content for StartPanel {
         if self.menu.is_some() {
             let live = |r: Option<&MenuRow>| matches!(r, Some(MenuRow::Item { .. } | MenuRow::Sub { .. }));
             // the submenu stands over the menu's edge: it is asked first
-            if let Some((i, _)) = self.sub_rows().into_iter().find(|(i, r)| r.contains(x, y) && live(self.menu_row(MENU_SUB + *i as i32))) {
+            let in_sub = self.sub_rect().is_some_and(|b| b.contains(x, y));
+            if let Some((i, _)) = self.sub_rows().into_iter().find(|(i, r)| in_sub && r.contains(x, y) && live(self.menu_row(MENU_SUB + *i as i32))) {
                 return Some(MENU_SUB + i as i32);
             }
             let row = self.menu_rows().into_iter().find(|(i, r)| r.contains(x, y) && live(self.menu_row(MENU + *i as i32)));
             return Some(row.map_or(MENU_DIM, |(i, _)| MENU + i as i32));
         }
-        if let Some((b, cols, _)) = self.folder.and_then(|s| self.folder_box(s)) {
-            let n = self.folder.and_then(|s| self.folder_cell(s)).map_or(0, |f| f.2.len());
-            if !b.contains(x, y) {
-                return Some(F_DIM);
+        if let Some(k) = self.lay.card {
+            if !k.contains(x, y) {
+                return Some(VEIL); // beside the card there is nothing of the launcher: a click there closes it
             }
-            if Rect::new(b.x + b.w - 16.0 - 30.0, b.y + 21.0, 30.0, 30.0).contains(x, y) {
-                return Some(F_CLOSE);
+            if let Some((b, no, yes)) = self.ask_rects() {
+                return Some(if yes.contains(x, y) { ASK_YES } else if b.contains(x, y) && !no.contains(x, y) { ASK_BOX } else { ASK_NO });
             }
-            if Rect::new(b.x + 64.0, b.y + 18.0, b.w - 128.0, 36.0).contains(x, y) {
-                return Some(F_TITLE);
-            }
-            return Some((0..n).find(|&k| Self::kid_rect(b, cols, k).contains(x, y)).map_or(F_BOX, |k| KID + k as i32));
+            // and between its things the card is just the card
+            return self.hit_page(x, y).map(|id| if id == VEIL { F_BOX } else { id });
         }
-        let (tiles, add) = self.desk_rects();
-        let in_row = self.desk_row().contains(x, y);
-        if let Some(i) = tiles.iter().position(|r| r.contains(x, y)).filter(|_| in_row) {
-            return Some(DESK_ID + i as i32);
-        }
-        if add.is_some_and(|r| r.contains(x, y)) && in_row {
-            return Some(NEW_DESK);
-        }
-        if !self.query.is_empty() && self.clear_rect().contains(x, y) {
-            return Some(CLEAR);
-        }
-        if self.field().contains(x, y) {
-            return Some(FIELD);
-        }
-        let foot = [USER, SETTINGS, POWER].into_iter().zip(self.foot_rects()).find(|(_, r)| r.contains(x, y)).map(|(id, _)| id);
-        if foot.is_some() {
-            return foot;
-        }
-        if self.searching() {
-            return Some(self.list_hit(x, y).unwrap_or(VEIL));
-        }
-        if self.recent_view {
-            if self.back_rect().contains(x, y) {
-                return Some(BACK);
-            }
-            if let Some(k) = self.filter_rects.iter().position(|r| r.contains(x, y)) {
-                return Some(FILTER + k as i32);
-            }
-            for (i, r, _) in self.recent_rows() {
-                if r.contains(x, y) {
-                    return Some(self.row_buttons(i, r).into_iter().find(|(_, b)| b.contains(x, y)).map_or(R_OPEN + i as i32, |(id, _)| id));
-                }
-            }
-            // the list's own card is not the veil: a click between its rows does not close the launcher
-            return Some(if self.list_rect().contains(x, y) { F_BOX } else { VEIL });
-        }
-        match (self.picking, self.chip_at(x, y)) {
-            (Some(_), _) if self.pick_done_rect().contains(x, y) => return Some(PICK_DONE),
-            (None, Some(None)) => return Some(if matches!(self.edit, Edit::NewTab { .. }) { EDIT } else { TAB_ADD }),
-            (None, Some(Some(i))) => return Some(if matches!(self.edit, Edit::Rename { tab, .. } if tab + 1 == i) { EDIT } else { TAB + i as i32 }),
-            _ => {}
-        }
-        if self.empty_tab() && self.choose_rect().contains(x, y) {
-            return Some(CHOOSE);
-        }
-        if self.lay.grid().contains(x, y) {
-            let per = self.lay.per_page();
-            let i = (self.page * per..self.cells.len().min((self.page + 1) * per)).find(|&i| self.lay.cell(i, self.page as f32).contains(x, y));
-            return Some(i.map_or(VEIL, |i| i as i32));
-        }
-        if let Some(&(p, _)) = self.dots().iter().find(|(_, r)| r.contains(x, y)) {
-            return Some(DOT + p as i32);
-        }
-        if self.lay.shelf && self.welcome() {
-            if self.got_it_rect().contains(x, y) {
-                return Some(GOT_IT);
-            }
-        } else if self.shelf_shown() && !self.recent.is_empty() {
-            if self.show_all_rect().contains(x, y) {
-                return Some(SHOW_ALL);
-            }
-            if let Some(n) = (0..self.recent.len().min(4)).find(|&n| self.shelf_card(n).contains(x, y)) {
-                return Some(RECENT + n as i32);
-            }
-        }
-        Some(VEIL)
+        self.hit_page(x, y)
     }
 
     fn click(&mut self, id: i32, b: Button, cx: &mut Cx) {
@@ -259,7 +228,7 @@ impl Content for StartPanel {
             (r.cx(), r.cy())
         });
         // a click beside the name that is being typed takes the name as it is (the design's `blur`)
-        if id != EDIT && !matches!(self.edit, Edit::None) && !(id == F_BOX || (id == F_TITLE && matches!(self.edit, Edit::Folder { .. }))) {
+        if id != EDIT && !matches!(self.edit, Edit::None) && !((id == F_BOX && !self.compact) || (id == F_TITLE && matches!(self.edit, Edit::Folder { .. }))) {
             self.commit();
         }
         // with the menu open a click chooses from it, or only closes it
@@ -285,11 +254,13 @@ impl Content for StartPanel {
             VEIL => cx.close(),
             UNDO => self.undo(),
             FIELD => self.focus = true,
-            CLEAR => {
+            CLEAR | CLEAR_PICK => {
                 self.all = false;
                 self.set_query(String::new());
             }
-            EDIT | F_BOX => {}
+            EDIT | F_BOX | ASK_BOX => {}
+            ASK_NO => self.ask = None,
+            ASK_YES => self.uninstall_asked(cx),
             F_DIM | F_CLOSE => self.close_folder(),
             F_TITLE => {
                 if let (Some(slot), Edit::None) = (self.folder, &self.edit) {
@@ -309,11 +280,19 @@ impl Content for StartPanel {
                 let t = self.tab;
                 self.show_tab(t);
             }
-            GOT_IT => self.tabs.set_seen(),
-            SHOW_ALL => (self.recent_view, self.recent_filter, self.recent_scroll) = (true, 0, 0),
+            GOT_IT => {
+                self.tabs.set_seen();
+                self.refit();
+            }
+            SHOW_ALL => (self.recent_view, self.recent_filter, self.recent_scroll, self.folder) = (true, 0, 0, None),
             BACK => self.recent_view = false,
             USER => cx.close_then(|| open_str("ms-settings:yourinfo")),
             SETTINGS => cx.close_then(|| open_str("ms-settings:")),
+            POWER if self.is_compact() => {
+                // the card's own menu, over its button
+                let (k, foot) = (self.lay.card.unwrap_or(self.lay.area), self.lay.foot());
+                self.open_menu(MenuOf::Power, (k.x + k.w - 10.0 - MENU_W, foot.y - 169.0));
+            }
             POWER => cx.close_then(power_menu),
             NEW_DESK => {
                 let on = self.on_desk.clone();
@@ -364,6 +343,7 @@ impl Content for StartPanel {
                     self.recent.remove(i);
                     self.pictures.remove(&path);
                     self.recent_scroll = self.recent_scroll.min(self.recent_scroll_max());
+                    self.refit();
                     self.say(t!("Убрано из недавних", "Removed from Recent", ja: "最近の項目から削除しました", pt: "Removido dos recentes", zh: "已从最近中移除").to_string(), None);
                 }
             }
@@ -452,6 +432,11 @@ impl Content for StartPanel {
             }
             return;
         }
+        if self.ask.is_some() {
+            // the question's safe answer has the keys until they are moved to the other one
+            let yes = self.keys.get() && hover == Some(ASK_YES);
+            return self.click(if yes { ASK_YES } else { ASK_NO }, Button::Left, cx);
+        }
         if self.searching() {
             // Enter opens what is chosen; with Ctrl it shows it in its folder, with Ctrl+Shift it starts as administrator
             let how = match (mods.ctrl, mods.shift) {
@@ -463,7 +448,7 @@ impl Content for StartPanel {
         }
         match hover {
             Some(h) if (0..self.cells.len() as i32).contains(&h) && self.folder.is_none() && !self.recent_view => self.activate(h as usize, cx),
-            Some(h) if h != VEIL => self.click(h, Button::Left, cx),
+            Some(h) if h != VEIL && h != F_BOX => self.click(h, Button::Left, cx),
             _ if self.picking.is_some() && !self.query.trim().is_empty() && !self.cells.is_empty() => self.activate(0, cx),
             _ => {}
         }
@@ -501,6 +486,9 @@ impl Content for StartPanel {
                 }
             }
             return step(&ids, from.and_then(|h| ids.iter().position(|&i| i == h)));
+        }
+        if self.ask.is_some() {
+            return Some(if matches!(dir, Dir::Left | Dir::Up | Dir::First) { ASK_NO } else { ASK_YES });
         }
         // a grid of `n` things in `cols` columns, from item `at` (the page's first or last when the keys start from nowhere)
         let grid = |n: i32, cols: i32, at: Option<i32>, first: i32, last: i32| {
@@ -548,6 +536,9 @@ impl Content for StartPanel {
         const VK_TAB: u32 = 0x09;
         const VK_PRIOR: u32 = 0x21;
         const VK_NEXT: u32 = 0x22;
+        if self.ask.is_some() {
+            return false; // the arrows, Enter and Esc answer the question
+        }
         if cx.mods.ctrl && (0x31..=0x39).contains(&vk) {
             self.go_desk((vk - 0x31) as usize, cx);
             return true;
@@ -569,7 +560,7 @@ impl Content for StartPanel {
     }
 
     fn text(&mut self, ch: char, _cx: &mut Cx) {
-        if self.menu.is_some() {
+        if self.menu.is_some() || self.ask.is_some() {
             return;
         }
         match &mut self.edit {
@@ -598,6 +589,8 @@ impl Content for StartPanel {
             }
         } else if self.menu.is_some() {
             self.menu = None;
+        } else if self.ask.is_some() {
+            self.ask = None;
         } else if self.folder.is_some() {
             self.folder = None;
         } else if !self.query.is_empty() {
@@ -614,6 +607,9 @@ impl Content for StartPanel {
     }
 
     fn wheel(&mut self, x: f32, y: f32, up: bool) {
+        if self.is_compact() && self.wheel_over(x, y, up) {
+            return;
+        }
         if self.menu.is_some() || self.folder.is_some() {
             return;
         }
@@ -629,8 +625,7 @@ impl Content for StartPanel {
             self.desk_scroll = Some((self.desk_offset() + if up { -120.0 } else { 120.0 }).clamp(0.0, over));
         } else if self.lay.tabs_row().contains(x, y) && self.picking.is_none() {
             // a row of more chips than fit scrolls sideways
-            let room = self.lay.tabs_row().w - 16.0;
-            self.tabs_scroll = (self.tabs_scroll + if up { -120.0 } else { 120.0 }).clamp(0.0, (self.chips_w - room).max(0.0));
+            self.tabs_scroll = (self.tabs_scroll + if up { -120.0 } else { 120.0 }).clamp(0.0, self.tabs_over());
         } else if self.lay.grid().contains(x, y) && self.wheel_gate.turn(super::anim::now_ms()) {
             self.page = if up { self.page.saturating_sub(1) } else { (self.page + 1).min(self.pages() - 1) };
         }
@@ -658,6 +653,97 @@ impl Content for StartPanel {
 }
 
 impl StartPanel {
+    /// What of the launcher's own page is under a point; between its things the veil.
+    fn hit_page(&self, x: f32, y: f32) -> Option<i32> {
+        if let Some((b, cols, _)) = self.folder.and_then(|s| self.folder_box(s)).filter(|_| !self.is_compact()) {
+            let n = self.folder.and_then(|s| self.folder_cell(s)).map_or(0, |f| f.2.len());
+            if !b.contains(x, y) {
+                return Some(F_DIM);
+            }
+            if Rect::new(b.x + b.w - 16.0 - 30.0, b.y + 21.0, 30.0, 30.0).contains(x, y) {
+                return Some(F_CLOSE);
+            }
+            if Rect::new(b.x + 64.0, b.y + 18.0, b.w - 128.0, 36.0).contains(x, y) {
+                return Some(F_TITLE);
+            }
+            return Some((0..n).find(|&k| Self::kid_rect(b, cols, k).contains(x, y)).map_or(F_BOX, |k| KID + k as i32));
+        }
+        if let Some((b, ..)) = self.folder.and_then(|s| self.folder_box(s))
+            && b.contains(x, y)
+        {
+            return Some(self.hit_folder_card(b, x, y));
+        }
+        let (tiles, add) = self.desk_rects();
+        let in_row = self.desk_row().contains(x, y);
+        if let Some(i) = tiles.iter().position(|r| r.contains(x, y)).filter(|_| in_row) {
+            return Some(DESK_ID + i as i32);
+        }
+        if add.is_some_and(|r| r.contains(x, y)) && in_row {
+            return Some(NEW_DESK);
+        }
+        if !self.query.is_empty() && self.clear_rect().contains(x, y) {
+            return Some(CLEAR);
+        }
+        if self.field().contains(x, y) {
+            return Some(FIELD);
+        }
+        let foot = [USER, SETTINGS, POWER].into_iter().zip(self.foot_rects()).find(|(_, r)| r.contains(x, y)).map(|(id, _)| id);
+        if foot.is_some() {
+            return foot;
+        }
+        if self.searching() {
+            return Some(self.list_hit(x, y).unwrap_or(VEIL));
+        }
+        if self.recent_view {
+            if self.back_rect().contains(x, y) {
+                return Some(BACK);
+            }
+            if let Some(k) = self.filter_rects.iter().position(|r| r.contains(x, y)) {
+                return Some(FILTER + k as i32);
+            }
+            for (i, r, _) in self.recent_rows() {
+                if r.contains(x, y) {
+                    return Some(self.row_buttons(i, r).into_iter().find(|(_, b)| b.contains(x, y)).map_or(R_OPEN + i as i32, |(id, _)| id));
+                }
+            }
+            // the list's own card is not the veil: a click between its rows does not close the launcher
+            return Some(if self.list_rect().contains(x, y) { F_BOX } else { VEIL });
+        }
+        match (self.picking, self.chip_at(x, y)) {
+            (Some(_), _) if self.pick_done_rect().contains(x, y) => return Some(PICK_DONE),
+            (None, Some(None)) => return Some(if matches!(self.edit, Edit::NewTab { .. }) { EDIT } else { TAB_ADD }),
+            (None, Some(Some(i))) => return Some(if matches!(self.edit, Edit::Rename { tab, .. } if tab + 1 == i) { EDIT } else { TAB + i as i32 }),
+            _ => {}
+        }
+        if self.empty_tab() && self.choose_rect().contains(x, y) {
+            return Some(CHOOSE);
+        }
+        if self.clear_pick_rect().is_some_and(|r| r.contains(x, y)) {
+            return Some(CLEAR_PICK);
+        }
+        if self.lay.grid().contains(x, y) {
+            let per = self.lay.per_page();
+            let i = (self.page * per..self.cells.len().min((self.page + 1) * per)).find(|&i| self.lay.cell(i, self.page as f32).contains(x, y));
+            return Some(i.map_or(VEIL, |i| i as i32));
+        }
+        if let Some(&(p, _)) = self.dots().iter().find(|(_, r)| r.contains(x, y)) {
+            return Some(DOT + p as i32);
+        }
+        if self.lay.shelf && self.welcome() {
+            if self.got_it_rect().contains(x, y) {
+                return Some(GOT_IT);
+            }
+        } else if self.shelf_shown() && !self.recent.is_empty() {
+            if self.show_all_rect().contains(x, y) {
+                return Some(SHOW_ALL);
+            }
+            if let Some(n) = (0..self.shelf_n()).find(|&n| self.shelf_card(n).contains(x, y)) {
+                return Some(RECENT + n as i32);
+            }
+        }
+        Some(VEIL)
+    }
+
     fn go_desk(&mut self, i: usize, cx: &mut Cx) {
         if self.desks.get(i).is_some_and(|d| !d.current) {
             let on = self.on_desk.clone();
@@ -694,12 +780,7 @@ fn power_menu() {
     unsafe {
         let at = crate::cursor();
         if let Some(a) = crate::menus::anchor_at(if crate::vert() { at.1 } else { at.0 }) {
-            crate::menus::menu_at(items, 288.0, a, |i| match i {
-                0 => apps::lock(),
-                1 => apps::sleep(),
-                2 => crate::power_click(crate::POW_R),
-                _ => crate::power_click(crate::POW_S),
-            });
+            crate::menus::menu_at(items, 288.0, a, |i| edit::power(i as i32));
         }
     }
 }

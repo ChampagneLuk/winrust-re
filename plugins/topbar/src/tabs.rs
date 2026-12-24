@@ -15,8 +15,9 @@
 //! ```
 //!
 //! `seen`: the "Make it yours" card was dismissed. `all`: the folders of "All apps" (its loose apps are the machine's list).
-//! `tab`: a tab's name and what it holds, in order. A line that starts with anything else is skipped, so a later version can add
-//! its own.
+//! `tab`: a tab's name and what it holds, in order. `loose`: the apps the user took out of a folder of Windows' own Start menu
+//! (those folders themselves are read from Windows each time and never written here). A line that starts with anything else is
+//! skipped, so a later version can add its own.
 
 use std::path::PathBuf;
 
@@ -65,6 +66,8 @@ pub struct Tabs {
     pub tabs: Vec<Tab>,
     /// The onboarding card was dismissed with "Got it".
     pub seen: bool,
+    /// Apps that stand loose in "All apps" whatever folder of Windows' own Start menu they are in: the user took them out of it.
+    pub loose: Vec<String>,
     /// Where every change is written; `None` keeps the tabs in memory only (the demo data, the tests).
     file: Option<PathBuf>,
 }
@@ -137,6 +140,7 @@ impl Tabs {
             let mut fields = line.split('\t');
             match fields.next() {
                 Some("seen") => t.seen = true,
+                Some("loose") => t.loose.extend(fields.filter(|a| !a.is_empty()).map(str::to_string)),
                 Some("all") => t.all.extend(fields.filter_map(item).filter(|i| matches!(i, Item::Folder(_)))),
                 Some("tab") => {
                     let name = clean(fields.next().unwrap_or_default());
@@ -165,6 +169,9 @@ impl Tabs {
             out.push_str("all");
             self.all.iter().for_each(|it| out.push_str(&format!("\t{}", item(it))));
             out.push('\n');
+        }
+        if !self.loose.is_empty() {
+            out.push_str(&format!("loose\t{}\n", self.loose.join("\t")));
         }
         for t in &self.tabs {
             out.push_str(&format!("tab\t{}", t.name));
@@ -275,6 +282,35 @@ impl Tabs {
         } else {
             self.add_app(i, app)
         }
+    }
+
+    // ---- the folders of Windows' own Start menu ----
+
+    /// The apps leave the folder Windows has them in, for good: they stand loose in "All apps".
+    pub fn loosen(&mut self, apps: &[String]) {
+        let n = self.loose.len();
+        for a in apps {
+            if !self.is_loose(a) {
+                self.loose.push(a.clone());
+            }
+        }
+        if self.loose.len() > n {
+            self.changed();
+        }
+    }
+
+    #[must_use]
+    pub fn is_loose(&self, app: &str) -> bool {
+        self.loose.iter().any(|a| same(a, app))
+    }
+
+    /// A folder of Windows becomes the user's own, with the apps it shows now: its slot among the folders of "All apps". (A name or
+    /// an app given to a folder of Windows does this; Windows' own folder stays as it is.)
+    pub fn adopt(&mut self, name: &str, apps: Vec<String>) -> usize {
+        apps.iter().for_each(|a| strip(&mut self.all, a));
+        self.all.push(Item::Folder(Folder { name: clean(name), apps }));
+        self.changed();
+        self.all.len() - 1
     }
 
     // ---- folders ----
@@ -457,6 +493,26 @@ mod tests {
         assert!(!odd.seen);
         assert_eq!(odd.tabs, vec![Tab { name: "A".into(), items: vec![app("one")] }]);
         assert_eq!(odd.all, vec![folder("F", &["x"])], "All apps keeps folders only");
+    }
+
+    #[test]
+    fn an_app_taken_out_of_a_windows_folder_is_remembered_and_the_folder_is_never_written() {
+        let file = std::env::temp_dir().join(format!("topbar-tabs-loose-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut t = Tabs::at(file.clone());
+        t.loosen(&[r"C:\Programs\Git\Git Bash.lnk".into(), r"C:\Programs\Git\Git GUI.lnk".into()]);
+        t.loosen(&[r"c:\programs\git\git bash.lnk".into()]); // the same app in another case
+        let back = Tabs::at(file.clone());
+        assert_eq!(back.loose.len(), 2);
+        assert!(back.is_loose(r"C:\PROGRAMS\Git\Git GUI.lnk") && !back.is_loose("mail"));
+        assert_eq!((back.all.len(), std::fs::read_to_string(&file).unwrap().contains("folder:")), (0, false));
+        // one that got a name of the user's is the user's folder like any other
+        let mut back = back;
+        assert_eq!(back.adopt("Tools", vec!["events".into(), "services".into()]), 0);
+        assert_eq!(Tabs::at(file.clone()).all, vec![folder("Tools", &["events", "services"])]);
+        assert_eq!(back.adopt("Admin", vec!["services".into()]), 1, "an app is in one folder of All apps");
+        assert_eq!(back.all, vec![folder("Tools", &["events"]), folder("Admin", &["services"])]);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

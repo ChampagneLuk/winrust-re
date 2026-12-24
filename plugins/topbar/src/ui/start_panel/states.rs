@@ -21,14 +21,16 @@ impl StartPanel {
             (r.cx(), r.y + 45.0)
         };
         match state {
-            "tab" => self.show_tab(tab(&self, "Work")),
+            "tab" | "work" => self.show_tab(tab(&self, "Work")),
+            "page2" => self.page = 1.min(self.pages() - 1),
+            "many" if self.compact => self.show_tab(tab(&self, "Developer")),
             "picker" => {
                 self.picking = tab(&self, "Craft");
                 let t = self.picking;
                 self.show_tab(t);
             }
             "empty" => self.show_tab(tab(&self, "Games")),
-            "newtab" => {
+            "newtab" | "addtab" => {
                 self.start_tab(None);
                 self.edit = Edit::NewTab { name: "Games".into(), with: None };
                 self.lay_chips();
@@ -40,11 +42,17 @@ impl StartPanel {
                     self.lay_chips();
                 }
             }
-            "drag-tab" | "drag-app" => {
+            "drag-tab" | "drag-app" | "drag-plus" | "drag-edge" => {
                 if let (Some(i), Some(app)) = (cell(&self, "Paint"), app(&self, "Paint")) {
                     let (over, at) = if state == "drag-tab" {
                         let t = tab(&self, "Work").unwrap_or(0);
                         (Drop::Tab(t), self.chip(t + 1).map_or((0.0, 0.0), |r| (r.cx() + 14.0, r.cy() + 26.0)))
+                    } else if state == "drag-plus" {
+                        let r = self.add_rect();
+                        (Drop::NewTab, (r.cx() + 14.0, r.cy() + 26.0))
+                    } else if state == "drag-edge" {
+                        self.edge_t0 = Some(u64::MAX); // held for good: the picture's page does not turn
+                        (Drop::Edge(1), self.edge_rect(1).map_or((0.0, 0.0), |r| (r.cx() - 4.0, r.cy() + 20.0)))
                     } else {
                         let to = cell(&self, "Photos").unwrap_or(0);
                         let m = middle(&self, to);
@@ -58,6 +66,29 @@ impl StartPanel {
                     self.open_folder(slot, false);
                 }
             }
+            // the folders of the compact boards (see `start_demo::board`)
+            s if s.starts_with("fo") && s[2..].parse::<usize>().is_ok() || s == "foren" || s == "winfo" => {
+                let found = self.cells.iter().find_map(|c| match c {
+                    Cell::Folder { slot, name, .. } if ["Pictures", "Everyday", "Everything else", "Windows Tools"].contains(&name.as_str()) => Some(*slot),
+                    _ => None,
+                });
+                if let Some(slot) = found {
+                    self.open_folder(slot, s == "foren");
+                }
+            }
+            // the menus of the compact boards, where the design has them: near the right edge of the screen, and near its left one
+            "menu-edge" | "menu-edge-folders" | "menu-left" => {
+                self.removal = |_| Some(Removal::Desktop(String::new()));
+                if let Some(app) = app(&self, "Outlook") {
+                    self.open_menu(MenuOf::App(app, None), if state == "menu-left" { (588.0, 206.0) } else { (1010.0, 300.0) });
+                    self.open_sub(if state == "menu-edge-folders" { SubOf::Folders } else { SubOf::Tabs });
+                }
+            }
+            "power" => {
+                let mut cx = Cx::default();
+                self.click(POWER, Button::Left, &mut cx);
+            }
+            "ask" => self.ask = app(&self, "Paint").map(|a| (a, Removal::Desktop(String::new()))),
             "folder-new" => {
                 if let (Some(to), Some(app)) = (cell(&self, "Photos"), app(&self, "Paint")) {
                     self.merge_into(to, app);

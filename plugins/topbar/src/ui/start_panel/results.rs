@@ -355,8 +355,9 @@ impl StartPanel {
         let cand = |kind, name: &str, kw: String, floor, what| Cand { kind, name: name.to_string(), kw, floor, what };
         let mut v = Vec::with_capacity(self.base.len() + self.recent.len() + 32);
         // the apps of the launcher's own list; one that lives in a folder says which
-        let folders: HashMap<String, &str> =
+        let mut folders: HashMap<String, &str> =
             self.tabs.all.iter().filter_map(|it| if let Item::Folder(f) = it { Some(f) } else { None }).flat_map(|f| f.apps.iter().map(move |a| (a.to_lowercase(), f.name.as_str()))).collect();
+        folders.extend(self.win_dirs.iter().flat_map(|(name, at)| at.iter().map(move |&i| (key_of(&self.base[i]).to_lowercase(), name.as_str()))));
         let app = t!("Приложение", "App", ja: "アプリ", pt: "App", zh: "应用");
         for a in &self.base {
             let kind = if apps::steam_id(&a.path).is_some() { apps::steam_game_label() } else { app };
@@ -522,6 +523,9 @@ impl StartPanel {
     /// The field of the "Search" design: 720 wide, 24 under the desktops.
     pub(super) fn wide_field(&self) -> Rect {
         let f = self.lay.field();
+        if self.is_compact() {
+            return f; // the compact card's field stays as it is
+        }
         let w = LIST_W.min(self.lay.area.w - 32.0);
         Rect::new(self.lay.cx - w / 2.0, f.y - if self.lay.desks { 4.0 } else { 0.0 }, w, f.h)
     }
@@ -536,10 +540,18 @@ impl StartPanel {
         f.y + f.h + 10.0
     }
 
+    /// How high the filter chips are.
+    fn pill_h(&self) -> f32 {
+        if self.is_compact() { 32.0 } else { PILL_H }
+    }
+
     /// The window the list scrolls in: from under the chips down 500, or to the foot.
     pub(super) fn list_view(&self) -> Rect {
         let f = self.field();
-        let top = self.pills_y() + PILL_H + if self.alt.is_some() { 40.0 } else { 0.0 } + 8.0;
+        let top = self.pills_y() + self.pill_h() + if self.alt.is_some() { 40.0 } else { 0.0 } + 8.0;
+        if self.is_compact() {
+            return Rect::new(f.x - 8.0, top, f.w + 16.0, (self.lay.foot().y - top).max(80.0));
+        }
         let bottom = (top + 500.0).min(self.lay.foot().y - 8.0);
         Rect::new(f.x - 8.0, top, f.w + 16.0, (bottom - top).max(120.0))
     }
@@ -553,28 +565,31 @@ impl StartPanel {
     pub(super) fn lay_list(&mut self) {
         let f = self.field();
         let (x0, w) = (f.x, f.w);
-        let mut y = 6.0 + if self.nothing() { NONE_H } else { 0.0 };
+        // the compact list is the same with less air, six apps to a row and two cards
+        let flat = self.is_compact();
+        let (pad, top_h, above, apps, cards) = if flat { (0.0, 72.0, 14.0, 6, 2) } else { (6.0, TOP_H, HEAD.0, 8, 3) };
+        let mut y = pad + if !self.nothing() { 0.0 } else if flat { self.none_h() } else { NONE_H };
         let mut spots = Vec::with_capacity(self.found.flat.len());
         self.heads.clear();
         if self.found.top {
-            spots.push(Rect::new(x0, y, w, TOP_H));
-            y += TOP_H;
+            spots.push(Rect::new(x0, y, w, top_h));
+            y += top_h;
         }
         for sec in &self.found.secs {
-            y += HEAD.0;
+            y += above;
             self.heads.push(y);
             y += HEAD.1 + HEAD.2;
             let n = sec.items.len();
             match sec.kind {
                 Some(Kind::App) => {
-                    let cw = (w + 8.0) / 8.0;
-                    spots.extend((0..n).map(|i| Rect::new(x0 - 4.0 + (i % 8) as f32 * cw, y + (i / 8) as f32 * APP_ROW, cw, APP_ROW)));
-                    y += n.div_ceil(8) as f32 * APP_ROW;
+                    let cw = (w + 8.0) / apps as f32;
+                    spots.extend((0..n).map(|i| Rect::new(x0 - 4.0 + (i % apps) as f32 * cw, y + (i / apps) as f32 * APP_ROW, cw, APP_ROW)));
+                    y += n.div_ceil(apps) as f32 * APP_ROW;
                 }
                 Some(_) => {
-                    let cw = (w - 2.0 * CARD.1) / 3.0;
-                    spots.extend((0..n).map(|i| Rect::new(x0 + (i % 3) as f32 * (cw + CARD.1), y + (i / 3) as f32 * (CARD.0 + CARD.1), cw, CARD.0)));
-                    y += n.div_ceil(3) as f32 * (CARD.0 + CARD.1) - CARD.1;
+                    let cw = (w - (cards - 1) as f32 * CARD.1) / cards as f32;
+                    spots.extend((0..n).map(|i| Rect::new(x0 + (i % cards) as f32 * (cw + CARD.1), y + (i / cards) as f32 * (CARD.0 + CARD.1), cw, CARD.0)));
+                    y += n.div_ceil(cards) as f32 * (CARD.0 + CARD.1) - CARD.1;
                 }
                 None => {
                     // the chips run on and wrap; a chip is as wide as its name (300 at most)
@@ -592,8 +607,13 @@ impl StartPanel {
             }
         }
         self.spots = spots;
-        self.list_h = y + 30.0;
+        self.list_h = y + if flat { 20.0 } else { 30.0 };
         self.list_scroll = self.list_scroll.clamp(0.0, self.scroll_max());
+    }
+
+    /// The height of "Nothing matches" in the compact card: it leaves a low one the room for the chips of the query.
+    fn none_h(&self) -> f32 {
+        (self.list_view().h - 100.0).clamp(NONE_H, 286.0)
     }
 
     /// How much of the window's lower and upper edge fades out (`FADE`) while there is more of the list beyond it.
@@ -845,10 +865,14 @@ impl StartPanel {
     }
 
     /// The plate of a card or a chip (`.cr`, `.cchip`): quiet, lighter under the pointer, ringed in the accent when chosen.
-    fn draw_plate(c: &mut Canvas<'_>, r: Rect, radius: f32, hot: f32, on: f32, accent: Rgba) {
-        c.ring(r.inset(-1.0), radius + 1.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
-        c.fill(r, radius, Rgba::css(16, 17, 24, 0.6).mix(Rgba::css(24, 25, 31, 0.72 + 0.06 * on), hot.max(on)));
-        c.ring(r, radius, 1.0, Rgba::white(0.07 * (1.0 - on)));
+    fn draw_plate(&self, c: &mut Canvas<'_>, r: Rect, radius: f32, hot: f32, on: f32, accent: Rgba) {
+        if self.is_compact() {
+            c.fill(r, radius, Rgba::white(0.05 + 0.04 * hot));
+        } else {
+            c.ring(r.inset(-1.0), radius + 1.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
+            c.fill(r, radius, Rgba::css(16, 17, 24, 0.6).mix(Rgba::css(24, 25, 31, 0.72 + 0.06 * on), hot.max(on)));
+            c.ring(r, radius, 1.0, Rgba::white(0.07 * (1.0 - on)));
+        }
         c.ring(r, radius, 1.5, accent.alpha(0.7 * on));
     }
 
@@ -868,15 +892,25 @@ impl StartPanel {
             .collect();
         let widths: Vec<(f32, f32)> = items.iter().map(|(_, label, n)| (c.measure(label, font), c.measure(n, font.tabular()))).collect();
         let total: f32 = widths.iter().map(|(l, n)| (10.0 + 13.0 + 7.0 + l + 7.0 + n + 12.0).ceil()).sum::<f32>() + (items.len() as f32 - 1.0) * 4.0;
-        let mut x = (self.lay.cx - total / 2.0).round();
+        let flat = self.is_compact();
+        let field = self.field();
+        let mut x = if flat {
+            // from the card's left; a row too long for it (four kinds in a wordy language) starts so that the chosen chip is in it
+            let on = scopes.iter().position(|s| *s == self.scope).unwrap_or(0) as f32 / (items.len() as f32 - 1.0).max(1.0);
+            field.x - ((total - field.w).max(0.0) * on).round()
+        } else {
+            (self.lay.cx - total / 2.0).round()
+        };
         let y = self.pills_y();
         self.pills.clear();
         for (k, ((glyph, label, n), (lw, nw))) in items.iter().zip(widths).enumerate() {
-            let r = Rect::new(x, y, (10.0 + 13.0 + 7.0 + lw + 7.0 + nw + 12.0).ceil(), PILL_H);
+            let r = Rect::new(x, y, (10.0 + 13.0 + 7.0 + lw + 7.0 + nw + 12.0).ceil(), self.pill_h());
             self.pills.push(r);
             let on = scopes[k] == self.scope;
             let hot = f.hover(SCOPE + k as i32, 150, EASE);
-            if on {
+            if flat {
+                c.fill(r, 10.0, Rgba::white(if on { 0.12 } else { 0.08 * hot }));
+            } else if on {
                 c.ring(r.inset(-1.0), 16.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
                 c.fill(r, 15.0, Rgba::css(16, 17, 24, 0.7));
                 c.ring(r, 15.0, 1.0, Rgba::white(0.12));
@@ -910,13 +944,19 @@ impl StartPanel {
         let on = f.tween(RESULT, 1, f32::from(self.sel == 0), 160, EASE);
         let hot = f.hover(RESULT, 160, EASE);
         let tone = self.tone(&hit, accent);
-        c.shadow(r, 20.0, 14.0, 36.0, Rgba::new(0.0, 0.0, 0.0, 0.28 * on));
-        c.ring(r.inset(-1.0), 21.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
-        c.fill(r, 20.0, Rgba::css(16, 17, 24, 0.66).mix(Rgba::css(24, 25, 31, 0.78), hot.max(on)));
+        let (radius, lit) = if self.is_compact() {
+            c.fill(r, 14.0, Rgba::white(0.05));
+            (14.0, 0.22)
+        } else {
+            c.shadow(r, 20.0, 14.0, 36.0, Rgba::new(0.0, 0.0, 0.0, 0.28 * on));
+            c.ring(r.inset(-1.0), 21.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
+            c.fill(r, 20.0, Rgba::css(16, 17, 24, 0.66).mix(Rgba::css(24, 25, 31, 0.78), hot.max(on)));
+            c.ring(r, 20.0, 1.0, Rgba::white(0.07 * (1.0 - on)));
+            (20.0, 0.26 + 0.06 * hot.max(on))
+        };
         // `radial-gradient(52% 170% at 0% 50%, c 26%, transparent 72%)`: the card is lit from its left end in the thing's colour
-        c.radial(r, 20.0, (r.x, r.cy()), (r.w * 0.52, r.h * 1.7), tone.alpha(0.26 + 0.06 * hot.max(on)), 0.72);
-        c.ring(r, 20.0, 1.0, Rgba::white(0.07 * (1.0 - on)));
-        c.ring(r, 20.0, 1.5, accent.alpha(0.7 * on));
+        c.radial(r, radius, (r.x, r.cy()), (r.w * 0.52, r.h * 1.7), tone.alpha(lit), 0.72);
+        c.ring(r, radius, 1.5, accent.alpha(0.7 * on));
         self.draw_thing(c, &hit, (r.x + 16.0 + 24.0, r.cy()), 48.0);
 
         // the right end: the switch, the quick buttons, the main button with its key
@@ -975,6 +1015,17 @@ impl StartPanel {
         let on = f.tween(id, 1, f32::from(i == self.sel), 160, EASE);
         let hot = f.hover(id, 200, EASE);
         match kind {
+            Some(Kind::App) if self.is_compact() => {
+                // the grid's own cell of the card; the marked letters are underlined as in the full view
+                c.fill(r, 14.0, Rgba::white((0.06 * hot).max(0.08 * on)));
+                c.ring(r, 14.0, 1.5, accent.alpha(0.55 * on));
+                match &hit.what.what {
+                    Do::App(a) => Self::draw_art_c(c, self.art(a), (r.cx(), r.y + 36.0)),
+                    _ => self.draw_thing(c, hit, (r.cx(), r.y + 36.0), 48.0),
+                }
+                let label = Rect::new(r.x + 3.0, r.y + 68.0, r.w - 6.0, 15.0);
+                Self::draw_name(c, hit, label, (Font::new(12.0, 500), INK), None, Some(accent), Align::Center);
+            }
             Some(Kind::App) => {
                 // `.it`: the grid's own tile, 104 high here; chosen, it has the plate the keys give a tile of the grid
                 c.fill(r.inset(0.5), 18.0, Rgba::white(0.09 * on));
@@ -985,7 +1036,7 @@ impl StartPanel {
                 Self::draw_name(c, hit, label, (Font::new(12.5, 500), INK), None, Some(accent), Align::Center);
             }
             Some(_) => {
-                Self::draw_plate(c, r, 14.0, hot, on, accent);
+                self.draw_plate(c, r, 14.0, hot, on, accent);
                 self.draw_thing(c, hit, (r.x + 10.0 + 16.0, r.cy()), 32.0);
                 // the right end: a switch, a value, or the chevron of a page
                 let end = r.x + r.w - 12.0;
@@ -1013,7 +1064,7 @@ impl StartPanel {
                 c.text_fit(&hit.what.sub, Rect::new(tx, r.cy() + 1.0, tw, 15.0), Font::new(12.0, 400), DIM, Align::Start);
             }
             None => {
-                Self::draw_plate(c, r, 18.0, hot, on, accent);
+                self.draw_plate(c, r, 18.0, hot, on, accent);
                 self.draw_thing(c, hit, (r.x + 6.0 + 12.0, r.cy()), 24.0);
                 let text = Rect::new(r.x + 38.0, r.y, r.w - 38.0 - 14.0 + 2.0, r.h);
                 Self::draw_name(c, hit, text, (Font::new(13.0, 500), INK), Some((Font::new(13.0, 600), accent.accent_text())), None, Align::Start);
@@ -1024,10 +1075,16 @@ impl StartPanel {
     /// "Nothing on this PC matches": the picture and two lines over whatever chips the query still has.
     fn draw_nothing(&self, c: &mut Canvas<'_>) {
         let cx = self.lay.cx;
-        let b = Rect::new(cx - 30.0, 32.0, 60.0, 60.0);
-        c.ring(b.inset(-1.0), 21.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
-        c.fill(b, 20.0, Rgba::css(16, 17, 24, 0.6));
-        c.ring(b, 20.0, 1.0, Rgba::white(0.1));
+        let flat = self.is_compact();
+        let top = if flat { 56.0 - (286.0 - self.none_h()) / 2.0 } else { 32.0 };
+        let b = Rect::new(cx - 30.0, top, 60.0, 60.0);
+        if flat {
+            c.fill(b, 20.0, Rgba::white(0.05));
+        } else {
+            c.ring(b.inset(-1.0), 21.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
+            c.fill(b, 20.0, Rgba::css(16, 17, 24, 0.6));
+            c.ring(b, 20.0, 1.0, Rgba::white(0.1));
+        }
         c.icon(icons::SEARCH, (b.cx(), b.cy()), 24.0, 2.0, MUTED, 0.0);
         let q = self.query.trim();
         let note = find::text_note(&q.to_lowercase());
@@ -1043,8 +1100,8 @@ impl StartPanel {
             ),
         };
         let w = self.field().w;
-        c.text_fit(&title, Rect::new(cx - w / 2.0, 106.0, w, 21.0), Font::new(17.0, 600), INK, Align::Center);
-        c.text_fit(sub, Rect::new(cx - w / 2.0, 135.0, w, 16.0), Font::new(13.0, 400), MUTED, Align::Center);
+        c.text_fit(&title, Rect::new(cx - w / 2.0, top + 74.0, w, 21.0), Font::new(17.0, 600), INK, Align::Center);
+        c.text_fit(sub, Rect::new(cx - w / 2.0, top + 103.0, w, 16.0), Font::new(13.0, 400), MUTED, Align::Center);
     }
 
     /// What the query found: the filter chips, and under them the list in its window.
@@ -1064,7 +1121,8 @@ impl StartPanel {
             let text = tf!("Показаны результаты для «{}»", "Showing results for “{}”", ja: "「{}」の結果を表示しています", pt: "Mostrando resultados para “{}”", zh: "显示“{}”的结果", alt);
             let font = Font::new(12.5, 400);
             let w = (12.0 + 15.0 + 8.0 + c.measure(&text, font) + 12.0).ceil();
-            let r = Rect::new((self.lay.cx - w / 2.0).round(), self.pills_y() + PILL_H + 10.0, w, 30.0);
+            let x = if self.is_compact() { self.field().x } else { (self.lay.cx - w / 2.0).round() };
+            let r = Rect::new(x, self.pills_y() + self.pill_h() + 10.0, w, 30.0);
             c.fill(r, 10.0, Rgba::white(0.06));
             c.icon("M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8", (r.x + 12.0 + 7.5, r.cy()), 15.0, 1.9, MUTED, 0.0);
             c.text(&text, Rect::new(r.x + 35.0, r.y, w - 35.0, r.h), font, MUTED, Align::Start);
@@ -1075,7 +1133,8 @@ impl StartPanel {
         // fades out at the lower edge (the design's `mask-image`), and at the upper one once it is scrolled: that there is
         // more is seen, and nothing is ever cut in half.
         let (top, bottom) = self.list_fades(scroll);
-        c.faded_edges(Rect::new(self.lay.area.x, v.y, self.lay.area.w, v.h), top, bottom, |c| {
+        let across = self.lay.card.unwrap_or(self.lay.area);
+        c.faded_edges(Rect::new(across.x, v.y, across.w, v.h), top, bottom, |c| {
             c.transformed(0.0, 0.0, 1.0, 0.0, v.y - scroll, |c| {
                 if self.nothing() {
                     self.draw_nothing(c);

@@ -383,8 +383,15 @@ pub trait Content {
     fn covers(&self, _x: f32, _y: f32) -> bool {
         false
     }
+    /// The mode this panel paints in when it is not the process's (`style::with_light`): a panel of tinted glass, whose ink goes
+    /// with the glass. `None`: as everything else.
+    fn light(&self) -> Option<bool> {
+        None
+    }
     /// The box is several cards one above another (the notification centre over the calendar), in the box's own DIPs: each has
-    /// its own glass, rings and shadow and the gaps between them let the screen through. Empty: the box is one card.
+    /// its own glass, rings and shadow and the gaps between them let the screen through. Empty: the box is one card. One card in
+    /// a box over the whole screen ([`Along::Fill`]) stands where it likes and draws past itself (the compact Start and its menus):
+    /// at rest the window is cut to that card.
     fn cards(&self) -> Vec<Rect> {
         Vec::new()
     }
@@ -548,7 +555,10 @@ impl Popup {
         };
         let (b0, b1) = (pose_bounds(&entry.from, size, origin(entry.origin)), pose_bounds(&exit.to, size, origin(exit.origin)));
         let reach = |r: Rect| (-r.x).max(-r.y).max(r.x + r.w - size.0).max(r.y + r.h - size.1).max(0.0);
-        let m_px = ((reach(b0).max(reach(b1)).max(content.reach()) + 2.0) * s).ceil() as i32;
+        // a card inside a box over the whole screen moves in that box: no room beyond the screen (on the next monitor) for it
+        let inner = inner_card(content.as_ref(), place);
+        let motion = if inner.is_some() { 0.0 } else { reach(b0).max(reach(b1)) };
+        let m_px = ((motion.max(content.reach()) + 2.0) * s).ceil() as i32;
         let m = m_px as f32 / s;
         // A panel whose size moves (pages, a list that opens) gets its window for the largest box at once: while the size moves
         // only the box moves inside the window, so no frame reallocates the surfaces or moves the windows (which made those
@@ -560,7 +570,7 @@ impl Popup {
             (x0, y0, x1 - x0, y1 - y0)
         });
         let win = (room.0 - m_px, room.1 - m_px, room.2 + 2 * m_px, room.3 + 2 * m_px);
-        let sh = shadow_room(&look, room, s);
+        let sh = shadow_room(&look, inner.map_or(room, |k| card_px(k, at, s)), s);
         // what the glass blurs: the panel window and the blur's reach beyond it
         let reach_px = (look.blur * 3.0 * s).ceil() as i32;
         let cr = (win.0 - reach_px, win.1 - reach_px, win.2 + 2 * reach_px, win.3 + 2 * reach_px);
@@ -979,6 +989,9 @@ impl Popup {
             self.win = (self.at.0 - m_px, self.at.1 - m_px, bw + 2 * m_px, bh + 2 * m_px);
             self.sh = shadow_room(&self.look, (self.at.0, self.at.1, bw, bh), s);
         }
+        if let Some(k) = inner_card(self.content.as_ref(), self.place) {
+            self.sh = shadow_room(&self.look, card_px(k, self.at, s), s);
+        }
         self.shade_h = -1.0; // the shadow is painted anew on the next frame
         if let Some((x, y)) = self.ptr {
             let (lx, ly) = self.local(x, y);
@@ -1003,6 +1016,10 @@ impl Popup {
 
     /// Moves everything to `now` and paints both surfaces.
     pub fn frame(&mut self, g: &mut Gfx, now: u64) -> Shown {
+        style::with_light(self.content.light(), || self.paint(g, now))
+    }
+
+    fn paint(&mut self, g: &mut Gfx, now: u64) -> Shown {
         self.mo.mode = Some(style::anim());
         if let Some(sz) = self.content.resized(g, now) {
             self.resize(sz);
@@ -1127,7 +1144,8 @@ impl Popup {
         // (not while the content changes its size: a region set now would cut the frame that is still on its way to the screen)
         let shape = (self.closing.is_none() && at_rest(&pose) && !self.content.beyond() && !self.content.animating(now)).then(|| {
             let px = |d: f32| (d * s).round() as i32;
-            Rgn { x: px(mx), y: px(my), w: px(w), h: px(h), r: px(look.radius) }
+            let k = inner_card(self.content.as_ref(), self.place).unwrap_or(Rect::new(0.0, 0.0, w, h));
+            Rgn { x: px(mx + k.x), y: px(my + k.y), w: px(k.w), h: px(k.h), r: px(look.radius) }
         });
         let shown = Shown {
             win: self.win,
@@ -1160,6 +1178,20 @@ fn shadow_room(look: &Look, (x, y, w, h): (i32, i32, i32, i32), s: f32) -> (i32,
     }
     let pad = ((look.shadow.blur / 2.0 * 3.0 + look.shadow.dy.abs() + 2.0) * s).ceil() as i32;
     (x - pad, y - pad, w + 2 * pad, h + 2 * pad)
+}
+
+/// The one card that stands in a box over the whole screen, when that is what the content is (see [`Content::cards`]).
+fn inner_card(content: &dyn Content, place: Place) -> Option<Rect> {
+    if place.along != Along::Fill {
+        return None;
+    }
+    content.cards().first().copied()
+}
+
+/// Card `k` of a box at `at`, device pixels.
+fn card_px(k: Rect, at: (i32, i32), s: f32) -> (i32, i32, i32, i32) {
+    let px = |d: f32| (d * s).round() as i32;
+    (at.0 + px(k.x), at.1 + px(k.y), px(k.w), px(k.h))
 }
 
 /// The corner of the box nearest to its button, in the box's own coordinates (what `transform-origin: 100% 100%` means for a

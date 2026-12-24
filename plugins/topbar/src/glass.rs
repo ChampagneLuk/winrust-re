@@ -85,6 +85,12 @@ pub(crate) unsafe fn now() -> Material {
     material(GLASS.get(), GLASS_BATTERY.get(), pct >= 0 && !ac, remote, transparency, !REFUSED.get())
 }
 
+/// The glass of a card that opens over the bar and blurs what is behind it by itself (the compact Start): the bar's density and
+/// tint. `None` while the bar is not of glass, or is solid for now.
+pub(crate) unsafe fn sheet() -> Option<barui::Glass> {
+    (now() == Material::Glass).then(|| barui::Glass { density: i18n::style::glass_density(), tint: i18n::style::glass_tint(), rim: GLASS_RIM.get(), ..Default::default() })
+}
+
 /// The glass a frame of `bar` draws (`None`: off). The blur is made sure of here, before the frame counts on it: a bar whose
 /// blur the system refuses is solid in this very frame.
 pub(crate) unsafe fn view(bar: &bars::BarCx) -> Option<barui::Glass> {

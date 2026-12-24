@@ -1038,7 +1038,17 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             apps::set_demo(crate::start_demo::apps_for(state).into_iter().map(|a| (a.name, a.path)).collect()); // what typing finds
             ui::search_panel::set_files(&query, crate::start_demo::files_for(&query));
             let room = ui::start_panel::StartPanel::bar_room(&anchor, scale);
-            let mut data = crate::start_demo::data(state, desks);
+            // `view=compact` is the small size (`btn=left`: the Start button stands at the left end of the bar; `glass`: of the
+            // bar's glass), `winf=1` the folders of Windows' own Start menu; both on the compact boards' machine
+            let compact = get("view=") == Some("compact");
+            let winf = get("winf=") == Some("1");
+            let mut data = if compact || winf {
+                let data = crate::start_demo::board(if state == "foren" { "fo4" } else { state }, desks);
+                apps::set_demo(data.apps.iter().flatten().map(|a| (a.name.clone(), a.path.clone())).collect());
+                data
+            } else {
+                crate::start_demo::data(state, desks)
+            };
             if args.iter().any(|a| a == "own") {
                 // `own`: the bar's own demo desktops (desks_demo), through the same model and tiles as the live bar
                 data.desks = crate::desks_demo::tiles(&icon, desks);
@@ -1046,7 +1056,10 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             }
             // `scope=apps|files|settings|actions` keeps the search to one kind, `sel=<n>` has the keys on item n of what was found
             let sel = get("sel=").and_then(|v| v.parse().ok()).unwrap_or(0);
-            let panel = ui::start_panel::StartPanel::with_data(data, side, room).in_state(state).typed(&query).scoped(get("scope=").unwrap_or(""), sel);
+            let panel = ui::start_panel::StartPanel::with_data(data, side, room);
+            let panel = if winf { panel.windows_folders_on(true) } else { panel };
+            let panel = if compact { panel.compact_on(true, get("btn=") == Some("left"), glass_arg(args).filter(|g| !g.solid)).on_screen((sw as f32 / scale, sh as f32 / scale)) } else { panel };
+            let panel = panel.in_state(state).typed(&query).scoped(get("scope=").unwrap_or(""), sel);
             // `own menu=<n>`: desktop n's tile with its menu of pictures open (0 = the first)
             let menu = args.iter().find_map(|a| a.strip_prefix("menu=")).and_then(|v| v.parse().ok()).filter(|_| args.iter().any(|a| a == "own"));
             Box::new(match menu {

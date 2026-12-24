@@ -18,29 +18,40 @@ impl StartPanel {
             t!("Документы", "Documents", ja: "文書", pt: "Documentos", zh: "文档"),
         ];
         let font = Font::new(12.5, 500);
+        let flat = self.is_compact();
+        let (pad, h) = if flat { (10.0, 28.0) } else { (12.0, 30.0) };
         let mut x = self.lay.cx + self.lay.wide() / 2.0;
         for k in (0..4).rev() {
             let count = self.recent.iter().filter(|r| FILTER_KIND[k] == 0 || recent_kind(r) == FILTER_KIND[k]).count().to_string();
             let (lw, nw) = (c.measure(labels[k], font), c.measure(&count, font.tabular()));
-            let w = (12.0 + lw + 6.0 + nw + 12.0).ceil();
+            let w = (pad + lw + 6.0 + nw + pad).ceil();
             x -= w;
-            let r = Rect::new(x, back.y + 3.0, w, 30.0);
+            let r = Rect::new(x, back.cy() - h / 2.0, w, h);
             self.filter_rects[k] = r;
             let on = self.recent_filter == k;
             let hot = f.hover(FILTER + k as i32, 200, EASE);
-            if on {
+            if flat {
+                c.fill(r, 10.0, Rgba::white(if on { 0.12 } else { 0.08 * hot }));
+            } else if on {
                 c.fill(r, 15.0, accent.accent_fill());
             } else {
                 c.fill(r, 15.0, Rgba::white(0.08 + 0.06 * hot));
                 c.ring(r, 15.0, 1.0, Rgba::white(0.07));
             }
-            c.text(labels[k], Rect::new(r.x + 12.0, r.y, lw + 2.0, r.h), font, if on { ON_ACCENT } else { SOFT }, Align::Start);
-            c.text(&count, Rect::new(r.x + 12.0 + lw + 6.0, r.y, nw + 2.0, r.h), font.tabular(), if on { ON_ACCENT.fade(0.7) } else { DIM }, Align::Start);
+            let (ink, dim) = match (on, flat) {
+                (true, false) => (ON_ACCENT, ON_ACCENT.fade(0.7)),
+                (true, true) => (INK, MUTED),
+                _ => (SOFT, DIM),
+            };
+            c.text(labels[k], Rect::new(r.x + pad, r.y, lw + 2.0, r.h), font, ink, Align::Start);
+            c.text(&count, Rect::new(r.x + pad + lw + 6.0, r.y, nw + 2.0, r.h), font.tabular(), dim, Align::Start);
             x -= 4.0;
         }
         let list = self.list_rect();
-        c.shadow(list, 20.0, 24.0, 60.0, Rgba::new(0.0, 0.0, 0.0, 0.35));
-        Self::card(c, list, 20.0, 0.72, 0.09);
+        if !flat {
+            c.shadow(list, 20.0, 24.0, 60.0, Rgba::new(0.0, 0.0, 0.0, 0.35));
+            Self::card(c, list, 20.0, 0.72, 0.09);
+        }
         let rows = self.recent_rows();
         if rows.is_empty() {
             c.icon(CLOCK, (list.cx(), list.cy() - 26.0), 26.0, 1.7, DIM, 0.0);
@@ -64,7 +75,13 @@ impl StartPanel {
             self.draw_file(c, i, Rect::new(r.x + 12.0, r.cy() - 18.0, 36.0, 36.0));
             let it = &self.recent[i];
             let tx = r.x + 12.0 + 36.0 + 12.0;
-            let tw = r.x + r.w - 8.0 - buttons.len() as f32 * 34.0 - 12.0 - tx;
+            // in the card the time stands left of the buttons and stays when they show
+            let tw = r.x + r.w - 8.0 - buttons.len() as f32 * 34.0 - 12.0 - tx - if flat { 60.0 } else { 0.0 };
+            let when = it.when.rsplit_once(", ").map_or(it.when.as_str(), |(_, time)| time);
+            if flat {
+                let right = r.x + r.w - 8.0 - buttons.len() as f32 * 34.0 - 10.0;
+                c.text_fit(when, Rect::new(right - 100.0, r.y, 100.0, r.h), Font::new(12.0, 400).tabular(), DIM, Align::End);
+            }
             c.text_fit(&it.name, Rect::new(tx, r.cy() - 17.0, tw, 16.0), Font::new(13.0, 500), INK, Align::Start);
             let parent = std::path::Path::new(&it.path).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned());
             c.text_fit(&parent, Rect::new(tx, r.cy() + 1.0, tw, 15.0), Font::new(12.0, 400), DIM, Align::Start);
@@ -77,8 +94,7 @@ impl StartPanel {
                         _ => c.icon(G_REVEAL, (b.cx(), b.cy()), 15.0, 1.9, SOFT, 0.0),
                     }
                 }
-            } else {
-                let when = it.when.rsplit_once(", ").map_or(it.when.as_str(), |(_, time)| time);
+            } else if !flat {
                 c.text_fit(when, Rect::new(r.x + r.w - 8.0 - 150.0, r.y, 150.0, r.h), Font::new(12.0, 400).tabular(), DIM, Align::End);
             }
         }
@@ -114,7 +130,7 @@ impl StartPanel {
                 let title = Rect::new(b.x + 24.0, b.y + 14.0, b.w - 48.0, 44.0);
                 if let Edit::Folder { name } = &self.edit {
                     let w = (c.measure(name, font).max(70.0) + 32.0).min(title.w - 40.0);
-                    Self::draw_input(c, f, Rect::new(title.cx() - w / 2.0, title.cy() - 18.0, w, 36.0), (10.0, font, true), (name, self.all, ""), accent);
+                    Self::draw_input(c, f, Rect::new(title.cx() - w / 2.0, title.cy() - 18.0, w, 36.0), (10.0, font, true), None, (name, self.all, ""), accent);
                 } else {
                     let w = (c.measure(&name, font) + 24.0).min(title.w - 40.0);
                     let r = Rect::new(title.cx() - w / 2.0, title.cy() - 18.0, w, 36.0);
@@ -150,24 +166,40 @@ impl StartPanel {
         let b = self.menu_rect(m);
         let (rows, sub) = (self.menu_rows(), self.sub_rect().zip(m.sub.as_ref()));
         let sub_rows = self.sub_rows();
+        let more = self.sub_scroll_max();
+        // over the veil a menu is a little see-through; over other windows it is not
+        let bg = if self.is_compact() { Rgba::css(27, 28, 34, 0.98) } else { Rgba::css(16, 17, 24, 0.92) };
         c.faded(open, |c| {
             c.transformed(b.x, b.y, 0.95 + 0.05 * open, 0.0, 0.0, |c| {
-                Self::draw_menu_box(c, f, accent, b, &m.rows, rows, MENU, sub.map(|s| s.1.0));
+                Self::draw_menu_box(c, bg, b);
+                Self::draw_menu_rows(c, f, accent, &m.rows, rows, MENU, sub.map(|s| s.1.0));
                 if let Some((sb, (_, srows))) = sub {
-                    Self::draw_menu_box(c, f, accent, sb, srows, sub_rows, MENU_SUB, None);
+                    Self::draw_menu_box(c, bg, sb);
+                    if more > 0.0 {
+                        // longer than a submenu of the card may be: it scrolls
+                        let fade = |d: f32| d.clamp(0.0, 12.0);
+                        c.faded_edges(sb.inset(1.0), fade(m.scroll), fade(more - m.scroll), |c| Self::draw_menu_rows(c, f, accent, srows, sub_rows, MENU_SUB, None));
+                        let h = (sb.h - 16.0) * sb.h / (sb.h + more);
+                        c.fill(Rect::new(sb.x + sb.w - 5.0, sb.y + 8.0 + (sb.h - 16.0 - h) * m.scroll / more, 3.0, h), 1.5, Rgba::white(0.16));
+                    } else {
+                        Self::draw_menu_rows(c, f, accent, srows, sub_rows, MENU_SUB, None);
+                    }
                 }
             });
         });
     }
 
-    /// One box of the menu: `ids` are the rows' places, `base` the first id (`MENU` or `MENU_SUB`), `open` the submenu that is open
-    /// beside it (its row stays lit).
-    #[allow(clippy::too_many_arguments)]
-    fn draw_menu_box(c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba, b: Rect, menu: &[MenuRow], ids: Vec<(usize, Rect)>, base: i32, open: Option<SubOf>) {
+    /// One box of the menu.
+    fn draw_menu_box(c: &mut Canvas<'_>, bg: Rgba, b: Rect) {
         c.shadow(b, 14.0, 20.0, 50.0, Rgba::new(0.0, 0.0, 0.0, 0.5));
         c.ring(b.inset(-1.0), 15.0, 1.0, Rgba::new(0.0, 0.0, 0.0, 0.5));
-        c.fill(b, 14.0, Rgba::css(16, 17, 24, 0.92));
+        c.fill(b, 14.0, bg);
         c.ring(b, 14.0, 1.0, Rgba::white(0.1));
+    }
+
+    /// The rows of a box: `ids` are their places, `base` the first id (`MENU` or `MENU_SUB`), `open` the submenu that is open beside
+    /// it (its row stays lit).
+    fn draw_menu_rows(c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba, menu: &[MenuRow], ids: Vec<(usize, Rect)>, base: i32, open: Option<SubOf>) {
         for (i, r) in ids {
             match &menu[i] {
                 MenuRow::Rule => c.fill(Rect::new(r.x + 2.0, r.y + 5.0, r.w - 4.0, 1.0), 0.0, Rgba::white(0.08)),
@@ -225,7 +257,8 @@ impl StartPanel {
         let uw = if toast.undo.is_some() { (c.measure(undo, Font::new(13.0, 600)) + 24.0).ceil() } else { 0.0 };
         let w = 16.0 + 16.0 + 10.0 + tw + 10.0 + if uw > 0.0 { uw - 4.0 } else { 0.0 } + 6.0;
         let a = self.lay.area;
-        let b = Rect::new((self.lay.cx - w / 2.0).round(), a.y + a.h - 20.0 - 40.0, w, 40.0);
+        let foot = self.lay.card.map_or(a.y + a.h - 20.0, |k| k.y + k.h - 64.0); // over the card's own foot
+        let b = Rect::new((self.lay.cx - w / 2.0).round(), foot - 40.0, w, 40.0);
         let u = (uw > 0.0).then(|| Rect::new(b.x + b.w - 6.0 - uw, b.y + 5.0, uw, 30.0));
         self.undo_rect = u.filter(|_| fall <= 0.0);
         let text = toast.text.clone();
@@ -249,6 +282,6 @@ impl StartPanel {
     pub(super) fn draw_ghost(&self, c: &mut Canvas<'_>) {
         let Some(d) = self.drag.as_ref().filter(|d| d.live) else { return };
         let (x, y) = d.at;
-        c.faded(0.92, |c| c.transformed(x, y, 1.08, 0.0, 0.0, |c| Self::draw_art(c, self.art(&d.app), (x, y), TILE)));
+        c.faded(0.92, |c| c.transformed(x, y, 1.08, 0.0, 0.0, |c| if self.is_compact() { Self::draw_art_c(c, self.art(&d.app), (x, y)) } else { Self::draw_art(c, self.art(&d.app), (x, y), TILE) }));
     }
 }

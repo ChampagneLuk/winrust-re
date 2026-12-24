@@ -196,6 +196,8 @@ const BAR_OVER: i32 = 1520;
 const BAR_HOST: i32 = 1530; // + 0 the primary display, 1.. the others in the order of `SettingsPanel::displays`
 const MON_PIC: i32 = 1540; // + the display's place: its picture on the Displays page
 const SHOW_TRAY: i32 = 1550; // the arrow of the hidden tray icons
+const START_SIZE: i32 = 1551; // + 0 the whole screen, 1 a card over the bar
+const START_FOLD: i32 = 1553; // the folders of Windows' own Start menu
 const OPEN_LOG: i32 = 830;
 const RESTART: i32 = 831;
 const CHECK_NOW: i32 = 900;
@@ -1096,6 +1098,18 @@ impl SettingsPanel {
                         ),
                         sw(if left_off { 0 } else { BEHAVIOR + 1 }, t!("Кнопки слева, как в Windows 10", "Buttons on the left, like Windows 10", ja: "ボタンを左に配置 (Windows 10 風)", pt: "Botões à esquerda, como no Windows 10", zh: "按钮靠左，如同 Windows 10"), left_sub, style::align_left() && !left_off),
                         sw(if dock { 0 } else { BEHAVIOR + 2 }, t!("Кнопка «Пуск» слева", "Start button on the left", ja: "スタートボタンを左に配置", pt: "Botão Iniciar à esquerda", zh: "开始按钮靠左"), start_sub, style::start_left() && !dock),
+                        R::Seg {
+                            base: START_SIZE,
+                            label: t!("Размер «Пуска»", "Start size", ja: "スタートのサイズ", pt: "Tamanho do Iniciar", zh: "“开始”大小"),
+                            opts: vec![t!("Во весь экран", "Full screen", ja: "全画面", pt: "Tela inteira", zh: "全屏"), t!("Компактный", "Compact", ja: "コンパクト", pt: "Compacto", zh: "紧凑")],
+                            cur: style::START_COMPACT.get() as usize,
+                        },
+                        sw(
+                            START_FOLD,
+                            t!("Папки из «Пуска» Windows", "Folders from the Windows Start menu", ja: "Windows のスタート メニューのフォルダー", pt: "Pastas do menu Iniciar do Windows", zh: "Windows“开始”菜单中的文件夹"),
+                            t!("Приложения стоят в тех же папках, что и в Windows", "Apps stand in the same folders as in Windows", ja: "アプリを Windows と同じフォルダーに表示", pt: "Os apps ficam nas mesmas pastas do Windows", zh: "应用按 Windows 中的文件夹排列"),
+                            style::START_FOLDERS.get(),
+                        ),
                         R::Link(GO_BUTTONS, Row::new(BUTTONS_ICON, t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮")).chevron()),
                         R::Link(GO_DISPLAYS, Row::new(DISPLAYS_ICON, t!("Дисплеи", "Displays", ja: "ディスプレイ", pt: "Monitores", zh: "显示器")).val(Val::Text(self.displays.len().max(1).to_string()))),
                         // (a vertical bar has no "+N": its buttons shrink as they did)
@@ -2458,6 +2472,14 @@ impl Content for SettingsPanel {
             }
             i if (MARK..MARK + 3).contains(&i) => {
                 style::set_mark(style::Mark::ALL[(i - MARK) as usize]);
+                self.relook(cx);
+            }
+            i if (START_SIZE..START_SIZE + 2).contains(&i) => {
+                style::START_COMPACT.set(i > START_SIZE);
+                self.relook(cx);
+            }
+            START_FOLD => {
+                style::START_FOLDERS.set(!style::START_FOLDERS.get());
                 self.relook(cx);
             }
             i if (WIN_D..WIN_D + 2).contains(&i) => {
