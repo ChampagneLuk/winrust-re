@@ -435,15 +435,19 @@ impl StartPanel {
 
     /// "Uninstall ..?" over the card: the app, what goes and what stays, Cancel (which has the keys) and Uninstall.
     fn draw_ask(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
-        let Some((app, _)) = &self.ask else { return };
+        let Some((app, what)) = &self.ask else { return };
         let (name, art) = (app.name.clone(), self.art(app));
-        let sub = t!(
-            "Приложение и его настройки будут удалены с этого компьютера. Созданные в нём файлы останутся на месте.",
-            "The app and its settings will be removed from this PC. Files you made with it stay where they are.",
-            ja: "アプリとその設定がこの PC から削除されます。作成したファイルはそのまま残ります。",
-            pt: "O app e suas configurações serão removidos deste PC. Os arquivos criados com ele continuam onde estão.",
-            zh: "此应用及其设置将从这台电脑上移除。用它创建的文件会保留在原处。"
-        );
+        // a Store app takes its data with it; what else a desktop app removes is for its own uninstaller to say
+        let sub = match what {
+            Removal::Store(_) => super::super::remove_popup::store_words(),
+            _ => t!(
+                "Дальше удаление ведёт деинсталлятор самого приложения. Что останется на компьютере, зависит от него.",
+                "The app\u{2019}s own uninstaller takes it from here. What stays on this PC is up to it.",
+                ja: "この後はアプリ自身のアンインストーラーが処理します。この PC に何が残るかはアプリによって異なります。",
+                pt: "O desinstalador do próprio app continua a partir daqui. O que fica neste PC depende dele.",
+                zh: "接下来由此应用自己的卸载程序处理。电脑上会保留哪些内容由它决定。"
+            ),
+        };
         let font = Font::new(13.0, 400);
         let room = 336.0f32.min(self.lay.grid().w - 48.0);
         self.ask_lines = c.lines(sub, font, room).clamp(1, 4);

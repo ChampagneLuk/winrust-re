@@ -21,6 +21,17 @@ use winrust_common::style::pal;
 
 const CARD_W: f32 = 400.0;
 const CARD_H: f32 = 280.0;
+/// What removing a Store app takes with it (the compact Start asks in the same words).
+pub(super) fn store_words() -> &'static str {
+    t!(
+        "Приложение и связанные с ним данные будут удалены с этого компьютера для вашей учётной записи.",
+        "This app and its related info will be removed from this PC for your account.",
+        ja: "このアプリと関連する情報が、お使いのアカウントでこの PC から削除されます。",
+        pt: "Este app e as informações relacionadas serão removidos deste PC para a sua conta.",
+        zh: "此应用及其相关信息将从这台电脑上为你的账户删除。"
+    )
+}
+
 /// The card of an app without an uninstaller: more words, and the place.
 const CARD_H_PORTABLE: f32 = 340.0;
 const PAD_X: f32 = 24.0;
@@ -201,14 +212,7 @@ impl RemovePanel {
             return if p.shortcut { format!("{base}{more}") } else { base.to_string() };
         }
         match &self.phase {
-            Phase::Ask => t!(
-                "Приложение и связанные с ним данные будут удалены с этого компьютера для вашей учётной записи.",
-                "This app and its related info will be removed from this PC for your account.",
-                ja: "このアプリと関連する情報が、お使いのアカウントでこの PC から削除されます。",
-                pt: "Este app e as informações relacionadas serão removidos deste PC para a sua conta.",
-                zh: "此应用及其相关信息将从这台电脑上为你的账户删除。"
-            )
-            .to_string(),
+            Phase::Ask => store_words().to_string(),
             Phase::Working => t!("Это займёт несколько секунд.", "This takes a few seconds.", ja: "数秒かかります。", pt: "Isso leva alguns segundos.", zh: "这需要几秒钟。").to_string(),
             Phase::Failed(why) => why.clone(),
         }
