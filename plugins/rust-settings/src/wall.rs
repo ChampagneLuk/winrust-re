@@ -36,8 +36,8 @@ pub struct Thumb {
     pub px: Vec<u32>,
 }
 
-/// The size a tile's picture is decoded to (the tile is 92 × 60 DIPs; three times that stays sharp up to 300 %).
-const THUMB: (u32, u32) = (276, 180);
+/// The size the wallpaper's picture is decoded to: the strip of the desktop (`Extra::Clock`) is 660 DIPs wide, sharp up to 150 %.
+const THUMB: (u32, u32) = (960, 600);
 
 /// The presets of the design: id, name, the stops of `linear-gradient(160deg, ...)` (position 0..1, 0xRRGGBB); one stop is a plain colour.
 /// The stops of a preset: position 0..1 and 0xRRGGBB.

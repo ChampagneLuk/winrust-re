@@ -10,11 +10,11 @@ impl App for Settings {
     }
 
     fn min_size(&self) -> (f32, f32) {
-        (720.0, 732.0) // the lines of the sidebar stand closer in it (see `paint_sidebar`): every page stays in reach
+        (736.0, 560.0) // the sections stand closer in it (see `paint_sidebar`): every one stays in reach
     }
 
     fn caption_height(&self) -> f32 {
-        56.0
+        winrust_ui::widgets::sections::HEAD_H
     }
 
     fn draw(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
@@ -192,22 +192,21 @@ impl App for Settings {
                 }
             }
             ID_BACK => self.go_back(cx),
-            ID_PROFILE => {
-                self.q.set_text("");
-                self.run_search();
-                self.goto(PAGES - 1, true);
-            }
-            i if (ID_NAV..ID_NAV + PAGES as Id).contains(&i) => {
-                let p = (i - ID_NAV) as usize;
-                let searching = !self.q.text.trim().is_empty();
-                if searching {
-                    self.q.set_text("");
-                    self.run_search();
-                }
-                if p != self.page || searching {
-                    self.goto(p, p != self.page);
+            // a section opens on the page it was left on
+            i if (ID_NAV..ID_NAV + sections::SECTIONS as Id).contains(&i) => self.go(self.last_tab[(i - ID_NAV) as usize]),
+            i if (ID_TAB..ID_DEF).contains(&i) => {
+                if let Some(&p) = sections::pages_of(sections::of(self.page)).get((i - ID_TAB) as usize) {
+                    self.go(p);
                 }
             }
+            ID_DEF => self.reset(cx),
+            ID_REL => {
+                if let Some((p, _)) = sections::related(self.page) {
+                    self.go(p);
+                }
+            }
+            i if (ID_CARD..ID_THEME).contains(&i) => self.card((i - ID_CARD) as usize, cx),
+            i if (ID_THEME..ID_PIC).contains(&i) => self.set_theme((i - ID_THEME) as usize, cx),
             i if i == ID_SEARCH + 1 => {
                 self.q.set_text("");
                 self.edited_query(cx);
@@ -420,10 +419,7 @@ impl App for Settings {
                 true
             }
             UP | DOWN if m.ctrl || cx.focus.is_none() => {
-                let to = if vk == UP { self.page.saturating_sub(1) } else { (self.page + 1).min(PAGES - 1) };
-                self.q.set_text("");
-                self.run_search();
-                self.goto(to, true);
+                self.go(sections::step(self.page, if vk == UP { -1 } else { 1 }));
                 true
             }
             ESC if self.bar_drag.is_some() => {
@@ -594,7 +590,7 @@ impl Settings {
             if self.page == crate::NOTIFY_PAGE {
                 o.notify_count(ping());
             }
-            if self.page == crate::PERSONAL_PAGE {
+            if self.page == crate::LIVE_PAGE {
                 o.live_refresh(false, ping()); // a video put into the folder by hand, another wallpaper picked in Wallpaper Engine
             }
             if self.page == 0 {

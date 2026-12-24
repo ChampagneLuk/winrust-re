@@ -133,7 +133,7 @@ impl Os for Demo {
         })
     }
     fn audio_default_name(&self, mic: bool) -> String {
-        self.with(|s| if mic { s.inp[s.in_def].1.clone() } else { s.out[s.out_def].1.clone() })
+        self.with(|s| if mic { &s.inp[..] } else { &s.out[..] }.get(if mic { s.in_def } else { s.out_def }).map_or_else(|| "\u{2014}".into(), |d| d.1.clone()))
     }
     fn audio_set_default(&self, id: &str) -> bool {
         self.note(format!("audio_set_default {id}"));
@@ -278,6 +278,9 @@ impl Os for Demo {
     }
     fn power_plans(&self) -> (Vec<String>, Option<usize>) {
         self.with(|s| (s.plans.clone(), Some(s.plan)))
+    }
+    fn power_defaults(&self) -> Option<(usize, Option<usize>, Option<usize>)> {
+        Some((1, Some(2), Some(2)))
     }
     fn power_set_plan(&self, i: usize) {
         self.note(format!("power_set_plan {i}"));
@@ -558,8 +561,12 @@ impl Os for Demo {
     }
     fn reg_set_dword(&self, key: &str, name: &str, v: u32) -> bool {
         self.note(format!("reg_set_dword {name} {v}"));
-        self.with(|s| s.reg.insert((key.to_string(), name.to_string()), v));
-        true
+        self.with(|s| {
+            if !s.deny_reg {
+                s.reg.insert((key.to_string(), name.to_string()), v);
+            }
+            !s.deny_reg
+        })
     }
     fn announce_theme(&self) {
         self.note("announce_theme");
@@ -702,6 +709,13 @@ impl Os for Demo {
             s.opts.insert(format!("{o:?}"), i);
             true
         })
+    }
+    fn opt_default(&self, o: Opt) -> Option<usize> {
+        match o {
+            Opt::Zone => None,
+            Opt::Wheel => Some(1),
+            _ => Some(0),
+        }
     }
     fn gauge(&self, g: Gauge) -> Option<f32> {
         // the demo's first display is the laptop's own panel

@@ -4,7 +4,7 @@
 //! pages, the automatic Do-not-disturb rules, the layout editor, the touchpad, the screen-recording switches.
 use std::cell::Cell;
 
-use crate::{Cmd, Extra, GAct, Group, Line, Op, Row, Tile, Tone, is_on, look, os::os};
+use crate::{Cmd, Desk, Extra, GAct, Group, Line, Op, Row, Tile, ToastPic, Tone, is_on, look, os::os};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // what the pages ask of the system
@@ -303,6 +303,7 @@ pub fn set_pv_tab(c: Cap) {
 
 pub const TOAST: &str = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications";
 pub const NOC: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+pub const NOC_SOUND: &str = "NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND";
 
 /// The short-date patterns the Date list offers.
 pub const DATE_PATS: [&str; 5] = ["dd.MM.yyyy", "dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd", "d.M.yyyy"];
@@ -428,6 +429,24 @@ pub fn opt_label(o: Opt) -> &'static str {
 // ---------------------------------------------------------------------------------------------------------------------
 // Notifications
 
+/// The picture of a pop-up as the page's settings make it: whether one shows, how long it stays, whether it is heard.
+fn toast_pic(all: bool) -> ToastPic {
+    let o = os();
+    let quiet = o.flag(&Flag::Dnd) == Some(true);
+    let sound = is_on(o.reg_dword(NOC, NOC_SOUND), 1, 1);
+    let words = if !all {
+        t!("Ничего не всплывает", "Nothing pops up", ja: "何も表示されません", pt: "Nada aparece", zh: "不会弹出任何内容").to_string()
+    } else if quiet {
+        t!("Ждёт в центре", "Waits in the center", ja: "通知センターで待機", pt: "Espera na central", zh: "在通知中心等待").to_string()
+    } else {
+        let (names, cur) = o.opt_list(Opt::Toast);
+        let stays = cur.and_then(|c| names.get(c)).map(|d| tf!("На экране {}", "Stays {}", ja: "{} 表示", pt: "Fica {}", zh: "停留 {}", d));
+        let heard = if sound { t!("со звуком", "with sound", ja: "音あり", pt: "com som", zh: "有声音") } else { t!("без звука", "silent", ja: "音なし", pt: "sem som", zh: "无声") };
+        stays.map_or_else(|| heard.to_string(), |s| format!("{s} \u{b7} {heard}"))
+    };
+    ToastPic { desk: Desk::now(), shows: all && !quiet, glyph: if quiet && all { look::MOON } else if sound && all { look::SPEAKER_LOW } else { look::SPEAKER_OFF }, words }
+}
+
 pub fn notify_rows() -> Vec<Group> {
     let o = os();
     let all = is_on(o.reg_dword(TOAST, "ToastEnabled"), 1, 1);
@@ -436,7 +455,7 @@ pub fn notify_rows() -> Vec<Group> {
         l
     };
     let toggle = |label: &str, name: &'static str| Line::new(crate::toggle_row(label, NOC, name, 1, 1));
-    let mut gs = vec![Group::new("").rows(vec![
+    let mut gs = vec![Group::new("").extra(Extra::Toast(Box::new(toast_pic(all)))).rows(vec![
         Line::new(crate::toggle_row(t!("Уведомления", "Notifications", ja: "通知", pt: "Notificações", zh: "通知"), TOAST, "ToastEnabled", 1, 1))
             .subtitle(if all { t!("Приложения могут показывать окна и добавлять в центр", "Apps can show pop-ups and add to the center") } else { t!("Выключено · ничего не всплывает и не хранится", "Off \u{b7} nothing pops up, nothing is kept") })
             .weight(600),
@@ -445,7 +464,7 @@ pub fn notify_rows() -> Vec<Group> {
     ])];
     gs.push(Group::new(t!("Всплывающие окна", "Pop-ups", ja: "ポップアップ", pt: "Pop-ups", zh: "弹出通知")).rows(vec![
         dim(Line::new(Row::Cycle(opt_label(Opt::Toast).into(), String::new, Op::Opt(Opt::Toast)))),
-        dim(toggle(t!("Воспроизводить звук", "Play a sound", ja: "サウンドを再生", pt: "Reproduzir um som", zh: "播放声音"), "NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND")),
+        dim(toggle(t!("Воспроизводить звук", "Play a sound", ja: "サウンドを再生", pt: "Reproduzir um som", zh: "播放声音"), NOC_SOUND)),
     ]));
     let names = mode_names();
     let apps = o.notify_apps();
@@ -478,7 +497,7 @@ pub fn mode_labels() -> [&'static str; 3] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Keyboard & mouse
+// Keyboard, mouse
 
 pub fn keyboard_rows() -> Vec<Group> {
     let o = os();
@@ -502,8 +521,13 @@ pub fn keyboard_rows() -> Vec<Group> {
             gauge(t!("Скорость повтора", "Repeat speed", ja: "リピート速度", pt: "Velocidade de repetição", zh: "重复速度"), Gauge::KeyRate),
             Line::new(Row::Cycle(t!("Попробуйте", "Try it", ja: "試してみる", pt: "Experimente", zh: "试一试").into(), String::new, Op::Try)).key("try"),
         ]),
+    ]
+}
+
+pub fn mouse_rows() -> Vec<Group> {
+    vec![
         Group::new(t!("Мышь", "Mouse", ja: "マウス", pt: "Mouse", zh: "鼠标")).rows(vec![
-            gauge(t!("Скорость указателя", "Pointer speed", ja: "ポインターの速度", pt: "Velocidade do ponteiro", zh: "指针速度"), Gauge::Pointer),
+            Line::new(Row::Gauge(t!("Скорость указателя", "Pointer speed", ja: "ポインターの速度", pt: "Velocidade do ponteiro", zh: "指针速度").into(), Gauge::Pointer)),
             Line::new(Row::Flag(t!("Повышенная точность указателя", "Enhance pointer precision", ja: "ポインターの精度を高める", pt: "Aprimorar a precisão do ponteiro", zh: "提高指针精确度").into(), Flag::MouseAccel)).subtitle(t!("Указатель уходит дальше, если двигать мышь быстро", "Moves further when you move the mouse fast")),
             Line::new(Row::Cycle(opt_label(Opt::Hand).into(), String::new, Op::Opt(Opt::Hand))),
             Line::new(Row::Cycle(opt_label(Opt::Wheel).into(), String::new, Op::Opt(Opt::Wheel))),
@@ -512,7 +536,7 @@ pub fn keyboard_rows() -> Vec<Group> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Date & time
+// Date & time, language and region
 
 pub fn time_rows() -> Vec<Group> {
     let o = os();
@@ -531,16 +555,18 @@ pub fn time_rows() -> Vec<Group> {
         Line::new(Row::Cycle(opt_label(Opt::Zone).into(), String::new, Op::Opt(Opt::Zone)))
     };
     let time = vec![auto_row(auto), if auto == Some(true) { sync } else { by_hand }, zone_auto, zone];
+    let text = o.clock_text();
+    let (now, date) = text.split_once('\u{b7}').unwrap_or((&text, ""));
     vec![
-        Group::new(t!("На панели", "On the bar", ja: "バーに表示", pt: "Na barra", zh: "在任务栏上")).rows(vec![
-            {
-                let mut l = Line::new(Row::Info(o.clock_text(), String::new())).key("preview").subtitle(t!("Так выглядят часы с этими настройками", "How the clock looks with these settings")).tile(Tile::Lit(look::CLOCK)).weight(600);
-                l.h = Some(60.0);
-                l
-            },
-            Line::new(Row::Cycle(opt_label(Opt::Clock).into(), String::new, Op::Opt(Opt::Clock))),
-        ]),
+        Group::new(t!("Часы на панели", "Clock on the bar", ja: "バーの時計", pt: "Relógio na barra", zh: "任务栏上的时钟")).extra(Extra::Clock(Desk::now(), now.trim().into(), date.trim().into())).rows(vec![Line::new(Row::Cycle(opt_label(Opt::Clock).into(), String::new, Op::Opt(Opt::Clock)))]),
         Group::new(t!("Время", "Time", ja: "時刻", pt: "Hora", zh: "时间")).rows(time),
+    ]
+}
+
+pub fn region_rows() -> Vec<Group> {
+    let o = os();
+    vec![
+        Group::new(t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言")).rows(vec![Line::new(Row::Cycle(t!("Язык интерфейса", "Interface language", ja: "表示言語", pt: "Idioma da interface", zh: "界面语言").into(), crate::lang_text, Op::UiLang))]),
         Group::new(t!("Регион и форматы", "Region and format", ja: "地域と形式", pt: "Região e formato", zh: "区域和格式")).rows(vec![
             Line::new(Row::Info(t!("Регион", "Region", ja: "地域", pt: "Região", zh: "区域").into(), o.region_text())).subtitle(t!("Форматы ниже берутся из региона Windows", "The formats below follow the Windows region")),
             Line::new(Row::Cycle(opt_label(Opt::Date).into(), String::new, Op::Opt(Opt::Date))),

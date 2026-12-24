@@ -24,9 +24,10 @@ use winrust_ui::{
 use windows_sys::Win32::NetworkManagement::WiFi::wlan_notification_acm_connection_complete;
 
 use crate::{
+    defaults,
     pair::{self, Dialog, Eff, Left, Stage},
     Cmd, Done, GAct, Line, Op, Page, Row, audio, bt, choices, choose, display, finish_confirm, forget_programs, is_seg, listed, more, os::{Note, Ping, os}, page, pages, search, slider_value, toggle_adapter, wifi,
-    APPS_PAGE, BT_PAGE, CONFIRM_SECS, NET_PAGE, PAGES, PERSONALIZE, POWER_PAGE, SEARCH_PAGE,
+    APPS_PAGE, BT_PAGE, CONFIRM_SECS, NET_PAGE, PAGES, PERSONALIZE, SEARCH_PAGE, STORAGE_PAGE, sections,
 };
 
 mod barmenu; // the bar's menu being arranged: a row dragged, its buttons
@@ -45,10 +46,15 @@ pub use fields::*;
 /// The first drop-down of the page: what the host's self-test and benchmark click as their menu.
 pub const ID_FIRST_SELECT: Id = 1;
 pub const ID_BACK: Id = 2;
-pub const ID_PROFILE: Id = 3;
 pub const ID_SEARCH: Id = 200; // and 201, its clear button
 pub const ID_AQ: Id = 202; // the Apps page's own search box, and 203, its clear button
-pub const ID_NAV: Id = 10; // + the page
+pub const ID_NAV: Id = 10; // + the section (the last one is the card at the foot)
+pub const ID_TAB: Id = 650; // + the page's place in its section
+pub const ID_DEF: Id = 660; // "Defaults", and "Undo" after it
+pub const ID_REL: Id = 661; // the link under the page
+pub const ID_CARD: Id = 670; // + the device
+pub const ID_THEME: Id = 720; // + the theme
+pub const ID_PIC: Id = 730; // the pop-up on the picture of the Notifications page (nothing to click)
 pub const ID_SCROLL: Id = 40; // and 41, its bar
 pub const ID_RD_NO: Id = 33; // the "Restart now?" dialog's buttons, and 35, its scrim
 pub const ID_RD_OK: Id = 34;
@@ -178,6 +184,12 @@ pub struct Settings {
     pub page: usize,
     pub pg: Page,
     pub hist: Vec<usize>,
+    /// The page each section was left on.
+    pub last_tab: [usize; sections::SECTIONS],
+    /// The pages where something is not as Windows starts with it: the dots of the sidebar and the tabs.
+    pub changed: [bool; PAGES],
+    /// The page that was put back, and what brings the user's values back to it.
+    pub undo: Option<(usize, Vec<defaults::Val>)>,
     pub q: TextField,
     /// The Apps page's own search box (what the sidebar's `q` is for every page).
     pub aq: TextField,
@@ -287,8 +299,11 @@ impl Settings {
     pub fn new(start: usize) -> Self {
         let mut s = Self {
             page: start.min(PAGES - 1),
-            pg: Page { title: String::new(), groups: Vec::new() },
+            pg: Page { path: String::new(), groups: Vec::new() },
             hist: Vec::new(),
+            last_tab: std::array::from_fn(|s| sections::pages_of(s)[0]),
+            changed: [false; PAGES],
+            undo: None,
             q: TextField::new(),
             aq: TextField::new(),
             found: Vec::new(),
@@ -350,6 +365,7 @@ impl Settings {
             bar_lines: 1,
             bar_mouse: false,
         };
+        s.last_tab[sections::of(s.page)] = s.page;
         s.read_page();
         s
     }
@@ -366,13 +382,14 @@ impl Settings {
     /// Reads the page on show again.
     fn read_page(&mut self) {
         self.pg = page(self.page);
+        self.changed = std::array::from_fn(defaults::changed);
         if self.page == 0 {
             self.mons = os().display_layout();
             self.sel_mon = os().display_selected();
         }
         let (wu, extra) = (os().wu_state(), os().wu_extra());
         self.wu_badge = if wu.phase == crate::wu::Phase::Idle { wu.found.as_ref().map_or(0, |f| f.iter().filter(|u| !u.optional).count()) + usize::from(extra.restart || wu.failed.is_some()) } else { 0 };
-        self.sig = format!("{}|{}", page_sig(&self.pg), self.wu_badge);
+        self.sig = format!("{}|{}|{:?}|{:?}", page_sig(&self.pg), self.wu_badge, wu.phase, self.changed);
         // the icons of the programs in view that are not loaded yet are loaded off this thread; each batch asks for a new reading
         let want: Vec<_> = self.pg.groups.iter().flat_map(|g| &g.rows).filter(|l| l.icon == 0 && !l.icon_src.is_empty()).map(|l| l.icon_src.clone()).collect();
         if !want.is_empty() {
@@ -401,6 +418,7 @@ impl Settings {
         }
         self.fields.wipe_wifi();
         self.page = i;
+        self.last_tab[sections::of(i)] = i;
         self.scroll = Scroll::default();
         if i == APPS_PAGE {
             forget_programs(); // the programs are read again
@@ -408,6 +426,72 @@ impl Settings {
         self.enter(i);
         self.set_metering(i == crate::SOUND_PAGE);
         self.read_page();
+    }
+
+    /// A page chosen in the sidebar, in the tabs or by a link: a search that was on is over.
+    pub(super) fn go(&mut self, p: usize) {
+        let searching = self.searching();
+        if searching {
+            self.q.set_text("");
+            self.run_search();
+        }
+        if p != self.page || searching {
+            self.goto(p, p != self.page);
+        }
+    }
+
+    /// What the button in the title offers: nothing, to put the page back (`Some(false)`), to undo that (`Some(true)`).
+    #[must_use]
+    pub fn reset_shows(&self) -> Option<bool> {
+        if self.searching() {
+            None
+        } else if self.changed[self.page] {
+            Some(false)
+        } else {
+            self.undo.as_ref().is_some_and(|u| u.0 == self.page).then_some(true)
+        }
+    }
+
+    /// "Defaults" or "Undo".
+    pub fn reset(&mut self, cx: &mut Cx) {
+        let ok = match self.reset_shows() {
+            None => return,
+            Some(false) => {
+                let (back, ok) = defaults::put(&defaults::of(self.page));
+                self.undo = (!back.is_empty()).then_some((self.page, back));
+                ok
+            }
+            Some(true) => self.undo.take().is_none_or(|(_, v)| defaults::put(&v).1),
+        };
+        if !ok {
+            self.say(denied(), cx);
+        }
+        self.read_page();
+        cx.invalidate();
+    }
+
+    /// A theme: apps and system, dark or light.
+    fn set_theme(&mut self, i: usize, cx: &mut Cx) {
+        let Some(&(apps, system)) = crate::THEMES.get(i) else { return };
+        let o = os();
+        // both are written before either is announced: the windows repaint once
+        let ok = o.reg_set_dword(PERSONALIZE, "AppsUseLightTheme", u32::from(!apps)) & o.reg_set_dword(PERSONALIZE, "SystemUsesLightTheme", u32::from(!system));
+        o.announce_theme();
+        if !ok {
+            self.say(denied(), cx);
+        }
+        self.read_page();
+        cx.invalidate();
+    }
+
+    /// A device's card: where sound plays, or the paired device whose line unfolds under the cards.
+    fn card(&mut self, i: usize, cx: &mut Cx) {
+        let Some((g, pick)) = self.pg.groups.iter().enumerate().find_map(|(g, x)| if let crate::Extra::Devs(d) = &x.extra { Some((g, d.pick)) } else { None }) else { return };
+        if pick {
+            self.pick_value(Op::OutDev, i, cx);
+        } else if let Some(&flat) = self.flat_base.get(g) {
+            self.click_line(flat + i, P_BODY, cx);
+        }
     }
 
     /// Starts or stops the level meter; asking for what already is does nothing.
@@ -454,7 +538,10 @@ impl Settings {
         let o = os();
         match i {
             0 => o.brightness_read(ping()),
-            crate::NOTIFY_PAGE => o.notify_count(ping()),
+            crate::NOTIFY_PAGE => {
+                o.notify_count(ping());
+                o.wall_prepare(ping());
+            }
             NET_PAGE => o.wifi_scan(),
             // the protection state and the threat history are read off this thread, again each time the page opens
             crate::SECURITY_PAGE => {
@@ -462,13 +549,16 @@ impl Settings {
                 o.sec_log(ping());
             }
             crate::PRIVACY_PAGE => o.sec_read(ping()),
-            crate::PERSONAL_PAGE => {
+            // the pages with a picture of the desktop
+            crate::PERSONAL_PAGE | crate::TIME_PAGE => o.wall_prepare(ping()),
+            crate::LIVE_PAGE => {
                 o.wall_prepare(ping());
                 o.live_refresh(true, ping());
             }
+            crate::SOUND_PAGE => o.bt_refresh(ping()), // the battery of a headset
             BT_PAGE => o.bt_refresh(ping()),
             SEARCH_PAGE => o.search_probe(ping()),
-            POWER_PAGE => {
+            STORAGE_PAGE => {
                 if !o.temp_measured() {
                     o.temp_measure(ping());
                 }
@@ -1231,7 +1321,7 @@ impl Settings {
             // "Keep in quarantine", "Restore anyway"
             (Row::Item(_, _, Cmd::SecRestore(..)), P_CTL) if self.armed.as_deref() == Some(key.as_str()) => Do::Disarm,
             (Row::Item(_, _, cmd @ Cmd::SecRestore(..)), p) if p == P_CTL + 1 && self.armed.as_deref() == Some(key.as_str()) => Do::Cmd(cmd.clone()),
-            (Row::Cycle(_, _, op), P_CTL) if listed(*op) && !matches!(op, Op::Night | Op::Topology) => Do::Pick(*op),
+            (Row::Cycle(_, _, op), P_CTL) if listed(*op) && *op != Op::Night => Do::Pick(*op),
             (Row::Slider(..), P_MUTE) => line.mute.map_or(Do::Nothing, |(op, _)| Do::Op(op)),
             (Row::Item(_, _, Cmd::BtUnpair(_) | Cmd::NotifyApp(_)), P_BODY) => Do::Toggle,
             (Row::Item(_, _, Cmd::NotifyApp(id)), p) if p >= P_ACT => Do::Cmd(Cmd::NotifyMode(id.clone(), (p - P_ACT) as usize)),
@@ -1386,6 +1476,10 @@ impl Settings {
         self.run_search();
         self.goto(page, true);
         if let Some(k) = key {
+            // a paired device's line is behind its card: it unfolds
+            if self.pg.groups.iter().any(|g| matches!(&g.extra, crate::Extra::Devs(d) if !d.pick) && g.rows.iter().any(|l| l.key == k)) {
+                self.open = Some(k.clone());
+            }
             self.flash = Some((k.clone(), anim::now_ms()));
             self.reveal = Some(k);
         }
@@ -1469,6 +1563,18 @@ pub fn page_sig(pg: &Page) -> String {
             crate::Extra::Walls(w) => {
                 let _ = write!(s, "|{}", w.iter().map(|w| format!("{}{}", w.label, w.on)).collect::<String>());
             }
+            crate::Extra::Devs(d) => {
+                let _ = write!(s, "|{:?}", d.cards);
+            }
+            crate::Extra::Theme(d) => {
+                let _ = write!(s, "|{}{}{:?}", crate::theme_now(), d.pic.is_some(), d.fill);
+            }
+            crate::Extra::Toast(p) => {
+                let _ = write!(s, "|{}{}{}", p.shows, p.words, p.desk.pic.is_some());
+            }
+            crate::Extra::Clock(d, time, date) => {
+                let _ = write!(s, "|{time}{date}{}", d.pic.is_some());
+            }
             crate::Extra::Live(c) => {
                 let _ = write!(s, "|{}{}{}{}{}{:?}{}", c.title, c.sub, c.pause, c.off, c.adding, c.pic, c.still.as_ref().is_some_and(|w| w.1.is_some()));
             }
@@ -1498,8 +1604,7 @@ pub fn page_sig(pg: &Page) -> String {
     s
 }
 
-/// The host's options for this window (the design's 1000 wide; 780 high, so that the sidebar of eighteen pages ends in view;
-/// in a shorter window the sidebar's lines stand closer, see `paint_sidebar`).
+/// The host's options for this window (the design's 1000 x 780; in a shorter window the sections stand closer, see `paint_sidebar`).
 #[must_use]
 pub fn options() -> Options {
     Options { class: "WinRustSettings", size: (1000.0, 780.0), icon: 1, place_file: place_path("rust-settings") }

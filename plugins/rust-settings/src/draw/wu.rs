@@ -21,10 +21,20 @@ fn lines_of(text: &str, per: usize) -> f32 {
     text.chars().count().div_ceil(per.max(1)).max(1) as f32
 }
 
-/// The height of the status card.
-pub(super) fn wu_card_height(w: &wupage::WuCard) -> f32 {
+/// How many lines the words of an error take in a card `vw` wide.
+fn err_lines(text: &str, vw: f32) -> f32 {
+    lines_of(text, ((vw - 128.0) / 7.5) as usize)
+}
+
+/// Whether the buttons stand under the words, which they do in a narrow card.
+fn under(w: &wupage::WuCard, vw: f32) -> bool {
+    vw < NARROW && !w.btns.is_empty()
+}
+
+/// The height of the status card, `vw` wide.
+pub(super) fn wu_card_height(w: &wupage::WuCard, vw: f32) -> f32 {
     let text: f32 = 21.0 + 3.0 + 20.0 + if w.sub2.is_empty() { 0.0 } else { 3.0 + 15.0 };
-    let mut h = 18.0 + text.max(48.0 + 2.0) + 18.0;
+    let mut h = 18.0 + text.max(48.0 + 2.0) + 18.0 + if under(w, vw) { 12.0 + 32.0 } else { 0.0 };
     if w.prog.is_some() {
         h += 14.0 + 6.0 + 6.0 + 16.0;
     }
@@ -32,7 +42,7 @@ pub(super) fn wu_card_height(w: &wupage::WuCard) -> f32 {
         h += 14.0 + 28.0 + 10.0 + 16.0;
     }
     if let Some((_, t, _)) = &w.err {
-        h += 14.0 + 12.0 + 20.0 + 6.0 + 19.5 * lines_of(t, 70) + 6.0 + 16.0 + 12.0;
+        h += 14.0 + 12.0 + 20.0 + 6.0 + 19.5 * err_lines(t, vw) + 6.0 + 16.0 + 12.0;
     }
     h
 }
@@ -52,9 +62,13 @@ impl Settings {
         for b in &w.btns {
             widths.push(c.measure(&b.label, BODY_M).ceil() + 28.0 + if b.shield { 21.0 } else { 0.0 } + if b.busy { 19.0 } else { 0.0 });
         }
-        let total: f32 = widths.iter().sum::<f32>() + 6.0 * (widths.len().saturating_sub(1)) as f32;
-        let mut bx = r.x + r.w - 18.0 - total;
-        let by = y + 6.0;
+        let mut total: f32 = widths.iter().sum::<f32>() + 6.0 * (widths.len().saturating_sub(1)) as f32;
+        let words_h = (21.0f32 + 3.0 + 20.0 + if w.sub2.is_empty() { 0.0 } else { 18.0 }).max(50.0);
+        let below = under(w, r.w);
+        let (mut bx, by) = if below { ((x + 64.0).min(r.x + r.w - 18.0 - total).max(x), y + words_h + 12.0) } else { (r.x + r.w - 18.0 - total, y + 6.0) };
+        if below {
+            total = -16.0; // nothing stands beside the words
+        }
         for (k, b) in w.btns.iter().enumerate() {
             let rect = Rect::new(bx, by, widths[k], 32.0);
             let hot = f.focusable(ID_WU + k as Id, rect);
@@ -100,7 +114,7 @@ impl Settings {
         if !w.sub2.is_empty() {
             c.text_fit(&w.sub2, Rect::new(tx, y + 2.0 + 47.0, tw, 15.0), SMALL, T3, Align::Start);
         }
-        y += (21.0f32 + 3.0 + 20.0 + if w.sub2.is_empty() { 0.0 } else { 18.0 }).max(50.0) + 14.0;
+        y += words_h + 14.0 + if below { 12.0 + 32.0 } else { 0.0 };
         let ix = x + 64.0;
         let iw = r.x + r.w - 18.0 - ix;
         if let Some((p, left, right)) = &w.prog {
@@ -113,8 +127,15 @@ impl Settings {
         }
         if let Some((chips, note)) = &w.chips {
             let mut cx = ix;
-            c.text("Restart", Rect::new(cx, y, 60.0, 28.0), SMALL, T3, Align::Start);
-            cx += c.measure("Restart", SMALL).ceil() + 4.0 + 6.0;
+            let when = t!("Перезагрузка", "Restart", ja: "再起動", pt: "Reiniciar", zh: "重启");
+            let ww = c.measure(when, SMALL).ceil();
+            let all: f32 = chips.iter().map(|l| c.measure(l, Font::new(12.5, 500)).ceil() + 24.0 + 6.0).sum();
+            if ww + 10.0 + all <= iw + 6.0 {
+                c.text(when, Rect::new(cx, y, ww + 4.0, 28.0), SMALL, T3, Align::Start);
+                cx += ww + 4.0 + 6.0;
+            } else {
+                cx = cx.min(r.x + r.w - 18.0 - all + 6.0).max(x);
+            }
             for (i, label) in chips.iter().enumerate() {
                 let cw = c.measure(label, Font::new(12.5, 500)).ceil() + 24.0;
                 let rect = Rect::new(cx, y, cw, 28.0);
@@ -135,12 +156,12 @@ impl Settings {
             y += 28.0 + 10.0 + 16.0 + 14.0;
         }
         if let Some((title, text, code)) = &w.err {
-            let h = 12.0 + 20.0 + 6.0 + 19.5 * lines_of(text, 70) + 6.0 + 16.0 + 12.0;
+            let h = 12.0 + 20.0 + 6.0 + 19.5 * err_lines(text, r.w) + 6.0 + 16.0 + 12.0;
             let b = Rect::new(ix, y, iw, h);
             c.fill(b, 12.0, RED.alpha(0.09));
             c.ring(b, 12.0, 1.0, RED.alpha(0.22));
             c.text_fit(title, Rect::new(b.x + 14.0, b.y + 12.0, b.w - 28.0, 20.0), BODY_M.weight600(), T1, Align::Start);
-            c.text_wrapped(text, Rect::new(b.x + 14.0, b.y + 12.0 + 26.0, b.w - 28.0, 19.5 * lines_of(text, 70)), BODY, T2, 19.5, 0);
+            c.text_wrapped(text, Rect::new(b.x + 14.0, b.y + 12.0 + 26.0, b.w - 28.0, 19.5 * err_lines(text, r.w)), BODY, T2, 19.5, 0);
             c.text(code, Rect::new(b.x + 14.0, b.y + b.h - 12.0 - 16.0, b.w - 28.0, 16.0), Font::new(12.0, 400).tabular(), T3, Align::Start);
         }
     }

@@ -130,6 +130,8 @@ pub trait Os {
     fn power_timeouts(&self, t: power::Timeout) -> (Vec<String>, Option<usize>);
     fn power_timeout_text(&self, t: power::Timeout) -> String;
     fn power_set_timeout(&self, t: power::Timeout, i: usize);
+    /// What Windows starts with: the plan, the screen's and the sleep's time (places in the lists above; None: not known).
+    fn power_defaults(&self) -> Option<(usize, Option<usize>, Option<usize>)>;
     fn temp_text(&self) -> String;
     fn temp_measured(&self) -> bool;
     fn temp_measure(&self, done: Ping);
@@ -293,6 +295,8 @@ pub trait Os {
     fn opt_list(&self, o: Opt) -> (Vec<String>, Option<usize>);
     /// Picks entry `i`; false when Windows did not take it (usually: it needs administrator rights).
     fn opt_set(&self, o: Opt, i: usize) -> bool;
+    /// The entry Windows starts with; None: not known.
+    fn opt_default(&self, o: Opt) -> Option<usize>;
     fn gauge(&self, g: Gauge) -> Option<f32>;
     fn gauge_set(&self, g: Gauge, v: f32);
     /// Asks the built-in panel for its brightness off the window's thread; `done` runs when it is another than before.
@@ -544,6 +548,9 @@ impl Os for Live {
     }
     fn power_plans(&self) -> (Vec<String>, Option<usize>) {
         power::plans()
+    }
+    fn power_defaults(&self) -> Option<(usize, Option<usize>, Option<usize>)> {
+        power::defaults()
     }
     fn power_set_plan(&self, i: usize) {
         power::set_plan(i);
@@ -881,6 +888,9 @@ impl Os for Live {
     }
     fn opt_set(&self, o: Opt, i: usize) -> bool {
         sysx::opt_set(o, i)
+    }
+    fn opt_default(&self, o: Opt) -> Option<usize> {
+        sysx::opt_default(o)
     }
     fn gauge(&self, g: Gauge) -> Option<f32> {
         sysx::gauge(g)

@@ -97,8 +97,24 @@ pub fn set_plan(i: usize) {
     }
 }
 
+/// The Balanced plan, what Windows starts with (`GUID_TYPICAL_POWER_SCHEME`): the plan itself and the personality its values go by.
+const BALANCED: GUID = GUID { data1: 0x381b4222, data2: 0xf694, data3: 0x41f0, data4: [0x96, 0x85, 0xff, 0x5b, 0xb2, 0x60, 0xdf, 0x2e] };
+
+/// What Windows starts with: the Balanced plan and its two times for the source the PC runs on now, as places in `plans()` and
+/// `timeouts()` (a time that is not in that list is left out). None without that plan.
+pub fn defaults() -> Option<(usize, Option<usize>, Option<usize>)> {
+    let plan = schemes().iter().position(|g| same(g, &BALANCED))?;
+    let time = |t| {
+        let ((sub, set), mut v) = (ids(t), 0u32);
+        // SAFETY: the plan's first value goes into a local.
+        let rc = unsafe { for_source(PowerReadACDefaultIndex as unsafe extern "system" fn(_, _, _, _, _) -> _, PowerReadDCDefaultIndex)(null_mut(), &BALANCED, sub, set, &mut v) };
+        (rc == ERROR_SUCCESS).then_some(v).and_then(|v| STEPS.iter().position(|&s| s == v))
+    };
+    Some((plan, time(Timeout::Screen), time(Timeout::Sleep)))
+}
+
 /// Screen-off and sleep timeouts of the active plan (seconds; 0 = never), of the power source the PC runs on now.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timeout {
     Screen,
     Sleep,

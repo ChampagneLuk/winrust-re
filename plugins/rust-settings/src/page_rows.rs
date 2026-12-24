@@ -1,5 +1,5 @@
-//! The groups of the first pages, built from what `os()` says now: Display, Sound, Power & storage, Network, Bluetooth,
-//! Apps, Personalization, About (the second round's pages are more.rs, Windows Update is wupage.rs), and what they keep
+//! The groups of the first pages, built from what `os()` says now: Display, Sound, Power, Storage, Network, Bluetooth,
+//! Installed apps, Theme, About (the second round's pages are more.rs, Windows Update is wupage.rs), and what they keep
 //! between two builds: the adapter whose details show, the radio, the programs read, the Apps page's order and search.
 
 use super::*;
@@ -243,9 +243,21 @@ fn leveled(mut l: Line, levels: &[(audio::Src, f32)], src: audio::Src) -> Line {
 pub(crate) fn sound_rows() -> Vec<Group> {
     let o = os();
     let levels = o.meter_levels();
+    let bt = o.bt_state();
+    let cards: Vec<Dev> = o
+        .audio_devices(false)
+        .iter()
+        .map(|d| {
+            let (name, sub) = split_dev(&d.name);
+            // a headset the Bluetooth page knows says its battery here too
+            let battery = bt.paired.iter().filter(|p| p.connected && !p.name.is_empty() && d.name.contains(&p.name)).find_map(|p| p.battery);
+            Dev { name: name.into(), sub: sub.into(), icon: output_icon(&d.name), battery, on: d.default }
+        })
+        .collect();
+    let out = Group::new(t!("Где играет звук", "Play sound on", ja: "音の出力先", pt: "Reproduzir som em", zh: "声音输出到"));
+    let out = if cards.is_empty() { out.empty(t!("Нет устройств, на которых можно играть звук", "No device to play sound on", ja: "音を出力できるデバイスがありません", pt: "Nenhum dispositivo para reproduzir som", zh: "没有可播放声音的设备")) } else { out.extra(Extra::Devs(Devs { cards, pick: true })) };
     let mut gs = vec![
-        Group::new(t!("Вывод", "Output", ja: "出力", pt: "Saída", zh: "输出")).rows(vec![
-            Line::new(Row::Cycle(t!("Устройство вывода", "Output device", ja: "出力デバイス", pt: "Dispositivo de saída", zh: "输出设备").into(), out_dev_text, Op::OutDev)),
+        out.hid(vec![Line::new(Row::Cycle(t!("Устройство вывода", "Output device", ja: "出力デバイス", pt: "Dispositivo de saída", zh: "输出设备").into(), out_dev_text, Op::OutDev))]).rows(vec![
             leveled(Line::new(Row::Slider(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量").into(), audio::Src::Out)).mute(Op::Mute, sound_muted().unwrap_or(false)), &levels, audio::Src::Out),
         ]),
         Group::new(t!("Ввод", "Input", ja: "入力", pt: "Entrada", zh: "输入")).rows(vec![
@@ -274,10 +286,53 @@ pub(crate) fn sound_rows() -> Vec<Group> {
     gs
 }
 
+/// "Speakers (Realtek Audio)" and "Speakers · Realtek Audio" as the name of the device and what it is part of.
+#[must_use]
+pub fn split_dev(name: &str) -> (&str, &str) {
+    if let Some((a, b)) = name.split_once(" \u{b7} ") {
+        return (a.trim(), b.trim());
+    }
+    // the part Windows appends is the last one in brackets, with the brackets of its own inside: "Speakers (Realtek(R) Audio)"
+    match name.strip_suffix(')').and_then(|n| n.split_once(" (")) {
+        Some((a, b)) if !a.trim().is_empty() && !b.is_empty() => (a.trim(), b.trim()),
+        _ => (name, ""),
+    }
+}
+
+/// A glyph for a playback device, guessed from its name.
+fn output_icon(name: &str) -> &'static str {
+    let n = name.to_lowercase();
+    if ["hdmi", "displayport", "nvidia high definition", "display audio", "monitor"].iter().any(|k| n.contains(k)) {
+        return look::DESKTOP;
+    }
+    match device_icon(name) {
+        g if g == look::BLUETOOTH => if ["наушник", "ヘッドホン", "fones", "耳机"].iter().any(|k| n.contains(k)) { look::HEADPHONES } else { look::SPEAKER },
+        g => g,
+    }
+}
+
 pub(crate) fn power_rows() -> Vec<Group> {
     let o = os();
     let bat = o.power_battery();
     let plan = Line::new(Row::Cycle(t!("Схема питания", "Power plan", ja: "電源プラン", pt: "Plano de energia", zh: "电源计划").into(), plan_text, Op::Plan));
+    // the two times are of the power source the PC runs on: with a battery the page says which
+    let source = match bat {
+        None => "",
+        Some(b) if b.ac => t!("Время выключения и сна: от сети", "Screen and sleep times: plugged in", ja: "画面オフとスリープの時間: 電源接続時", pt: "Tempos de tela e suspensão: na tomada", zh: "关屏和睡眠时间：接通电源时"),
+        Some(_) => t!("Время выключения и сна: от батареи", "Screen and sleep times: on battery", ja: "画面オフとスリープの時間: バッテリー使用時", pt: "Tempos de tela e suspensão: na bateria", zh: "关屏和睡眠时间：使用电池时"),
+    };
+    vec![
+        Group::new(if bat.is_some() { t!("Батарея", "Battery", ja: "バッテリー", pt: "Bateria", zh: "电池") } else { t!("Источник питания", "Power source", ja: "電源", pt: "Fonte de energia", zh: "电源") }).extra(Extra::Battery(bat)),
+        Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).note(source).rows(vec![
+            plan,
+            Line::new(Row::Cycle(t!("Отключать экран через", "Turn screen off after", ja: "ディスプレイの電源を切るまでの時間", pt: "Desligar a tela após", zh: "在此时间后关闭屏幕").into(), screen_text, Op::Screen)),
+            Line::new(Row::Cycle(t!("Переходить в сон через", "Sleep after", ja: "スリープするまでの時間", pt: "Suspender após", zh: "在此时间后进入睡眠").into(), sleep_text, Op::Sleep)),
+        ]),
+    ]
+}
+
+pub(crate) fn storage_rows() -> Vec<Group> {
+    let o = os();
     let drives = o
         .power_drives()
         .into_iter()
@@ -292,7 +347,7 @@ pub(crate) fn power_rows() -> Vec<Group> {
         .collect();
     let bin = o.bin_bytes();
     let temp_ready = o.temp_measured();
-    let mut temp = Line::new(Row::Item(t!("Временные файлы (старше суток)", "Temporary files (older than a day)", ja: "一時ファイル (1 日以上前)", pt: "Arquivos temporários (com mais de um dia)", zh: "临时文件（超过一天）").into(), o.temp_text(), Cmd::CleanTemp)).subtitle(t!("Старше суток", "Older than a day"));
+    let mut temp = Line::new(Row::Item(t!("Временные файлы", "Temporary files", ja: "一時ファイル", pt: "Arquivos temporários", zh: "临时文件").into(), o.temp_text(), Cmd::CleanTemp)).subtitle(t!("Старше суток", "Older than a day", ja: "1 日以上前のもの", pt: "Com mais de um dia", zh: "超过一天的"));
     temp.busy = !temp_ready;
     let bin_text = match bin {
         None => t!("считаю…", "measuring…", ja: "測定中…", pt: "medindo…", zh: "正在计算…").into(),
@@ -304,22 +359,10 @@ pub(crate) fn power_rows() -> Vec<Group> {
         Some(b) => power::size(b),
     });
     recycle.busy = bin.is_none();
-    // the two times are of the power source the PC runs on: with a battery the page says which
-    let source = match bat {
-        None => "",
-        Some(b) if b.ac => t!("Время выключения и сна: от сети", "Screen and sleep times: plugged in", ja: "画面オフとスリープの時間: 電源接続時", pt: "Tempos de tela e suspensão: na tomada", zh: "关屏和睡眠时间：接通电源时"),
-        Some(_) => t!("Время выключения и сна: от батареи", "Screen and sleep times: on battery", ja: "画面オフとスリープの時間: バッテリー使用時", pt: "Tempos de tela e suspensão: na bateria", zh: "关屏和睡眠时间：使用电池时"),
-    };
     vec![
-        Group::new(if bat.is_some() { t!("Батарея", "Battery", ja: "バッテリー", pt: "Bateria", zh: "电池") } else { t!("Источник питания", "Power source") }).extra(Extra::Battery(bat)),
-        Group::new(t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源")).note(source).rows(vec![
-            plan,
-            Line::new(Row::Cycle(t!("Отключать экран через", "Turn screen off after", ja: "ディスプレイの電源を切るまでの時間", pt: "Desligar a tela após", zh: "在此时间后关闭屏幕").into(), screen_text, Op::Screen)),
-            Line::new(Row::Cycle(t!("Переходить в сон через", "Sleep after", ja: "スリープするまでの時間", pt: "Suspender após", zh: "在此时间后进入睡眠").into(), sleep_text, Op::Sleep)),
-        ]),
         Group::new(t!("Хранилище", "Storage", ja: "ストレージ", pt: "Armazenamento", zh: "存储")).extra(Extra::Drives(drives)),
         Group::new(t!("Очистка", "Clean up", ja: "ディスク クリーンアップ", pt: "Limpeza de disco", zh: "磁盘清理")).rows(vec![
-            Line::new(toggle_row(t!("Контроль памяти (автоочистка)", "Storage Sense (auto cleanup)", ja: "ストレージ センサー (自動クリーンアップ)", pt: "Sensor de Armazenamento (limpeza automática)", zh: "存储感知（自动清理）"), STORAGE_SENSE, "01", 1, 0)).key("storage-sense").subtitle(t!("Сам удаляет временные файлы и старое из корзины", "Removes temporary files and old Recycle Bin items on its own")),
+            Line::new(toggle_row(t!("Контроль памяти", "Storage Sense", ja: "ストレージ センサー", pt: "Sensor de Armazenamento", zh: "存储感知"), STORAGE_SENSE, "01", 1, 0)).key("storage-sense").subtitle(t!("Сам удаляет временные файлы и старое из корзины", "Removes temporary files and old Recycle Bin items on its own", ja: "一時ファイルとごみ箱の古い項目を自動で削除します", pt: "Remove sozinho arquivos temporários e itens antigos da Lixeira", zh: "自动删除临时文件和回收站中的旧项目")),
             temp,
             recycle,
         ]),
@@ -359,7 +402,7 @@ pub fn device_icon(name: &str) -> &'static str {
     } else if has(&["buds", "airpods", "pods"]) {
         "M8 6a3 3 0 0 1 3 3v6H8a3 3 0 0 1 0-6zM16 6a3 3 0 0 0-3 3v6h3a3 3 0 0 0 0-6z"
     } else if has(&["wh-", "head", "wf-", "bose"]) {
-        "M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H5a1 1 0 0 1-1-1zM20 14h-3v6h2a1 1 0 0 0 1-1z"
+        look::HEADPHONES
     } else if has(&["speaker", "flip", "jbl", "boom"]) {
         "M7 3h10v18H7zM12 14a2.5 2.5 0 1 0 0 .01M12 7h.01"
     } else if has(&["pixel", "iphone", "galaxy s", "phone"]) {
@@ -406,12 +449,24 @@ pub(crate) fn bt_rows() -> Vec<Group> {
         Line::new(Row::Switch(label, bt_on, Op::Bt)).key("bt-radio").subtitle(sub).tile(Tile::Solid(look::BLUETOOTH, 0x2563eb)),
         Line::new(Row::Switch(t!("Режим «в самолёте»", "Airplane mode", ja: "機内モード", pt: "Modo avião", zh: "飞行模式").into(), air_on, Op::Air)).subtitle(t!("Выключает Wi-Fi и Bluetooth", "Turns off Wi-Fi and Bluetooth")).tile(Tile::Solid(look::PLANE, 0xf08c1a)),
     ])];
+    // the cards say what a line has no room for: the name and the state apart, the battery as a bar
+    let cards = s
+        .paired
+        .iter()
+        .map(|d| Dev {
+            name: d.name.clone(),
+            sub: if !on { t!("Bluetooth выключен", "Bluetooth is off", ja: "Bluetooth はオフです", pt: "O Bluetooth está desativado", zh: "蓝牙已关闭") } else if d.connected { t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接") } else { t!("Не подключено", "Not connected", ja: "未接続", pt: "Não conectado", zh: "未连接") }.into(),
+            icon: device_icon(&d.name),
+            battery: d.battery.filter(|_| on && d.connected),
+            on: on && d.connected,
+        })
+        .collect();
     let paired: Vec<Line> = s
         .paired
         .iter()
         .map(|d| {
             let st: String = if !on {
-                t!("Bluetooth выключен", "Bluetooth is off").into()
+                t!("Bluetooth выключен", "Bluetooth is off", ja: "Bluetooth はオフです", pt: "O Bluetooth está desativado", zh: "蓝牙已关闭").into()
             } else if d.connected {
                 let st = t!("Подключено", "Connected", ja: "接続済み", pt: "Conectado", zh: "已连接");
                 d.battery.map_or_else(|| st.to_string(), |b| tf!("{} · батарея {}%", "{} \u{b7} battery {}%", ja: "{} \u{b7} バッテリー {}%", pt: "{} \u{b7} bateria {}%", zh: "{} \u{b7} 电量 {}%", st, b))
@@ -425,8 +480,12 @@ pub(crate) fn bt_rows() -> Vec<Group> {
             l
         })
         .collect();
-    let none = paired.is_empty();
-    gs.push(Group::new(t!("Сопряжённые устройства", "Paired devices", ja: "ペアリング済みデバイス", pt: "Dispositivos pareados", zh: "已配对设备")).rows(paired).empty(if none { t!("Сопряжённых устройств пока нет", "No paired devices yet") } else { "" }));
+    let g = Group::new(t!("Сопряжённые устройства", "Paired devices", ja: "ペアリング済みデバイス", pt: "Dispositivos pareados", zh: "已配对设备"));
+    gs.push(if paired.is_empty() {
+        g.empty(t!("Сопряжённых устройств пока нет", "No paired devices yet", ja: "ペアリング済みのデバイスはまだありません", pt: "Nenhum dispositivo pareado ainda", zh: "还没有已配对的设备"))
+    } else {
+        g.note(t!("Нажмите на устройство, чтобы подключить, отключить или удалить его", "Click a device to connect, disconnect or remove it", ja: "デバイスをクリックして接続、切断、削除します", pt: "Clique em um dispositivo para conectar, desconectar ou remover", zh: "点击设备可连接、断开或删除")).extra(Extra::Devs(Devs { cards, pick: false })).rows(paired)
+    });
     if on {
         let near: Vec<Line> = s
             .nearby
@@ -478,30 +537,25 @@ pub(crate) fn apps_rows(q: &str) -> Vec<Group> {
     vec![head, g]
 }
 
-/// The walls the window offers: only the demo has any.
-fn wall_tiles() -> Vec<Wall> {
-    os().wallpapers()
-}
-
 pub(crate) fn personal_rows() -> Vec<Group> {
     let o = os();
-    let mut gs = vec![
-        Group::new(t!("Фон рабочего стола", "Desktop background", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景")).note(o.wallpaper_name()).extra(Extra::Walls(wall_tiles())),
-        Group::new(t!("Оформление", "Appearance", ja: "外観", pt: "Aparência", zh: "外观")).rows(vec![
+    vec![
+        // the two switches the four pictures stand for: the search finds them by their names
+        Group::new(t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题")).extra(Extra::Theme(Desk::now())).hid(vec![
             Line::new(toggle_row(t!("Тёмная тема для приложений", "Dark theme for apps", ja: "アプリのダーク テーマ", pt: "Tema escuro para apps", zh: "应用深色主题"), PERSONALIZE, "AppsUseLightTheme", 0, 1)).subtitle(t!("Это окно, файловый менеджер, диспетчер задач", "This window, the file manager, Task Manager")),
             Line::new(toggle_row(t!("Тёмная тема для системы", "Dark theme for the system", ja: "システムのダーク テーマ", pt: "Tema escuro para o sistema", zh: "系统深色主题"), PERSONALIZE, "SystemUsesLightTheme", 0, 1)).subtitle(t!("Панель, Пуск и уведомления", "The bar, Start and notifications")),
+        ]),
+        Group::new(t!("Оформление", "Appearance", ja: "外観", pt: "Aparência", zh: "外观")).rows(vec![
             Line::new(toggle_row(t!("Эффекты прозрачности", "Transparency effects", ja: "透明効果", pt: "Efeitos de transparência", zh: "透明效果"), PERSONALIZE, "EnableTransparency", 1, 1)),
-            Line::new(toggle_row(t!("Акцентный цвет на заголовках окон", "Accent colour on title bars", ja: "タイトル バーにアクセント カラーを表示", pt: "Cor de destaque nas barras de título", zh: "标题栏上的强调色"), r"Software\Microsoft\Windows\DWM", "ColorPrevalence", 1, 0)),
+            Line::new(toggle_row(t!("Акцентный цвет на заголовках окон", "Accent colour on title bars", ja: "タイトル バーにアクセント カラーを表示", pt: "Cor de destaque nas barras de título", zh: "标题栏上的强调色"), DWM, "ColorPrevalence", 1, 0)),
             {
                 let mut l = Line::new(Row::Cycle(t!("Акцентный цвет", "Accent colour", ja: "アクセント カラー", pt: "Cor de destaque", zh: "强调色").into(), String::new, Op::Accent)).key("accent");
                 l.h = Some(48.0);
                 l
             },
         ]),
-        Group::new(t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言")).rows(vec![Line::new(Row::Cycle(t!("Язык интерфейса", "Interface language", ja: "表示言語", pt: "Idioma da interface", zh: "界面语言").into(), lang_text, Op::UiLang))]),
-    ];
-    gs.splice(1..1, crate::live::rows());
-    gs
+        Group::new(t!("Фон рабочего стола", "Desktop background", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景")).note(o.wallpaper_name()).extra(Extra::Walls(o.wallpapers())),
+    ]
 }
 
 pub(crate) fn about_rows() -> Vec<Group> {

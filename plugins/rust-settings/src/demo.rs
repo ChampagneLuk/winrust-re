@@ -27,7 +27,7 @@ use winrust_common::{barmenu::{Item as BarItem, Menu as BarMenu, Row as BarRow},
 mod answers; // impl Os for Demo
 
 /// What `--render-all` goes through: the states of the design's "Preview states" list, the pages, and a few more.
-pub const STATES: [&str; 152] = [
+pub const STATES: [&str; 163] = [
     "display", "sound", "power", "network", "bluetooth", "apps", "update", "personal", "about", "battery-charging", "battery-on-battery", "battery-low", "battery-none", "net-wifi", "net-ethernet", "net-no-wifi-adapter",
     "net-offline", "net-airplane", "identify", "bt-paired", "bt-searching", "bt-needs-pin", "bt-off", "wu-up-to-date", "wu-available", "wu-installing", "wu-restart", "dialog-none", "dialog-keep-display", "appearance-dark",
     "appearance-light", "appearance-night-light", "wifi-password", "wifi-connected-open", "adapter-open", "dropdown", "search", "search-page", "search-none", "display-single", "sound-muted", "power-plans-many", "update-checking",
@@ -43,6 +43,7 @@ pub const STATES: [&str; 152] = [
     "security-other-av", "security-no-defender", "security-found", "network-hidden-saved", "network-hidden-new", "wu-license", "bt-device-open", "time-manual", "time-wrong", "time-zone-auto", "display-night-limited",
     "live-none", "live-videos", "live-plays", "live-second", "live-paused", "live-saver", "live-failed", "live-adding", "live-volume-list",
     "live-we", "live-we-displays", "live-we-plays", "live-we-all", "live-we-starting", "live-we-silent", "live-we-reading", "live-we-empty", "live-we-long",
+    "storage", "mouse", "region", "bt-none", "sound-none", "sound-many", "notify-quiet", "theme-mixed", "theme-undo", "changed", "undo",
 ];
 
 /// The board's videos ("Your videos"), and what plays on its two displays.
@@ -171,6 +172,8 @@ struct State {
     sec: crate::security::Sec,
     /// Changes that need administrator rights are refused.
     deny_admin: bool,
+    /// Windows takes no value into the registry (a policy holds them).
+    deny_reg: bool,
     /// Windows does not take a connection to a Wi-Fi network.
     refuse_wifi: bool,
     /// The WinRust accent (an index of `style::Accent::ALL`).
@@ -459,12 +462,13 @@ impl Demo {
             lw_silent: false,
             lang: winrust_common::Lang::En,
             opts: [("Wheel", 1), ("Zone", 0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-            gauges: [0.33, 0.70, 0.50, 0.80],
+            gauges: [0.33, 0.70, 9.0 / 19.0, 0.80], // the pointer as Windows starts with it: the tenth speed of twenty
             flags: [(Flag::MouseAccel, true), (Flag::AutoTime, true), (Flag::AutoZone, false)].into_iter().chain([("vrec", Cap::Mic, true), ("plink", Cap::Mic, false), ("wcam", Cap::Cam, true), ("plink", Cap::Cam, false), ("weather", Cap::Loc, true), ("maps", Cap::Loc, true)].map(|(id, c, on)| (Flag::Access(c, Who::App(id.into())), on))).map(|(f, on)| (format!("{f:?}"), on)).collect(),
             notify: [("telegram", "Telegram", 0), ("discord", "Discord", 0), ("outlook", "Microsoft Outlook", 0), ("taskmgr", "Task Manager", 0), ("update", "Windows Update", 1), ("edge", "Microsoft Edge", 1), ("spotify", "Spotify", 2)].map(|(id, name, mode)| NotifyApp { id: id.into(), name: name.into(), mode, waiting: match id { "telegram" => 4, "discord" => 12, "outlook" => 2, _ => 0 } }).to_vec(),
             consent: demo_consent(),
             sec: demo_sec(),
             deny_admin: false,
+            deny_reg: false,
             refuse_wifi: false,
             accent: 0,
             pc_pending: None,
@@ -514,6 +518,12 @@ impl Demo {
     #[cfg(test)]
     pub fn deny_admin(&self) {
         self.with(|s| s.deny_admin = true);
+    }
+
+    /// From now on the registry takes no value.
+    #[cfg(test)]
+    pub fn deny_reg(&self) {
+        self.with(|s| s.deny_reg = true);
     }
 
     /// Defender is at work on `what`.
@@ -597,6 +607,16 @@ impl Demo {
             }
             "bt-needs-pin" => s.bt.nearby = vec![bt::Dev { id: "gb".into(), name: "Galaxy Buds2".into(), ..bt::Dev::default() }],
             "bt-off" => s.bt.bt = Some(false),
+            "bt-none" => s.bt.paired.clear(),
+            "sound-none" => s.out.clear(),
+            "sound-many" => s.out.extend([("LG ULTRAGEAR (NVIDIA High Definition Audio)", "hdmi"), ("WH-1000XM5 (2- Bluetooth headphones of the living room)", "xm5")].map(|(n, id)| (id.to_string(), n.to_string()))),
+            "notify-quiet" => {
+                s.flags.insert(format!("{:?}", Flag::Dnd), true);
+            }
+            "theme-mixed" => {
+                s.reg.insert((crate::PERSONALIZE.to_string(), "SystemUsesLightTheme".to_string()), 1);
+            }
+            "changed" | "undo" => (s.plan, s.screen) = (2, 4),
             "wu-available" | "wu-available-optional" | "wu-license" => s.wu = wu::State { found: Some(demo_updates()), ..wu::State::default() },
             "wu-stale" => {
                 s.wu = wu::State::default();
@@ -776,19 +796,22 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
     crate::barpage::show(name.starts_with("barmenu"));
     crate::live::pick(match name { "live-second" => 1, "live-we-all" => 2, _ => 0 }); // the live wallpapers' group acts on the first display
     let page = match name {
-        "sound" | "sound-muted" => 1,
-        "power" | "battery-charging" | "battery-on-battery" | "battery-low" | "battery-none" | "power-plans-many" => 2,
+        "sound" | "sound-muted" | "sound-none" | "sound-many" => 1,
+        "storage" => crate::STORAGE_PAGE,
+        "mouse" => crate::MOUSE_PAGE,
+        "region" => crate::REGION_PAGE,
+        "power" | "changed" | "undo" | "battery-charging" | "battery-on-battery" | "battery-low" | "battery-none" | "power-plans-many" => 2,
         "network" | "net-wifi" | "net-ethernet" | "net-no-wifi-adapter" | "net-offline" | "net-airplane" | "wifi-password" | "wifi-connected-open" | "adapter-open" | "network-hidden" | "network-hidden-saved" | "network-hidden-new" | "proxy-on" => 3,
-        "bluetooth" | "bt-paired" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" | "bt-device-open" => 4,
+        "bluetooth" | "bt-paired" | "bt-none" | "bt-searching" | "bt-needs-pin" | "bt-off" | "bt-pairing" | "bt-pair-compare" | "bt-pair-compare-late" | "bt-pair-display" | "bt-pair-pin" | "bt-pair-pin-wrong" | "bt-pair-connecting" | "bt-pair-connected" | "bt-pair-failed" | "bt-pair-timeout" | "bt-pair-other" | "bt-pair-long-name" | "bt-pair-cancelled" | "bt-pair-unsupported" | "bt-pair-row-failed" | "bt-device-open" => 4,
         "apps" | "apps-many" | "apps-search" | "apps-none" => 5,
         "update" | "wu-up-to-date" | "wu-available" | "wu-installing" | "wu-restart" | "update-checking" | "wu-stale" | "wu-available-optional" | "wu-downloading" | "wu-restart-schedule" | "wu-scheduled" | "wu-failed" | "wu-history" | "wu-restart-dialog" | "wu-license" => crate::WU_PAGE,
         "excl" | "excl-dup" | "excl-old" | "excl-none" | "excl-many" | "excl-empty-name" => crate::SEARCH_PAGE,
         "menu" | "menu-saved" | "menu-search" | "menu-loading" | "menu-empty" => crate::MENU_PAGE,
         n if n.starts_with("barmenu") => crate::MENU_PAGE,
         "defaults" | "defaults-lookup" | "defaults-none" => crate::DEFAULTS_PAGE,
-        "notify" | "notify-open" | "notify-off" => crate::NOTIFY_PAGE,
-        "personal" | "appearance-dark" | "appearance-light" | "personal-light" => crate::PERSONAL_PAGE,
-        n if n.starts_with("live-") => crate::PERSONAL_PAGE,
+        "notify" | "notify-open" | "notify-off" | "notify-quiet" => crate::NOTIFY_PAGE,
+        "personal" | "appearance-dark" | "appearance-light" | "personal-light" | "theme-mixed" | "theme-undo" => crate::PERSONAL_PAGE,
+        n if n.starts_with("live-") => crate::LIVE_PAGE,
         "privacy" | "privacy-camera-off" | "privacy-location" => crate::PRIVACY_PAGE,
         n if n.starts_with("security") => crate::SECURITY_PAGE,
         n if n.starts_with("keys") => crate::KEYS_PAGE,
@@ -879,6 +902,7 @@ pub fn settings(name: &str) -> (crate::app::Settings, Rc<Demo>) {
             s.demo_terms();
         }
         "defaults-none" => s.demo_app_search(".xyz"),
+        "theme-undo" | "undo" => s.reset(&mut winrust_ui::frame::Cx::default()),
         "excl-dup" => s.demo_excl_name("node_modules"), // the line is there already: the error stands under the field
         "excl-empty-name" => s.demo_excl_name(""),
         // the board's Dragging: the terminal's row picked up, on its way to over the recording
@@ -991,7 +1015,7 @@ fn bench_pages(light: bool) -> i32 {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     winrust_common::style::set_light(light);
     let scale = 1.0;
-    let (w, h) = (1000.0f32, 744.0f32);
+    let (w, h) = (1000.0f32, 780.0f32);
     let Ok(mut g) = Gfx::new(scale) else { return 1 };
     let (app, _d) = settings("");
     let mut core = Core::new(Box::new(app), (w, h), scale, 0);
@@ -1014,11 +1038,19 @@ fn bench_pages(light: bool) -> i32 {
         t += 400;
         frame(&mut core, &mut g, t);
     }
+    // every page once: each section, its other tabs, and back to its first one
+    let steps: Vec<winrust_ui::frame::Id> = (1..crate::sections::SECTIONS)
+        .chain([0])
+        .flat_map(|s| {
+            let n = crate::sections::pages_of(s).len() as i32;
+            [crate::app::ID_NAV + s as i32].into_iter().chain((1..n).chain([0]).map(|k| crate::app::ID_TAB + k))
+        })
+        .collect();
     let (mut pages, mut hovers, mut pages_all, mut hovers_all) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for _ in 0..12 {
-        for p in (1..crate::PAGES).chain([0]) {
+        for id in &steps {
             t += 600;
-            let Some((x, y)) = core.hits().get(crate::app::ID_NAV + p as winrust_ui::frame::Id).map(|h| (h.r.cx(), h.r.cy())) else { return 1 };
+            let Some((x, y)) = core.hits().get(*id).map(|h| (h.r.cx(), h.r.cy())) else { return 1 };
             core.pointer_move(x, y, t);
             core.down(Button::Left, x, y, t);
             core.up(Button::Left, x, y, t);

@@ -14,23 +14,24 @@ use winrust_ui::{
 };
 
 use crate::{
-    Box4, Cmd, Drive, Extra, Fill, Hero, Hue, Line, Op, Row, Tile, Tone, WU_PAGE, is_seg, wupage,
+    Box4, Cmd, Drive, Extra, Fill, Hero, Hue, Line, Op, Row, Tile, Tone, is_seg, wupage,
     pair::{self, Fail, Left, Stage},
     app::{
-        Fid, ID_FIRST_SELECT, ID_ARR, ID_LIVE_ADD, ID_LIVE_OFF, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_PROFILE, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, ID_EULA_SCRIM, ID_EULA_SCROLL, ID_EULA_SKIP, ID_EULA_YES, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
+        Fid, ID_FIRST_SELECT, ID_ARR, ID_LIVE_ADD, ID_LIVE_OFF, ID_BACK, ID_DLG_KEEP, ID_DLG_REVERT, ID_DLG_SCRIM, ID_GACT, ID_HERO, ID_HIT, ID_IDENTIFY, ID_MENU_TAB, ID_NAV, ID_PAIR_DLG, ID_PAIR_PIN, ID_PAIR_PRI, ID_PAIR_SCRIM, ID_PAIR_SEC, ID_SCROLL, ID_SEARCH, ID_WALL, ID_AQ, ID_RD_NO, ID_RD_OK, ID_RD_SCRIM, ID_EULA_SCRIM, ID_EULA_SCROLL, ID_EULA_SKIP, ID_EULA_YES, P_ACT, P_BODY, P_CTL, P_FIELD, P_MUTE, P_SEG, Settings, row_id,
         style_search,
     },
     look::{self, AMBER, CARD, GREEN, RED, SIDE, T1, T2, T3, T4, WIN, acc, acc_at, ink},
     os::{Battery, os},
-    PAGES,
 };
 
 mod barmenu; // the bar's menu as a list to arrange
+mod cards; // devices, themes and backgrounds as cards, the strips of the desktop
 mod keys; // a line of the Shortcuts page: its caps, its buttons, waiting for a key
 mod live; // the live wallpapers' card and a line of their list
 mod menu; // the Right-click menu page's card
 mod pairing; // the Bluetooth pairing dialog, and the device's row while it runs
 mod parts; // rich text, tiles, the hero card, the battery, the drives, the wallpapers, the radar
+mod side; // round the page: the sections, the title, the tabs, the links under it
 mod wu; // the Windows Update card, the rows of updates, the "Restart now?" dialog
 use menu::menu_card_height;
 use parts::*;
@@ -39,9 +40,7 @@ use wu::*;
 pub(crate) use parts::battery_words;
 pub(crate) use wu::{ID_WU, ID_WUCHIP};
 
-const SIDE_W: f32 = 236.0;
-const HEAD_H: f32 = 56.0;
-const VIEW_W: f32 = 640.0;
+use winrust_ui::widgets::sections::{COLUMN_W as VIEW_W, HEAD_H, RAIL_W as SIDE_W};
 const GAP: f32 = 22.0;
 /// The scrollbar the mockup's browser reserves beside a scrolled page.
 const BAR_W: f32 = 10.0;
@@ -140,6 +139,8 @@ pub struct GLay {
 
 pub struct Lay {
     pub groups: Vec<GLay>,
+    /// The top of the links under the page.
+    pub rel_y: Option<f32>,
     pub h: f32,
 }
 
@@ -148,12 +149,16 @@ fn extra_height(e: &Extra, vw: f32, out_lines: usize) -> f32 {
     match e {
         Extra::None => 0.0,
         Extra::Arrange => 228.0,
-        Extra::Hero(_) => 84.0,
+        Extra::Hero(h) => hero_height(h, vw),
         Extra::Battery(_) => 81.0,
-        Extra::Drives(d) => d.iter().enumerate().map(|(i, _)| 76.0 + if i > 0 { 1.0 } else { 0.0 }).sum(),
-        Extra::Walls(_) => 88.0,
+        Extra::Drives(d) => d.iter().enumerate().map(|(i, d)| drive_height(d, vw) + if i > 0 { 1.0 } else { 0.0 }).sum(),
+        Extra::Walls(w) => cards::walls_height(w.len(), vw),
+        Extra::Devs(d) => cards::devs_height(d, vw),
+        Extra::Theme(_) => cards::themes_height(vw),
+        Extra::Toast(_) => cards::TOAST_H,
+        Extra::Clock(..) => cards::CLOCK_H,
         Extra::Search(_) => 52.0,
-        Extra::WuCard(w) => wu_card_height(w),
+        Extra::WuCard(w) => wu_card_height(w, vw),
         Extra::Live(_) => live::CARD_H,
         Extra::Menu(m) => menu_card_height(m, vw),
         Extra::BarMenu(rows) => barmenu::bar_height(rows),
@@ -161,9 +166,11 @@ fn extra_height(e: &Extra, vw: f32, out_lines: usize) -> f32 {
     }
 }
 
-/// How many lines the words of an empty group take (at 13 px, about 90 letters a line; a Chinese or Japanese one is as wide as two).
-fn empty_lines(s: &str) -> usize {
-    s.chars().map(|c| if c >= '\u{3000}' { 2 } else { 1 }).sum::<usize>().div_ceil(90).max(1)
+/// How many lines the words of an empty group take in a card `w` wide (at 13 px, about 90 letters in the widest one; a Chinese or
+/// Japanese one is as wide as two).
+fn empty_lines(s: &str, w: f32) -> usize {
+    let fit = ((w - 32.0) / 7.2).max(20.0) as usize;
+    s.chars().map(|c| if c >= '\u{3000}' { 2 } else { 1 }).sum::<usize>().div_ceil(fit).max(1)
 }
 
 /// The height of a line's own row.
@@ -294,11 +301,16 @@ impl Settings {
         }
     }
 
+    /// The width of the column of cards, as `paint_content` places it beside a scrollbar.
+    fn col_w(&self) -> f32 {
+        VIEW_W.min((self.win.0 - SIDE_W - 64.0 - BAR_W).max(0.0))
+    }
+
     /// Lays the page out: from the model, what is open and the width-independent heights of the mockup.
     fn layout(&self) -> Lay {
         let mut y = 4.0; // the scroll area's padding
         let mut groups = Vec::new();
-        let vw = VIEW_W.min((self.win.0 - SIDE_W - 64.0 - BAR_W).max(0.0)); // the column, as `paint_content` places it beside a scrollbar
+        let vw = self.col_w();
         for (gi, g) in self.pg.groups.iter().enumerate() {
             let head = !g.title.is_empty() || g.act.is_some();
             let top = y;
@@ -308,7 +320,11 @@ impl Settings {
             let mut rows = Vec::new();
             let mut cy = extra_h;
             for (ri, l) in g.rows.iter().enumerate() {
-                let first = ri == 0 && (extra_h == 0.0 || matches!(g.extra, Extra::Search(_))); // no hairline under a search box
+                if self.folded(g, l) {
+                    rows.push(RowLay { y: cy, h: 0.0, exp: Vec::new() });
+                    continue;
+                }
+                let first = self.no_line(g, ri);
                 let sep = if first { 0.0 } else { 1.0 };
                 let flat_exp = self.expansion(l);
                 let h = row_height(l);
@@ -322,7 +338,7 @@ impl Settings {
             });
             let empty_y = (!g.empty.is_empty()).then(|| {
                 let v = cy;
-                cy += 32.0 + 16.0 * empty_lines(&g.empty) as f32;
+                cy += 32.0 + 16.0 * empty_lines(&g.empty, vw) as f32;
                 v
             });
             let card_h = cy;
@@ -338,7 +354,22 @@ impl Settings {
             groups.push(GLay { y: top, head, card_y, card_h, extra_h, radar_y, empty_y, rows, foot_y, foot_h, h: at });
             y = top + at + GAP;
         }
-        Lay { h: (y - GAP).max(4.0) + 32.0, groups }
+        let rel_y = (crate::sections::related(self.page).is_some() && !groups.is_empty()).then_some(y);
+        if rel_y.is_some() {
+            y += side::REL_H + GAP;
+        }
+        Lay { h: (y - GAP).max(4.0) + 32.0, groups, rel_y }
+    }
+
+    /// Whether a line has no hairline over it: the first of its card, also under a search box, cards of devices or a strip of the desktop.
+    fn no_line(&self, g: &crate::Group, ri: usize) -> bool {
+        let plain = matches!(g.extra, Extra::None | Extra::Search(_) | Extra::Devs(_) | Extra::Toast(_) | Extra::Clock(..));
+        plain && g.rows[..ri].iter().all(|l| self.folded(g, l))
+    }
+
+    /// Whether a line is behind its card: under the cards only the line of the chosen one shows.
+    fn folded(&self, g: &crate::Group, l: &Line) -> bool {
+        matches!(&g.extra, Extra::Devs(d) if !d.pick) && self.open.as_deref() != Some(l.key.as_str())
     }
 
     /// The content y of the line with `key` (the search flashes it and scrolls to it).
@@ -368,9 +399,11 @@ impl Settings {
             self.pick = None;
         }
         c.fill(Rect::new(0.0, 0.0, w, h), 0.0, WIN);
-        self.paint_content(c, f, Rect::new(SIDE_W, HEAD_H, w - SIDE_W, h - HEAD_H));
-        self.paint_header(c, f, w);
+        let top = self.body_top();
+        // in the order Tab goes through them: the sections, the tabs, the page
         self.paint_sidebar(c, f, h);
+        self.paint_header(c, f, w);
+        self.paint_content(c, f, Rect::new(SIDE_W, top, w - SIDE_W, (h - top).max(0.0)));
         if self.confirm.is_some() {
             self.paint_confirm(c, f);
         }
@@ -391,102 +424,12 @@ impl Settings {
         }
     }
 
-    fn paint_sidebar(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, h: f32) {
-        c.fill(Rect::new(0.0, 0.0, SIDE_W, h), 0.0, SIDE);
-        c.fill(Rect::new(SIDE_W - 1.0, 0.0, 1.0, h), 0.0, ink(0.06));
-        // the search box
-        let s = Rect::new(10.0, 14.0, 215.0, 34.0);
-        let ring = f.tween(ID_SEARCH, 8, f32::from(!self.q.text.trim().is_empty()), 160, EASE);
-        field_with(c, f, ID_SEARCH, s, &mut self.q, t!("Поиск", "Search"), &style_search());
-        if ring > 0.0 {
-            c.ring(s, 9.0, 1.0, acc_at(0.6 * ring));
-        }
-        // the profile
-        let p = Rect::new(10.0, 60.0, 215.0, 52.0);
-        let hot = f.focusable(ID_PROFILE, p);
-        f.hand();
-        c.fill(p, 10.0, ink(0.05 * hot.hover));
-        let o = os();
-        let (user, pc) = (o.user_name(), o.computer_name());
-        let initial = user.chars().next().map_or('?', |ch| ch.to_ascii_uppercase()).to_string();
-        let av = Rect::new(p.x + 8.0, p.y + 8.0, 36.0, 36.0);
-        c.circle(av.cx(), av.cy(), 18.0, acc_at(0.22));
-        c.text(&initial, av, Font::new(15.0, 600), acc().accent_text(), Align::Center);
-        c.text_fit(&user, Rect::new(p.x + 54.0, p.y + 10.5, p.w - 62.0, 16.0), BODY_M.weight600(), T1, Align::Start);
-        c.text_fit(&pc, Rect::new(p.x + 54.0, p.y + 26.5, p.w - 62.0, 15.0), SMALL, T3, Align::Start);
-        // the pages
-        let searching = !self.q.text.trim().is_empty();
-        let wu_count = self.wu_badge;
-        for i in 0..PAGES {
-            // 36 apart in a window of the design's height; closer in a shorter one, so that the last page stays in view
-            let pitch = ((h - 122.0 - 30.0 - 12.0) / PAGES as f32).clamp(26.0, 36.0);
-            let y = 122.0 + pitch * i as f32 + 10.0 * [5, 11, 14].iter().filter(|&&g| i >= g).count() as f32;
-            let r = Rect::new(10.0, y, 215.0, pitch - 2.0);
-            let cur = !searching && i == self.page;
-            let hot = f.focusable(ID_NAV + i as Id, r);
-            f.hand();
-            let on = f.tween(ID_NAV + i as Id, 9, f32::from(cur), 160, EASE);
-            c.fill(r, 8.0, ink(0.05 * hot.hover));
-            c.fill(r, 8.0, acc_at(0.18 * on));
-            let (tile, glyph) = look::NAV[i];
-            let t = Rect::new(r.x + 8.0, r.cy() - 11.0, 22.0, 22.0);
-            c.fill(t, 6.0, look::rgb(tile));
-            c.icon(glyph, (t.cx(), t.cy()), 13.0, 2.2, Rgba::pure_white(1.0), 0.0);
-            let title = crate::page_title(i);
-            c.text_fit(&title, Rect::new(r.x + 40.0, r.y, r.w - 48.0 - if i == WU_PAGE && wu_count > 0 { 26.0 } else { 0.0 }, r.h), Font::new(13.0, if cur { 600 } else { 500 }), T1, Align::Start);
-            if i == WU_PAGE && wu_count > 0 {
-                let b = Rect::new(r.x + r.w - 8.0 - 18.0, r.cy() - 9.0, 18.0, 18.0);
-                c.fill(b, 9.0, look::BADGE);
-                c.text(&wu_count.to_string(), b, Font::new(11.0, 600), Rgba::pure_white(1.0), Align::Center);
-            }
-            if hot.focus {
-                c.ring(r.inset(-3.0), 11.0, 2.0, winrust_ui::widgets::look::focus_ring().fade(0.9));
-            }
-        }
-    }
-
-    fn paint_header(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, w: f32) {
-        // the back button
-        let b = Rect::new(SIDE_W + 22.0, 14.0, 28.0, 28.0);
-        let can = !self.hist.is_empty();
-        let hot = f.focusable(ID_BACK, b);
-        if can {
-            f.hand();
-            c.fill(b, 8.0, ink(0.08 * hot.hover));
-        }
-        c.icon(look::CHEVRON_LEFT, (b.cx(), b.cy()), 16.0, 2.2, if can { T1 } else { T4 }, 0.0);
-        f.tip(t!("Назад", "Back"));
-        if hot.focus {
-            c.ring(b.inset(-3.0), 11.0, 2.0, winrust_ui::widgets::look::focus_ring().fade(0.9));
-        }
-        let title = if self.q.text.trim().is_empty() { crate::page_title(self.page) } else { t!("Поиск", "Search").into() };
-        c.text(&title, Rect::new(SIDE_W + 62.0, 0.0, (w - SIDE_W - 62.0 - 120.0).max(0.0), HEAD_H), Font::new(18.0, 600).tracking(-0.01), T1, Align::Start);
-        // the window's buttons, as `winBtns` of every mockup
-        let x0 = w - 12.0 - 94.0;
-        for (i, (id, d)) in [(WIN_MIN, "M6 12h12"), (WIN_MAX, if f.maximized() { "M8.5 8.5h9v9h-9zM6 15V6h9" } else { "M6.5 6.5h11v11h-11z" }), (WIN_CLOSE, "M7 7l10 10M17 7L7 17")].into_iter().enumerate() {
-            let r = Rect::new(x0 + i as f32 * 34.0, 15.0, 26.0, 26.0);
-            let hot = f.item(id, r);
-            f.hand();
-            let glide = f.tween(id, 2, f32::from(f.hover == Some(id)), 280, SPRING);
-            let (bg, fg) = if id == WIN_CLOSE { (ink(0.07).mix(Rgba::css(229, 72, 77, 0.22), hot.hover), T2.mix(RED, hot.hover)) } else { (ink(0.07 + 0.09 * hot.hover), T2.mix(T1, hot.hover)) };
-            c.transformed(r.cx(), r.cy(), 1.0 - 0.14 * hot.press, 0.0, 0.0, |c| {
-                c.fill(r, 13.0, bg);
-                let (dy, k, turn) = match id {
-                    WIN_MIN => (2.0 * glide, 1.0, 0.0),
-                    WIN_MAX => (0.0, 1.0 + 0.2 * glide, 0.0),
-                    _ => (0.0, 1.0, 90.0 * glide),
-                };
-                c.icon(d, (r.cx(), r.cy() + dy), 12.0 * k, 2.4, fg, turn);
-            });
-        }
-    }
-
     // -----------------------------------------------------------------------------------------------------------------
     // the page
 
     fn paint_content(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, vp: Rect) {
         self.number_lines();
-        let searching = !self.q.text.trim().is_empty();
+        let searching = self.searching();
         let lay = if searching { self.search_layout() } else { self.layout() };
         let now = f.now;
         // a line the search sent us to is scrolled to
@@ -500,13 +443,16 @@ impl Settings {
         let scrollable = lay.h > vp.h;
         let avail = vp.w - 64.0 - if scrollable { BAR_W } else { 0.0 };
         let vw = VIEW_W.min(avail);
-        let x = vp.x + 32.0 + ((avail - vw) / 2.0).max(0.0);
+        let x = vp.x + ((vp.w - VIEW_W) / 2.0).max(32.0); // under the title and the tabs, with a scrollbar or without
         scroll::scroll(c, f, ID_SCROLL, vp, &mut sc, lay.h, |c, f, view| {
             if searching {
                 self.paint_hits(c, f, view, x, vw, &lay);
             } else {
                 for gi in 0..self.pg.groups.len() {
                     self.paint_group(c, f, view, x, vw, gi, &lay);
+                }
+                if let Some(y) = lay.rel_y {
+                    self.paint_related(c, f, x, view.at(y));
                 }
             }
         });
@@ -531,12 +477,14 @@ impl Settings {
             let label = |a: &crate::GroupAct| if again && matches!(a.what, crate::GAct::KeysReset) { t!("Нажмите ещё раз", "Click again", ja: "もう一度クリック", pt: "Clique de novo", zh: "再次点击").to_string() } else { a.label.clone() };
             let (title, note, act) = (g.title.clone(), g.note.clone(), g.act.as_ref().map(|a| (label(a), a.busy)));
             let tw = c.measure(&title, Font::new(13.0, 600)).ceil();
-            c.text(&title, Rect::new(x + 4.0, top, tw, 22.0), Font::new(13.0, 600), T1, Align::Start);
-            if !note.is_empty() {
-                c.text_fit(&note, Rect::new(x + 4.0 + tw + 8.0, top + 1.0, (w - tw - 130.0).max(0.0), 22.0), SMALL, T3, Align::Start);
+            // the button first, then the title, then what is left is the note's
+            let bw = act.as_ref().map_or(0.0, |(label, busy)| c.measure(label, Font::new(12.0, 500)).ceil() + 20.0 + if *busy { 17.0 } else { 0.0 });
+            let free = w - 8.0 - if act.is_some() { bw + 8.0 } else { 0.0 };
+            c.text_fit(&title, Rect::new(x + 4.0, top, tw.min(free), 22.0), Font::new(13.0, 600), T1, Align::Start);
+            if !note.is_empty() && free - tw > 60.0 {
+                c.text_fit(&note, Rect::new(x + 4.0 + tw + 8.0, top + 1.0, free - tw - 8.0, 22.0), SMALL, T3, Align::Start);
             }
             if let Some((label, busy)) = act {
-                let bw = c.measure(&label, Font::new(12.0, 500)).ceil() + 20.0 + if busy { 17.0 } else { 0.0 };
                 let r = Rect::new(x + w - bw, top - 2.0, bw, 26.0);
                 let dis = self.pair.is_some() && matches!(self.pg.groups[gi].act.as_ref().map(|a| &a.what), Some(crate::GAct::Cmd(Cmd::BtScan)));
                 self.small_button(c, f, ID_GACT + gi as Id, r, &label, busy, dis);
@@ -550,6 +498,7 @@ impl Settings {
         }
         // what is inside, clipped to the card
         let flash_here = self.flash.as_ref().is_some_and(|(k, _)| g.rows.iter().any(|l| &l.key == k));
+        let vw = self.col_w();
         let draw = |me: &mut Self, c: &mut Canvas<'_>, f: &mut Frame<'_>| {
             f.clipped(c, card, |c, f| {
                 let ex = Rect::new(card.x, card.y, card.w, gl.extra_h);
@@ -559,7 +508,11 @@ impl Settings {
                     Extra::Hero(h) => paint_hero(c, f, ex, h),
                     Extra::Battery(b) => paint_battery(c, ex, b.as_ref()),
                     Extra::Drives(d) => paint_drives(c, ex, d),
-                    Extra::Walls(wl) => paint_walls(c, f, ex, wl, &mut me.wall_pics),
+                    Extra::Walls(wl) => cards::paint_walls(c, f, ex, vw, wl, &mut me.wall_pics),
+                    Extra::Devs(d) => cards::paint_devs(c, f, ex, vw, d, me.pg.groups[gi].rows.iter().position(|l| me.open.as_deref() == Some(l.key.as_str()))),
+                    Extra::Theme(d) => cards::paint_themes(c, f, ex, vw, d, &mut me.wall_pics),
+                    Extra::Toast(p) => cards::paint_toast(c, f, ex, p, &mut me.wall_pics),
+                    Extra::Clock(d, time, date) => cards::paint_clock(c, ex, d, time, date, &mut me.wall_pics),
                     Extra::WuCard(w) => {
                         let w = w.clone();
                         me.paint_wu_card(c, f, ex, &w);
@@ -593,7 +546,7 @@ impl Settings {
                 }
                 if let Some(ey) = gl.empty_y {
                     let words = &me.pg.groups[gi].empty;
-                    let n = empty_lines(words);
+                    let n = empty_lines(words, card.w);
                     c.text_wrapped(words, Rect::new(card.x + 16.0, card.y + ey + 16.0, card.w - 32.0, 16.0 * n as f32), BODY, T3, 16.0, n);
                 }
             });
@@ -616,6 +569,9 @@ impl Settings {
     #[allow(clippy::too_many_arguments)]
     fn paint_line(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, view: &View, gi: usize, ri: usize, card: Rect, lay: &Lay) {
         let rl = &lay.groups[gi].rows[ri];
+        if rl.h <= 0.0 {
+            return; // behind its card
+        }
         let y = card.y + rl.y;
         // a line above or below what is in view is neither drawn nor named
         if y + rl.h + exp_height(&rl.exp) < view.r.y || y > view.r.y + view.r.h {
@@ -625,7 +581,7 @@ impl Settings {
         let g = &self.pg.groups[gi];
         let l = &g.rows[ri];
         let r = Rect::new(card.x, y, card.w, rl.h);
-        let first = ri == 0 && (lay.groups[gi].extra_h == 0.0 || matches!(g.extra, Extra::Search(_)));
+        let first = self.no_line(g, ri);
         if !first {
             c.fill(Rect::new(card.x, y - 1.0, card.w, 1.0), 0.0, ink(0.06));
         }
@@ -667,10 +623,28 @@ impl Settings {
         }
         let l = &self.pg.groups[gi].rows[ri];
         // the items at the right, from the right edge
-        let items = self.right_items(l);
+        let mut items = self.right_items(l);
         let mut widths = Vec::with_capacity(items.len());
         for it in &items {
             widths.push(item_width(c, it));
+        }
+        // in a narrow window the name comes first: the choices side by side become a list, a slider gets shorter
+        if let (Some(it), Some(w)) = (items.last_mut(), widths.last_mut()) {
+            let taken = 16.0 + if l.tile == Tile::None { 0.0 } else { 42.0 } + 24.0 + 16.0;
+            let over = c.measure(&self.label_of(l), Font::new(13.0, l.weight)).ceil() + taken + *w - r.w;
+            if over > 0.0 {
+                match it {
+                    RItem::Seg(names, sel) => {
+                        *it = RItem::Select(names.get(*sel).cloned().unwrap_or_default());
+                        *w = item_width(c, it);
+                    }
+                    RItem::Slider { w: sw, .. } => {
+                        *sw = (*sw - over).max(170.0);
+                        *w = *sw;
+                    }
+                    _ => {}
+                }
+            }
         }
         let mut x = r.x + r.w - 16.0;
         let mut spots = vec![0.0; items.len()];
@@ -1142,8 +1116,14 @@ impl Settings {
                     ExpItem::Note(n) => c.text_fit(n, Rect::new(x, y, w, h), SMALL, T3, Align::Start),
                     ExpItem::Acts(acts) => {
                         let mut bx = x;
+                        // a narrow card: from its edge, under the picture of the line
+                        let all: f32 = acts.iter().map(|a| c.measure(&a.label, BODY_M).ceil() + 28.0 + 6.0).sum();
+                        let mut pad = 14.0;
+                        if bx + all > r.x + r.w - 10.0 {
+                            (bx, pad) = (r.x + 16.0, 9.0);
+                        }
                         for (k, a) in acts.iter().enumerate() {
-                            let bw = c.measure(&a.label, BODY_M).ceil() + 28.0 + if a.busy { 18.0 } else { 0.0 };
+                            let bw = c.measure(&a.label, BODY_M).ceil() + 2.0 * pad + if a.busy { 18.0 } else { 0.0 };
                             let rect = Rect::new(bx, y, bw, 30.0);
                             let id = row_id(flat, P_ACT + k as Id);
                             let hot = f.focusable(id, rect);
@@ -1160,7 +1140,7 @@ impl Settings {
                                 if hot.hover > 0.0 {
                                     c.fill(rect, 8.0, Rgba::pure_white(0.08 * hot.hover));
                                 }
-                                let mut tx = rect.x + 14.0;
+                                let mut tx = rect.x + pad;
                                 if a.busy {
                                     spinner(c, f, (tx + 6.0, rect.cy()), 12.0, Rgba::pure_white(1.0));
                                     tx += 18.0;
@@ -1235,9 +1215,11 @@ impl Settings {
                 c.fill(Rect::new(r.cx() - 14.0, r.y + 6.0, 28.0, 3.0), 2.0, ink_n);
             }
         }
-        c.text(t!("Перетащите дисплей так, как они стоят на столе", "Drag a display to match how they sit on your desk"), Rect::new(bx.x + 12.0, bx.y + bx.h - 24.0, bx.w - 100.0, 14.0), Font::new(11.5, 400), T3, Align::Start);
         let label = t!("Определить", "Identify");
         let bw = c.measure(label, Font::new(12.0, 500)).ceil() + 20.0;
+        let (hint, font, hw) = (t!("Перетащите дисплей так, как они стоят на столе", "Drag a display to match how they sit on your desk"), Font::new(11.5, 400), bx.w - 12.0 - 10.0 - bw - 10.0);
+        let two = if c.measure(hint, font) > hw { 14.0 } else { 0.0 };
+        c.text_wrapped(hint, Rect::new(bx.x + 12.0, bx.y + bx.h - 24.0 - two, hw, 14.0 + two), font, T3, 14.0, 2);
         self.small_button(c, f, ID_IDENTIFY, Rect::new(bx.x + bx.w - 10.0 - bw, bx.y + bx.h - 8.0 - 26.0, bw, 26.0), label, false, false);
     }
 
@@ -1255,7 +1237,7 @@ impl Settings {
             y += 30.0 + card_h + GAP;
         }
         let h = if self.found.is_empty() { 4.0 + 60.0 + 16.0 + 60.0 } else { y - GAP + 32.0 };
-        Lay { groups, h }
+        Lay { groups, h, rel_y: None }
     }
 
     fn paint_hits(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, view: &View, x: f32, w: f32, lay: &Lay) {
