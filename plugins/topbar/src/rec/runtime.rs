@@ -218,29 +218,29 @@ mod tests {
             let path = std::env::temp_dir().join(format!("winrust-rec-clock-{}.mp4", std::process::id()));
             let mut writer = Writer::new(&path, 320, 180, 30, false, None).unwrap();
             let stop = Arc::new(AtomicBool::new(false));
-            let stopper = stop.clone();
-            let ender = thread::spawn(move || { thread::sleep(Duration::from_millis(1200)); stopper.store(true, Ordering::Release); });
             let mut calls = 0u32;
             let mut grab = |p: &mut [u8]| -> Result<bool, String> {
                 calls += 1;
-                if calls == 10 { thread::sleep(Duration::from_millis(150)); } // a slow pass: 4 ticks pass meanwhile
+                if calls == 10 { thread::sleep(Duration::from_millis(150)); } // a slow pass: at least 4 ticks pass meanwhile
+                if calls == 32 { stop.store(true, Ordering::Release); } // by pictures, not by time: a busy PC makes fewer of them a second
                 for (i, b) in p.iter_mut().enumerate() { *b = (i as u32 + calls * 7) as u8; }
                 Ok(!calls.is_multiple_of(3))
             };
             let mut audio = Audio { mic: None, aligner: Aligner::default(), origin: 0, failed: false };
             let mut stats = RecStats::default();
             let mut pixels = vec![0u8; 320 * 180 * 4];
-            let (next, result) = pump(&Clock { fps: 30, start: Instant::now(), stop: &stop }, &mut pixels, &mut grab, &writer, &mut audio, &mut stats);
-            ender.join().unwrap();
+            let start = Instant::now();
+            let (next, result) = pump(&Clock { fps: 30, start, stop: &stop }, &mut pixels, &mut grab, &writer, &mut audio, &mut stats);
+            let ticks = (start.elapsed().as_millis() * 30 / 1000) as i64;
             result.unwrap();
             writer.finish().unwrap();
             drop(writer);
             let hns = super::super::writer::media_duration(&path);
             let _ = std::fs::remove_file(&path);
             assert_eq!(stats.frames + stats.dropped, next as u64, "{stats:?}");
-            assert!((34..=38).contains(&next), "ticks {next}");
-            assert!(stats.dropped >= 3 && stats.dropped <= 6, "{stats:?}");
-            assert!(stats.repeated >= 8, "{stats:?}");
+            assert_eq!((stats.frames, stats.repeated), (32, 10), "stop ends it with the picture it came at");
+            assert!(stats.dropped >= 3, "{stats:?}");
+            assert!(next <= ticks + 1, "never ahead of the wall clock: {next} of {ticks}");
             let expected = next as u64 * 10_000_000 / 30;
             assert!(hns * 10 >= expected * 9 && hns * 10 <= expected * 11, "file {hns}, expected {expected}");
             MFShutdown().unwrap();

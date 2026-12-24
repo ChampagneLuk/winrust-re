@@ -134,6 +134,9 @@ mod tests {
         std::fs::write(&f, "1").unwrap();
         // the temp folder grants the user, which an elevated reader does not accept
         if !crate::proc::elevated() {
+            // the temp folder may let other accounts write (sandboxes add theirs): here it is the user's alone
+            let me = String::from_utf8_lossy(&crate::system::tool("whoami").output().unwrap().stdout).trim().to_string();
+            assert!(crate::system::tool("icacls").arg(&f).args(["/inheritance:r", "/grant:r", &format!("{me}:F")]).output().unwrap().status.success());
             assert!(switched_on(&f));
         }
         assert!(crate::system::tool("icacls").arg(&f).args(["/grant", "*S-1-1-0:(W)"]).output().unwrap().status.success());

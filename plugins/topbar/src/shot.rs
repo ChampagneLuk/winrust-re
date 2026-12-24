@@ -621,6 +621,10 @@ mod tests {
             // as %ProgramData%: what an administrator makes here is the administrators' alone
             icacls(&dir, &["/reset"]); // the temp folder of GitHub's runners gives the user rights that are not inherited
             icacls(&dir, &["/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"]);
+        } else {
+            // the temp folder may let other accounts write (sandboxes add theirs): here it is the user's alone
+            let me = String::from_utf8_lossy(&winrust_common::system::tool("whoami").output().unwrap().stdout).trim().to_string();
+            icacls(&dir, &["/inheritance:r", "/grant:r", &format!("{me}:(OI)(CI)F")]);
         }
         let f = dir.join("shot.txt");
         std::fs::write(&f, "url = https://planted.test/u\r\n").unwrap();

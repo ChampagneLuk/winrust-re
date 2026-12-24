@@ -213,6 +213,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("winrust-trust-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
+        let me = String::from_utf8_lossy(&crate::system::tool("whoami").output().unwrap().stdout).trim().to_string();
+        if !crate::proc::elevated() {
+            // the temp folder may let other accounts write (sandboxes add theirs): here it is the user's alone
+            icacls(&dir, &["/inheritance:r", "/grant:r", &format!("{me}:(OI)(CI)F")]);
+        }
         let (f, other) = (dir.join("a.txt"), dir.join("b.txt"));
         let denied = |f: &Path| read(f).unwrap_err().kind() == io::ErrorKind::PermissionDenied;
         assert_eq!(read(&f).unwrap_err().kind(), io::ErrorKind::NotFound);
@@ -235,7 +240,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&f).unwrap(), "yz", "and it is left as it is");
         if crate::proc::elevated() {
             icacls(&f, &["/remove", "*S-1-1-0"]);
-            let me = String::from_utf8_lossy(&crate::system::tool("whoami").output().unwrap().stdout).trim().to_string();
             icacls(&f, &["/setowner", &me]);
             assert!(denied(&f), "a standard process of the same user owns it");
         }
