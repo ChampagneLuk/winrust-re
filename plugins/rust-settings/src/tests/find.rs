@@ -26,8 +26,7 @@ fn search_groups_by_page_in_the_sidebars_order_and_caps_a_page_at_six() {
     let pgs = pages();
     let f = search::search(&pgs, "e");
     let order: Vec<usize> = f.iter().map(|f| f.page).collect();
-    let mut sorted = order.clone();
-    sorted.sort_unstable();
+    let sorted: Vec<usize> = sections::order().filter(|p| order.contains(p)).collect();
     assert_eq!(order, sorted, "pages come in the sidebar's order");
     assert!(f.iter().all(|f| f.hits.len() <= search::PER_PAGE), "at most six lines for a page");
     // twelve programs, six shown
@@ -43,16 +42,17 @@ fn search_groups_by_page_in_the_sidebars_order_and_caps_a_page_at_six() {
 fn a_page_whose_title_matches_and_has_no_line_hits_shows_itself_as_a_page() {
     let pgs = pages();
     // the Windows Update page's title is "Центр обновления" under test (Russian): search for its own words
-    let title = pgs[WU_PAGE].title.to_lowercase();
+    let title = page_title(WU_PAGE).to_lowercase();
     let word = title.split_whitespace().next().unwrap().to_string();
     let f = search::search(&pgs, &word);
     let own = f.iter().find(|f| f.page == WU_PAGE);
     assert!(own.is_some(), "{word}: {f:?}");
-    // a page that matches by title only: Personalization (no line says it)
-    let t = pgs[PERSONAL_PAGE].title.to_lowercase();
+    // pages that match by the name of their section only: Personalization (no line says it)
+    let t = sections::name(3).to_lowercase();
     let f = search::search(&pgs, &t);
     let hit = f.iter().find(|f| f.page == PERSONAL_PAGE).and_then(|f| f.hits.first()).expect("the page itself");
     assert_eq!((hit.key.as_deref(), hit.sub.as_str()), (None, search::page_word()));
+    assert!(hit.label.ends_with(page_title(PERSONAL_PAGE)) && f.iter().map(|f| f.page).eq(sections::pages_of(3).iter().copied()), "every page of the section, by its path: {f:?}");
     assert!(search::search(&pgs, "zzzq").is_empty(), "nothing matches: no groups");
 }
 
@@ -63,7 +63,8 @@ fn a_hit_names_the_line_to_flash_and_where_it_is() {
     let f = search::search(&pgs, &want.row.label().to_lowercase());
     let h = &f[0].hits[0];
     assert_eq!((h.page, h.key.as_deref()), (0, Some(want.key.as_str())));
-    assert!(h.sub.contains('\u{203a}'), "page \u{203a} section: {}", h.sub);
+    assert_eq!(f[0].title, format!("{} \u{203a} {}", sections::name(0), page_title(0)), "section \u{203a} page");
+    assert!(pgs[0].groups.iter().any(|g| g.title == h.sub), "and the group of the line: {}", h.sub);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! The live wallpapers of the Personalization page.
+//! The live wallpapers of the Live wallpapers page.
 
 use super::*;
 use winrust_common::live_wallpaper::Live;
@@ -21,19 +21,15 @@ fn nothing_is_chosen_by_default_and_without_videos_there_is_only_the_card() {
     assert!(!Live::default().active());
     assert_eq!((Live::default().volume, Live::default().speed, Live::default().pause), (0, 100, true));
     let (mut s, d) = win("live-none");
-    let g = &s.pg.groups[1];
+    let g = &s.pg.groups[0];
     assert!(g.rows.is_empty() && g.note.is_empty() && !card(&s).off);
     assert!(card(&s).still.is_some(), "the wallpaper as it is");
-    assert_eq!(s.pg.groups[2].rows.len(), 5, "then Appearance");
+    assert_eq!(s.pg.groups.len(), 1, "nothing to choose from yet");
     click(&mut s, ID_LIVE_ADD);
     assert_eq!(d.log(), vec!["live_add Some(0)"]);
-    // the section is found by its name although it has no lines
-    let f = search::search(&pages(), &g_title());
-    assert!(f.iter().any(|f| f.page == PERSONAL_PAGE), "{f:?}");
-}
-
-fn g_title() -> String {
-    t!("Живые обои", "Live wallpapers").to_lowercase()
+    // the page is found by its name although it has no lines
+    let f = search::search(&pages(), &page_title(LIVE_PAGE).to_lowercase());
+    assert!(f.iter().any(|f| f.page == LIVE_PAGE), "{f:?}");
 }
 
 #[test]
@@ -42,7 +38,7 @@ fn a_click_plays_a_video_on_the_display_that_is_picked() {
     press(&mut s, named("Slow waves"), P_BODY);
     assert_eq!(d.log(), vec![r#"live_play Some(0) Some("C:\\Users\\Lime\\Videos\\WinRust Wallpapers\\Slow waves.mp4")"#]);
     assert_eq!((card(&s).title.as_str(), card(&s).off), ("Slow waves", true));
-    assert!(!s.pg.groups[1].note.is_empty(), "who plays it");
+    assert!(!s.pg.groups[0].note.is_empty(), "who plays it");
     s.number_lines();
     // what plays there already is left alone
     d.clear_log();
@@ -98,7 +94,7 @@ fn a_video_that_stands_still_says_why_and_one_that_does_not_open_says_so() {
     assert!(!card(&win("live-paused").0).pause.is_empty());
     assert!(card(&win("live-plays").0).pause.is_empty());
     let (s, _d) = win("live-failed");
-    assert!(card(&s).sub.contains("Windows") && s.pg.groups[1].note.is_empty(), "nothing plays");
+    assert!(card(&s).sub.contains("Windows") && s.pg.groups[0].note.is_empty(), "nothing plays");
 }
 
 #[test]
@@ -118,12 +114,12 @@ fn with_wallpaper_engine_it_plays_everything_and_has_the_settings_of_how() {
         assert!(s.flat_of(|l| l.key == key).is_none(), "{key} is set in the program itself");
     }
     assert_eq!(list(&s).len(), 3 + 5, "the user's videos, then the subscriptions");
-    assert!(s.pg.groups[1].note.is_empty(), "nothing plays");
+    assert!(s.pg.groups[0].note.is_empty(), "nothing plays");
     press(&mut s, |l| l.key == "live-engine", P_CTL);
     press(&mut s, named("Neon alley loop"), P_BODY);
     press(&mut s, named("Slow waves"), P_BODY);
     assert_eq!(d.log(), vec!["live_open_engine", r#"live_play Some(0) Some("D:\\SteamLibrary\\steamapps\\workshop\\content\\431960\\Neon alley loop\\project.json")"#, r#"live_play Some(0) Some("C:\\Users\\Lime\\Videos\\WinRust Wallpapers\\Slow waves.mp4")"#]);
-    assert!(s.pg.groups[1].note.contains("Wallpaper Engine"));
+    assert!(s.pg.groups[0].note.contains("Wallpaper Engine"));
     // on all displays every wallpaper that is on one of them is marked
     let (s, _d) = win("live-we-all");
     assert_eq!(list(&s).iter().filter(|v| v.1).map(|v| v.0.as_str()).collect::<Vec<_>>(), ["Slow waves", "Mountain hut at dusk"]);

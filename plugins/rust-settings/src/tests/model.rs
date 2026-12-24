@@ -15,7 +15,7 @@ fn toggle_state_follows_value_and_default() {
 fn every_page_has_its_keys_and_its_title() {
     assert_eq!(pages().len(), PAGE_KEYS.len());
     assert_eq!(page_for("ms-settings:network-status"), 3);
-    assert!(pages().iter().all(|p| !p.title.is_empty()));
+    assert!((0..PAGES).all(|p| !page_title(p).is_empty()));
 }
 
 #[test]
@@ -47,7 +47,8 @@ fn names_and_pages() {
     assert_eq!((page_for("ms-settings:notifications"), page_for("ms-settings:privacy-microphone"), page_for("ms-settings:keyboard"), page_for("ms-settings:dateandtime")), (NOTIFY_PAGE, PRIVACY_PAGE, KEYBOARD_PAGE, TIME_PAGE));
     assert_eq!((page_for("ms-settings:sound"), page_for("ms-settings:personalization-colors")), (1, PERSONAL_PAGE));
     assert_eq!((page_for("bluetooth"), page_for("apps"), page_for("update"), page_for("network")), (BT_PAGE, APPS_PAGE, WU_PAGE, NET_PAGE));
-    assert_eq!((page_for("ms-settings:powersleep"), page_for("ms-settings:storagesense")), (2, 2));
+    assert_eq!((page_for("ms-settings:powersleep"), page_for("ms-settings:storagesense")), (POWER_PAGE, STORAGE_PAGE));
+    assert_eq!((page_for("ms-settings:mousetouchpad"), page_for("ms-settings:regionformatting")), (MOUSE_PAGE, REGION_PAGE));
 }
 
 #[test]
@@ -118,7 +119,7 @@ fn the_drive_bar_has_three_parts_that_add_up_to_what_is_used() {
 
 #[test]
 fn a_drive_is_shown_with_its_disk() {
-    let (s, _d) = win("power");
+    let (s, _d) = win("storage");
     let names = s.pg.groups.iter().find_map(|g| if let Extra::Drives(d) = &g.extra { Some(d.iter().map(|d| d.name.clone()).collect::<Vec<_>>()) } else { None }).unwrap();
     assert!(names[0].ends_with("Samsung SSD 990 PRO 1TB \u{b7} SSD") && names[1].ends_with("HDD"), "{names:?}");
 }

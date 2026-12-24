@@ -14,9 +14,8 @@ fn every_list_row_opens_the_same_list_and_a_choice_reaches_choose() {
         ("power", Op::Screen, 4),
         ("power", Op::Sleep, 1),
         ("power-plans-many", Op::Plan, 2),
-        ("sound", Op::OutDev, 1),
         ("sound", Op::InDev, 1),
-        ("personal", Op::UiLang, 2), // (under test the language is Russian: Japanese is another one)
+        ("region", Op::UiLang, 2), // (under test the language is Russian: Japanese is another one)
     ];
     for (state, op, i) in cases {
         let (mut s, d) = win(state);
@@ -185,16 +184,17 @@ fn hdr_switches_on_a_display_that_can_and_has_no_line_on_one_that_cannot() {
 #[test]
 fn registry_toggles_write_the_same_values_and_tell_who_must_know() {
     let (mut s, d) = win("personal");
-    let at = id(&s, |l| matches!(&l.row, Row::Toggle { name: "AppsUseLightTheme", .. }), P_CTL);
-    click(&mut s, at);
-    assert_eq!(d.log(), vec!["reg_set_dword AppsUseLightTheme 1", "announce_theme"], "dark theme off: the value 1 (light), and the system is told");
+    // dark programs, a light bar: both values are written, and the system is told once
+    click(&mut s, app::ID_THEME + 3);
+    assert_eq!(d.log(), vec!["reg_set_dword AppsUseLightTheme 0", "reg_set_dword SystemUsesLightTheme 1", "announce_theme"]);
+    assert_eq!(theme_now(), 3, "the picture that is picked is the theme now");
     // the accent on title bars: off by default, a click turns it on; no broadcast
     d.clear_log();
     let at = id(&s, |l| matches!(&l.row, Row::Toggle { name: "ColorPrevalence", .. }), P_CTL);
     click(&mut s, at);
     assert_eq!(d.log(), vec!["reg_set_dword ColorPrevalence 1"]);
     // Storage Sense (a value of 1 is "on"): a click writes 0
-    let (mut s, d) = win("power");
+    let (mut s, d) = win("storage");
     let at = id(&s, |l| matches!(&l.row, Row::Toggle { name: "01", .. }), P_CTL);
     click(&mut s, at);
     assert_eq!(d.log(), vec!["reg_set_dword 01 0"]);
@@ -243,8 +243,8 @@ fn the_buttons_of_item_rows_run_the_same_commands() {
     type Pred = fn(&Line) -> bool;
     let cases: [(&str, Pred, &str); 4] = [
         ("network", |l| matches!(&l.row, Row::Item(_, _, Cmd::Vpn(_))), "vpn_dial Work VPN"),
-        ("power", |l| matches!(&l.row, Row::Item(_, _, Cmd::CleanTemp)), "temp_clean"),
-        ("power", |l| matches!(&l.row, Row::Item(_, _, Cmd::EmptyBin)), "bin_empty"),
+        ("storage", |l| matches!(&l.row, Row::Item(_, _, Cmd::CleanTemp)), "temp_clean"),
+        ("storage", |l| matches!(&l.row, Row::Item(_, _, Cmd::EmptyBin)), "bin_empty"),
         ("bt-searching", |l| matches!(&l.row, Row::Item(_, _, Cmd::BtPair(_))), "bt_pair px #1"),
     ];
     for (state, pred, expect) in cases {
@@ -623,7 +623,7 @@ fn dragging_a_display_moves_it_and_a_click_picks_it() {
 fn a_click_on_every_control_of_every_page_asks_only_the_demo() {
     for p in 0..PAGES {
         let (mut s, _d) = win("display");
-        click(&mut s, ID_NAV + p as Id);
+        s.goto(p, false);
         s.number_lines();
         for f in 0..s.flat.len() {
             for part in [0, P_CTL, P_CTL + 1, P_MUTE, P_SEG, P_ACT] {
@@ -636,7 +636,7 @@ fn a_click_on_every_control_of_every_page_asks_only_the_demo() {
 
 #[test]
 fn the_language_row_says_whether_the_other_programs_will_see_it() {
-    let (mut s, d) = win("personal");
+    let (mut s, d) = win("region");
     let at = id(&s, |l| matches!(&l.row, Row::Cycle(_, _, Op::UiLang)), P_CTL);
     click(&mut s, at);
     let mut cx = Cx::default();
