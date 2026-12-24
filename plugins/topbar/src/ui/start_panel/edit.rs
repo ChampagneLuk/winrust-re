@@ -2,6 +2,18 @@
 //! deleted (with undo), an app dropped somewhere, and the menus of chips, apps and folders.
 use super::*;
 
+/// Row `n` of the power menu: lock, sleep, restart, shut down (the last two ask first).
+pub(super) fn power(n: i32) {
+    match n {
+        0 => apps::lock(),
+        1 => apps::sleep(),
+        // SAFETY: the bar's own Restart and Shut down buttons: their dialog asks first.
+        2 => unsafe { crate::power_click(crate::POW_R) },
+        // SAFETY: as above.
+        _ => unsafe { crate::power_click(crate::POW_S) },
+    }
+}
+
 impl StartPanel {
     // ---- what the clicks do ----
 
@@ -29,7 +41,7 @@ impl StartPanel {
     pub(super) fn open_folder(&mut self, slot: usize, rename: bool) {
         let Some((_, name, _)) = self.folder_cell(slot) else { return };
         let name = name.to_string();
-        (self.folder, self.folder_was, self.menu) = (Some(slot), Some(slot), None);
+        (self.folder, self.folder_was, self.menu, self.folder_scroll) = (Some(slot), Some(slot), None, 0.0);
         if rename {
             (self.edit, self.all) = (Edit::Folder { name }, true);
         }
@@ -50,7 +62,7 @@ impl StartPanel {
         (self.edit, self.all, self.menu, self.folder) = (Edit::NewTab { name: String::new(), with }, false, None, None);
         self.lay_chips();
         // the field takes the "+" chip's place at the end of the row: a row that is scrolled shows it
-        self.tabs_scroll = (self.chips_w - (self.lay.tabs_row().w - 16.0)).max(0.0);
+        self.tabs_scroll = self.tabs_over();
     }
 
     /// Enter in a name's field, or a click beside it: the tab is made or renamed, the folder renamed.
@@ -107,6 +119,7 @@ impl StartPanel {
             }
             Drop::NewTab => self.start_tab(Some(app)),
             Drop::Cell(i) => self.merge_into(i, app),
+            Drop::Edge(_) => {}
         }
     }
 
@@ -142,7 +155,7 @@ impl StartPanel {
     pub(super) fn open_menu(&mut self, of: MenuOf, at: (f32, f32)) {
         let rows = self.menu_of(&of);
         self.pending = None;
-        self.menu = (!rows.is_empty()).then_some(Menu { of, at, rows, sub: None });
+        self.menu = (!rows.is_empty()).then_some(Menu { of, at, rows, sub: None, scroll: 0.0 });
         self.keys.set(false);
     }
 
@@ -151,13 +164,16 @@ impl StartPanel {
         let Some(of) = self.menu.as_ref().map(|m| m.of.clone()) else { return };
         let rows = self.sub_of(&of, s);
         if let Some(m) = &mut self.menu {
-            m.sub = Some((s, rows));
+            (m.sub, m.scroll) = (Some((s, rows)), 0.0);
         }
     }
 
     /// The pointer or the keys came to menu item `id`: its submenu opens, and the one beside another row closes.
     pub(super) fn hover_menu(&mut self, id: i32) {
         if id >= MENU_SUB {
+            if self.keys.get() {
+                self.reveal_sub((id - MENU_SUB) as usize);
+            }
             return;
         }
         let Some(m) = &self.menu else { return };
@@ -223,7 +239,9 @@ impl StartPanel {
     /// flat menu with as administrator, the file's place, the pin and the tabs).
     fn menu_of(&self, of: &MenuOf) -> Vec<MenuRow> {
         let item = |icon: &'static str, label: &str, act: Act| MenuRow::Item { icon, label: label.to_string(), act, danger: false, on: false, hint: "" };
-        let uninstall = |app: &App, r: Removal| MenuRow::Item { icon: G_TRASH, label: t!("Удалить", "Uninstall", ja: "アンインストール", pt: "Desinstalar", zh: "卸载").to_string(), act: Act::Uninstall(app.clone(), r), danger: true, on: false, hint: "" };
+        // in the compact card a question follows (Steam asks by itself)
+        let more = |r: &Removal| if self.is_compact() && !matches!(r, Removal::Steam(_)) { "…" } else { "" };
+        let uninstall = |app: &App, r: Removal| MenuRow::Item { icon: G_TRASH, label: t!("Удалить", "Uninstall", ja: "アンインストール", pt: "Desinstalar", zh: "卸载").to_string() + more(&r), act: Act::Uninstall(app.clone(), r), danger: true, on: false, hint: "" };
         let rename = t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名");
         let open = t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开");
         match of {
@@ -293,6 +311,14 @@ impl StartPanel {
                 v.push(MenuRow::Item { icon: G_TRASH, label: t!("Удалить вкладку", "Delete tab", ja: "タブを削除", pt: "Excluir aba", zh: "删除标签页").to_string(), act: Act::DeleteTab(*t), danger: true, on: false, hint: "" });
                 v
             }
+            // the words and the glyphs of the bar's own power menu
+            MenuOf::Power => vec![
+                item(crate::menus::LOCK, t!("Блокировка", "Lock", ja: "ロック", pt: "Bloquear", zh: "锁定"), Act::Power(0)),
+                item(crate::menus::MOON, t!("Сон", "Sleep", ja: "スリープ", pt: "Suspender", zh: "睡眠"), Act::Power(1)),
+                MenuRow::Rule,
+                item(icons::RESTART, t!("Перезагрузка…", "Restart…", ja: "再起動…", pt: "Reiniciar…", zh: "重启…"), Act::Power(2)),
+                item(icons::POWER, t!("Завершение работы…", "Shut down…", ja: "シャットダウン…", pt: "Desligar…", zh: "关机…"), Act::Power(3)),
+            ],
             MenuOf::Tabs => vec![item(PLUS, t!("Новая вкладка", "New tab", ja: "新しいタブ", pt: "Nova aba", zh: "新建标签页"), Act::NewTab)],
             MenuOf::Desk(i) => {
                 let mut v = vec![item(G_PICTURE, super::taskview::choose_label(), Act::DeskWall(*i))];
@@ -322,12 +348,19 @@ impl StartPanel {
             Act::Admin(_) | Act::Reveal(_) | Act::Pin(_) if self.fixed => cx.close(),
             Act::Admin(app) => cx.close_then(move || apps::launch_admin(&app)),
             Act::Reveal(app) => cx.close_then(move || apps::reveal(&app)),
+            // the compact card asks over itself first; Steam's own window asks for its games
+            Act::Uninstall(app, what @ (Removal::Store(_) | Removal::Desktop(_))) if self.is_compact() => {
+                self.ask = Some((app, what));
+                self.keys.set(false);
+            }
+            Act::Power(_) if self.fixed => cx.close(),
+            Act::Power(n) => cx.close_then(move || power(n)),
             Act::Uninstall(..) if self.fixed => cx.close(),
             // Steam's own window asks for the confirmation: nothing of ours in between
             Act::Uninstall(_, Removal::Steam(id)) => cx.close_then(move || crate::uninstall::steam_remove(id)),
             Act::Uninstall(app, Removal::Store(family)) => cx.close_then(move || {
                 // SAFETY: on the bar's thread, which opens its panels.
-                unsafe { crate::remove_confirm(app.name, family) }
+                unsafe { crate::remove_confirm(app.name, family, false) }
             }),
             // a worker reads the registry and the disk; the launcher stays up until it answers (`tick`), then closes and does what the
             // answer says: the uninstaller, Settings, or the bar's card
@@ -345,10 +378,13 @@ impl StartPanel {
                 self.tabs.toggle_app(t, &key_of(&app));
                 self.fill();
                 if let Some(m) = menu {
-                    let sub = m.sub.map(|s| s.0);
+                    let (sub, scroll) = (m.sub.map(|s| s.0), m.scroll);
                     self.open_menu(m.of, m.at);
                     if let Some(s) = sub {
                         self.open_sub(s);
+                    }
+                    if let Some(m) = &mut self.menu {
+                        m.scroll = scroll;
                     }
                 }
             }
@@ -392,6 +428,21 @@ impl StartPanel {
             }
             Act::DeleteTab(t) => self.delete_tab(t),
             Act::NewTab => self.start_tab(None),
+        }
+    }
+
+    /// "Uninstall" in the compact card's question: a Store app goes at once (the bar's card shows how it goes), a desktop app's
+    /// uninstaller is looked up and started (`tick`).
+    pub(super) fn uninstall_asked(&mut self, cx: &mut Cx) {
+        let Some((app, what)) = self.ask.take() else { return };
+        match what {
+            _ if self.fixed => cx.close(),
+            Removal::Store(family) => cx.close_then(move || {
+                // SAFETY: on the bar's thread, which opens its panels.
+                unsafe { crate::remove_confirm(app.name, family, true) }
+            }),
+            Removal::Desktop(target) => self.pending = Some((app.name.clone(), crate::uninstall::lookup(&app, &target))),
+            Removal::Steam(id) => cx.close_then(move || crate::uninstall::steam_remove(id)),
         }
     }
 

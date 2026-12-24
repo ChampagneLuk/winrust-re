@@ -108,6 +108,13 @@ impl RemovePanel {
         self
     }
 
+    /// The removal starts with the card: the question was answered where it was asked.
+    #[must_use]
+    pub fn confirmed(mut self) -> Self {
+        self.confirm();
+        self
+    }
+
     fn confirm(&mut self) {
         // without a shortcut to move there is nothing to confirm
         if self.phase == Phase::Ask && self.portable.as_ref().is_none_or(|p| p.shortcut) {

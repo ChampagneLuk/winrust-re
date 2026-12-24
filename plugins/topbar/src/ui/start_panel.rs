@@ -9,6 +9,10 @@
 //! opens a menu of the launcher's own (drawn here, so it can stay open while tabs are ticked). A card with three things to try
 //! stands in for the recent files until "Got it".
 //!
+//! It has two sizes: this one, and the compact one of the settings, the same launcher in a card of 640 by 714 over the bar,
+//! without a veil and without the desktops (`Lay::compact` and `compact.rs`; what differs in a place both share asks
+//! `is_compact`).
+//!
 //! The data is the machine's own (`crate::apps`, `crate::tabs`), or made up whole for the previews and the tests ([`Data::apps`]):
 //! then nothing of the machine is read, shown or started.
 
@@ -18,7 +22,8 @@ use std::rc::Rc;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use winrust_common::style::{self, Side, pal};
 
-use super::anim::{self, CubicBezier, EASE, EXIT, SNAP, SPRING};
+use super::anim::{self, CubicBezier, EASE, EXIT, POP, SNAP, SPRING};
+use super::bar::Glass;
 use super::gfx::{Align, Canvas, Font, Gfx, Picture, Rect, Rgba};
 use super::icons;
 use super::menu::{DANGER, Item as BarItem};
@@ -29,6 +34,7 @@ use crate::apps::{self, App, Recent};
 use crate::tabs::{self, Item, NAME_MAX, Onto, Tabs};
 use crate::uninstall::Removal;
 
+mod compact;
 mod content;
 mod draw;
 mod edit;
@@ -62,6 +68,7 @@ const ON_ACCENT: Rgba = Rgba::pair(0x0b1220, 0xffffff);
 // item ids: the cells of the grid are 0.., the rest by kind
 const FIELD: i32 = 10_000;
 const CLEAR: i32 = 10_001;
+const CLEAR_PICK: i32 = 10_002; // "Clear search" of the picker that found nothing (the compact view)
 const TAB: i32 = 11_000; // 0 = All apps, 1.. = the user's tabs
 const TAB_ADD: i32 = 11_900;
 const EDIT: i32 = 11_901; // the chip being typed in
@@ -95,6 +102,9 @@ const MENU: i32 = 60_000; // + row
 const MENU_SUB: i32 = 60_450; // + row of the submenu; the rows of the menu itself are MENU + row below it
 const MENU_DIM: i32 = 60_900;
 const UNDO: i32 = 61_000;
+const ASK_NO: i32 = 61_100;
+const ASK_YES: i32 = 61_101;
+const ASK_BOX: i32 = 61_102; // the question's own box
 /// The veil itself: a click on it closes the launcher.
 const VEIL: i32 = 62_000;
 // tween keys that are not item ids
@@ -103,6 +113,9 @@ const K_FOLDER: i32 = 70_001;
 const K_MENU: i32 = 70_002;
 const K_VIEW: i32 = 70_003;
 const K_LIST: i32 = 70_004;
+const K_EDGE: i32 = 70_005; // and the one after it: the page edges a dragged app can be held over
+const K_ASK: i32 = 70_007;
+const K_KIDS: i32 = 70_008;
 
 const PLUS: &str = "M12 5v14M5 12h14";
 const CROSS: &str = "M7 7l10 10M17 7L7 17";
@@ -202,6 +215,8 @@ enum Drop {
     Tab(usize),
     NewTab,
     Cell(usize),
+    /// Held over the grid's left (-1) or right (1) edge: the page turns (the compact view).
+    Edge(isize),
 }
 
 struct Drag {
@@ -240,6 +255,8 @@ enum Act {
     NewTab,
     DeskWall(usize),
     DeskMainWall(usize),
+    /// The power menu of the compact view: lock, sleep, restart, shut down.
+    Power(i32),
 }
 
 enum MenuRow {
@@ -281,6 +298,8 @@ enum MenuOf {
     Tabs,
     /// A desktop's tile (the bar's own desktops): its picture.
     Desk(usize),
+    /// The power button of the compact view (the full one opens the bar's own menu).
+    Power,
 }
 
 struct Menu {
@@ -290,6 +309,8 @@ struct Menu {
     rows: Vec<MenuRow>,
     /// The submenu that is open beside it, and its rows.
     sub: Option<(SubOf, Vec<MenuRow>)>,
+    /// How far the submenu is scrolled (the compact view keeps it to 336 px).
+    scroll: f32,
 }
 
 struct Toast {
@@ -349,9 +370,15 @@ pub struct StartPanel {
     /// "Uninstall" of a desktop app is being looked up on a worker: the app's name and where the answer comes. Any other choice, or
     /// another menu, drops it; so does closing the launcher.
     pending: Option<(String, std::sync::mpsc::Receiver<crate::uninstall::Outcome>)>,
+    /// "Uninstall ..?" is asked over the card (the compact view), and how many lines its words take.
+    ask: Option<(App, Removal)>,
+    ask_lines: usize,
     /// The open folder's slot, and the one that is still fading away.
     folder: Option<usize>,
     folder_was: Option<usize>,
+    /// How far the open folder's apps are scrolled, and the width of its title (the compact view).
+    folder_scroll: f32,
+    title_w: f32,
     recent_view: bool,
     recent_filter: usize,
     recent_scroll: usize,
@@ -376,6 +403,8 @@ pub struct StartPanel {
     demo_on: u8,
     reread_at: u64,
     drag: Option<Drag>,
+    /// Since when the dragged app is held over a page edge.
+    edge_t0: Option<u64>,
     toast: Option<Toast>,
     /// The chip that pulses (an app has just joined its tab), and since when.
     pulse: Option<(usize, Option<u64>)>,
@@ -388,6 +417,13 @@ pub struct StartPanel {
     screen: (f32, f32),
     side: Side,
     bar: f32,
+    /// The compact size, whether the Start button stands at the left end of the bar (the card stands over it then), and the
+    /// glass of the bar, when the card is of glass too.
+    compact: bool,
+    left: bool,
+    glass: Option<Glass>,
+    /// Device pixels per DIP: the card stands on whole pixels.
+    px: f32,
     lay: Lay,
     /// The chips of "All apps" and the tabs in the row's own coordinates (before the scroll), and the "+" chip.
     chips: Vec<Rect>,
@@ -395,6 +431,8 @@ pub struct StartPanel {
     chips_w: f32,
     /// Widths measured when drawn, for the hit tests.
     widths: HashMap<String, f32>,
+    /// By an app's name: how wide its label wraps under the tile, balanced (the compact view, whose labels take two lines).
+    wraps: HashMap<String, f32>,
     user_w: f32,
     show_w: f32,
     done_w: f32,
@@ -539,7 +577,10 @@ impl StartPanel {
         p.term = winrust_common::terminal::exe();
         p.claude = results::has_claude(|key| winrust_common::reg::exists(key, None), &p.base);
         (p.win, p.win_dir) = (style::START_FOLDERS.get(), apps::win_folder);
-        p.fill();
+        // the Start button is at the left end of the bar by itself, or with all the buttons
+        let left = style::style() != style::Style::Dock && (style::start_left() || style::align_left());
+        // SAFETY: on the bar's thread, which opens its panels.
+        p = p.compact_on(style::START_COMPACT.get(), left, unsafe { crate::glass::sheet() });
         p.removal = crate::uninstall::removal;
         (p.bar_pinned, p.bar_pin) = (crate::pins::launcher_pinned, crate::pins::launcher_toggle);
         p
@@ -578,8 +619,12 @@ impl StartPanel {
             edit: Edit::None,
             menu: None,
             pending: None,
+            ask: None,
+            ask_lines: 2,
             folder: None,
             folder_was: None,
+            folder_scroll: 0.0,
+            title_w: 60.0,
             recent_view: false,
             recent_filter: 0,
             recent_scroll: 0,
@@ -597,6 +642,7 @@ impl StartPanel {
             demo_on: 0b11, // Bluetooth and Wi-Fi, as the design has them
             reread_at: 0,
             drag: None,
+            edge_t0: None,
             toast: None,
             pulse: None,
             tabs_scroll: 0.0,
@@ -605,11 +651,16 @@ impl StartPanel {
             screen,
             side,
             bar,
+            compact: false,
+            left: false,
+            glass: None,
+            px: 1.0,
             lay: Lay::new(screen, side, bar, true),
             chips: Vec::new(),
             add_chip: Rect::new(0.0, 0.0, 0.0, 0.0),
             chips_w: 0.0,
             widths: HashMap::new(),
+            wraps: HashMap::new(),
             user_w: 150.0,
             show_w: 76.0,
             done_w: 72.0,
@@ -666,8 +717,26 @@ impl StartPanel {
     }
 
     fn relay(&mut self) {
-        self.lay = Lay::new(self.screen, self.side, self.bar, !self.desks.is_empty());
+        self.lay = if self.compact {
+            // the row of recent files gives its room to the apps while there is nothing to show in it
+            let shelf = self.picking.is_none() && (self.welcome() || !self.recent.is_empty());
+            Lay::compact(self.screen, self.side, self.bar, self.left, shelf, self.px)
+        } else {
+            Lay::new(self.screen, self.side, self.bar, !self.desks.is_empty())
+        };
         self.lay_chips();
+    }
+
+    /// The compact size: what the card shows under the grid has changed, and with it how many rows the grid has.
+    fn refit(&mut self) {
+        if self.compact {
+            self.relay();
+            self.page = self.page.min(self.pages() - 1);
+        }
+    }
+
+    fn is_compact(&self) -> bool {
+        self.lay.card.is_some()
     }
 
     /// Takes the app list from the machine (unless the data is fixed) and lays the grid out again.
@@ -771,6 +840,7 @@ impl StartPanel {
             }
             out
         };
+        self.refit(); // the picker has more rows
         self.page = self.page.min(self.pages() - 1);
         if let Some(slot) = self.folder
             && self.folder_cell(slot).is_none()
@@ -840,6 +910,23 @@ impl StartPanel {
     pub fn windows_folders_on(mut self, on: bool) -> Self {
         self.win = on;
         self.fill();
+        self
+    }
+
+    /// The compact size, or the full one (the renders and the tests; [`Self::new`] asks the settings). `left`: the Start button
+    /// stands at the left end of the bar; `glass`: the card is of the bar's glass.
+    #[must_use]
+    pub fn compact_on(mut self, on: bool, left: bool, glass: Option<Glass>) -> Self {
+        (self.compact, self.left, self.glass) = (on, left, glass);
+        self.relay();
+        self.fill();
+        self
+    }
+
+    /// The screen it opens on, before it opens (the renders, whose states are placed by where things stand).
+    #[must_use]
+    pub fn on_screen(mut self, screen: (f32, f32)) -> Self {
+        self.fit(screen);
         self
     }
 

@@ -26,18 +26,31 @@ impl StartPanel {
         let k = size / TILE;
         match art {
             Art::Tile(d, a, b) => {
-                let dark = a == 0x3d404b;
                 if size >= 40.0 {
                     c.shadow(r, 16.0 * k, 6.0, 14.0, Rgba::new(0.0, 0.0, 0.0, 0.28));
                 }
-                c.gradient_angle(r, 16.0 * k, 160.0, &[(0.0, raw(a)), (1.0, raw(b))]);
-                c.inset_edge(r, 16.0 * k, 1.0, Rgba::pure_white(if dark { 0.14 } else { 0.3 }));
-                c.ring(r, 16.0 * k, if dark { 1.0 } else { 0.5 }, if dark { Rgba::pure_white(0.07) } else { Rgba::new(0.0, 0.0, 0.0, 0.25) });
-                c.icon(d, (cx, cy), 26.0 * k, 1.8, Rgba::pure_white(1.0), 0.0);
+                Self::draw_tile(c, (d, a, b), r, 16.0 * k, 26.0 * k, 0.3);
             }
             Art::Icon(ic) => c.hicon(ic, r, 1.0),
             Art::Wait => {}
         }
+    }
+
+    /// The tile of a built-in app without its shadow: its colours, the lit top edge (`lit`; less on a dark tile) and the glyph.
+    pub(super) fn draw_tile(c: &mut Canvas<'_>, (d, a, b): (&'static str, u32, u32), r: Rect, radius: f32, glyph: f32, lit: f32) {
+        let dark = a == 0x3d404b;
+        c.gradient_angle(r, radius, 160.0, &[(0.0, raw(a)), (1.0, raw(b))]);
+        c.inset_edge(r, radius, 1.0, Rgba::pure_white(if dark { 0.14 } else { lit }));
+        c.ring(r, radius, if dark { 1.0 } else { 0.5 }, if dark { Rgba::pure_white(0.07) } else { Rgba::new(0.0, 0.0, 0.0, 0.25) });
+        c.icon(d, (r.cx(), r.cy()), glyph, 1.8, Rgba::pure_white(1.0), 0.0);
+    }
+
+    /// `.ck`: the round tick of the picker, `radius` high around a point, `k` of the way to chosen.
+    pub(super) fn draw_tick(c: &mut Canvas<'_>, (x, y): (f32, f32), radius: f32, k: f32, accent: Rgba) {
+        c.circle(x, y, radius, Rgba::new(10.0 / 255.0, 12.0 / 255.0, 18.0 / 255.0, 0.55));
+        c.ring(Rect::new(x - radius, y - radius, 2.0 * radius, 2.0 * radius), radius, 1.5, Rgba::pure_white(0.75 * (1.0 - k)));
+        c.circle(x, y, radius, accent.accent_fill().fade(k));
+        c.transformed(x, y, 0.4 + 0.6 * k, 0.0, 0.0, |c| c.icon(CHECK, (x, y), 12.0, 3.2, ON_ACCENT.fade(k), 0.0));
     }
 
     /// One of the small squares a folder's tile shows for its apps.
@@ -69,13 +82,14 @@ impl StartPanel {
         c.ring(r, radius, 1.0, Rgba::white(ring));
     }
 
-    /// The solid button of the design (`.pbtn`): the accent, 36 high, round ends. Returns the width it takes.
+    /// The solid button of the design (`.pbtn`): the accent, 36 high, round ends (32 and a radius of 10 in the compact card).
     fn solid_button(c: &mut Canvas<'_>, f: &mut Frame<'_>, id: i32, r: Rect, label: &str, accent: Rgba) {
         let hot = f.hover(id, 200, EASE);
         let k = f.tween(id, 2, if f.press == Some(id) { 0.96 } else { 1.0 }, 150, EASE);
+        let radius = if r.h < 34.0 { 10.0 } else { 18.0 };
         c.transformed(r.cx(), r.cy(), k, 0.0, 0.0, |c| {
-            c.fill(r, 18.0, accent.accent_fill());
-            c.fill(r, 18.0, Rgba::pure_white(0.1 * hot));
+            c.fill(r, radius, accent.accent_fill());
+            c.fill(r, radius, Rgba::pure_white(0.1 * hot));
             c.text(label, r, Font::new(13.0, 600), ON_ACCENT, Align::Center);
         });
     }
@@ -130,7 +144,24 @@ impl StartPanel {
         }
     }
 
-    fn draw_field(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
+    pub(super) fn draw_field(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
+        if self.is_compact() {
+            // quiet on its card: no shadow, no keys
+            let r = self.lay.field();
+            let on = f.tween(FIELD, 1, f32::from(self.focus && matches!(self.edit, Edit::None)), 160, EASE);
+            c.fill(r, 13.0, Rgba::white(0.06 + 0.02 * on));
+            c.ring(r, 13.0, 1.0, Rgba::white(0.08 * (1.0 - on)));
+            c.ring(r, 13.0, 1.5, accent.accent_text().fade(on));
+            c.icon(icons::SEARCH, (r.x + 14.0 + 9.0, r.cy()), 18.0, 2.0, accent.accent_text(), 0.0);
+            let mut end = r.x + r.w - 10.0;
+            if !self.query.is_empty() {
+                let b = self.clear_in(r);
+                self.draw_clear(c, f, b);
+                end = b.x - 8.0;
+            }
+            let x = r.x + 14.0 + 18.0 + 10.0;
+            return self.draw_field_text(c, f, accent, Rect::new(x, r.cy() - 20.0, end - x, 40.0), Font::new(14.5, 500));
+        }
         // with a query typed the field is the "Search" design's: 720 wide, a little higher, its text 19 px; it grows into that
         let wide = f.tween(FIELD, 3, f32::from(self.searching()), 220, EASE);
         let (a, b) = (self.lay.field(), self.wide_field());
@@ -153,15 +184,26 @@ impl StartPanel {
             x -= 4.0;
         }
         if !self.query.is_empty() {
-            let b = Self::clear_in(r);
-            let hot = f.hover(CLEAR, 180, EASE);
-            c.circle(b.cx(), b.cy(), 13.0, Rgba::white(0.07 + 0.09 * hot));
-            c.icon(CROSS, (b.cx(), b.cy()), 12.0, 2.4, MUTED.mix(INK, hot), 90.0 * hot);
+            let b = self.clear_in(r);
+            self.draw_clear(c, f, b);
             x = b.x;
         }
         let tx = r.x + 20.0 + 20.0 + 12.0 + 5.0 * wide;
         let text = Rect::new(tx, r.cy() - 22.0, x - 8.0 - tx, 44.0);
         let font = Font::new(if self.searching() { 19.0 } else { 17.0 }, 500);
+        self.draw_field_text(c, f, accent, text, font);
+    }
+
+    /// The cross that clears the field, in its circle at `b`.
+    fn draw_clear(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, b: Rect) {
+        let hot = f.hover(CLEAR, 180, EASE);
+        c.circle(b.cx(), b.cy(), 13.0, Rgba::white(0.07 + 0.09 * hot));
+        c.icon(CROSS, (b.cx(), b.cy()), 12.0, 2.4, MUTED.mix(INK, hot), 90.0 * hot);
+    }
+
+    /// What is typed in the field, or what it says while it is empty; the selection and the caret.
+    fn draw_field_text(&self, c: &mut Canvas<'_>, f: &Frame<'_>, accent: Rgba, text: Rect, font: Font) {
+        let (tx, cy) = (text.x, text.cy());
         if self.query.is_empty() {
             let hint = match self.picking.and_then(|t| self.tabs.tabs.get(t)) {
                 Some(tab) => tf!("Найти приложения для «{}»", "Find apps for “{}”", ja: "「{}」に追加するアプリを検索", pt: "Encontrar apps para “{}”", zh: "查找要添加到“{}”的应用", tab.name),
@@ -171,27 +213,33 @@ impl StartPanel {
         } else {
             if self.all && matches!(self.edit, Edit::None) {
                 let w = c.measure(&self.query, font).min(text.w);
-                c.fill(Rect::new(tx, r.cy() - 11.0, w, 22.0), 2.0, accent.alpha(0.45));
+                c.fill(Rect::new(tx, cy - 11.0, w, 22.0), 2.0, accent.alpha(0.45));
             }
             c.text_fit(&self.query, text, font, INK, Align::Start);
         }
         // the caret blinks while the field has the keys
         if self.focus && matches!(self.edit, Edit::None) && (f.now / 530).is_multiple_of(2) {
             let w = c.measure(&self.query, font).min(text.w);
-            c.fill(Rect::new(tx + w, r.cy() - 10.0, 1.0, 20.0), 0.0, accent.accent_text());
+            c.fill(Rect::new(tx + w, cy - 10.0, 1.0, 20.0), 0.0, accent.accent_text());
         }
     }
 
     /// The field a name is typed in, in a chip's place (`.chip-in`) or over a folder's title: its radius, font and whether the
-    /// text is centred; the name, whether all of it is selected, and what an empty field says.
-    pub(super) fn draw_input(c: &mut Canvas<'_>, f: &Frame<'_>, r: Rect, (radius, font, centre): (f32, Font, bool), (name, all, placeholder): (&str, bool, &str), accent: Rgba) {
-        c.shadow(r, radius, 8.0, 20.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
-        c.fill(r, radius, Rgba::css(16, 17, 24, 0.88));
+    /// text is centred; `flat`: in the compact card, with this much room at its ends; the name, whether all of it is selected, and
+    /// what an empty field says.
+    pub(super) fn draw_input(c: &mut Canvas<'_>, f: &Frame<'_>, r: Rect, (radius, font, centre): (f32, Font, bool), flat: Option<f32>, (name, all, placeholder): (&str, bool, &str), accent: Rgba) {
+        if flat.is_some() {
+            c.fill(r, radius, Rgba::white(0.08));
+        } else {
+            c.shadow(r, radius, 8.0, 20.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
+            c.fill(r, radius, Rgba::css(16, 17, 24, 0.88));
+        }
         c.ring(r, radius, 1.5, accent.accent_text());
+        let pad = flat.unwrap_or(16.0);
         let w = c.measure(name, font);
-        let tx = if centre { r.cx() - w / 2.0 } else { r.x + 16.0 };
+        let tx = if centre { r.cx() - w / 2.0 } else { r.x + pad };
         if name.is_empty() {
-            c.text(placeholder, Rect::new(r.x + 16.0, r.y, r.w - 32.0, r.h), font, DIM, if centre { Align::Center } else { Align::Start });
+            c.text(placeholder, Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h), font, DIM, if centre { Align::Center } else { Align::Start });
         } else {
             if all {
                 c.fill(Rect::new(tx - 1.0, r.cy() - font.size * 0.75, w + 2.0, font.size * 1.5), 2.0, accent.alpha(0.45));
@@ -224,12 +272,20 @@ impl StartPanel {
         let add = self.add_rect();
         let chips: Vec<Rect> = (0..self.chips.len()).filter_map(|i| self.chip(i)).collect();
         let pulse = self.pulse.and_then(|(t, t0)| t0.map(|t0| (t, f.now.saturating_sub(t0) as f32 / 600.0))).filter(|p| p.1 < 1.0);
-        c.clipped(Rect::new(row.x, row.y - 6.0, row.w, row.h + 12.0), |c| {
+        // the compact card's chips lie flat on it: no ring, a radius of 10, and the one shown only lighter; a long row fades out
+        // where there is more of it
+        let flat = self.is_compact();
+        let radius = if flat { 10.0 } else { 18.0 };
+        let input = flat.then_some(13.0);
+        let (dash_w, dash, gap) = if flat { (1.0, 3.0, 2.0) } else { (1.5, 3.0, 2.5) };
+        let fade = |more: f32| if flat { more.clamp(0.0, 56.0) } else { 0.0 };
+        let (left, right) = (fade(self.tabs_scroll), fade(self.tabs_over() - self.tabs_scroll));
+        c.faded_sides(Rect::new(row.x, row.y - 6.0, row.w, row.h + 12.0), left, right, |c| {
             for (i, &r) in chips.iter().enumerate() {
                 if let Edit::Rename { tab, name } = &self.edit
                     && tab + 1 == i
                 {
-                    Self::draw_input(c, f, r, (18.0, font, false), (name, self.all, ""), accent);
+                    Self::draw_input(c, f, r, (radius, font, false), input, (name, self.all, ""), accent);
                     continue;
                 }
                 let id = TAB + i as i32;
@@ -240,11 +296,14 @@ impl StartPanel {
                 // `pulse`: the chip swells to 1.12 and back as an app joins its tab
                 let bump = pulse.filter(|p| p.0 + 1 == i).map_or(0.0, |p| (p.1 / 0.35).min(1.0) * (1.0 - ((p.1 - 0.35) / 0.65).clamp(0.0, 1.0)));
                 let label = if i == 0 { Self::all_label().to_string() } else { self.tabs.tabs[i - 1].name.clone() };
-                c.transformed(r.cx(), r.cy(), 1.0 + 0.07 * k_over + 0.12 * bump, 0.0, 0.0, |c| {
+                c.transformed(r.cx(), r.cy(), 1.0 + if flat { 0.0 } else { 0.07 * k_over } + 0.12 * bump, 0.0, 0.0, |c| {
                     if bump > 0.0 {
-                        c.ring(r.inset(-6.0 * bump), 18.0 + 6.0 * bump, 6.0 * bump, accent.alpha(0.3 * (1.0 - bump)));
+                        c.ring(r.inset(-6.0 * bump), radius + 6.0 * bump, 6.0 * bump, accent.alpha(0.3 * (1.0 - bump)));
                     }
-                    if on {
+                    if flat {
+                        c.fill(r, radius, Rgba::white(if on { 0.12 } else { 0.08 * hot }));
+                        c.fill(r, radius, accent.alpha(0.26 * k_over));
+                    } else if on {
                         c.fill(r, 18.0, accent.accent_fill());
                     } else {
                         c.fill(r, 18.0, Rgba::white(0.08 + 0.06 * hot));
@@ -253,30 +312,35 @@ impl StartPanel {
                     }
                     if i > 0 && dragging.is_some() {
                         if over {
-                            c.ring(r, 18.0, 1.5, accent);
+                            c.ring(r, radius, 1.5, accent);
                         } else {
-                            c.dashed_round(r, 18.0, 1.5, 3.0, 2.5, Rgba::white(0.38));
+                            c.dashed_round(r, radius, dash_w, dash, gap, Rgba::white(0.38));
                         }
                     }
-                    c.text(&label, r, font, if on { ON_ACCENT } else { SOFT.mix(INK, hot.max(k_over)) }, Align::Center);
+                    c.text(&label, r, font, if on && flat { INK } else if on { ON_ACCENT } else { SOFT.mix(INK, hot.max(k_over)) }, Align::Center);
                 });
             }
             if let Edit::NewTab { name, .. } = &self.edit {
                 let placeholder = Self::edit_shown("");
-                Self::draw_input(c, f, add, (18.0, font, false), (name, self.all, placeholder), accent);
+                Self::draw_input(c, f, add, (radius, font, false), input, (name, self.all, placeholder), accent);
             } else {
                 let hot = f.hover(TAB_ADD, 200, EASE);
                 let over = dragging == Some(Some(Drop::NewTab));
                 let k_over = f.tween(TAB_ADD, 2, f32::from(over), 200, SPRING);
-                c.transformed(add.cx(), add.cy(), 1.0 + 0.07 * k_over, 0.0, 0.0, |c| {
-                    c.fill(add, 18.0, Rgba::white(0.08 + 0.06 * hot));
-                    c.ring(add, 18.0, 1.0, Rgba::white(0.07));
-                    c.fill(add, 18.0, accent.alpha(0.3 * k_over));
+                c.transformed(add.cx(), add.cy(), 1.0 + if flat { 0.0 } else { 0.07 * k_over }, 0.0, 0.0, |c| {
+                    if flat {
+                        c.fill(add, radius, Rgba::white(0.08 * hot));
+                        c.fill(add, radius, accent.alpha(0.26 * k_over));
+                    } else {
+                        c.fill(add, 18.0, Rgba::white(0.08 + 0.06 * hot));
+                        c.ring(add, 18.0, 1.0, Rgba::white(0.07));
+                        c.fill(add, 18.0, accent.alpha(0.3 * k_over));
+                    }
                     if dragging.is_some() {
                         if over {
-                            c.ring(add, 18.0, 1.5, accent);
+                            c.ring(add, radius, 1.5, accent);
                         } else {
-                            c.dashed_round(add, 18.0, 1.5, 3.0, 2.5, Rgba::white(0.38));
+                            c.dashed_round(add, radius, dash_w, dash, gap, Rgba::white(0.38));
                         }
                     }
                     match self.add_label() {
@@ -307,7 +371,18 @@ impl StartPanel {
         };
         c.text_fit(&count, Rect::new(x + w + 10.0, row.y + 1.0, 300.0, row.h), Font::new(13.0, 400), MUTED, Align::Start);
         let label = t!("Готово", "Done", ja: "完了", pt: "Concluir", zh: "完成");
-        self.done_w = (c.measure(label, Font::new(13.0, 600)) + 36.0).ceil();
+        self.done_w = (c.measure(label, Font::new(13.0, 600)) + if self.is_compact() { 28.0 } else { 36.0 }).ceil();
+        if self.is_compact() && !self.query.trim().is_empty() {
+            // how many apps the field has left in the grid
+            let n = self.cells.len();
+            let found = if n == 1 {
+                t!(" · найдено: 1", " · 1 match", ja: " · 1 件", pt: " · 1 resultado", zh: " · 1 个匹配项").to_string()
+            } else {
+                tf!(" · найдено: {}", " · {} matches", ja: " · {} 件", pt: " · {} resultados", zh: " · {} 个匹配项", n)
+            };
+            let cw = c.measure(&count, Font::new(13.0, 400));
+            c.text_fit(&found, Rect::new(x + w + 10.0 + cw, row.y + 1.0, 200.0, row.h), Font::new(13.0, 400), DIM, Align::Start);
+        }
         Self::solid_button(c, f, PICK_DONE, self.pick_done_rect(), label, accent);
     }
 
@@ -319,8 +394,14 @@ impl StartPanel {
             self.busy_until = self.busy_until.max(t0 + 900);
         }
         let per = self.lay.per_page();
+        let flat = self.is_compact();
+        if flat {
+            let near = |p: usize| p == self.page || (p as f32 - page).abs() < 1.0;
+            let names: Vec<String> = self.cells.iter().enumerate().filter(|(i, _)| near(i / per)).map(|(_, c)| match c { Cell::App(a) => a.name.clone(), Cell::Folder { name, .. } => name.clone() }).collect();
+            self.wrap_names(c, &names);
+        }
         // the pages slide inside the grid's box; a tile that lifts or swells under the pointer may reach a little beyond it
-        c.clipped(Rect::new(g.x, g.y - 8.0, g.w, g.h + 16.0), |c| {
+        c.clipped(if flat { g } else { Rect::new(g.x, g.y - 8.0, g.w, g.h + 16.0) }, |c| {
             for i in 0..self.cells.len() {
                 let r = self.lay.cell(i, page);
                 if r.x + r.w < g.x || r.x > g.x + g.w {
@@ -328,7 +409,8 @@ impl StartPanel {
                 }
                 // `itA`: each app rises 10 px into place, a row after a row and a column after a column
                 let k = i % per;
-                let rise = rise_since(f.now, t0, 30 + (k / self.lay.cols) as u32 * 30 + (k % self.lay.cols) as u32 * 8, 300, SNAP, 10.0, 0.94);
+                let (row, col) = if flat { (18, 5) } else { (30, 8) };
+                let rise = rise_since(f.now, t0, 30 + (k / self.lay.cols) as u32 * row + (k % self.lay.cols) as u32 * col, 300, SNAP, 10.0, 0.94);
                 rise.draw(c, (r.cx(), r.cy()), |c| self.draw_cell(c, f, i, r, accent));
             }
         });
@@ -346,6 +428,9 @@ impl StartPanel {
             Cell::App(a) => Some(self.tabs.has(t, &key_of(a))),
             Cell::Folder { .. } => None,
         });
+        if self.is_compact() {
+            return self.draw_cell_c(c, f, i, r, accent, &compact::CellNow { by_keys, merge, hot, dragged, ticked });
+        }
         if by_keys {
             c.fill(r, 18.0, Rgba::white(0.09));
             c.ring(r, 18.0, 1.5, accent.alpha(0.55));
@@ -367,10 +452,7 @@ impl StartPanel {
             // `.ck`: a round tick at the picture's top right corner
             let (x, y) = (r.cx() + 36.0 - 2.0 - 12.0, r.y + 9.0 + 2.0 + 12.0);
             let k = f.tween(id, 4, f32::from(on), 250, SPRING);
-            c.circle(x, y, 12.0, Rgba::new(10.0 / 255.0, 12.0 / 255.0, 18.0 / 255.0, 0.55));
-            c.ring(Rect::new(x - 12.0, y - 12.0, 24.0, 24.0), 12.0, 1.5, Rgba::pure_white(0.75 * (1.0 - k)));
-            c.circle(x, y, 12.0, accent.accent_fill().fade(k));
-            c.transformed(x, y, 0.4 + 0.6 * k, 0.0, 0.0, |c| c.icon(CHECK, (x, y), 12.0, 3.2, ON_ACCENT.fade(k), 0.0));
+            Self::draw_tick(c, (x, y), 12.0, k, accent);
         }
         let name = match &self.cells[i] {
             Cell::App(a) => a.name.as_str(),
@@ -414,9 +496,12 @@ impl StartPanel {
 
     /// A tab with nothing in it yet: what to do about it, in the grid's place.
     /// The picker's field matches no app.
-    fn draw_no_match(&self, c: &mut Canvas<'_>) {
+    fn draw_no_match(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
         let g = self.lay.grid();
         let text = tf!("Нет приложений по запросу «{}»", "No apps match “{}”", ja: "「{}」に一致するアプリはありません", pt: "Nenhum app corresponde a “{}”", zh: "没有与“{}”匹配的应用", self.query.trim());
+        if self.is_compact() {
+            return self.draw_no_match_c(c, f, &text);
+        }
         c.text_fit(&text, Rect::new(g.x, g.y + 40.0, g.w, 22.0), Font::new(15.0, 500), MUTED, Align::Center);
     }
 
@@ -427,11 +512,12 @@ impl StartPanel {
         let rise = rise_since(f.now, t0, 0, 300, SNAP, 8.0, 1.0);
         let title = tf!("Во вкладке «{}» пусто", "“{}” is empty", ja: "「{}」は空です", pt: "“{}” está vazia", zh: "“{}”是空的", name);
         let label = t!("Выбрать приложения", "Choose apps", ja: "アプリを選択", pt: "Escolher apps", zh: "选择应用");
-        self.choose_w = (c.measure(label, Font::new(13.0, 600)) + 36.0).ceil();
+        self.choose_w = (c.measure(label, Font::new(13.0, 600)) + if self.is_compact() { 28.0 } else { 36.0 }).ceil();
         let button = self.choose_rect();
         rise.draw(c, (cx, top + 95.0), |c| {
             let tile = Rect::new(cx - 28.0, top, 56.0, 56.0);
-            c.dashed_round(tile, 16.0, 1.5, 3.0, 2.5, Rgba::white(0.32));
+            let (dash_w, dash, gap) = if self.is_compact() { (1.0, 3.0, 2.0) } else { (1.5, 3.0, 2.5) };
+            c.dashed_round(tile, 16.0, dash_w, dash, gap, Rgba::white(0.32));
             c.icon(PLUS, (cx, top + 28.0), 22.0, 2.0, MUTED, 0.0);
             c.text_fit(&title, Rect::new(cx - 300.0, top + 70.0, 600.0, 18.0), Font::new(15.0, 600), INK, Align::Center);
             let lines = [
@@ -583,7 +669,7 @@ impl StartPanel {
     }
 
     /// "Recent": the four files opened last, in a row of cards.
-    fn draw_shelf(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
+    pub(super) fn draw_shelf(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>) {
         let head = self.shelf_head();
         c.text(t!("Недавние", "Recent", ja: "最近", pt: "Recentes", zh: "最近"), head, Font::new(13.0, 600), INK, Align::Start);
         if self.recent.is_empty() {
@@ -603,11 +689,15 @@ impl StartPanel {
         c.fill(r, 8.0, Rgba::white(0.1 * hot));
         c.text(label, Rect::new(r.x + 10.0, r.y, r.w, r.h), font, MUTED, Align::Start);
         c.icon(G_RIGHT, (r.x + r.w - 6.0 - 6.0, r.cy()), 12.0, 2.4, MUTED, 0.0);
-        for n in 0..self.recent.len().min(4) {
+        for n in 0..self.shelf_n() {
             let r = self.shelf_card(n);
             let id = RECENT + n as i32;
             let hot = f.hover(id, 200, EASE);
-            Self::card(c, r, 14.0, 0.62 + 0.16 * hot, 0.08);
+            if self.is_compact() {
+                c.fill(r, 12.0, Rgba::white(0.05 + 0.04 * hot));
+            } else {
+                Self::card(c, r, 14.0, 0.62 + 0.16 * hot, 0.08);
+            }
             self.draw_file(c, n, Rect::new(r.x + 12.0, r.cy() - 18.0, 36.0, 36.0));
             let it = &self.recent[n];
             let tx = r.x + 12.0 + 36.0 + 12.0;
@@ -618,38 +708,54 @@ impl StartPanel {
     }
 
     /// The foot: the account, what the keys do, the settings and the power button.
-    fn draw_foot(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
+    pub(super) fn draw_foot(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
         let foot = self.lay.foot();
         let cy = foot.cy();
+        let flat = self.is_compact();
         let (name, sub) = (&self.user.0, &self.user.1);
         let (nf, sf) = (Font::new(13.0, 500), Font::new(12.0, 400));
-        let tw = c.measure(name, nf).max(c.measure(sub, sf)).ceil().min(220.0);
-        self.user_w = 8.0 + 32.0 + 10.0 + tw + 12.0;
+        let tw = if flat { c.measure(name, nf) } else { c.measure(name, nf).max(c.measure(sub, sf)) }.ceil().min(220.0);
+        let face = if flat { 28.0 } else { 32.0 };
+        self.user_w = 8.0 + face + 10.0 + tw + 12.0;
         let [user, settings, power] = self.foot_rects();
         c.fill(user, 12.0, Rgba::white(0.1 * f.hover(USER, 200, EASE)));
-        let (bx, by) = (user.x + 8.0 + 16.0, cy);
-        let face = Rect::new(bx - 16.0, by - 16.0, 32.0, 32.0);
+        let tx = user.x + 8.0 + face + 10.0;
+        let half = face / 2.0;
+        let (bx, by) = (user.x + 8.0 + half, cy);
+        let face = Rect::new(bx - half, by - half, face, face);
         let picture = if self.fixed { HICON::default() } else { apps::avatar() };
         if picture.is_invalid() {
             // the initial on a solid accent fill (`aF`, `onA`)
-            c.circle(bx, by, 16.0, accent.accent_fill());
+            c.circle(bx, by, half, accent.accent_fill());
             let initial: String = name.chars().next().into_iter().flat_map(char::to_uppercase).collect();
-            c.text(&initial, face, Font::new(13.0, 600), ON_ACCENT, Align::Center);
+            c.text(&initial, face, Font::new(if flat { 12.0 } else { 13.0 }, 600), ON_ACCENT, Align::Center);
         } else {
             c.hicon(picture, face, 1.0);
-            c.ring(face, 16.0, 1.0, accent.alpha(0.4));
+            c.ring(face, half, 1.0, accent.alpha(0.4));
         }
-        let tx = user.x + 8.0 + 32.0 + 10.0;
-        c.text_fit(name, Rect::new(tx, cy - 16.0, tw + 2.0, 16.0), nf, INK, Align::Start);
-        // the foot's own line (a file was pinned) takes the second line for a moment
-        match (!self.fixed).then(apps::current_note).flatten() {
-            Some(note) => c.text_fit(&note, Rect::new(tx, cy + 1.0, 300.0, 15.0), sf, accent.accent_text(), Align::Start),
-            None => c.text_fit(sub, Rect::new(tx, cy + 1.0, tw + 2.0, 15.0), sf, MUTED, Align::Start),
+        // the foot's own line (a file was pinned) takes the second line for a moment; the compact foot has one line
+        let note = (!self.fixed).then(apps::current_note).flatten();
+        if flat {
+            match note {
+                Some(note) => c.text_fit(&note, Rect::new(tx, cy - 9.0, (settings.x - 12.0 - tx).max(0.0), 18.0), nf, accent.accent_text(), Align::Start),
+                None => c.text_fit(name, Rect::new(tx, cy - 9.0, tw + 2.0, 18.0), nf, INK, Align::Start),
+            }
+        } else {
+            c.text_fit(name, Rect::new(tx, cy - 16.0, tw + 2.0, 16.0), nf, INK, Align::Start);
+            match note {
+                Some(note) => c.text_fit(&note, Rect::new(tx, cy + 1.0, 300.0, 15.0), sf, accent.accent_text(), Align::Start),
+                None => c.text_fit(sub, Rect::new(tx, cy + 1.0, tw + 2.0, 15.0), sf, MUTED, Align::Start),
+            }
         }
 
+        let powered = self.menu.as_ref().is_some_and(|m| matches!(m.of, MenuOf::Power)); // the compact card's power menu is open
         for (id, r, glyph) in [(SETTINGS, settings, icons::GEAR), (POWER, power, icons::POWER)] {
-            c.fill(r, 12.0, Rgba::white(0.1 * f.hover(id, 200, EASE)));
-            c.icon(glyph, (r.cx(), r.cy()), 18.0, 1.8, SOFT, 0.0);
+            let on = id == POWER && powered;
+            c.fill(r, 12.0, Rgba::white(if on { 0.12 } else { 0.1 * f.hover(id, 200, EASE) }));
+            c.icon(glyph, (r.cx(), r.cy()), 18.0, 1.8, if on { INK } else { SOFT }, 0.0);
+        }
+        if flat {
+            return; // no room for the keys
         }
 
         // the keys, in the middle: only where the foot is wide enough for them
@@ -695,6 +801,23 @@ impl StartPanel {
         }
     }
 
+    /// The tabs (or the picker's head), the apps on their pages and the dots; what an empty tab and a picker without a match say.
+    pub(super) fn draw_apps(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
+        match self.picking {
+            Some(t) => self.draw_pick_head(c, f, accent, t),
+            None => self.draw_tabs(c, f, accent),
+        }
+        self.draw_grid(c, f, accent);
+        self.draw_edges(c, f, accent);
+        if self.empty_tab() {
+            self.draw_empty(c, f, accent);
+        }
+        if self.picking.is_some() && self.cells.is_empty() {
+            self.draw_no_match(c, f);
+        }
+        self.draw_dots(c, f, accent);
+    }
+
     pub(super) fn draw_body(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
         if self.lay.desks {
             // a row wider than the screen is cut at the row's ends (and scrolls with the wheel)
@@ -712,18 +835,7 @@ impl StartPanel {
             }
             if view < 1.0 {
                 c.faded(1.0 - view, |c| {
-                    match self.picking {
-                        Some(t) => self.draw_pick_head(c, f, accent, t),
-                        None => self.draw_tabs(c, f, accent),
-                    }
-                    self.draw_grid(c, f, accent);
-                    if self.empty_tab() {
-                        self.draw_empty(c, f, accent);
-                    }
-                    if self.picking.is_some() && self.cells.is_empty() {
-                        self.draw_no_match(c);
-                    }
-                    self.draw_dots(c, f, accent);
+                    self.draw_apps(c, f, accent);
                     if self.lay.shelf && self.welcome() {
                         self.draw_welcome(c, f, accent);
                     } else if self.shelf_shown() {
