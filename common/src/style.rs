@@ -254,8 +254,12 @@ pub static ISLAND_PC: Flag = Flag::new("island-pc.txt", false);
 pub static BAR_OVER: Flag = Flag::new("bar-over.txt", false);
 /// "Lock the taskbar" of the bar's menu (#1102): the buttons and the tray icons cannot be dragged to another place.
 pub static BAR_LOCK: Flag = Flag::new("bar-lock.txt", false);
+/// The Start menu is a card over the bar instead of the whole screen (#6).
+pub static START_COMPACT: Flag = Flag::new("start-compact.txt", false);
+/// "All apps" keeps the apps in the folders Windows' own Start menu has them in.
+pub static START_FOLDERS: Flag = Flag::new("start-folders.txt", false);
 /// Every switch above, for a reset and for the renderer's scratch folder.
-pub static FLAGS: [&Flag; 46] = [&BAR_LOCK, &SHOW_TRAY, &BAR_OVER, &ISLAND_FULL, &ISLAND_PC, &TRAY_DOT, &SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
+pub static FLAGS: [&Flag; 48] = [&START_COMPACT, &START_FOLDERS, &BAR_LOCK, &SHOW_TRAY, &BAR_OVER, &ISLAND_FULL, &ISLAND_PC, &TRAY_DOT, &SECOND_START, &SECOND_PINS, &SECOND_CLOCK, &SECOND_TRAY, &DESKTOP_PRIMARY, &WIN_I_WINDOWS, &SHOW_HIBERNATE, &MIDDLE_NEW,&GLASS, &GLASS_RIM, &GLASS_BATTERY, &DOCK_LIFT, &DOCK_LABEL, &SHRINK_ICONS, &SHOW_RECYCLE, &CLOCK_SECONDS, &GPU_WIDGET,&ISLAND, &ISLAND_NOTCH, &ISLAND_THIN, &PRTSC_REGION, &ALTTAB_HOVER, &PREVIEW_ON_CLICK, &NEVER_COMBINE, &CPU_WIDGET, &RAM_WIDGET, &LOAD_GRAPH, &TRAY_OTHER_MONITORS, &SHOW_GEAR, &SHOW_SEARCH, &SHOW_TASKVIEW, &SHOW_INPUT_LANGUAGE, &SHOW_RESTART, &SHOW_SHUTDOWN, &SHOW_KILL, &DISCORD_COUNT, &ATTENTION_DOT, &NET_WIDGET, &ISLAND_KEEP, &FIT_CONTENT];
 
 /// The running-app mark under an app button (%ProgramData%\WinRust\mark.txt: `pill` / `dot` / `none`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -1796,6 +1800,14 @@ mod tests {
         // and both are in `FLAGS` for the reset
         assert!(!SHOW_RECYCLE.default && !CLOCK_SECONDS.default);
         for f in [&SHOW_RECYCLE, &CLOCK_SECONDS] {
+            assert!(FLAGS.iter().any(|x| std::ptr::eq(*x, f)));
+        }
+    }
+
+    #[test]
+    fn the_start_menu_is_full_and_without_windows_folders_until_asked() {
+        assert!(!START_COMPACT.default && !START_FOLDERS.default);
+        for f in [&START_COMPACT, &START_FOLDERS] {
             assert!(FLAGS.iter().any(|x| std::ptr::eq(*x, f)));
         }
     }
