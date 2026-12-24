@@ -10,6 +10,7 @@ macro_rules! art {
 }
 
 art!(
+    APP = "../../assets/icons/app.ico",
     APPS = "../../assets/icons/apps.ico",
     BACKUP = "../../assets/icons/backup.ico",
     BIN = "../../assets/icons/bin.ico",
@@ -37,7 +38,10 @@ art!(
     MUSIC = "../../assets/icons/music.ico",
     NARRATOR = "../../assets/icons/narrator.ico",
     NETWORK = "../../assets/icons/network.ico",
+    N_ISL = "../../assets/icons/n_isl.ico",
     N_KEYS = "../../assets/icons/n_keys.ico",
+    N_START = "../../assets/icons/n_start.ico",
+    N_WIN = "../../assets/icons/n_win.ico",
     NOTEPAD = "../../assets/icons/notepad.ico",
     OSK = "../../assets/icons/osk.ico",
     PAINT = "../../assets/icons/paint.ico",
@@ -64,6 +68,7 @@ art!(
     TERM = "../../assets/icons/term.ico",
     TIPS = "../../assets/icons/tips.ico",
     TM = "../../assets/icons/tm.ico",
+    TOPBAR = "../../assets/icons/topbar.ico",
     VIDEO = "../../assets/icons/video.ico",
     WEATHER = "../../assets/icons/weather.ico",
 );

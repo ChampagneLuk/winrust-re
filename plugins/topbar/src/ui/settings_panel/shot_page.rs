@@ -19,13 +19,6 @@ pub(super) const TOKEN: i32 = 1610; // + the place in `TOKENS`
 pub(super) const FMT: i32 = 1620; // + the place in `Format::ALL`
 pub(super) const QUALITY: i32 = 1630; // + the place in `shotcfg::QUALITIES`
 
-/// Where the scrolled part starts (under Back and the head) and how much of it shows at most (`.advscroll`).
-pub(super) const TOP: f32 = 96.0;
-pub(super) const VIEW: f32 = 620.0;
-/// Back and the head stay where they are.
-pub(super) const FIXED: usize = 2;
-
-const CAMERA: &str = "M8.5 6l1.5-2h4l1.5 2H19a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 5 6zM12 9.5a3.25 3.25 0 1 0 0 6.5 3.25 3.25 0 0 0 0-6.5z";
 const FOLDER: &str = "M3.5 6.5h6l2 2h9v10h-17z";
 const OPEN_OUT: &str = "M14 4h6v6M20 4l-8.5 8.5M18 14v5H5V6h5";
 const WARN_SHIELD: &str = "M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6zM12 8.5v4M12 15.5h.01";
@@ -70,9 +63,6 @@ pub struct Shot {
     /// The name field has the keyboard; `name` is what is in it (the file trims what it keeps).
     pub(super) focus: bool,
     name: String,
-    pub(super) scroll: f32,
-    /// How far the page can scroll.
-    pub(super) over: f32,
     /// What the renderer and the tests say instead of asking the machine.
     capture: Option<bool>,
     webp: Option<bool>,
@@ -81,11 +71,16 @@ pub struct Shot {
 }
 
 impl Shot {
+    /// The key button waits for a combination: the keyboard is its own.
+    pub(super) fn waits(&self) -> bool {
+        !matches!(self.rec, Rec::Idle)
+    }
+
     pub(super) fn new() -> Self {
         // (a test never reads the user's file)
         let mem = cfg!(test).then(String::new);
         let cfg = if mem.is_some() { Cfg::default() } else { crate::shot::cfg() };
-        Self { name: cfg.name.clone(), cfg, mem, rec: Rec::Idle, warn: None, focus: false, scroll: 0.0, over: 0.0, capture: None, webp: None, sending: None, read_at: 0 }
+        Self { name: cfg.name.clone(), cfg, mem, rec: Rec::Idle, warn: None, focus: false, capture: None, webp: None, sending: None, read_at: 0 }
     }
 
     /// The page over `text` (what `shot.txt` would hold) on a machine that has these: nothing is read or written.
@@ -313,8 +308,6 @@ pub(super) fn short_path(p: &str) -> String {
 /// What the page is drawn from.
 #[derive(Clone)]
 pub(super) enum S {
-    /// Back, with the name of the page it leads to.
-    Back(String),
     Sw { label: Vec<String>, sub: Vec<String>, on: bool, dim: bool, bad: bool, spin: bool },
     /// The capture key: its row and the button (`rec`: 0 the keys, 1 waiting, 2 not allowed).
     Key { label: String, sub: String, caps: Vec<String>, wait: String, rec: u8, dim: bool, btn: Rect },
@@ -333,10 +326,10 @@ const LINE: f32 = 17.55;
 const SUB: f32 = 16.2;
 
 pub(super) fn group(b: &mut B, y: f32, first: bool, title: &str) -> (usize, f32) {
-    let top = if first { 4.0 } else { 16.0 };
-    b.text(Rect::new(PAD + 12.0, y + top, CW - 24.0, 15.0), title, LABEL, Tone::Dim);
+    let top = if first { 0.0 } else { 18.0 };
+    b.text(Rect::new(X0 + 10.0, y + top, CW - 20.0, 15.0), title, LABEL, Tone::Dim);
     let y = y + top + 15.0 + 7.0;
-    b.put(0, Rect::new(PAD, y, CW, 0.0), K::Grp);
+    b.put(0, Rect::new(X0, y, CW, 0.0), K::Grp);
     (b.items.len() - 1, y + 4.0)
 }
 
@@ -357,7 +350,7 @@ struct Sw<'a> {
 
 /// A switch row at `y`; returns its height.
 fn switch_row(b: &mut B, m: Measure<'_>, y: f32, s: Sw<'_>) -> f32 {
-    let (x, w) = (PAD + 4.0, CW - 8.0);
+    let (x, w) = (X0 + 4.0, CW - 8.0);
     let tw = w - 20.0 - 12.0 - 36.0;
     let label = wrap(m, s.label, BODY, tw);
     let sub = if s.sub.is_empty() { vec![] } else { wrap(m, s.sub, SMALL, tw - if s.spin { 16.0 } else { 0.0 }) };
@@ -366,18 +359,15 @@ fn switch_row(b: &mut B, m: Measure<'_>, y: f32, s: Sw<'_>) -> f32 {
     h
 }
 
-/// Lays the page out from its natural top; the panel scrolls what is under the head. Returns the height of all of it.
-pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
+/// Lays the page out from `top` down; returns the y under it.
+pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f32 {
     let st = &p.shot;
     let c = &st.cfg;
-    let (x, w) = (PAD + 4.0, CW - 8.0);
-    let back = t!("Горячие клавиши", "Keyboard shortcuts", ja: "ショートカット キー", pt: "Atalhos de teclado", zh: "键盘快捷键");
-    b.put(BACK, Rect::new(PAD, PAD, 6.0 + 16.0 + 8.0 + m(back, BODY).ceil() + 10.0, 36.0), K::Shot(S::Back(back.to_string())));
-    b.put(0, Rect::new(PAD, 44.0, CW, 52.0), K::PageHead { icon: CAMERA, title: title(), sub: t!("Клавиша, папка, формат и загрузка", "Hotkey, folder, format and upload", ja: "キー、フォルダー、形式、アップロード", pt: "Tecla, pasta, formato e upload", zh: "快捷键、文件夹、格式和上传") });
+    let (x, w) = (X0 + 4.0, CW - 8.0);
 
     // ---- the key
     let capture = st.capture();
-    let (card, mut y) = group(b, TOP, true, t!("Клавиша", "Hotkey", ja: "キー", pt: "Tecla", zh: "快捷键"));
+    let (card, mut y) = group(b, top, true, t!("Клавиша", "Hotkey", ja: "キー", pt: "Tecla", zh: "快捷键"));
     y += 2.0 + switch_row(b, m, y, Sw {
         id: CAPTURE_KEYS,
         label: t!("Перехватывать клавиши снимка и Win+Shift+S", "Take the screenshot keys and Win+Shift+S", ja: "スクリーンショット キーと Win+Shift+S を使う", pt: "Assumir as teclas de captura e Win+Shift+S", zh: "接管截图键和 Win+Shift+S"),
@@ -400,8 +390,8 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
     };
     let inside = if rec == 0 { caps.iter().map(|k| m(k, KBD) + 12.0).sum::<f32>() + 3.0 * (caps.len() as f32 - 1.0) } else { 7.0 + 7.0 + m(wait, SMALL) };
     let bw = (inside + 16.0).ceil().max(124.0);
-    let btn = Rect::new(x + w - 10.0 - bw, y + 5.0, bw, 34.0);
-    b.put(0, Rect::new(x, y, w, 44.0), K::Shot(S::Key {
+    let btn = Rect::new(x + w - 10.0 - bw, y + 8.0, bw, 34.0);
+    b.put(0, Rect::new(x, y, w, 50.0), K::Shot(S::Key {
         label: t!("Клавиша снимка", "Screenshot key", ja: "スクリーンショット キー", pt: "Tecla de captura", zh: "截图键").to_string(),
         sub: t!("С Alt — только активное окно", "With Alt, only the active window", ja: "Alt を押すとアクティブ ウィンドウのみ", pt: "Com Alt, só a janela ativa", zh: "按住 Alt 仅截取活动窗口").to_string(),
         caps,
@@ -413,7 +403,7 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
     if capture {
         b.put(KEY, btn, K::Hit);
     }
-    y += 44.0 + 2.0;
+    y += 50.0 + 2.0;
     let mut note = |b: &mut B, y: f32, s: &str, bad: bool| {
         let lines = wrap(&mut *m, s, SMALL, w - 20.0);
         let h = 16.8 * lines.len() as f32 + 8.0;
@@ -448,10 +438,10 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
     let dim = !c.file;
     let change = t!("Изменить…", "Change…", ja: "変更…", pt: "Alterar…", zh: "更改…");
     let cw = (m(change, LABEL) + 20.0).ceil();
-    let cbtn = Rect::new(x + w - 10.0 - cw, y + 8.0, cw, 28.0);
-    let open = Rect::new(cbtn.x - 12.0 - 28.0, y + 8.0, 28.0, 28.0);
+    let cbtn = Rect::new(x + w - 10.0 - cw, y + 11.0, cw, 28.0);
+    let open = Rect::new(cbtn.x - 12.0 - 28.0, y + 11.0, 28.0, 28.0);
     let set = !c.folder.trim().is_empty();
-    b.put(0, Rect::new(x, y, w, 44.0), K::Shot(S::Folder {
+    b.put(0, Rect::new(x, y, w, 50.0), K::Shot(S::Folder {
         label: t!("Папка", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹").to_string(),
         path: if set { short_path(c.folder.trim()) } else { t!("Изображения \u{203a} Снимки экрана", "Pictures \u{203a} Screenshots", ja: "ピクチャ \u{203a} スクリーンショット", pt: "Imagens \u{203a} Capturas", zh: "图片 \u{203a} 屏幕截图").to_string() },
         set,
@@ -464,7 +454,7 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
         b.put(OPEN, open, K::Hit);
         b.put(CHANGE, cbtn, K::Hit);
     }
-    y += 44.0 + 2.0;
+    y += 50.0 + 2.0;
     // the name (`.ssname`): padding 6 10 10, 8 between its four lines
     let (nx, nw) = (x + 10.0, w - 20.0);
     y += 6.0;
@@ -491,14 +481,14 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
     // ---- the format
     let (card, mut y) = group(b, y, false, t!("Формат", "Format", ja: "形式", pt: "Formato", zh: "格式"));
     let webp = st.webp();
-    b.text(Rect::new(x + 10.0, y + 9.0, w - 20.0, 16.0), t!("Формат файла", "File format", ja: "ファイル形式", pt: "Formato do arquivo", zh: "文件格式"), BODY, Tone::Ink);
-    let seg = Rect::new(x + 7.0, y + 32.0, w - 14.0, 34.0);
+    b.text(Rect::new(x + 10.0, y + 14.0, w - 20.0, 16.0), t!("Формат файла", "File format", ja: "ファイル形式", pt: "Formato do arquivo", zh: "文件格式"), BODY, Tone::Ink);
+    let seg = Rect::new(x + w - 7.0 - 300.0, y + 5.0, 300.0, 34.0);
     let cur = Format::ALL.iter().position(|&f| f == st.format()).unwrap_or(0);
     b.put(0, seg, K::Shot(S::Seg { labels: Format::ALL.iter().map(|f| f.ext().to_uppercase()).collect(), cur, base: FMT, off: (!webp).then_some(2) }));
     for k in 0..if webp { 3 } else { 2 } {
         b.put(FMT + k, Rect::new(seg.x + 3.0 + k as f32 * (seg.w - 6.0) / 3.0, seg.y + 3.0, (seg.w - 6.0) / 3.0, 28.0), K::Hit);
     }
-    y += 73.0;
+    y += 44.0;
     if !webp {
         b.text(Rect::new(x + 10.0, y, w - 20.0, SUB), t!("WebP недоступен: в системе нет кодека", "WebP is not available: no codec on this PC", ja: "WebP は利用できません", pt: "WebP indisponível: sem codec", zh: "WebP 不可用：没有编解码器"), SMALL, Tone::Dim);
         y += SUB + 7.0;
@@ -555,7 +545,7 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
     let val = if host.is_empty() { t!("не задан", "not set", ja: "未設定", pt: "não definido", zh: "未设置").to_string() } else { format!("{method} \u{b7} {host}") };
     b.put(EDIT, Rect::new(x, y, w, 44.0), K::Row(Row { sub: "shot.txt", ..Row::new(FILE, t!("Сервер и поля", "Server and fields", ja: "サーバーとフィールド", pt: "Servidor e campos", zh: "服务器和字段")).val(Val::Text(val)) }));
     y += 44.0 + 2.0;
-    close(b, card, y) + 2.0 + PAD
+    close(b, card, y)
 }
 
 fn key_cap(c: &mut Canvas<'_>, key: Rect, k: &str) {
@@ -569,12 +559,6 @@ pub(super) fn draw(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, s: &S, d: &
     let r = it.r;
     let op = |dim: bool| if dim { 0.45 } else { 1.0 };
     match s {
-        S::Back(label) => {
-            let hot = f.hover(it.id, 140, SPRING);
-            c.fill(r, 10.0, Rgba::white(0.09 * hot));
-            c.icon(BACK_ARROW, (r.x + 14.0, r.cy()), 16.0, 2.2, SOFT, 0.0);
-            c.text(label, Rect::new(r.x + 30.0, r.y, r.w, r.h), BODY, SOFT, Align::Start);
-        }
         S::Sw { label, sub, on, dim, bad, spin } => {
             let hot = if *dim { 0.0 } else { f.hover(it.id, 140, SPRING) };
             let key = if it.id == 0 { r.y as i32 + 5000 } else { it.id }; // a greyed switch has no id of its own to glide under
