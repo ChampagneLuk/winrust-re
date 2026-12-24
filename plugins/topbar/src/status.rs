@@ -189,10 +189,15 @@ pub(crate) unsafe fn read_wifi() {
             let l = &*list;
             for i in 0..l.dwNumberOfItems as usize {
                 let ifc = &*l.InterfaceInfo.as_ptr().add(i);
+                if ifc.isState != wlan_interface_state_connected {
+                    continue;
+                }
                 let (mut size, mut data) = (0u32, null_mut());
-                if ifc.isState == wlan_interface_state_connected && WlanQueryInterface(h, &ifc.InterfaceGuid, wlan_intf_opcode_current_connection, null(), &mut size, &mut data, null_mut()) == 0 {
+                if WlanQueryInterface(h, &ifc.InterfaceGuid, wlan_intf_opcode_current_connection, null(), &mut size, &mut data, null_mut()) == 0 && !data.is_null() {
                     q = (*(data as *const WLAN_CONNECTION_ATTRIBUTES)).wlanAssociationAttributes.wlanSignalQuality as i32;
                     WlanFreeMemory(data);
+                } else if q < 0 {
+                    q = 100; // connected, but Windows keeps the details to itself (location access is off): not "no Wi-Fi", the signal is unknown
                 }
             }
             WlanFreeMemory(list as *const _);
@@ -220,21 +225,27 @@ pub(crate) unsafe fn read_wifi() {
     WIRED.set(wired_in_use());
 }
 
-/// The interface that carries the default route is not Wi-Fi: a plugged-in cable outranks a Wi-Fi adapter that is still connected,
-/// as in Windows' own tray icon (#628). No route at all: the Wi-Fi reading stands.
+/// A real adapter that is not Wi-Fi carries the default route: a plugged-in cable outranks a Wi-Fi adapter that is still connected,
+/// as in Windows' own tray icon (#628). No route at all, or one through a VPN's or a proxy's virtual adapter: the Wi-Fi reading
+/// stands (our #5, after upstream #1947).
 fn wired_in_use() -> bool {
-    use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestInterface, GetIfEntry, MIB_IFROW};
-    const IF_TYPE_IEEE80211: u32 = 71;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestInterface, GetIfEntry2, MIB_IF_ROW2};
     let mut idx = 0u32;
     // SAFETY: plain out-parameters.
     unsafe {
         if GetBestInterface(0, &mut idx) != 0 {
             return false;
         }
-        let mut row: MIB_IFROW = zeroed();
-        row.dwIndex = idx;
-        GetIfEntry(&mut row) == 0 && row.dwType != IF_TYPE_IEEE80211
+        let mut row: MIB_IF_ROW2 = zeroed();
+        row.InterfaceIndex = idx;
+        GetIfEntry2(&mut row) == 0 && is_cable(row.Type, row.InterfaceAndOperStatusFlags._bitfield & 1 != 0)
     }
+}
+
+/// An interface of this type is a cable: a piece of hardware (`HardwareInterface`) that is not Wi-Fi.
+fn is_cable(kind: u32, hardware: bool) -> bool {
+    const IF_TYPE_IEEE80211: u32 = 71;
+    hardware && kind != IF_TYPE_IEEE80211
 }
 
 /// What the network icon shows.
@@ -261,6 +272,13 @@ pub(crate) fn net() -> Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vpns_adapter_is_no_cable() {
+        assert!(is_cable(6, true), "an Ethernet card");
+        assert!(!is_cable(71, true), "Wi-Fi");
+        assert!(!is_cable(6, false) && !is_cable(53, false), "a VPN's or a proxy's virtual adapter");
+    }
 
     #[test]
     fn network_icon_state() {
