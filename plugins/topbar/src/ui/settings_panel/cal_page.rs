@@ -337,12 +337,12 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f3
         let mine: Vec<cals::Item> = on_today.iter().filter(|e| e.cal == *id).cloned().collect();
         let ctl_w = if *broken { m(fix, LABEL).ceil() + 20.0 } else { 36.0 };
         let color = COLORS.get(usize::from(*color)).copied().unwrap_or(COLORS[0]);
-        b.put(base, Rect::new(x, y, w, 48.0), K::Cal(C::Row { name: name.clone(), sub: row_sub(*src, *on, *err, *events, &mine, now, now_min), color, on: *on, bad: err.is_some(), fix: broken.then(|| fix.to_string()), ctl_w }));
-        let bin = Rect::new(x + w - 6.0 - 30.0, y + 9.0, 30.0, 30.0);
-        b.put(base + 1, Rect::new(x + 6.0, y + 6.0, 20.0, 36.0), K::Hit);
-        b.put(base + 2, Rect::new(bin.x - 10.0 - ctl_w, y + if *broken { 10.0 } else { 14.0 }, ctl_w, if *broken { 28.0 } else { 20.0 }), K::Hit);
+        b.put(base, Rect::new(x, y, w, 60.0), K::Cal(C::Row { name: name.clone(), sub: row_sub(*src, *on, *err, *events, &mine, now, now_min), color, on: *on, bad: err.is_some(), fix: broken.then(|| fix.to_string()), ctl_w }));
+        let bin = Rect::new(x + w - 6.0 - 30.0, y + 15.0, 30.0, 30.0);
+        b.put(base + 1, Rect::new(x + 6.0, y + 12.0, 20.0, 36.0), K::Hit);
+        b.put(base + 2, Rect::new(bin.x - 10.0 - ctl_w, y + if *broken { 16.0 } else { 20.0 }, ctl_w, if *broken { 28.0 } else { 20.0 }), K::Hit);
         b.put(base + 3, bin, K::Hit);
-        y += 48.0 + 2.0;
+        y += 60.0 + 2.0;
     }
     let st = &p.cal;
     if list.is_empty() && st.form.is_none() {
@@ -355,11 +355,11 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f3
         b.text(Rect::new(ex + 2.0, y, ew - 4.0, 19.0), head, Font::new(15.0, 600), Tone::Ink);
         y += 19.0 + 4.0;
         let words = t!(
-            "Подключите календарь по секретной ссылке iCal. WinRust только читает его и ничего не меняет.",
-            "Connect a calendar with its secret iCal link. WinRust only reads it and never changes anything.",
-            ja: "非公開の iCal リンクで接続します。WinRust は読み取るだけです。",
-            pt: "Conecte com o link iCal secreto. O WinRust só lê.",
-            zh: "使用私密 iCal 链接连接。WinRust 只读取，不做更改。"
+            "Подключите календарь по секретной ссылке iCal. WinRust:RE только читает его и ничего не меняет.",
+            "Connect a calendar with its secret iCal link. WinRust:RE only reads it and never changes anything.",
+            ja: "非公開の iCal リンクで接続します。WinRust:RE は読み取るだけです。",
+            pt: "Conecte com o link iCal secreto. O WinRust:RE só lê.",
+            zh: "使用私密 iCal 链接连接。WinRust:RE 只读取，不做更改。"
         );
         let small = Font::new(12.5, 400);
         for l in wrap(m, words, small, ew - 4.0) {
@@ -461,8 +461,8 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f3
         y = close(b, card, gy + 44.0 + 2.0);
     }
     let privacy = t!(
-        "Адреса шифруются для вашей учётной записи Windows. Календари только читаются: WinRust ничего в них не меняет.",
-        "Addresses are encrypted for your Windows account. Calendars are read-only: WinRust never changes them.",
+        "Адреса шифруются для вашей учётной записи Windows. Календари только читаются: WinRust:RE ничего в них не меняет.",
+        "Addresses are encrypted for your Windows account. Calendars are read-only: WinRust:RE never changes them.",
         ja: "アドレスは Windows アカウント用に暗号化されます。カレンダーは読み取り専用です。",
         pt: "Os endereços são criptografados para sua conta do Windows. Somente leitura.",
         zh: "地址会针对你的 Windows 帐户加密。日历为只读。"
@@ -483,7 +483,7 @@ pub(super) fn draw(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, s: &C, d: &
             c.fill(r, 11.0, Rgba::white(0.05 * hot));
             // the colour: a bar, hollow while the calendar is hidden or broken; a click gives it the next colour
             let (live, col) = (*on && !*bad, Rgba::hex(*color));
-            let swatch = Rect::new(r.x + 6.0, r.y + 6.0, 20.0, 36.0);
+            let swatch = Rect::new(r.x + 6.0, r.cy() - 18.0, 20.0, 36.0);
             c.fill(swatch, 6.0, Rgba::white(0.08 * f.hover(it.id + 1, 140, EASE)));
             let bar = Rect::new(swatch.cx() - 2.0, swatch.cy() - 14.0, 4.0, 28.0);
             if live {
@@ -491,15 +491,15 @@ pub(super) fn draw(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, s: &C, d: &
             } else {
                 c.ring(bar, 2.0, 1.5, col);
             }
-            let bin = Rect::new(r.x + r.w - 6.0 - 30.0, r.y + 9.0, 30.0, 30.0);
+            let bin = Rect::new(r.x + r.w - 6.0 - 30.0, r.cy() - 15.0, 30.0, 30.0);
             let ctl_x = bin.x - 10.0 - ctl_w;
             let (tx, tw) = (r.x + 36.0, ctl_x - 10.0 - (r.x + 36.0));
-            c.text_fit(name, Rect::new(tx, r.y + 7.0, tw, 17.5), BODY, if live { INK } else { SOFT }, Align::Start);
+            c.text_fit(name, Rect::new(tx, r.cy() - 17.0, tw, 17.5), BODY, if live { INK } else { SOFT }, Align::Start);
             let dx = if *bad { 18.0 } else { 0.0 };
             if *bad {
-                c.icon(WARN, (tx + 6.0, r.y + 34.0), 12.0, 2.2, BAD, 0.0);
+                c.icon(WARN, (tx + 6.0, r.cy() + 10.0), 12.0, 2.2, BAD, 0.0);
             }
-            c.text_fit(sub, Rect::new(tx + dx, r.y + 26.5, tw - dx, 15.0), TINY, if *bad { BAD } else { DIM }, Align::Start);
+            c.text_fit(sub, Rect::new(tx + dx, r.cy() + 2.5, tw - dx, 15.0), TINY, if *bad { BAD } else { DIM }, Align::Start);
             match fix {
                 Some(label) => {
                     let btn = Rect::new(ctl_x, r.cy() - 14.0, *ctl_w, 28.0);
@@ -681,8 +681,11 @@ mod tests {
         assert_eq!(ids, (ROW..ROW + 16).collect::<Vec<_>>());
         assert_eq!(p.cal.tip(ROW + 2).as_deref(), Some("Скрыть в часах: Work"));
         assert_eq!((p.cal.tip(ROW + 13).as_deref(), p.cal.tip(ROW + 14), p.cal.tip(ROW + 15).as_deref()), (Some("Сменить цвет \u{b7} Gym classes"), None, Some("Отключить: Gym classes")));
-        // the page is longer than the panel may be and scrolls under its head, like the Screenshots page
-        assert!(p.size.1 <= shot_page::TOP + shot_page::VIEW + X0);
+        // more calendars than there is room for scroll under the head
+        let mut p = p;
+        p.fit((1280.0, 520.0));
+        p.size(&mut super::super::tests::gfx());
+        assert!(p.over > 0.0);
         cals::demo("none");
     }
 
