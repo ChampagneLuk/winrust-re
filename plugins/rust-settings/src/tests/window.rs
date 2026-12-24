@@ -5,20 +5,20 @@ use super::*;
 #[test]
 fn the_sidebar_pages_history_and_back() {
     let (mut s, _d) = win("display");
-    click(&mut s, ID_NAV + 3);
-    click(&mut s, ID_NAV + 5);
-    assert_eq!(s.page, 5);
+    click(&mut s, ID_NAV + 1);
+    click(&mut s, ID_NAV + 4);
+    assert_eq!(s.page, APPS_PAGE);
     click(&mut s, app::ID_BACK);
-    assert_eq!(s.page, 3);
+    assert_eq!(s.page, NET_PAGE);
     click(&mut s, app::ID_BACK);
     assert_eq!(s.page, 0);
     click(&mut s, app::ID_BACK);
     assert_eq!(s.page, 0, "nothing to go back to");
-    // Ctrl+Down walks the pages, the profile opens About
+    // Ctrl+Down walks the pages, the card at the foot opens the updates
     assert!(s.key(0x28, Mods { ctrl: true, shift: false }, &mut Cx::default()));
     assert_eq!(s.page, 1);
-    click(&mut s, app::ID_PROFILE);
-    assert_eq!(s.page, ABOUT_PAGE);
+    click(&mut s, ID_NAV + sections::PC as Id);
+    assert_eq!(s.page, WU_PAGE);
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn the_source_files_of_the_window_never_call_the_system_but_through_os() {
     // (night_helper and night_cli are the entries of the processes `--nightlight` and `--nightset` start, not the window's)
     const PURE: [&str; 12] = ["display::resolutions", "display::with_res", "display::rates_at", "display::snap", "wifi::reason_text", "ext::valid_proxy", "ext::valid_pac", "ext::night_helper", "ext::night_cli", "sysx::set_clock_cli", "power::size", "net::speed_text"];
     let modules = ["audio", "bt", "display", "ext", "menu", "net", "power", "sys", "sysx", "wifi", "wu"];
-    for (file, text) in [("main.rs", include_str!("../main.rs")), ("page_rows.rs", include_str!("../page_rows.rs")), ("app.rs", include_str!("../app.rs")), ("app/fields.rs", include_str!("../app/fields.rs")), ("app/host.rs", include_str!("../app/host.rs")), ("app/pairing.rs", include_str!("../app/pairing.rs")), ("app/states.rs", include_str!("../app/states.rs")), ("draw.rs", include_str!("../draw.rs")), ("draw/parts.rs", include_str!("../draw/parts.rs")), ("draw/wu.rs", include_str!("../draw/wu.rs")), ("draw/pairing.rs", include_str!("../draw/pairing.rs")), ("search.rs", include_str!("../search.rs")), ("more.rs", include_str!("../more.rs")), ("menupage.rs", include_str!("../menupage.rs")), ("draw/menu.rs", include_str!("../draw/menu.rs"))] {
+    for (file, text) in [("main.rs", include_str!("../main.rs")), ("page_rows.rs", include_str!("../page_rows.rs")), ("app.rs", include_str!("../app.rs")), ("app/fields.rs", include_str!("../app/fields.rs")), ("app/host.rs", include_str!("../app/host.rs")), ("app/pairing.rs", include_str!("../app/pairing.rs")), ("app/states.rs", include_str!("../app/states.rs")), ("draw.rs", include_str!("../draw.rs")), ("draw/parts.rs", include_str!("../draw/parts.rs")), ("draw/wu.rs", include_str!("../draw/wu.rs")), ("draw/pairing.rs", include_str!("../draw/pairing.rs")), ("draw/side.rs", include_str!("../draw/side.rs")), ("draw/cards.rs", include_str!("../draw/cards.rs")), ("defaults.rs", include_str!("../defaults.rs")), ("sections.rs", include_str!("../sections.rs")), ("search.rs", include_str!("../search.rs")), ("more.rs", include_str!("../more.rs")), ("menupage.rs", include_str!("../menupage.rs")), ("draw/menu.rs", include_str!("../draw/menu.rs"))] {
         for m in modules {
             let pat = format!("{m}::");
             let mut rest = text;
@@ -84,15 +84,20 @@ pub(super) struct Rig {
     surf: Surface,
     pub(super) demo: Rc<Demo>,
     pub(super) t: u64,
+    size: (u32, u32),
 }
 
 impl Rig {
     pub(super) fn new(state: &str) -> Self {
+        Self::sized(state, (1000, 780))
+    }
+
+    pub(super) fn sized(state: &str, size: (u32, u32)) -> Self {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // SAFETY: COM for WIC on the test thread.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok() };
         let (s, demo) = demo::settings(state);
-        let mut r = Self { core: Core::new(Box::new(s), (1000.0, 744.0), 1.0, 0), gfx: Gfx::new(1.0).expect("direct2d"), surf: Surface::new(), demo, t: 1_000_000 };
+        let mut r = Self { core: Core::new(Box::new(s), (size.0 as f32, size.1 as f32), 1.0, 0), gfx: Gfx::new(1.0).expect("direct2d"), surf: Surface::new(), demo, t: 1_000_000, size };
         r.frame();
         r
     }
@@ -100,7 +105,7 @@ impl Rig {
     pub(super) fn frame(&mut self) {
         self.t += 400;
         let (core, t) = (&mut self.core, self.t);
-        self.gfx.paint(&mut self.surf, 1000, 744, |c| core.draw(c, t)).expect("a frame");
+        self.gfx.paint(&mut self.surf, self.size.0 as i32, self.size.1 as i32, |c| core.draw(c, t)).expect("a frame");
     }
 
     /// What Tab goes through.
@@ -128,7 +133,7 @@ impl Rig {
 fn drawn_for_real_the_window_names_its_items_and_a_click_on_a_list_reaches_choose() {
     use winrust_ui::frame::{WIN_CLOSE, WIN_MAX, WIN_MIN};
     let mut r = Rig::new("display");
-    for id in [WIN_MIN, WIN_MAX, WIN_CLOSE, app::ID_BACK, app::ID_SEARCH, app::ID_PROFILE, ID_NAV, ID_NAV + 8, ID_IDENTIFY, ID_ARR, ID_ARR + 1] {
+    for id in [WIN_MIN, WIN_MAX, WIN_CLOSE, app::ID_BACK, app::ID_SEARCH, ID_NAV, ID_NAV + 8, app::ID_TAB, app::ID_TAB + 1, ID_IDENTIFY, ID_ARR, ID_ARR + 1] {
         r.centre(id);
     }
     // over the maximize button Windows shows its Snap Layouts; the empty header drags

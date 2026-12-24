@@ -425,15 +425,18 @@ fn own_page(uri: &str) -> Option<&'static str> {
         "ms-settings:" | "ms-settings:display" | "ms-settings:nightlight" => Some("display"),
         "ms-settings:sound" => Some("sound"),
         "ms-settings:personalization" | "ms-settings:colors" | "ms-settings:personalization-colors" | "ms-settings:themes" | "ms-settings:personalization-background" => Some("personalization"),
-        "ms-settings:powersleep" | "ms-settings:storagesense" | "ms-settings:batterysaver" => Some("power"),
+        "ms-settings:powersleep" | "ms-settings:batterysaver" => Some("power"),
+        "ms-settings:storagesense" => Some("storage"),
         "ms-settings:network-status" | "ms-settings:network-wifi" | "ms-settings:network-wifisettings" | "ms-settings:network-vpn" | "ms-settings:network-proxy" => Some("network"),
         "ms-settings:bluetooth" | "ms-settings:network-airplanemode" => Some("bluetooth"),
         "ms-settings:appsfeatures" => Some("apps"),
         "ms-settings:defaultapps" => Some("defaultapps"),
         "ms-settings:notifications" => Some("notification"),
         "ms-settings:privacy" | "ms-settings:privacy-webcam" | "ms-settings:privacy-microphone" | "ms-settings:privacy-location" => Some("privacy"),
-        "ms-settings:keyboard" | "ms-settings:mousetouchpad" | "ms-settings:typing" => Some("keyboard"),
-        "ms-settings:dateandtime" | "ms-settings:regionformatting" => Some("dateandtime"),
+        "ms-settings:keyboard" | "ms-settings:typing" => Some("keyboard"),
+        "ms-settings:mousetouchpad" => Some("mouse"),
+        "ms-settings:dateandtime" => Some("dateandtime"),
+        "ms-settings:regionformatting" => Some("region"),
         "ms-settings:windowsupdate" => Some("update"),
         // the account page: WinRust Settings has none, About shows this PC and its name (Windows' own page needs Explorer lent)
         "ms-settings:about" | "ms-settings:yourinfo" => Some("about"),
@@ -608,5 +611,7 @@ mod tests {
         assert_eq!(own_page("ms-settings:dateandtime"), Some("dateandtime"));
         assert_eq!(own_page("ms-settings:yourinfo"), Some("about"));
         assert_eq!(own_page("ms-settings:defaultapps-browser"), None);
+        // the ones that were a part of another page and have their own now
+        assert_eq!((own_page("ms-settings:storagesense"), own_page("ms-settings:mousetouchpad"), own_page("ms-settings:regionformatting")), (Some("storage"), Some("mouse"), Some("region")));
     }
 }

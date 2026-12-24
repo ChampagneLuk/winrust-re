@@ -180,9 +180,44 @@ fn zone_key() -> Option<String> {
     (n > 0).then(|| String::from_utf16_lossy(&z.TimeZoneKeyName[..n]))
 }
 
-/// The short-date patterns on offer and the current one: the user's own pattern is added when the list has none like it.
+/// What the region's formats say before anybody changed them.
+fn region_own(what: u32) -> Option<String> {
+    let mut buf = [0u16; 80];
+    // SAFETY: the text goes into a local buffer; no name is the user's region.
+    let n = unsafe { GetLocaleInfoEx(null(), what | LOCALE_NOUSEROVERRIDE, buf.as_mut_ptr(), buf.len() as i32) };
+    (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+}
+
+/// The entry of `opt_list(o)` Windows starts with: the documented one, or the region's own format. None: it depends on what nobody
+/// here knows (the time zone).
+pub fn opt_default(o: Opt) -> Option<usize> {
+    match o {
+        Opt::Toast | Opt::LangKey | Opt::Hand => Some(0), // 5 s, Alt + Shift, the left button
+        Opt::Wheel => Some(1),                            // 3 lines
+        Opt::Clock => region_own(LOCALE_SSHORTTIME).map(|f| usize::from(!f.contains('H'))),
+        Opt::Date => region_own(LOCALE_SSHORTDATE).and_then(|p| date_pats().0.iter().position(|x| *x == p)),
+        Opt::Week => region_own(LOCALE_IFIRSTDAYOFWEEK).and_then(|d| WEEK.iter().position(|&k| k == d)),
+        Opt::Zone => None,
+    }
+}
+
+/// The first days of the week on offer, as `iFirstDayOfWeek` writes them.
+const WEEK: [&str; 3] = ["0", "6", "5"];
+
+/// The short-date patterns on offer and the current one: the region's own and any the user had that is not in the list are added, and
+/// stay in it while the window is open (so that one that was replaced can be picked again).
 fn date_pats() -> (Vec<String>, Option<usize>) {
+    static MORE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let mut pats: Vec<String> = DATE_PATS.iter().map(|p| (*p).to_string()).collect();
+    let fits = |c: &String| !c.is_empty() && c.len() < 40;
+    if let Ok(mut more) = MORE.lock() {
+        for p in [region_own(LOCALE_SSHORTDATE), sys::string(HKEY_CURRENT_USER, INTL, "sShortDate")].into_iter().flatten().filter(fits) {
+            if !pats.contains(&p) && !more.contains(&p) {
+                more.push(p);
+            }
+        }
+        pats.extend(more.iter().cloned());
+    }
     let cur = sys::string(HKEY_CURRENT_USER, INTL, "sShortDate").filter(|c| !c.is_empty() && c.len() < 40);
     let at = cur.map(|c| pats.iter().position(|p| *p == c).unwrap_or_else(|| {
         pats.push(c);
@@ -228,7 +263,7 @@ pub fn opt_list(o: Opt) -> (Vec<String>, Option<usize>) {
         }
         Opt::Week => {
             let cur = sys::string(hkcu, INTL, "iFirstDayOfWeek").unwrap_or_else(|| "0".into());
-            (vec![t!("Понедельник", "Monday").into(), t!("Воскресенье", "Sunday").into(), t!("Суббота", "Saturday").into()], ["0", "6", "5"].iter().position(|&k| k == cur))
+            (vec![t!("Понедельник", "Monday", ja: "月曜日", pt: "Segunda-feira", zh: "星期一").into(), t!("Воскресенье", "Sunday", ja: "日曜日", pt: "Domingo", zh: "星期日").into(), t!("Суббота", "Saturday", ja: "土曜日", pt: "Sábado", zh: "星期六").into()], WEEK.iter().position(|&k| k == cur))
         }
         Opt::Zone => {
             let (z, cur) = (zones(), zone_key());
@@ -274,7 +309,7 @@ pub fn opt_set(o: Opt, i: usize) -> bool {
             ok
         }
         Opt::Week => {
-            let ok = ["0", "6", "5"].get(i).is_some_and(|v| set_string(hkcu, INTL, "iFirstDayOfWeek", v));
+            let ok = WEEK.get(i).is_some_and(|v| set_string(hkcu, INTL, "iFirstDayOfWeek", v));
             announce_intl();
             ok
         }

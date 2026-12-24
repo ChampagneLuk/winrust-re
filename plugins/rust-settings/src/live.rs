@@ -207,7 +207,7 @@ fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// The groups between "Desktop background" and "Appearance".
+/// The groups of the Live wallpapers page.
 #[must_use]
 pub fn rows() -> Vec<Group> {
     let st = os().live_state();
@@ -262,7 +262,7 @@ pub fn rows() -> Vec<Group> {
         (true, true) => t!("Играет Wallpaper Engine", "Wallpaper Engine is playing", ja: "Wallpaper Engine が再生中", pt: "O Wallpaper Engine está reproduzindo", zh: "Wallpaper Engine 正在播放"),
         (true, false) => t!("Играет WinRust", "WinRust is playing", ja: "WinRust が再生中", pt: "O WinRust está reproduzindo", zh: "WinRust 正在播放"),
     };
-    let mut gs = vec![Group::new(t!("Живые обои", "Live wallpapers", ja: "ライブ壁紙", pt: "Planos de fundo animados", zh: "动态壁纸")).note(note).extra(Extra::Live(Box::new(card))).rows(rows)];
+    let mut gs = vec![Group::new(t!("Сейчас играет", "Playing now", ja: "再生中", pt: "Reproduzindo agora", zh: "正在播放")).note(note).extra(Extra::Live(Box::new(card))).rows(rows)];
     if !st.own.is_empty() {
         gs.push(Group::new(t!("Ваши видео", "Your videos", ja: "自分の動画", pt: "Seus vídeos", zh: "你的视频")).note(st.own.len().to_string()).rows(lines(&st, &st.own)));
     }

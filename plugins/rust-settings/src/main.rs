@@ -1,15 +1,17 @@
 #![windows_subsystem = "windows"]
 // rust-settings [page]   A small Settings window that does not need Explorer or the Store Settings app, in the Obsidian design.
+// The sidebar has eight sections and "This PC" at its foot (sections.rs); the pages of a section are its tabs. "Defaults" of a page puts back
+// what Windows starts with, "Undo" what stood there before (defaults.rs).
 // Pages: Display (resolution, refresh rate, scale, orientation, HDR, night light, arrangement of several displays by dragging), Sound (output/input
-// device, volume, mute, volume per app), Power & storage (battery, power plan, drives, disk cleanup), Network (adapters, Wi-Fi on every adapter:
+// device, volume, mute, volume per app), Power (battery, power plan), Storage (drives, disk cleanup), Network (adapters, Wi-Fi on every adapter:
 // radio, connect with a password or 802.1X user name/password, hidden networks, disconnect/forget; VPN; proxy), Bluetooth (radio,
 // airplane mode, paired and nearby devices), Apps (installed programs, uninstall), Search (what the search leaves out: folders, drives, names; excl.rs), Right-click menu (the extensions programs add to it: a
 // switch hides one for this user; and the bar's own menu, arranged row by row: barpage.rs), Notifications (the master switch, Do not disturb, how long a
-// pop-up stays, a sound, how each app notifies), Windows Update (check, install), Personalization, Privacy (who uses the camera,
+// pop-up stays, a sound, how each app notifies), Windows Update (check, install), Theme (dark or light, accent, wallpaper), Live wallpapers, Privacy (who uses the camera,
 // microphone and location, what each app may use), Security (what Windows Security Center says, Defender's scans and update of the
-// definitions, the threat history, a quarantined file put back; security.rs), Keyboard & mouse (layouts, the key that switches
-// them, key repeat, pointer speed and precision, the main button, the wheel), Date & time (12/24 hours, date format, first day of the week,
-// time zone, the time service), Shortcuts (the combination of each WinRust action; the bar's keyboard hook goes by the same file: keyspage.rs), About.
+// definitions, the threat history, a quarantined file put back; security.rs), Keyboard (layouts, the key that switches
+// them, key repeat), Mouse (pointer speed and precision, the main button, the wheel), Date & time (12/24 hours, time zone, the time
+// service), Language & region (interface language, date format, first day of the week), Shortcuts (the combination of each WinRust action; the bar's keyboard hook goes by the same file: keyspage.rs), About.
 // Not here, because Windows has no way to set them from a program: the design's Default apps page
 // (Windows protects the choice of each file type), the automatic Do-not-disturb
 // rules, adding and removing keyboard layouts, the touchpad, the clock's seconds and date on the bar, the screen-recording switches.
@@ -46,6 +48,7 @@ mod audio;
 mod barpage;
 mod brightness;
 mod bt;
+mod defaults;
 mod demo;
 mod display;
 mod draw;
@@ -66,6 +69,7 @@ mod page_rows;
 mod pair;
 mod power;
 mod search;
+mod sections;
 mod security;
 mod storage;
 mod sys;
@@ -82,6 +86,7 @@ use page_rows::*;
 
 pub const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 pub const STORAGE_SENSE: &str = r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy";
+pub const DWM: &str = r"Software\Microsoft\Windows\DWM";
 pub const NT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
 /// What a line of a page is, and so what a click on it does.
@@ -165,7 +170,7 @@ pub enum Op {
     DefExt,
     /// The time of a restart picked from the list of the chips.
     WuTime,
-    /// The accent colour of every WinRust program (the swatches of Personalization).
+    /// The accent colour of every WinRust program (the swatches of the Theme page).
     Accent,
     /// How the Apps page orders its programs (name, size, install date).
     AppSort,
@@ -420,8 +425,16 @@ pub enum Extra {
     /// The battery card; None: this PC has no battery.
     Battery(Option<os::Battery>),
     Drives(Vec<Drive>),
-    /// The desktop backgrounds the window offers (the demo's; the real one only has "Choose…").
+    /// The desktop backgrounds the window offers; the last tile is "Choose…".
     Walls(Vec<Wall>),
+    /// Devices as cards, three in a row (where sound plays, the paired Bluetooth devices).
+    Devs(Devs),
+    /// The four themes, each as a picture of the desktop with it.
+    Theme(Desk),
+    /// A strip of the desktop with a pop-up on it, as the switches below make it.
+    Toast(Box<ToastPic>),
+    /// A strip of the desktop with the bar's clock: the time, the date.
+    Clock(Desk, String, String),
     /// The search box of a page's own list (the Apps page): what it says of the result ("3 of 12"), empty while nothing is typed.
     Search(String),
     /// The Windows Update page's status card.
@@ -433,6 +446,70 @@ pub enum Extra {
     /// The bar's menu as a list to arrange, and the items that are not in it.
     BarMenu(Vec<barpage::BarRow>),
     BarOut(Vec<winrust_common::barmenu::Item>),
+}
+
+/// Devices as cards. `pick`: one of them is the chosen one (a radio, a click chooses); otherwise card `i` is the group's line `i`,
+/// which shows under the cards while it is unfolded.
+#[derive(Clone)]
+pub struct Devs {
+    pub cards: Vec<Dev>,
+    pub pick: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dev {
+    pub name: String,
+    pub sub: String,
+    pub icon: &'static str,
+    /// Percent.
+    pub battery: Option<u8>,
+    /// Connected, or the chosen one.
+    pub on: bool,
+}
+
+/// The wallpaper as the pictures of the desktop have it.
+#[derive(Clone)]
+pub struct Desk {
+    pub fill: Fill,
+    pub pic: Option<std::sync::Arc<wall::Thumb>>,
+}
+
+impl Desk {
+    #[must_use]
+    pub fn now() -> Self {
+        os().wallpapers().into_iter().find(|w| w.on).map_or(Self { fill: Fill::Gradient(0x1a2a46, 0x14203a, 0x0a0f1a, 0.6), pic: None }, |w| Self { fill: w.fill, pic: w.pic })
+    }
+}
+
+/// The pop-up of the Notifications page's picture, and the words beside it.
+#[derive(Clone)]
+pub struct ToastPic {
+    pub desk: Desk,
+    /// A pop-up shows (not with the master switch off, not while nobody is to be disturbed).
+    pub shows: bool,
+    pub glyph: &'static str,
+    pub words: String,
+}
+
+/// The themes of the Theme page: apps dark, the system (the bar, Start) dark.
+pub const THEMES: [(bool, bool); 4] = [(true, true), (false, false), (false, true), (true, false)];
+
+/// The one that is on now.
+#[must_use]
+pub fn theme_now() -> usize {
+    let dark = |name| !is_on(os().reg_dword(PERSONALIZE, name), 1, 1);
+    let now = (dark("AppsUseLightTheme"), dark("SystemUsesLightTheme"));
+    THEMES.iter().position(|t| *t == now).unwrap_or(0)
+}
+
+#[must_use]
+pub fn theme_name(i: usize) -> &'static str {
+    match i {
+        0 => t!("Тёмная", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色"),
+        1 => t!("Светлая", "Light", ja: "ライト", pt: "Claro", zh: "浅色"),
+        2 => t!("Светлая, тёмная панель", "Light apps, dark bar", ja: "ライト、バーはダーク", pt: "Claro, barra escura", zh: "浅色，深色任务栏"),
+        _ => t!("Тёмная, светлая панель", "Dark apps, light bar", ja: "ダーク、バーはライト", pt: "Escuro, barra clara", zh: "深色，浅色任务栏"),
+    }
 }
 
 /// A big status card (the Network page).
@@ -510,6 +587,8 @@ pub struct Group {
     pub act: Option<GroupAct>,
     pub extra: Extra,
     pub rows: Vec<Line>,
+    /// Settings the group shows as something else than a line (a card, a theme's picture): the search finds them by these.
+    pub hid: Vec<Line>,
     /// The Bluetooth radar under the rows (it moves while a search runs).
     pub radar: bool,
     pub empty: String,
@@ -519,12 +598,18 @@ pub struct Group {
 impl Group {
     #[must_use]
     pub fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), note: String::new(), act: None, extra: Extra::None, rows: Vec::new(), radar: false, empty: String::new(), foot: String::new() }
+        Self { title: title.into(), note: String::new(), act: None, extra: Extra::None, rows: Vec::new(), hid: Vec::new(), radar: false, empty: String::new(), foot: String::new() }
     }
 
     #[must_use]
     pub fn rows(mut self, rows: Vec<Line>) -> Self {
         self.rows = rows;
+        self
+    }
+
+    #[must_use]
+    pub fn hid(mut self, rows: Vec<Line>) -> Self {
+        self.hid = rows;
         self
     }
 
@@ -560,7 +645,8 @@ impl Group {
 }
 
 pub struct Page {
-    pub title: String,
+    /// "Section › Page".
+    pub path: String,
     pub groups: Vec<Group>,
 }
 
@@ -578,10 +664,10 @@ pub fn gb(bytes: u64) -> String {
 }
 
 /// Words that select each page, in the order of `pages()`.
-const PAGE_KEYS: [&[&str]; 18] = [
+const PAGE_KEYS: [&[&str]; 22] = [
     &["display"],
     &["sound"],
-    &["power", "battery", "storage"],
+    &["power", "battery"],
     &["network", "wifi", "ethernet"],
     &["bluetooth", "airplane"],
     &["apps"],
@@ -589,14 +675,18 @@ const PAGE_KEYS: [&[&str]; 18] = [
     &["contextmenu", "rightclick", "right-click"],
     &["defaultapps"],
     &["notification"],
-    &["personal", "color", "theme"],
+    &["personal", "color", "theme", "accent"],
     &["privacy", "webcam", "microphone", "location"],
     &["security", "windowsdefender"],
-    &["keyboard", "mouse", "typing"],
-    &["dateandtime", "time", "region"],
+    &["keyboard", "typing"],
+    &["dateandtime", "time"],
     &["shortcut", "hotkey"],
     &["update"],
     &["about"],
+    &["storage"],
+    &["livewallpaper", "live-wallpaper"],
+    &["mouse", "touchpad"],
+    &["region", "language"],
 ];
 
 /// The page a name or an ms-settings: address points at; the first page when nothing matches.
@@ -939,33 +1029,40 @@ pub const TIME_PAGE: usize = 14;
 pub const KEYS_PAGE: usize = 15;
 pub const WU_PAGE: usize = 16;
 pub const ABOUT_PAGE: usize = 17;
+pub const STORAGE_PAGE: usize = 18;
+pub const LIVE_PAGE: usize = 19;
+pub const MOUSE_PAGE: usize = 20;
+pub const REGION_PAGE: usize = 21;
 pub const POWER_PAGE: usize = 2;
 pub const SOUND_PAGE: usize = 1;
 
-/// The titles of the pages, in the order of the sidebar.
+/// The names of the pages: what their tabs say (the section's name stands beside them, see sections.rs).
 #[must_use]
-pub fn page_title(i: usize) -> String {
+pub fn page_title(i: usize) -> &'static str {
     match i {
         0 => t!("Экран", "Display", ja: "ディスプレイ", pt: "Tela", zh: "显示器"),
         1 => t!("Звук", "Sound", ja: "サウンド", pt: "Som", zh: "声音"),
-        2 => t!("Питание и диски", "Power & storage", ja: "電源とストレージ", pt: "Energia e armazenamento", zh: "电源和存储"),
+        2 => t!("Питание", "Power", ja: "電源", pt: "Energia", zh: "电源"),
         3 => t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络"),
         4 => "Bluetooth",
-        5 => t!("Приложения", "Apps", ja: "アプリ", pt: "Apps", zh: "应用"),
+        5 => t!("Установленные", "Installed", ja: "インストール済み", pt: "Instalados", zh: "已安装"),
         SEARCH_PAGE => t!("Поиск", "Search", ja: "検索", pt: "Pesquisa", zh: "搜索"),
         MENU_PAGE => t!("Меню правой кнопки", "Right-click menu", ja: "右クリック メニュー", pt: "Menu do botão direito", zh: "右键菜单"),
-        DEFAULTS_PAGE => t!("Приложения по умолчанию", "Default apps", ja: "既定のアプリ", pt: "Apps padrão", zh: "默认应用"),
+        DEFAULTS_PAGE => t!("По умолчанию", "Default apps", ja: "既定のアプリ", pt: "Apps padrão", zh: "默认应用"),
         NOTIFY_PAGE => t!("Уведомления", "Notifications", ja: "通知", pt: "Notificações", zh: "通知"),
-        PERSONAL_PAGE => t!("Персонализация", "Personalization", ja: "個人用設定", pt: "Personalização", zh: "个性化"),
+        PERSONAL_PAGE => t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题"),
+        LIVE_PAGE => t!("Живые обои", "Live wallpapers", ja: "ライブ壁紙", pt: "Planos de fundo animados", zh: "动态壁纸"),
+        STORAGE_PAGE => t!("Хранилище", "Storage", ja: "ストレージ", pt: "Armazenamento", zh: "存储"),
+        MOUSE_PAGE => t!("Мышь", "Mouse", ja: "マウス", pt: "Mouse", zh: "鼠标"),
+        REGION_PAGE => t!("Язык и регион", "Language & region", ja: "言語と地域", pt: "Idioma e região", zh: "语言和区域"),
         PRIVACY_PAGE => t!("Конфиденциальность", "Privacy", ja: "プライバシー", pt: "Privacidade", zh: "隐私"),
         SECURITY_PAGE => t!("Безопасность", "Security", ja: "セキュリティ", pt: "Segurança", zh: "安全"),
-        KEYBOARD_PAGE => t!("Клавиатура и мышь", "Keyboard & mouse", ja: "キーボードとマウス", pt: "Teclado e mouse", zh: "键盘和鼠标"),
+        KEYBOARD_PAGE => t!("Клавиатура", "Keyboard", ja: "キーボード", pt: "Teclado", zh: "键盘"),
         TIME_PAGE => t!("Дата и время", "Date & time", ja: "日付と時刻", pt: "Data e hora", zh: "日期和时间"),
         KEYS_PAGE => t!("Сочетания клавиш", "Shortcuts", ja: "ショートカット", pt: "Atalhos", zh: "快捷键"),
         WU_PAGE => t!("Центр обновления", "Windows Update", ja: "Windows Update", pt: "Windows Update", zh: "Windows 更新"),
         _ => t!("О системе", "About", ja: "バージョン情報", pt: "Sobre", zh: "关于"),
     }
-    .into()
 }
 
 pub const PAGES: usize = PAGE_KEYS.len();
@@ -990,6 +1087,10 @@ fn page_with(i: usize, apps: &str) -> Page {
         DEFAULTS_PAGE => more::defaults_rows(),
         NOTIFY_PAGE => more::notify_rows(),
         PERSONAL_PAGE => personal_rows(),
+        LIVE_PAGE => live::rows(),
+        STORAGE_PAGE => storage_rows(),
+        MOUSE_PAGE => more::mouse_rows(),
+        REGION_PAGE => more::region_rows(),
         PRIVACY_PAGE => more::privacy_rows(),
         SECURITY_PAGE => security::rows(),
         KEYBOARD_PAGE => more::keyboard_rows(),
@@ -998,7 +1099,7 @@ fn page_with(i: usize, apps: &str) -> Page {
         WU_PAGE => wupage::wu_rows(),
         _ => about_rows(),
     };
-    Page { title: page_title(i), groups }
+    Page { path: sections::path(i), groups }
 }
 
 /// Every page (what the search looks through).

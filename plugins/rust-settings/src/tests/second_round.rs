@@ -12,8 +12,8 @@ fn the_new_pages_are_in_the_sidebars_order_and_the_search_finds_their_lines() {
     let label = |p: usize, pred: fn(&Row) -> bool| pgs[p].groups.iter().flat_map(|g| &g.rows).find(|l| pred(&l.row)).unwrap().row.label().to_lowercase();
     let f = search::search(&pgs, &label(SECURITY_PAGE, |r| matches!(r, Row::Info(_, v) if v == "2.0")));
     assert!(f.iter().any(|f| f.page == SECURITY_PAGE), "{f:?}");
-    let f = search::search(&pgs, &label(KEYBOARD_PAGE, |r| matches!(r, Row::Gauge(_, Gauge::Pointer))));
-    assert!(f.iter().any(|f| f.page == KEYBOARD_PAGE), "{f:?}");
+    let f = search::search(&pgs, &label(MOUSE_PAGE, |r| matches!(r, Row::Gauge(_, Gauge::Pointer))));
+    assert!(f.iter().any(|f| f.page == MOUSE_PAGE), "{f:?}");
 }
 
 #[test]
@@ -76,7 +76,8 @@ fn the_lists_of_the_new_pages_reach_opt_set_and_a_refusal_says_so() {
     assert_eq!(choices(Op::Opt(Opt::Zone)).unwrap().1, Some(2), "the zone did not move");
     // the clock preview follows the 12-hour choice
     press(&mut s, |l| matches!(&l.row, Row::Cycle(_, _, Op::Opt(Opt::Clock))), P_SEG + 1);
-    assert!(s.pg.groups[0].rows[0].row.label().contains("AM"), "{}", s.pg.groups[0].rows[0].row.label());
+    let Extra::Clock(_, time, _) = &s.pg.groups[0].extra else { panic!("the picture of the clock") };
+    assert!(time.contains("AM"), "{time}");
 }
 
 #[test]
@@ -93,6 +94,7 @@ fn the_gauges_snap_to_their_steps_and_say_it_in_words() {
     assert_ne!(s.line(flat).unwrap().sub, slowest, "the words follow the gauge");
     s.release(at, &mut cx);
     assert!(s.hold.is_none());
+    let (mut s, d) = win("mouse");
     let flat = s.flat_of(|l| matches!(&l.row, Row::Gauge(_, Gauge::Pointer))).unwrap();
     s.tracks.push((flat, 100.0, 400.0));
     s.down(row_id(flat, P_CTL), Button::Left, 250.0, 0.0, &mut cx);
@@ -101,7 +103,7 @@ fn the_gauges_snap_to_their_steps_and_say_it_in_words() {
 
 #[test]
 fn pointer_precision_and_the_clock_service_are_flags_and_a_refusal_is_told() {
-    let (mut s, d) = win("keyboard");
+    let (mut s, d) = win("mouse");
     press(&mut s, |l| matches!(&l.row, Row::Flag(_, Flag::MouseAccel)), P_CTL);
     assert_eq!(d.log(), vec!["flag_set MouseAccel false"]);
     assert_eq!(s.line(s.flat_of(|l| matches!(&l.row, Row::Flag(_, Flag::MouseAccel))).unwrap()).unwrap().on, Some(false));
@@ -261,10 +263,7 @@ fn the_accent_swatches_reach_the_accent_and_show_the_current_one() {
 #[test]
 fn a_wallpaper_tile_reaches_the_system_and_the_current_one_is_marked() {
     let (mut s, d) = win("personal");
-    let on = |s: &Settings| match &s.pg.groups[0].extra {
-        Extra::Walls(w) => w.iter().position(|w| w.on),
-        _ => None,
-    };
+    let on = |s: &Settings| s.pg.groups.iter().find_map(|g| if let Extra::Walls(w) = &g.extra { Some(w.iter().position(|w| w.on)) } else { None }).expect("the pictures");
     assert_eq!(on(&s), Some(0));
     click(&mut s, ID_WALL + 2);
     assert_eq!(d.log(), vec!["wallpaper_select 2"]);
@@ -383,7 +382,8 @@ fn a_typed_file_type_shows_its_own_row_and_an_unknown_one_says_so() {
     s.text(".mkv", &mut cx);
     assert_eq!(s.pg.groups[0].rows.len(), 1);
     click(&mut s, ID_NAV);
-    click(&mut s, ID_NAV + DEFAULTS_PAGE as Id);
+    click(&mut s, ID_NAV + 4);
+    assert_eq!(s.page, DEFAULTS_PAGE);
     assert!(s.aq.text.is_empty() && s.pg.groups[0].rows.len() == 8);
 }
 

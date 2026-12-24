@@ -1,5 +1,5 @@
-//! The small painters of draw.rs: words of two weights, the tiles of a row, the hero card, the battery, the drives, the
-//! wallpapers and the Bluetooth radar.
+//! The small painters of draw.rs: words of two weights, the tiles of a row, the hero card, the battery, the drives and
+//! the Bluetooth radar.
 
 use super::*;
 
@@ -161,6 +161,13 @@ pub(super) fn spinner(c: &mut Canvas<'_>, f: &mut Frame<'_>, (cx, cy): (f32, f32
     f.due(f.now + 16);
 }
 
+/// A card this narrow has its buttons under its words.
+pub(super) const NARROW: f32 = 520.0;
+
+pub(super) fn hero_height(h: &Hero, vw: f32) -> f32 {
+    if vw < NARROW && (h.act.is_some() || h.cmd.is_some()) { 84.0 + 38.0 } else { 84.0 }
+}
+
 pub(super) fn paint_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, h: &Hero) {
     let t = Rect::new(r.x + 18.0, r.y + 18.0, 48.0, 48.0);
     let (bg, fg) = match h.tone {
@@ -172,10 +179,12 @@ pub(super) fn paint_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, h: &Her
     };
     c.fill(t, 12.0, bg);
     c.icon(h.d, (t.cx(), t.cy()), 24.0, 1.9, fg, 0.0);
+    let under = r.h > 84.0;
+    let mid = r.y + 42.0;
     let mut right = r.x + r.w - 18.0;
     if let Some(label) = h.act.as_ref().map(|a| &a.0).or(h.cmd.as_ref().map(|c| &c.0)) {
         let bw = c.measure(label, BODY_M).ceil() + 24.0;
-        let b = Rect::new(right - bw, r.cy() - 15.0, bw, 30.0);
+        let b = if under { Rect::new(t.x + 64.0, r.y + 76.0, bw, 30.0) } else { Rect::new(right - bw, mid - 15.0, bw, 30.0) };
         let hot = f.focusable(ID_HERO, b);
         f.hand();
         c.transformed(b.cx(), b.cy(), 1.0 - 0.03 * hot.press, 0.0, 0.0, |c| {
@@ -183,11 +192,13 @@ pub(super) fn paint_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, h: &Her
             c.fill(b, 8.0, Rgba::pure_white(0.1 * hot.hover));
             c.text(label, b, BODY_M, Rgba::pure_white(1.0), Align::Center);
         });
-        right = b.x - 16.0;
+        if !under {
+            right = b.x - 16.0;
+        }
     }
     let tx = t.x + 48.0 + 16.0;
-    c.text_fit(&h.title, Rect::new(tx, r.cy() - 19.5, right - tx, 20.0), Font::new(17.0, 600).tracking(-0.01), T1, Align::Start);
-    c.text_fit(&h.sub, Rect::new(tx, r.cy() + 3.5, right - tx, 16.0), BODY, T3, Align::Start);
+    c.text_fit(&h.title, Rect::new(tx, mid - 19.5, right - tx, 20.0), Font::new(17.0, 600).tracking(-0.01), T1, Align::Start);
+    c.text_fit(&h.sub, Rect::new(tx, mid + 3.5, right - tx, 16.0), BODY, T3, Align::Start);
 }
 
 /// The battery card's words: (the big label, the line under it, whether it is low).
@@ -249,6 +260,11 @@ fn hue(h: Hue) -> Rgba {
     }
 }
 
+/// A narrow card has a second line for what the bar is made of.
+pub(super) fn drive_height(d: &Drive, vw: f32) -> f32 {
+    if vw < NARROW && d.parts.len() > 2 { 76.0 + 18.0 } else { 76.0 }
+}
+
 pub(super) fn paint_drives(c: &mut Canvas<'_>, r: Rect, drives: &[Drive]) {
     let mut y = r.y;
     for (i, d) in drives.iter().enumerate() {
@@ -274,14 +290,17 @@ pub(super) fn paint_drives(c: &mut Canvas<'_>, r: Rect, drives: &[Drive]) {
                 px += pw;
             }
         });
-        let mut lx = x;
+        let (mut lx, mut ly) = (x, bar.y + 6.0 + 8.0);
         for (_, h, text) in &d.parts {
-            c.fill(Rect::new(lx, bar.y + 6.0 + 8.0 + 3.5, 7.0, 7.0), 2.0, hue(*h));
             let tw = c.measure(text, Font::new(11.5, 400)).ceil();
-            c.text(text, Rect::new(lx + 12.0, bar.y + 6.0 + 8.0, tw, 14.0), Font::new(11.5, 400), T3, Align::Start);
+            if lx > x && lx + 12.0 + tw > x + w {
+                (lx, ly) = (x, ly + 18.0);
+            }
+            c.fill(Rect::new(lx, ly + 3.5, 7.0, 7.0), 2.0, hue(*h));
+            c.text(text, Rect::new(lx + 12.0, ly, tw, 14.0), Font::new(11.5, 400), T3, Align::Start);
             lx += 12.0 + tw + 14.0;
         }
-        y += 76.0;
+        y += drive_height(d, r.w);
     }
 }
 
@@ -290,39 +309,6 @@ pub(super) fn paint_fill(c: &mut Canvas<'_>, r: Rect, radius: f32, f: Fill) {
         Fill::Solid(col) => c.fill(r, radius, look::rgb(col)),
         Fill::Gradient(a, m, z, at) => c.gradient_angle(r, radius, 160.0, &[(0.0, look::rgb(a)), (at, look::rgb(m)), (1.0, look::rgb(z))]),
     }
-}
-
-pub(super) fn paint_walls(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, walls: &[crate::Wall], pics: &mut super::live::Pictures) {
-    let mut x = r.x + 14.0;
-    let y = r.y + 14.0;
-    for (i, w) in walls.iter().enumerate() {
-        let b = Rect::new(x, y, 92.0, 60.0);
-        let hot = f.item(ID_WALL + i as Id, b);
-        f.hand();
-        let lift = f.tween(ID_WALL + i as Id, 13, hot.hover, 200, SPRING);
-        let b = b.shift(0.0, -2.0 * lift);
-        // the real wallpaper's thumbnail
-        match w.pic.as_ref().and_then(|t| super::live::picture(c, pics, t)) {
-            Some(p) => c.masked(b, 9.0, Xf::NONE, |c| c.picture_in(p, b, 0.0, 1.0, Sample::Smooth)),
-            None => paint_fill(c, b, 9.0, w.fill),
-        }
-        if w.on {
-            c.ring(b.inset(-2.0), 11.0, 2.0, CARD);
-            c.ring(b.inset(-4.0), 13.0, 2.0, acc());
-        } else {
-            c.ring(b, 9.0, 1.0, ink(0.1));
-        }
-        x += 102.0;
-    }
-    let b = Rect::new(x, y, 92.0, 60.0);
-    let hot = f.item(ID_WALL + walls.len() as Id, b);
-    f.hand();
-    let lift = f.tween(ID_WALL + walls.len() as Id, 13, hot.hover, 200, SPRING);
-    let b = b.shift(0.0, -2.0 * lift);
-    c.fill(b, 9.0, ink(0.05));
-    c.ring(b, 9.0, 1.0, ink(0.14));
-    c.icon(look::PLUS, (b.cx(), b.cy() - 8.0 - 2.0 + 2.0), 16.0, 2.0, T2, 0.0);
-    c.text(t!("Выбрать…", "Choose\u{2026}"), Rect::new(b.x, b.cy() + 4.0, b.w, 14.0), Font::new(11.5, 400), T2, Align::Center);
 }
 
 /// The Bluetooth radar: two rings growing out of a dot, one half a period behind the other.
