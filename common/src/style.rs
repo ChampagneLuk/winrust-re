@@ -162,6 +162,14 @@ impl Flag {
     pub fn set(&self, on: bool) {
         self.c.set(usize::from(on), if on { "1" } else { "0" });
     }
+    /// The name of its file, without the extension.
+    pub fn name(&self) -> &'static str {
+        self.c.file.trim_end_matches(".txt")
+    }
+    /// What it is without a file.
+    pub const fn standard(&self) -> bool {
+        self.default
+    }
     /// Back to what it is without a file.
     pub fn reset(&self) {
         self.set(self.default);
@@ -1408,6 +1416,11 @@ pub fn set_follow(light: bool, name: &str) {
     follow_sync();
 }
 
+/// The rows and the fixed look as [`follow`] gave them earlier: "Undo" of a reset that ended the following.
+pub fn put_follow(f: &Follow) {
+    save_follow(f);
+}
+
 /// "Use the fixed look": the rows are empty again and the look that was on before the following is back.
 pub fn follow_off() {
     let f = follow();
@@ -1563,24 +1576,48 @@ pub fn rename_theme(t: &mut [Theme], i: usize, name: &str) -> bool {
     true
 }
 
+/// What a fresh install has, for the choices whose type has no `Default` of its own (a [`Flag`] knows its value): one place
+/// for [`reset_all`] and for the "Defaults" of a page of the settings.
+pub mod standard {
+    use super::{Accent, Anim, AppsOn, AutoHide, GroupClick, IslandMax, Mark, OtherBars, Side};
+    pub const SIDE: Side = Side::Bottom;
+    pub const BAR_SIZE: u8 = 1;
+    pub const APP_ICON: u8 = 0;
+    pub const ICON_GAP: i8 = 0;
+    pub const TRAY_ICON: u8 = 0;
+    pub const GROUP_CLICK: GroupClick = GroupClick::Default;
+    pub const AUTOHIDE: AutoHide = AutoHide::Off;
+    pub const ALIGN_LEFT: bool = false;
+    pub const START_LEFT: bool = false;
+    pub const ALTTAB_PER_MONITOR: bool = false;
+    pub const ALL_DISPLAYS: bool = true;
+    pub const APPS_ON: AppsOn = AppsOn::All;
+    pub const OTHER_BARS: OtherBars = OtherBars::Win11;
+    pub const MARK: Mark = Mark::Pill;
+    pub const ISLAND_MAX: IslandMax = IslandMax::Line;
+    pub const OPACITY: u8 = 85;
+    pub const ACCENT: Accent = Accent::Blue;
+    pub const ANIM: Anim = Anim::Full;
+}
+
 /// Everything the gear menu sets, back to how a fresh install looks (the saved templates stay).
 pub fn reset_all() {
-    set_side(Side::Bottom);
-    set_bar_size(1);
-    set_app_icon(0);
-    set_icon_gap(0);
-    set_tray_icon(0);
-    set_group_click(GroupClick::Default);
-    set_autohide(AutoHide::Off);
-    set_align_left(false);
-    set_start_left(false);
-    set_alttab_per_monitor(false);
+    set_side(standard::SIDE);
+    set_bar_size(standard::BAR_SIZE);
+    set_app_icon(standard::APP_ICON);
+    set_icon_gap(standard::ICON_GAP);
+    set_tray_icon(standard::TRAY_ICON);
+    set_group_click(standard::GROUP_CLICK);
+    set_autohide(standard::AUTOHIDE);
+    set_align_left(standard::ALIGN_LEFT);
+    set_start_left(standard::START_LEFT);
+    set_alttab_per_monitor(standard::ALTTAB_PER_MONITOR);
     FLAGS.iter().for_each(|f| f.reset());
-    set_bar_on_all_displays(true);
-    set_apps_on(AppsOn::All);
-    set_other_bars(OtherBars::Win11);
-    set_mark(Mark::Pill);
-    set_island_max(IslandMax::Line);
+    set_bar_on_all_displays(standard::ALL_DISPLAYS);
+    set_apps_on(standard::APPS_ON);
+    set_other_bars(standard::OTHER_BARS);
+    set_mark(standard::MARK);
+    set_island_max(standard::ISLAND_MAX);
     set_island_delay(IslandDelay::default());
     set_device_battery(DeviceBattery::default());
     set_glass_density(GlassDensity::default());
@@ -1588,7 +1625,7 @@ pub fn reset_all() {
     set_dock_icon(DockIcon::default());
     set_dock_search(DockSearch::default());
     set_dock_full(DockFull::default());
-    Theme { name: String::new(), style: Style::Classic, colors: [u32::MAX; 7], opacity: 85, accent: Accent::Blue }.apply();
+    Theme { name: String::new(), style: Style::Classic, colors: [u32::MAX; 7], opacity: standard::OPACITY, accent: standard::ACCENT }.apply();
 }
 
 /// A raised surface (a card, a tile): pure white on the light style, a step up from the background on the dark ones.

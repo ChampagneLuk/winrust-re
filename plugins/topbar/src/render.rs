@@ -550,8 +550,10 @@ pub(crate) unsafe fn render(args: &[String]) {    let _ = CoInitializeEx(None, C
 /// `state=rem|done|typing|past|edit` (the mockup's reminders, in a state of their card; without it there are none); `ring` takes
 /// `state=timer|reminder|missed`.
 ///
-/// `settings` takes a page (main, colors, templates, lang, layout, buttons, displays, apps, widgets, windows, keys, system, help, reset, upd, rollback) and, besides
-/// the above, `q=<text>` (typed in the main page's search), `lang=<en|ru|ja|pt|zh>`,
+/// `settings` takes a page (look, glass, templates, layout, items, apps, displays, start, island, windows, keys, shot, system, lang, upd, help, reset,
+/// rollback, calendar; main, colors, buttons and widgets lead to where their rows are now) and, besides the above, `q=<text>` (typed in the search),
+/// `flags=<name>,<name>` (switches the other way round, by the names of their files: `start-compact`, `fit-content`, ...), `click=1721 after=600`
+/// ("Defaults": the head offers "Undo"), `height=<px>` (a low screen), `scroll=<px>`, `lang=<en|ru|ja|pt|zh>`,
 /// `open=<colour row>`, `upd=busy|done`, `tpl=<n>` sample templates, `follow=<n>,<n>` (the light and the dark one of them that follow Windows), `tiled`, `del`, `size=<0|1|2>`, `op=<percent>`, `hide`, `hidesmart` (auto-hide: always, under windows),
 /// `alignl`, `appicon=<16|20|24|28|32>`, `accent=<blue|teal|lilac|amber|rose>`, `dir=fwd|bwd` (the page has just arrived: `t` is the time since); `toast` takes `text=<words>`. Both run on a scratch `%ProgramData%`: the
 /// settings and the language are theirs, the machine's own are never read or written.
@@ -606,7 +608,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
     let (mut n_apps, mut attn) = (8usize, None::<usize>); // `apps=<n>`: that many apps on the bar (the design's 8 and its 18 more); `attn=<app>`: that one asks for attention
     for a in args.iter().skip(2) {
         match a.split_once('=') {
-            Some(("gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll" | "ren" | "vol" | "bt", _)) => {} // the glass, calendars and templates pages: read where the panel is made
+            Some(("flags" | "gl" | "density" | "dicons" | "dsearch" | "dfull" | "cal" | "form" | "scroll" | "ren" | "vol" | "bt", _)) => {} // the glass, calendars and templates pages: read where the panel is made
             Some(("width", v)) => screen_w = v.parse().unwrap_or(1440.0),
             Some(("height", v)) => screen_h = v.parse().unwrap_or(900.0),
             Some(("q", v)) => query = v.to_string(),
@@ -674,7 +676,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
                 "alignl" => alignl = true,
                 "recent" => recent = true,
                 "muted" => {} // `osd muted`, `quick muted`
-                "island" => {} // `settings:widgets island`: read where the switches are set
+                "island" => {} // `settings:island island`: read where the switches are set
                 "nokill" => {} // `jumplist nokill`: "End process" is switched off; read where the jump list is made
                 "noshrink" => {} // `more noshrink`: the "Shrink icons" switch is off; read where the view is made
                 "glass" | "norim" | "solid" => {} // the glass of the bar (`glass_arg`), with "glass=" and "tint="
@@ -699,6 +701,9 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         // SAFETY: single-threaded at this point; the process only ever reads these settings from its own scratch folder.
         if !benchmarking { unsafe { std::env::set_var("ProgramData", std::env::temp_dir().join("topbar-render")) }; }
         i18n::set_lang(i18n::Lang::parse(lang_arg));
+        if what.starts_with("settings") {
+            i18n::style::reset_all(); // an earlier picture may have clicked something
+        }
         i18n::style::set_style(style);
         i18n::style::set_side(side);
         i18n::style::set_bar_size(bar_size);
@@ -713,7 +718,11 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
         i18n::style::set_apps_on(i18n::style::AppsOn::parse(&apps_on));
         i18n::style::set_other_bars(i18n::style::OtherBars::parse(&other_bars));
         i18n::style::FLAGS.iter().for_each(|f| f.reset()); // the switches of the settings pages as a new machine has them
-        i18n::style::ISLAND.set(args.iter().any(|a| a == "island")); // `settings:widgets island`: the Dynamic Island switched on
+        i18n::style::ISLAND.set(args.iter().any(|a| a == "island")); // `settings:island island`: the Dynamic Island switched on
+        // `flags=start-compact,start-folders,...`: these switches (the names of their files) the other way round
+        for name in args.iter().filter_map(|a| a.strip_prefix("flags=")).flat_map(|v| v.split(',')) {
+            i18n::style::FLAGS.iter().filter(|f| f.name() == name).for_each(|f| f.set(!f.standard()));
+        }
         if !t_given && matches!(what.as_str(), "toast" | "osd") {
             t = 800;
         }
@@ -1170,7 +1179,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             }
         } else if what.starts_with("settings") {
             use ui::settings_panel::{Info, Page, SettingsPanel, System, Upd};
-            let page = what.split_once(':').and_then(|(_, p)| Page::parse(p)).unwrap_or(Page::Main);
+            let page = what.split_once(':').and_then(|(_, p)| Page::parse(p)).unwrap_or(Page::Look);
             let themes: Vec<_> = (0..tpl)
                 .map(|i| i18n::style::Theme {
                     name: format!("Template {}", i + 1),

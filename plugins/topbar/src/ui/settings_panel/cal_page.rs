@@ -314,26 +314,22 @@ fn row_sub(src: Src, on: bool, err: Option<(Fail, i64)>, events: usize, today: &
     format!("{} \u{b7} {what}", src.name())
 }
 
-/// Lays the page out from its natural top; the panel scrolls what is under the head. Returns the height of all of it.
-pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
-    use shot_page::{TOP, close, group};
+/// Lays the page out from `top` down; returns the y under it.
+pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f32 {
+    use shot_page::{close, group};
     let now = live::now();
     let local = live::tz().to_local(now);
     let (today, now_min) = (local.div_euclid(86_400), (local.rem_euclid(86_400) / 60) as i32);
     let (list, every, syncing, busy) = cals::with(|k| (k.cals.iter().map(|c| (c.id, c.name.clone(), c.color, c.on, c.err, c.broken(), c.src, c.events(), c.synced)).collect::<Vec<_>>(), k.every, k.syncing(), k.connecting()));
     let on_today = cals::range(today, today);
-    let (x, w) = (PAD + 4.0, CW - 8.0);
-    let back = t!("Виджеты и трей", "Widgets and tray", ja: "ウィジェットとトレイ", pt: "Widgets e bandeja", zh: "小组件和托盘");
-    b.put(BACK, Rect::new(PAD, PAD, 6.0 + 16.0 + 8.0 + m(back, BODY).ceil() + 10.0, 36.0), K::Shot(shot_page::S::Back(back.to_string())));
-    let sub = t!("События Google, iCloud и Outlook рядом с часами", "Google, iCloud and Outlook events next to the clock", ja: "Google・iCloud・Outlook の予定を時計の横に", pt: "Eventos do Google, iCloud e Outlook junto ao relógio", zh: "在时钟旁显示 Google、iCloud 和 Outlook 日程");
-    b.put(0, Rect::new(PAD, 44.0, CW, 52.0), K::PageHead { icon: CAL_ICON, title: title(), sub });
+    let (x, w) = (X0 + 4.0, CW - 8.0);
 
     // ---- the calendars, and under them the row that adds one or the form
     let (card, mut y) = if list.is_empty() {
-        b.put(0, Rect::new(PAD, TOP, CW, 0.0), K::Grp);
-        (b.items.len() - 1, TOP + 4.0)
+        b.put(0, Rect::new(X0, top, CW, 0.0), K::Grp);
+        (b.items.len() - 1, top + 4.0)
     } else {
-        group(b, TOP, true, t!("Подключённые", "Connected", ja: "接続済み", pt: "Conectados", zh: "已连接"))
+        group(b, top, true, t!("Подключённые", "Connected", ja: "接続済み", pt: "Conectados", zh: "已连接"))
     };
     let fix = t!("Исправить", "Fix", ja: "修正", pt: "Corrigir", zh: "修复");
     for (i, (id, name, color, on, err, broken, src, events, _)) in list.iter().enumerate() {
@@ -451,8 +447,8 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
         let label = t!("Синхронизировать сейчас", "Sync now", ja: "今すぐ同期", pt: "Sincronizar agora", zh: "立即同步").to_string();
         b.put(if syncing || busy { 0 } else { SYNC }, Rect::new(x, gy, w, 42.0), K::Cal(C::Sync { label, last, spin: syncing }));
         gy += 42.0 + 2.0;
-        b.text(Rect::new(x + 10.0, gy + 9.0, w - 20.0, 16.0), t!("Обновлять", "Update", ja: "更新", pt: "Atualizar", zh: "更新"), BODY, Tone::Ink);
-        let seg = Rect::new(x + 7.0, gy + 32.0, w - 14.0, 34.0);
+        b.text(Rect::new(x + 10.0, gy + 14.0, w - 20.0, 16.0), t!("Обновлять", "Update", ja: "更新", pt: "Atualizar", zh: "更新"), BODY, Tone::Ink);
+        let seg = Rect::new(x + w - 7.0 - 330.0, gy + 5.0, 330.0, 34.0);
         let labels = [
             t!("Каждые 15 мин", "Every 15 min", ja: "15 分ごと", pt: "A cada 15 min", zh: "每 15 分钟"),
             t!("Раз в час", "Hourly", ja: "1 時間ごと", pt: "A cada hora", zh: "每小时"),
@@ -462,7 +458,7 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
         for k in 0..3 {
             b.put(EVERY + k, Rect::new(seg.x + 3.0 + k as f32 * (seg.w - 6.0) / 3.0, seg.y + 3.0, (seg.w - 6.0) / 3.0, 28.0), K::Hit);
         }
-        y = close(b, card, gy + 73.0);
+        y = close(b, card, gy + 44.0 + 2.0);
     }
     let privacy = t!(
         "Адреса шифруются для вашей учётной записи Windows. Календари только читаются: WinRust ничего в них не меняет.",
@@ -473,8 +469,8 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>) -> f32 {
     );
     let lines = wrap(m, privacy, SMALL, CW - 20.0 - 24.0);
     let h = 17.4 * lines.len() as f32;
-    b.put(0, Rect::new(PAD + 10.0, y + 12.0, CW - 20.0, h), K::Cal(C::Privacy(lines)));
-    y + 12.0 + h + 4.0 + PAD
+    b.put(0, Rect::new(X0 + 10.0, y + 12.0, CW - 20.0, h), K::Cal(C::Privacy(lines)));
+    y + 12.0 + h
 }
 
 pub(super) fn draw(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, s: &C, d: &Dc<'_>) {
@@ -686,7 +682,7 @@ mod tests {
         assert_eq!(p.cal.tip(ROW + 2).as_deref(), Some("Скрыть в часах: Work"));
         assert_eq!((p.cal.tip(ROW + 13).as_deref(), p.cal.tip(ROW + 14), p.cal.tip(ROW + 15).as_deref()), (Some("Сменить цвет \u{b7} Gym classes"), None, Some("Отключить: Gym classes")));
         // the page is longer than the panel may be and scrolls under its head, like the Screenshots page
-        assert!(p.size.1 <= shot_page::TOP + shot_page::VIEW + PAD);
+        assert!(p.size.1 <= shot_page::TOP + shot_page::VIEW + X0);
         cals::demo("none");
     }
 

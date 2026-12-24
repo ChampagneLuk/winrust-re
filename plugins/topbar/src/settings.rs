@@ -15,13 +15,13 @@ pub(crate) unsafe fn settings_toggle() {
     ui::panel::toggle(ui::panel::Id::Bar, || {
         let a = anchor(if i18n::style::SHOW_GEAR.get() { GEAR } else { 0 })?;
         thread::spawn(auto_update_read); // Task Scheduler is slow to answer: the panel shows the switch when it knows
-        Some((Box::new(SettingsPanel::new(info(), i18n::style::themes(), Page::Main)), a))
+        Some((Box::new(SettingsPanel::new(info(), i18n::style::themes(), Page::Look)), a))
     });
 }
 
-/// The island's menu asked for its settings: the panel opens on "Widgets and tray", where the island's group is.
+/// The island's menu asked for its settings: the panel opens on the page of the island.
 pub(crate) unsafe fn island_settings() {
-    open_page(Page::Widgets);
+    open_page(Page::Island);
 }
 
 /// A note about a screenshot asked for its settings.

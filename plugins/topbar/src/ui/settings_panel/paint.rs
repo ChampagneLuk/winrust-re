@@ -16,7 +16,7 @@ pub(super) struct Dc<'a> {
 /// the thumbnails, .85 on the bar preview), cut to the rounded box. The cards and the bar preview keep that dark base in both
 /// modes (`base` = false: a literal), so the picture reads as it is on paper too; the thumbnails' base is the token `--h0b0d14`.
 /// Without a wallpaper file a dark gradient stands in.
-fn wallpaper(c: &mut Canvas<'_>, r: Rect, radius: f32, pic: Option<&Picture>, opacity: f32, token_base: bool) {
+pub(super) fn wallpaper(c: &mut Canvas<'_>, r: Rect, radius: f32, pic: Option<&Picture>, opacity: f32, token_base: bool) {
     c.fill(r, radius, if token_base { Rgba::css(11, 13, 20, 1.0) } else { Rgba::new(11.0 / 255.0, 13.0 / 255.0, 20.0 / 255.0, 1.0) });
     match pic {
         Some(p) => c.picture_cover(p, r, radius, opacity),
@@ -42,21 +42,24 @@ fn mini_bar(c: &mut Canvas<'_>, r: Rect, radius: f32, accent: Rgba, o: f32, dots
 }
 
 pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc<'_>) {
+    if it.op < 1.0 {
+        c.faded(it.op, |c| draw_kind(c, f, it, d));
+    } else {
+        draw_kind(c, f, it, d);
+    }
+}
+
+fn draw_kind(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc<'_>) {
     let r = it.r;
     match &it.k {
-        K::Header => {
-            let tile = Rect::new(r.x + 8.0, r.y + 8.0, 40.0, 40.0);
-            c.fill(tile, 12.0, d.accent.fade(0.2));
-            c.icon(icons::GEAR, (tile.cx(), tile.cy()), 20.0, 1.8, d.accent.accent_text(), 0.0);
-            c.text(t!("Настройки панели", "Bar settings", ja: "バーの設定", pt: "Configurações da barra", zh: "任务栏设置"), Rect::new(r.x + 60.0, r.y + 10.0, 300.0, 19.0), Font::new(15.0, 600), INK, Align::Start);
-            c.text(t!("Вид панели и программ WinRust:RE", "Look of the bar and the WinRust:RE programs", ja: "バーと WinRust:RE プログラムの外観", pt: "Aparência da barra e dos programas da WinRust:RE", zh: "任务栏与 WinRust:RE 程序的外观"), Rect::new(r.x + 60.0, r.y + 31.0, 300.0, 15.0), SMALL, DIM, Align::Start);
-        }
+        K::NavBg | K::NavTitle | K::Nav { .. } | K::About { .. } | K::Head { .. } | K::HeadBtn { .. } | K::IconBtn { .. } | K::Tab { .. } | K::GroupLink(_) | K::Rel(_) => frame::draw(c, f, it, d),
+        K::Stage(p) => stage::draw(c, f, it, p, d),
         K::Text { s, font, ink, align } => c.text(s, r, *font, ink.rgba(d.accent), *align),
         K::Rule(col) => c.fill(r, 0.0, *col),
         K::Theme(st) => {
             let on = *st == style::style();
             let hot = f.hover(it.id, 160, EASE);
-            let prev = Rect::new(r.x, r.y, r.w, 64.0);
+            let prev = Rect::new(r.x, r.y, r.w, 92.0);
             wallpaper(c, prev, 10.0, d.walls.and_then(|w| w.card.as_ref()), 0.92, false);
             let (l, bottom, rad) = match st {
                 Style::Classic => (0.0, 0.0, 0.0),
@@ -80,7 +83,7 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             } else {
                 c.ring(prev, 10.0, 1.0 + 0.5 * hot, ring);
             }
-            c.text(style_name(*st), Rect::new(r.x, r.y + 70.0, r.w, 15.0), LABEL, if on { INK } else { SOFT }, Align::Center);
+            c.text(style_name(*st), Rect::new(r.x, r.y + 98.0, r.w, 15.0), LABEL, if on { INK } else { SOFT }, Align::Center);
         }
         K::Dot(a) => {
             let on = *a == style::accent() && style::custom_colors().is_none_or(|c| c[4] == u32::MAX);
@@ -96,12 +99,6 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
         }
         K::Appearance => draw_appearance(c, f, r),
         K::Row(row) => draw_row(c, f, it, row, d),
-        K::Back => {
-            let hot = f.hover(it.id, 140, SPRING);
-            c.fill(r, 10.0, Rgba::white(0.09 * hot));
-            c.icon(BACK_ARROW, (r.x + 14.0, r.cy()), 16.0, 2.2, SOFT, 0.0);
-            c.text(t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "返回"), Rect::new(r.x + 30.0, r.y, r.w, r.h), BODY, SOFT, Align::Start);
-        }
         K::ColorRow { i, open } => {
             let hot = f.hover(it.id, 140, SPRING);
             let p = pal();
@@ -109,13 +106,13 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             let eff = [p.bg, p.line, p.hover, p.active, p.accent, p.text, p.dim][*i];
             let set = cols.is_some_and(|c| c[*i] != u32::MAX);
             if *open {
-                c.fill(Rect::new(r.x, r.y, r.w, 108.0), 12.0, Rgba::white(0.05));
+                c.fill(Rect::new(r.x, r.y, r.w, 78.0), 11.0, Rgba::white(0.05));
             }
             c.fill(r, 10.0, Rgba::white(0.09 * hot));
             let (cx, cy) = (r.x + 10.0 + 10.0, r.cy());
             c.circle(cx, cy, 9.0, Rgba::colorref(eff));
             c.ring(Rect::new(cx - 9.5, cy - 9.5, 19.0, 19.0), 9.5, 1.0, Rgba::white(0.22));
-            c.text(color_name(*i), Rect::new(r.x + 42.0, r.y, 280.0, r.h), BODY, INK, Align::Start);
+            c.text(color_name(*i), Rect::new(r.x + 42.0, r.y, r.w - 70.0, r.h), BODY, INK, Align::Start);
             c.circle(r.x + r.w - 10.0 - 4.0, cy, 4.0, d.accent.fade(f32::from(set)));
         }
         K::Chip { i, hex } => {
@@ -221,58 +218,7 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
                 }
             }
         }
-        K::Tile { icon, label, sum, dots } => {
-            // `.bt`: the icon on a 32 px tile, the page's name and under it what the page holds
-            let hot = f.hover(it.id, 160, EASE);
-            let press = f.tween(it.id, 3, if f.press == Some(it.id) { 0.98 } else { 1.0 }, 160, SNAP);
-            c.transformed(r.cx(), r.cy(), press, 0.0, 0.0, |c| {
-                c.fill(r, 14.0, Rgba::white(0.045).mix(Rgba::white(0.1), hot));
-                let tile = Rect::new(r.x + 10.0, r.cy() - 16.0, 32.0, 32.0);
-                c.fill(tile, 10.0, Rgba::white(0.07));
-                c.icon(icon, (tile.cx(), tile.cy()), 17.0, 1.8, INK, 0.0);
-                let (x, w) = (r.x + 52.0, r.w - 62.0);
-                if *dots {
-                    c.text_fit(label, Rect::new(x, r.cy() - 15.0, w, 16.0), MEDIUM, INK, Align::Start);
-                    let p = pal();
-                    for (k, col) in [p.bg, p.accent, p.text].into_iter().enumerate() {
-                        let cx = x + 5.0 + k as f32 * 13.0;
-                        c.circle(cx, r.cy() + 10.0, 4.5, Rgba::colorref(col));
-                        c.ring(Rect::new(cx - 4.75, r.cy() + 5.25, 9.5, 9.5), 4.75, 0.5, Rgba::white(0.2));
-                    }
-                } else {
-                    c.text_fit(label, Rect::new(x, r.cy() - 16.5, w, 16.0), MEDIUM, INK, Align::Start);
-                    c.text_fit(sum, Rect::new(x, r.cy() + 1.5, w, 15.0), SMALL, DIM, Align::Start);
-                }
-            });
-        }
-        K::Foot { icon, label, version } => {
-            let hot = f.hover(it.id, 140, SPRING);
-            c.fill(r, 12.0, Rgba::white(0.09 * hot));
-            c.icon(icon, (r.x + 12.0 + 8.5, r.cy()), 17.0, 1.8, SOFT, 0.0);
-            let right = r.x + r.w - 12.0;
-            let end = match version {
-                Some(v) => {
-                    let tw = c.measure(v, SMALL);
-                    c.text(v, Rect::new(right - tw - 4.0, r.cy() - 7.5, tw + 4.0, 15.0), SMALL, DIM, Align::End);
-                    c.circle(right - tw - 6.0 - 3.5, r.cy(), 3.5, GREEN);
-                    right - tw - 13.0
-                }
-                None => {
-                    c.icon(CHEVRON, (right - 7.0, r.cy()), 14.0, 2.4, DIM, 0.0);
-                    right - 14.0
-                }
-            };
-            c.text_fit(label, Rect::new(r.x + 39.0, r.y, end - 10.0 - r.x - 39.0 + 4.0, r.h), BODY, INK, Align::Start);
-        }
-        K::PageHead { icon, title, sub } => {
-            let tile = Rect::new(r.x + 10.0, r.y + 4.0, 36.0, 36.0);
-            c.fill(tile, 11.0, d.accent.fade(0.2));
-            c.icon(icon, (tile.cx(), tile.cy()), 18.0, 1.8, d.accent.accent_text(), 0.0);
-            c.text(title, Rect::new(r.x + 58.0, r.y + 4.0, r.w - 68.0, 19.0), Font::new(15.0, 600), INK, Align::Start);
-            c.text(sub, Rect::new(r.x + 58.0, r.y + 25.0, r.w - 68.0, 15.0), SMALL, DIM, Align::Start);
-        }
         K::Grp => c.fill(r, 14.0, Rgba::white(0.035)),
-        K::Preview => draw_preview(c, f, r, d),
         K::Template { name, sub, th, arm } => {
             // `.tplr`: the row is lit under the pointer, over its buttons too, and the buttons with it (.4 at rest)
             let act = |k: i32| TPL_ACT + 3 * *th as i32 + k;
@@ -302,7 +248,7 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
                 }
             });
         }
-        K::MonCard => c.fill(r, 12.0, Rgba::white(0.04)),
+        K::MonCard => c.fill(r, 14.0, Rgba::white(0.035)),
         K::Mon { number, main, bar } => {
             // `.dspm`: the wallpaper at .8, the number in the corner, the bar with four buttons along the bottom
             let s = Rect::new(r.x, r.y, r.w, r.h - 23.0);
@@ -395,9 +341,9 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             let tile = Rect::new(r.x + 12.0, r.y + 12.0, 32.0, 32.0);
             c.fill(tile, 9.0, Rgba::white(0.06));
             c.icon(REFRESH, (tile.cx(), tile.cy()), 17.0, 1.8, SOFT, 0.0);
-            c.text(label, Rect::new(r.x + 56.0, r.y + 12.0, 254.0, 17.5), MEDIUM, INK, Align::Start);
+            c.text(label, Rect::new(r.x + 56.0, r.y + 12.0, r.w - 118.0, 17.5), MEDIUM, INK, Align::Start);
             for (k, l) in sub.iter().enumerate() {
-                c.text(l, Rect::new(r.x + 56.0, r.y + 12.0 + 19.5 + k as f32 * 16.2, 254.0, 16.2), SMALL, DIM, Align::Start);
+                c.text(l, Rect::new(r.x + 56.0, r.y + 12.0 + 19.5 + k as f32 * 16.2, r.w - 118.0, 16.2), SMALL, DIM, Align::Start);
             }
             c.faded(if on.is_some() { 1.0 } else { 0.45 }, |c| switch(c, f, it.id, (r.x + r.w - 14.0 - 36.0, r.cy() - 10.0), on.unwrap_or(false), d.accent));
         }
@@ -405,9 +351,9 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             let tile = Rect::new(r.x + 12.0, r.y + 12.0, 32.0, 32.0);
             c.fill(tile, 9.0, GREEN.alpha(0.12));
             c.icon(SHIELD, (tile.cx(), tile.cy()), 17.0, 1.8, GREEN, 0.0);
-            c.text(label, Rect::new(r.x + 56.0, r.y + 12.0, 302.0, 17.5), MEDIUM, INK, Align::Start);
+            c.text(label, Rect::new(r.x + 56.0, r.y + 12.0, r.w - 70.0, 17.5), MEDIUM, INK, Align::Start);
             for (k, l) in sub.iter().enumerate() {
-                c.text(l, Rect::new(r.x + 56.0, r.y + 12.0 + 19.5 + k as f32 * 16.2, 302.0, 16.2), SMALL, DIM, Align::Start);
+                c.text(l, Rect::new(r.x + 56.0, r.y + 12.0 + 19.5 + k as f32 * 16.2, r.w - 70.0, 16.2), SMALL, DIM, Align::Start);
             }
         }
         K::NewsHead => {
@@ -425,18 +371,10 @@ pub(super) fn draw_item(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, d: &Dc
             let tile = Rect::new(r.x, top, 24.0, 24.0);
             c.fill(tile, 7.0, Rgba::white(0.06));
             c.icon(icon, (tile.cx(), tile.cy()), 14.0, 2.0, SOFT, 0.0);
-            c.text(title, Rect::new(r.x + 36.0, top, 308.0, 18.2), MEDIUM, INK, Align::Start);
+            c.text(title, Rect::new(r.x + 36.0, top, r.w - 36.0, 18.2), MEDIUM, INK, Align::Start);
             for (k, l) in sub.iter().enumerate() {
-                c.text(l, Rect::new(r.x + 36.0, top + 19.2 + k as f32 * 16.8, 308.0, 16.8), SMALL, DIM, Align::Start);
+                c.text(l, Rect::new(r.x + 36.0, top + 19.2 + k as f32 * 16.8, r.w - 36.0, 16.8), SMALL, DIM, Align::Start);
             }
-        }
-        K::Remove(label) => {
-            let hot = f.hover(it.id, 140, SPRING);
-            c.fill(r, 10.0, Rgba::css(229, 72, 77, 0.14).fade(hot));
-            let tw = c.measure(label, SMALL).ceil();
-            let x = r.cx() - (14.0 + 8.0 + tw) / 2.0;
-            c.icon(TRASH, (x + 7.0, r.cy()), 14.0, 2.0, BAD, 0.0);
-            c.text(label, Rect::new(x + 22.0, r.y, tw + 4.0, r.h), SMALL, BAD, Align::Start);
         }
     }
 }
@@ -539,39 +477,10 @@ pub(crate) fn switch(c: &mut Canvas<'_>, f: &mut Frame<'_>, key: i32, (x, y): (f
     c.circle(x + 2.0 + 8.0 + 16.0 * slide, y + 10.0, 8.0, Rgba::pure_white(1.0));
 }
 
-fn draw_preview(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
-    // (the very small bar is drawn as the small one in this miniature)
-    let (side, st, size) = (style::side(), style::style(), Some(style::bar_size()).filter(|&s| s < style::TINY).unwrap_or(0));
-    let classic = st == Style::Classic;
-    let pill = st == Style::Dock;
-    let thick = [9.0, 11.0, 13.0][usize::from(size)];
-    let (w, h) = (r.w, r.h);
-    let edge = if classic { 0.0 } else { 6.0 };
-    // the box of the bar inside the preview, as the mockup's left/right/top/bottom
-    let (x0, y0, x1, y1) = match side {
-        Side::Bottom => {
-            let l = if classic { 0.0 } else if pill { w * 0.28 } else { 6.0 };
-            (l, h - edge - thick, w - l, h - edge)
-        }
-        Side::Left => (edge, edge, edge + thick, h - edge),
-        Side::Right => (w - edge - thick, edge, w - edge, h - edge),
-    };
-    let rad = if classic { 0.0 } else { 6.0 };
-    let mut g = |slot: u8, to: f32| f.tween(PREVIEW, slot, to, 350, SNAP);
-    let (x0, y0, x1, y1) = (g(0, x0), g(1, y0), g(2, x1), g(3, y1));
-    let rad = f.tween(PREVIEW, 4, rad, 350, EASE);
-    let o = f.tween(PREVIEW, 5, if style::autohide_mode() == style::AutoHide::Always { 0.35 } else { 1.0 }, 300, EASE);
-    wallpaper(c, r, 12.0, d.walls.and_then(|w| w.preview.as_ref()), 0.85, false);
-    let bar = Rect::new(r.x + x0, r.y + y0, x1 - x0, y1 - y0);
-    let bg = Rgba::colorref(pal().bg).alpha(f32::from(style::bar_opacity()) / 100.0);
-    c.clipped(r, |c| {
-        c.faded(o, |c| {
-            c.fill(bar, rad, bg);
-            c.ring(bar, rad, 0.5, Rgba::white(0.2));
-        });
-    });
-    c.ring(r, 12.0, 1.0, Rgba::white(0.08));
-}
+const GLASS_APPS: [&[u8]; 7] = {
+    use winrust_common::glass;
+    [glass::EXPLORER, glass::STORE, glass::MUSIC, glass::TM, glass::MAIL, glass::CALENDAR, glass::NOTEPAD]
+};
 
 /// The glass page's preview (`.gpvbox`): the wallpaper and on it a little bar of the style in use: the dock's pill in the
 /// middle, the classic bar along the bottom, the floating one 8 px inside. Its plate is the glass as the settings make it (the
@@ -579,7 +488,7 @@ fn draw_preview(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
 /// blur; seven icons of the size picked for the dock, the first four running. A chip in the corner says "off" or "solid".
 fn draw_glass_preview(c: &mut Canvas<'_>, r: Rect, d: &Dc<'_>, on: bool, flat: bool) {
     use style::DockIcon;
-    wallpaper(c, r, 12.0, d.walls.and_then(|w| w.preview.as_ref()), 1.0, false);
+    wallpaper(c, r, 14.0, d.walls.and_then(|w| w.preview.as_ref()), 1.0, false);
     let st = style::style();
     let icon = match (st == Style::Dock && on, style::dock_icon()) {
         (true, DockIcon::S) => 15.0,
@@ -611,12 +520,11 @@ fn draw_glass_preview(c: &mut Canvas<'_>, r: Rect, d: &Dc<'_>, on: bool, flat: b
             c.fill(bar, rad, Rgba::colorref(pal().bg).alpha(f32::from(style::bar_opacity()) / 100.0));
             c.ring(bar, rad, 0.5, Rgba::white(0.2));
         }
-        // the design's seven apps (Files, Edge, Spotify, Task Manager, Outlook, Discord, Telegram) as tiles of their colours
+        // seven of the project's own app icons, the first four running
         let x0 = bar.cx() - (7.0 * icon + 6.0 * 4.0) / 2.0;
-        for (i, hex) in [0xf5c542, 0x2b88d8, 0x1db954, 0x4aa3df, 0x0a64ad, 0x5865f2, 0x2aabee].into_iter().enumerate() {
+        for (i, ico) in GLASS_APPS.into_iter().enumerate() {
             let t = Rect::new(x0 + i as f32 * (icon + 4.0), bar.y + 6.0, icon, icon);
-            c.shadow(t, icon * 0.24, 2.0, 3.0, Rgba::new(0.0, 0.0, 0.0, 0.3));
-            c.fill(t, icon * 0.24, Rgba::hex(hex));
+            frame::art(c, ico, t, 1.0);
             if i < 4 {
                 c.circle(t.cx(), t.y + icon + 3.5, 1.5, white(0.85));
             }
@@ -629,7 +537,7 @@ fn draw_glass_preview(c: &mut Canvas<'_>, r: Rect, d: &Dc<'_>, on: bool, flat: b
         c.fill(chip, 7.0, Rgba::new(10.0 / 255.0, 12.0 / 255.0, 18.0 / 255.0, 0.55));
         c.text(s, chip, f, Rgba::new(232.0 / 255.0, 234.0 / 255.0, 240.0 / 255.0, 1.0), Align::Center);
     }
-    c.ring(r, 12.0, 1.0, Rgba::white(0.08));
+    c.ring(r, 14.0, 1.0, Rgba::white(0.12));
 }
 
 fn draw_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, when: &str, d: &Dc<'_>) {
@@ -677,7 +585,7 @@ fn draw_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, when: &str, d: &Dc<
     });
     // the check row
     c.text(when, Rect::new(r.x + 18.0, r.y + 101.5, 200.0, 15.0), SMALL, DIM, Align::Start);
-    let btn = Rect::new(r.x + r.w - 18.0 - 118.5, r.y + 92.0, 118.5, 34.0);
+    let btn = about::hero_button(r);
     let hot = f.hover(CHECK_NOW, 160, EASE);
     c.fill(btn, 10.0, Rgba::white(0.1).mix(Rgba::white(0.16), hot));
     c.ring(btn, 10.0, 1.0, Rgba::white(0.08));
