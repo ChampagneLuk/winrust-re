@@ -192,7 +192,7 @@ impl SettingsPanel {
         shown && sets(page).iter().any(|s| (s.get)() != (s.std)()) || page == Page::Displays && self.displays.iter().any(|d| d.main && !d.primary || !d.main && !d.on)
     }
 
-    pub(super) fn to_defaults(&mut self) {
+    pub(super) fn put_defaults(&mut self) {
         let (page, list) = (self.page, sets(self.page));
         self.before = Some(Before {
             page,

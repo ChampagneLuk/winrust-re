@@ -32,13 +32,14 @@ impl SettingsPanel {
             Page::Items => self.items_rows(),
             Page::AppButtons => Self::button_rows(),
             Page::Displays => self.display_groups(),
-            Page::Start => vec![grp("", vec![R::StartSize, 
-                        sw(
-                            START_FOLD,
-                            t!("Папки из «Пуска» Windows", "Folders from the Windows Start menu", ja: "Windows のスタート メニューのフォルダー", pt: "Pastas do menu Iniciar do Windows", zh: "Windows“开始”菜单中的文件夹"),
-                            t!("Приложения стоят в тех же папках, что и в Windows", "Apps stand in the same folders as in Windows", ja: "アプリを Windows と同じフォルダーに表示", pt: "Os apps ficam nas mesmas pastas do Windows", zh: "应用按 Windows 中的文件夹排列"),
-                            style::START_FOLDERS.get(),
-                        ),
+            Page::Start => vec![grp("", vec![
+                R::StartSize,
+                sw(
+                    START_FOLD,
+                    t!("Папки из «Пуска» Windows", "Folders from the Windows Start menu", ja: "Windows のスタート メニューのフォルダー", pt: "Pastas do menu Iniciar do Windows", zh: "Windows“开始”菜单中的文件夹"),
+                    t!("Приложения стоят в тех же папках, что и в Windows", "Apps stand in the same folders as in Windows", ja: "アプリを Windows と同じフォルダーに表示", pt: "Os apps ficam nas mesmas pastas do Windows", zh: "应用按 Windows 中的文件夹排列"),
+                    style::START_FOLDERS.get(),
+                ),
             ])],
             Page::Island => Self::island_rows(),
             Page::Windows => self.window_rows(),
@@ -66,7 +67,7 @@ impl SettingsPanel {
         ]
     }
 
-    /// The glass: density and the lit edge are greyed out while it is off or solid (`flat`), the tint while it is off.
+    /// The glass: density and the lit edge are greyed out while it is off or solid (`flat`), the rest while it is off.
     pub(super) fn glass_rows(on: bool, flat: bool) -> Vec<R> {
         use style::{GLASS_BATTERY, GLASS_RIM, GlassDensity, GlassTint};
         let seg = |live: bool, r: R| if live { r } else { off(r) };
@@ -74,7 +75,7 @@ impl SettingsPanel {
             sw(
                 GLASS_ON + 1,
                 t!("Стекло", "Glass", ja: "ガラス", pt: "Vidro", zh: "玻璃"),
-                t!("Фон за панелью размывается, край подсвечен. Для всех трёх стилей", "Blurs what is behind the bar, with a lit edge. Works with all three styles", ja: "バーの背後をぼかし、縁を明るく。3 つのスタイルすべて", pt: "Desfoca o fundo da barra, com borda iluminada. Nos três estilos", zh: "模糊任务栏背后，边缘发光。三种样式均可"),
+                "",
                 on,
             ),
             seg(on && !flat, R::Seg {
@@ -90,7 +91,7 @@ impl SettingsPanel {
                 cur: GlassTint::ALL.iter().position(|&v| v == style::glass_tint()).unwrap_or(0),
             }),
             sw(if on && !flat { GLASS_FLAG } else { 0 }, t!("Светлая кромка", "Lit edge", ja: "明るい縁", pt: "Borda iluminada", zh: "亮边"), t!("Тонкий блик по верху и низу", "A thin highlight along the top and bottom", ja: "上下に細いハイライト", pt: "Um brilho fino em cima e embaixo", zh: "上下细高光"), GLASS_RIM.get()),
-            sw(GLASS_FLAG + 1, t!("На батарее — без размытия", "No blur on battery", ja: "バッテリー時はぼかしなし", pt: "Sem desfoque na bateria", zh: "使用电池时不模糊"), t!("Док становится сплошным, форма та же", "The dock turns solid, same shape", ja: "ドックは同じ形の単色に", pt: "O dock fica sólido, mesma forma", zh: "停靠栏变为纯色，形状不变"), GLASS_BATTERY.get()),
+            sw(if on { GLASS_FLAG + 1 } else { 0 }, t!("На батарее — без размытия", "No blur on battery", ja: "バッテリー時はぼかしなし", pt: "Sem desfoque na bateria", zh: "使用电池时不模糊"), t!("Док становится сплошным, форма та же", "The dock turns solid, same shape", ja: "ドックは同じ形の単色に", pt: "O dock fica sólido, mesma forma", zh: "停靠栏变为纯色，形状不变"), GLASS_BATTERY.get()),
         ]
     }
 
@@ -109,32 +110,32 @@ impl SettingsPanel {
         let sides = [Side::Bottom, Side::Left, Side::Right];
         vec![
             grp("", vec![
-                    R::Seg { base: SIDE, label: t!("Положение", "Position", ja: "位置", pt: "Posição", zh: "位置"), opts: sides.iter().map(|&s| side_name(s)).collect(), cur: sides.iter().position(|&s| s == side).unwrap_or(0) },
-                    R::Seg { base: SIZE, label: t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小"), opts: style::BAR_SIZES.map(size_name).to_vec(), cur: style::BAR_SIZES.iter().position(|&v| v == size).unwrap_or(2) },
-                    sw(if left_off { 0 } else { BEHAVIOR + 1 }, t!("Кнопки слева, как в Windows 10", "Buttons on the left, like Windows 10", ja: "ボタンを左に配置 (Windows 10 風)", pt: "Botões à esquerda, como no Windows 10", zh: "按钮靠左，如同 Windows 10"), left_sub, style::align_left() && !left_off),
-                    sw(if dock { 0 } else { BEHAVIOR + 2 }, t!("Кнопка «Пуск» слева", "Start button on the left", ja: "スタートボタンを左に配置", pt: "Botão Iniciar à esquerda", zh: "开始按钮靠左"), start_sub, style::start_left() && !dock),
-                    // (a vertical bar has no "+N": its buttons shrink as they did)
-                    sw(
-                        if dock || side != Side::Bottom { 0 } else { FIT },
-                        t!("Длина по содержимому", "Fit width to content", ja: "コンテンツに合わせた幅", pt: "Largura pelo conteúdo", zh: "按内容调整宽度"),
-                        t!("Для классической и плавающей панели. Не уже 240 px", "For classic and floating bars. At least 240 px", ja: "クラシックとフローティング。最小 240 px", pt: "Barras clássica e flutuante. Mínimo 240 px", zh: "经典和浮动任务栏。至少 240 px"),
-                        style::FIT_CONTENT.get() && !dock && side == Side::Bottom,
-                    ),
+                R::Seg { base: SIDE, label: t!("Положение", "Position", ja: "位置", pt: "Posição", zh: "位置"), opts: sides.iter().map(|&s| side_name(s)).collect(), cur: sides.iter().position(|&s| s == side).unwrap_or(0) },
+                R::Seg { base: SIZE, label: t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小"), opts: style::BAR_SIZES.map(size_name).to_vec(), cur: style::BAR_SIZES.iter().position(|&v| v == size).unwrap_or(2) },
+                sw(if left_off { 0 } else { BEHAVIOR + 1 }, t!("Кнопки слева, как в Windows 10", "Buttons on the left, like Windows 10", ja: "ボタンを左に配置 (Windows 10 風)", pt: "Botões à esquerda, como no Windows 10", zh: "按钮靠左，如同 Windows 10"), left_sub, style::align_left() && !left_off),
+                sw(if dock { 0 } else { BEHAVIOR + 2 }, t!("Кнопка «Пуск» слева", "Start button on the left", ja: "スタートボタンを左に配置", pt: "Botão Iniciar à esquerda", zh: "开始按钮靠左"), start_sub, style::start_left() && !dock),
+                // (a vertical bar has no "+N": its buttons shrink as they did)
+                sw(
+                    if dock || side != Side::Bottom { 0 } else { FIT },
+                    t!("Длина по содержимому", "Fit width to content", ja: "コンテンツに合わせた幅", pt: "Largura pelo conteúdo", zh: "按内容调整宽度"),
+                    t!("Для классической и плавающей панели. Не уже 240 px", "For classic and floating bars. At least 240 px", ja: "クラシックとフローティング。最小 240 px", pt: "Barras clássica e flutuante. Mínimo 240 px", zh: "经典和浮动任务栏。至少 240 px"),
+                    style::FIT_CONTENT.get() && !dock && side == Side::Bottom,
+                ),
             ]),
             grp(t!("Место на экране", "Room on the screen", ja: "画面のスペース", pt: "Espaço na tela", zh: "屏幕空间"), vec![
-                    R::Seg {
-                        base: AUTOHIDE,
-                        label: t!("Скрывать автоматически", "Hide automatically", ja: "自動的に隠す", pt: "Ocultar automaticamente", zh: "自动隐藏"),
-                        opts: vec![t!("Нет", "Off", ja: "オフ", pt: "Não", zh: "关闭"), t!("Под окнами", "Under windows", ja: "ウィンドウの下", pt: "Sob janelas", zh: "被窗口遮挡时"), t!("Всегда", "Always", ja: "常に", pt: "Sempre", zh: "始终")],
-                        cur: style::AutoHide::ALL.iter().position(|&m| m == style::autohide_mode()).unwrap_or(0),
-                    },
-                    // a bar that hides takes no room as it is
-                    sw(
-                        if style::autohide() { 0 } else { BAR_OVER },
-                        t!("Не отнимать место у окон", "Do not take space from windows", ja: "ウィンドウの領域を取らない", pt: "Não tirar espaço das janelas", zh: "不占用窗口空间"),
-                        t!("Панель лежит поверх развёрнутых окон", "The bar lies on top of maximized windows", ja: "最大化したウィンドウの上にバーを重ねます", pt: "A barra fica sobre as janelas maximizadas", zh: "任务栏覆盖在最大化窗口上"),
-                        style::BAR_OVER.get() && !style::autohide(),
-                    ),
+                R::Seg {
+                    base: AUTOHIDE,
+                    label: t!("Скрывать автоматически", "Hide automatically", ja: "自動的に隠す", pt: "Ocultar automaticamente", zh: "自动隐藏"),
+                    opts: vec![t!("Нет", "Off", ja: "オフ", pt: "Não", zh: "关闭"), t!("Под окнами", "Under windows", ja: "ウィンドウの下", pt: "Sob janelas", zh: "被窗口遮挡时"), t!("Всегда", "Always", ja: "常に", pt: "Sempre", zh: "始终")],
+                    cur: style::AutoHide::ALL.iter().position(|&m| m == style::autohide_mode()).unwrap_or(0),
+                },
+                // a bar that hides takes no room as it is
+                sw(
+                    if style::autohide() { 0 } else { BAR_OVER },
+                    t!("Не отнимать место у окон", "Do not take space from windows", ja: "ウィンドウの領域を取らない", pt: "Não tirar espaço das janelas", zh: "不占用窗口空间"),
+                    t!("Панель лежит поверх развёрнутых окон", "The bar lies on top of maximized windows", ja: "最大化したウィンドウの上にバーを重ねます", pt: "A barra fica sobre as janelas maximizadas", zh: "任务栏覆盖在最大化窗口上"),
+                    style::BAR_OVER.get() && !style::autohide(),
+                ),
                 with_glass(style::GLASS.get(), R::Seg {
                     base: DOCK_FULL,
                     label: t!("Поверх полноэкранного окна", "Over a full-screen window", ja: "全画面ウィンドウの上", pt: "Sobre janela em tela cheia", zh: "全屏窗口上方"),
@@ -171,7 +172,7 @@ impl SettingsPanel {
                 sw(BEHAVIOR + 12, t!("Настройки панели", "Bar settings", ja: "バーの設定", pt: "Configurações da barra", zh: "任务栏设置"), "", style::SHOW_GEAR.get()),
             ]),
             grp(t!("Нагрузка ПК", "PC load", ja: "PC の負荷", pt: "Carga do PC", zh: "电脑负载"), vec![
-                sw(BEHAVIOR + 8, t!("Процессор", "Processor", ja: "プロセッサ", pt: "Processador", zh: "处理器"), "", cpu),
+                sw(BEHAVIOR + 8, t!("Процессор", "Processor", ja: "プロセッサ", pt: "Processador", zh: "处理器"), t!("Обновляется раз в секунду", "Updates once a second", ja: "1 秒ごとに更新", pt: "Atualiza a cada segundo", zh: "每秒更新一次"), cpu),
                 sw(BEHAVIOR + 9, t!("Память", "Memory", ja: "メモリ", pt: "Memória", zh: "内存"), "", ram),
                 sw(GPU, t!("Видеокарта", "Graphics card", ja: "グラフィックス", pt: "Placa de vídeo", zh: "显卡"), "", gpu),
                 sw(NET, t!("Сеть", "Network", ja: "ネットワーク", pt: "Rede", zh: "网络"), t!("Загрузка и отдача, раз в секунду", "Download and upload, every second", ja: "ダウンロードとアップロード、毎秒", pt: "Download e upload, a cada segundo", zh: "下载和上传，每秒"), style::NET_WIDGET.get()),
@@ -206,9 +207,9 @@ impl SettingsPanel {
             grp(t!("Часы", "Clock", ja: "時計", pt: "Relógio", zh: "时钟"), vec![
                 sw(CLOCK_SEC, t!("Секунды", "Seconds", ja: "秒", pt: "Segundos", zh: "秒"), "", style::CLOCK_SECONDS.get()),
                 R::Link(GO_CAL, {
-                let n = crate::calendars::with(|b| b.cals.len());
-                let row = Row { sub: cal_page::link_sub(), ..Row::new(cal_page::CAL_ICON, cal_page::title()) };
-                if n == 0 { row.chevron() } else { row.val(Val::Text(n.to_string())) }
+                    let n = crate::calendars::with(|b| b.cals.len());
+                    let row = Row { sub: cal_page::link_sub(), ..Row::new(cal_page::CAL_ICON, cal_page::title()) };
+                    if n == 0 { row.chevron() } else { row.val(Val::Text(n.to_string())) }
                 }),
             ]),
             grp(t!("Питание и корзина", "Power and Recycle Bin", ja: "電源とごみ箱", pt: "Energia e Lixeira", zh: "电源和回收站"), vec![
@@ -294,53 +295,53 @@ impl SettingsPanel {
             return vec![grp("", vec![R::Link(0, Row { sub: t!("Здесь появятся его настройки", "Its settings will show up here", ja: "その設定がここに表示されます", pt: "As configurações dele aparecem aqui", zh: "其设置将显示在这里"), ..Row::new(DISPLAYS_ICON, t!("Подключите второй монитор", "Connect a second monitor", ja: "2 台目のモニターを接続してください", pt: "Conecte um segundo monitor", zh: "请连接第二台显示器")) })])];
         }
         vec![
-                Grp {
-                    title: "",
-                    link: 0,
-                    rows: self.host_row().into_iter().chain([
-                        sw(SHOW_ALL, t!("Панель на всех дисплеях", "Bar on every display", ja: "すべてのディスプレイにバーを表示", pt: "Barra em todos os monitores", zh: "所有显示器都有任务栏"), "", style::bar_on_all_displays()),
-                        seg(
-                            APPS_ON,
-                            t!("Кнопки приложений", "App buttons", ja: "アプリのボタン", pt: "Botões de apps", zh: "应用按钮"),
-                            vec![t!("На всех панелях", "On every bar", ja: "すべてのバー", pt: "Em todas as barras", zh: "所有任务栏"), t!("Где окно", "Where the window is", ja: "ウィンドウのある画面", pt: "Onde a janela está", zh: "窗口所在的显示器")],
-                            style::apps_on() as usize,
-                        ),
-                        seg(
-                            OTHER_BARS,
-                            t!("Остальные панели", "Other bars", ja: "ほかのバー", pt: "Outras barras", zh: "其他任务栏"),
-                            vec![t!("Как в Windows 11", "As in Windows 11", ja: "Windows 11 と同じ", pt: "Como no Windows 11", zh: "如 Windows 11"), t!("Как главная", "Like the main one", ja: "メインと同じ", pt: "Como a principal", zh: "与主任务栏相同")],
-                            style::other_bars() as usize,
-                        ),
-                        R::Seg {
-                            base: WIN_D,
-                            label: t!("Win+D сворачивает окна", "Win+D minimizes windows", ja: "Win+D で最小化するウィンドウ", pt: "Win+D minimiza janelas", zh: "Win+D 最小化窗口"),
-                            opts: vec![t!("Всех мониторов", "On all monitors", ja: "すべてのモニター", pt: "Em todos os monitores", zh: "所有显示器"), t!("Только основного", "On the main one", ja: "メインのみ", pt: "Só no principal", zh: "仅主显示器")],
-                            cur: usize::from(style::DESKTOP_PRIMARY.get()),
-                        },
-                    ]).collect(),
-                },
-                Grp {
-                    title: t!("На других мониторах", "On the other monitors", ja: "ほかのモニター", pt: "Nos outros monitores", zh: "其他显示器上"),
-                    link: 0,
-                    rows: vec![
-                        sw(here(SECOND_START), t!("Кнопка «Пуск»", "Start button", ja: "スタートボタン", pt: "Botão Iniciar", zh: "开始按钮"), "", style::SECOND_START.get()),
-                        sw(here(SECOND_PINS), t!("Закреплённые приложения без окон", "Pinned apps without windows", ja: "ウィンドウのないピン留めアプリ", pt: "Apps fixados sem janelas", zh: "没有窗口的固定应用"), "", style::SECOND_PINS.get()),
-                        sw(here(SECOND_CLOCK), t!("Часы", "Clock", ja: "時計", pt: "Relógio", zh: "时钟"), "", style::SECOND_CLOCK.get()),
-                        // on bars that are the same as the main one the tray is there unless switched off; on the others it is
-                        // the chosen icons, when switched on
-                        if same {
-                            sw(here(BEHAVIOR + 11), t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"), "", style::SECOND_TRAY.get())
-                        } else {
-                            sw(
-                                here(BEHAVIOR + 11),
-                                t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"),
-                                t!("Выбранные значки — в меню «⌃» на втором мониторе", "Pick the icons from the “⌃” menu on the second monitor", ja: "2 台目のモニターの「⌃」メニューで選択", pt: "Escolha os ícones no menu “⌃” do segundo monitor", zh: "在第二台显示器的“⌃”菜单中选择图标"),
-                                tray,
-                            )
-                        },
-                    ],
-                },
-                grp(t!("Панель на дисплее", "Bar on a display", ja: "ディスプレイごとのバー", pt: "Barra em um monitor", zh: "显示器上的任务栏"), self.display_rows()),
+            Grp {
+                title: "",
+                link: 0,
+                rows: self.host_row().into_iter().chain([
+                    sw(SHOW_ALL, t!("Панель на всех дисплеях", "Bar on every display", ja: "すべてのディスプレイにバーを表示", pt: "Barra em todos os monitores", zh: "所有显示器都有任务栏"), "", style::bar_on_all_displays()),
+                    seg(
+                        APPS_ON,
+                        t!("Кнопки приложений", "App buttons", ja: "アプリのボタン", pt: "Botões de apps", zh: "应用按钮"),
+                        vec![t!("На всех панелях", "On every bar", ja: "すべてのバー", pt: "Em todas as barras", zh: "所有任务栏"), t!("Где окно", "Where the window is", ja: "ウィンドウのある画面", pt: "Onde a janela está", zh: "窗口所在的显示器")],
+                        style::apps_on() as usize,
+                    ),
+                    seg(
+                        OTHER_BARS,
+                        t!("Остальные панели", "Other bars", ja: "ほかのバー", pt: "Outras barras", zh: "其他任务栏"),
+                        vec![t!("Как в Windows 11", "As in Windows 11", ja: "Windows 11 と同じ", pt: "Como no Windows 11", zh: "如 Windows 11"), t!("Как главная", "Like the main one", ja: "メインと同じ", pt: "Como a principal", zh: "与主任务栏相同")],
+                        style::other_bars() as usize,
+                    ),
+                    R::Seg {
+                        base: WIN_D,
+                        label: t!("Win+D сворачивает окна", "Win+D minimizes windows", ja: "Win+D で最小化するウィンドウ", pt: "Win+D minimiza janelas", zh: "Win+D 最小化窗口"),
+                        opts: vec![t!("Всех мониторов", "On all monitors", ja: "すべてのモニター", pt: "Em todos os monitores", zh: "所有显示器"), t!("Только основного", "On the main one", ja: "メインのみ", pt: "Só no principal", zh: "仅主显示器")],
+                        cur: usize::from(style::DESKTOP_PRIMARY.get()),
+                    },
+                ]).collect(),
+            },
+            Grp {
+                title: t!("На других мониторах", "On the other monitors", ja: "ほかのモニター", pt: "Nos outros monitores", zh: "其他显示器上"),
+                link: 0,
+                rows: vec![
+                    sw(here(SECOND_START), t!("Кнопка «Пуск»", "Start button", ja: "スタートボタン", pt: "Botão Iniciar", zh: "开始按钮"), "", style::SECOND_START.get()),
+                    sw(here(SECOND_PINS), t!("Закреплённые приложения без окон", "Pinned apps without windows", ja: "ウィンドウのないピン留めアプリ", pt: "Apps fixados sem janelas", zh: "没有窗口的固定应用"), "", style::SECOND_PINS.get()),
+                    sw(here(SECOND_CLOCK), t!("Часы", "Clock", ja: "時計", pt: "Relógio", zh: "时钟"), "", style::SECOND_CLOCK.get()),
+                    // on bars that are the same as the main one the tray is there unless switched off; on the others it is
+                    // the chosen icons, when switched on
+                    if same {
+                        sw(here(BEHAVIOR + 11), t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"), "", style::SECOND_TRAY.get())
+                    } else {
+                        sw(
+                            here(BEHAVIOR + 11),
+                            t!("Значки трея на других мониторах", "Tray icons on other monitors", ja: "ほかのモニターにトレイ アイコン", pt: "Ícones da bandeja em outros monitores", zh: "在其他显示器显示托盘图标"),
+                            t!("Выбранные значки — в меню «⌃» на втором мониторе", "Pick the icons from the “⌃” menu on the second monitor", ja: "2 台目のモニターの「⌃」メニューで選択", pt: "Escolha os ícones no menu “⌃” do segundo monitor", zh: "在第二台显示器的“⌃”菜单中选择图标"),
+                            tray,
+                        )
+                    },
+                ],
+            },
+            grp(t!("Панель на дисплее", "Bar on a display", ja: "ディスプレイごとのバー", pt: "Barra em um monitor", zh: "显示器上的任务栏"), self.display_rows()),
         ]
     }
 
@@ -420,22 +421,22 @@ impl SettingsPanel {
             },
             // the bar's own emoji picker (#581): always there while Explorer is not the shell, as upstream's cannot be turned off
             R::Sw { id: 0, label: t!("Эмодзи и символы", "Emoji and symbols", ja: "絵文字と記号", pt: "Emoji e símbolos", zh: "表情符号和符号"), sub: t!("Окно у курсора, рядом история буфера", "Opens at the cursor, next to clipboard history", ja: "カーソル位置に表示、クリップボード履歴と一緒に", pt: "Abre no cursor, junto ao histórico", zh: "在光标处打开，旁边是剪贴板历史"), kbd: caps(keys::Act::Emoji), on: emoji },
-                R::Seg {
-                    base: WIN_I,
-                    label: t!("Win+I открывает", "Win+I opens", ja: "Win+I で開くもの", pt: "Win+I abre", zh: "Win+I 打开"),
-                    opts: vec![t!("Настройки WinRust", "WinRust Settings", ja: "WinRust の設定", pt: "Config. do WinRust", zh: "WinRust 设置"), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Config. do Windows", zh: "Windows 设置")],
-                    cur: usize::from(if cfg!(test) { style::WIN_I_WINDOWS.get() } else { winrust_common::keys::win_i_windows() }),
-                },
+            R::Seg {
+                base: WIN_I,
+                label: t!("Win+I открывает", "Win+I opens", ja: "Win+I で開くもの", pt: "Win+I abre", zh: "Win+I 打开"),
+                opts: vec![t!("Настройки WinRust:RE", "WinRust:RE Settings", ja: "WinRust:RE の設定", pt: "Config. do WinRust:RE", zh: "WinRust:RE 设置"), t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Config. do Windows", zh: "Windows 设置")],
+                cur: usize::from(if cfg!(test) { style::WIN_I_WINDOWS.get() } else { winrust_common::keys::win_i_windows() }),
+            },
         ]
     }
 
     pub(super) fn system_rows(&self) -> Vec<R> {
         let s = self.sys;
         vec![
-                sw(0, t!("WinRust:RE вместо Проводника как оболочка", "WinRust:RE replaces Explorer as the shell", ja: "エクスプローラーの代わりに WinRust:RE をシェルにする", pt: "WinRust:RE substitui o Explorer como shell", zh: "WinRust:RE 代替资源管理器作为外壳"), t!("Применится после повторного входа", "Applies after you sign in again", ja: "次回のサインイン後に適用", pt: "Vale após entrar novamente", zh: "重新登录后生效"), s.shell),
-                sw(0, t!("Скрыть панель задач Windows", "Hide the Windows taskbar", ja: "Windows のタスク バーを隠す", pt: "Ocultar a barra de tarefas do Windows", zh: "隐藏 Windows 任务栏"), "", s.taskbar_hidden),
-                sw(0, t!("Отключить поиск Windows (WSearch)", "Turn off Windows Search (WSearch)", ja: "Windows Search (WSearch) をオフにする", pt: "Desativar a Pesquisa do Windows (WSearch)", zh: "关闭 Windows 搜索 (WSearch)"), t!("При удалении всё вернётся как было", "Put back when WinRust is removed", ja: "WinRust の削除時に元に戻ります", pt: "Volta ao normal ao remover o WinRust", zh: "卸载 WinRust 时恢复"), s.wsearch_off.unwrap_or(false)),
-                sw(0, t!("Диспетчер задач остаётся в трее при закрытии", "Task Manager stays in the tray when closed", ja: "タスク マネージャーを閉じてもトレイに残す", pt: "O Gerenciador de Tarefas fica na bandeja ao fechar", zh: "关闭任务管理器时保留在托盘"), "", s.tray.unwrap_or(false)),
+            sw(0, t!("WinRust:RE вместо Проводника как оболочка", "WinRust:RE replaces Explorer as the shell", ja: "エクスプローラーの代わりに WinRust:RE をシェルにする", pt: "WinRust:RE substitui o Explorer como shell", zh: "WinRust:RE 代替资源管理器作为外壳"), t!("Применится после повторного входа", "Applies after you sign in again", ja: "次回のサインイン後に適用", pt: "Vale após entrar novamente", zh: "重新登录后生效"), s.shell),
+            sw(0, t!("Скрыть панель задач Windows", "Hide the Windows taskbar", ja: "Windows のタスク バーを隠す", pt: "Ocultar a barra de tarefas do Windows", zh: "隐藏 Windows 任务栏"), "", s.taskbar_hidden),
+            sw(0, t!("Отключить поиск Windows (WSearch)", "Turn off Windows Search (WSearch)", ja: "Windows Search (WSearch) をオフにする", pt: "Desativar a Pesquisa do Windows (WSearch)", zh: "关闭 Windows 搜索 (WSearch)"), t!("При удалении всё вернётся как было", "Put back when WinRust:RE is removed", ja: "WinRust:RE の削除時に元に戻ります", pt: "Volta ao normal ao remover o WinRust:RE", zh: "卸载 WinRust:RE 时恢复"), s.wsearch_off.unwrap_or(false)),
+            sw(0, t!("Диспетчер задач остаётся в трее при закрытии", "Task Manager stays in the tray when closed", ja: "タスク マネージャーを閉じてもトレイに残す", pt: "O Gerenciador de Tarefas fica na bandeja ao fechar", zh: "关闭任务管理器时保留在托盘"), "", s.tray.unwrap_or(false)),
         ]
     }
 
@@ -549,7 +550,7 @@ impl SettingsPanel {
         let long = opts.iter().map(|o| o.chars().count()).max().unwrap_or(1) as f32;
         let wide = opts.iter().map(|o| m(o, LABEL)).fold(0.0, f32::max);
         let w = opts.len() as f32 * (long * 6.9 + 22.0).round().max(48.0).max(wide.ceil() + 14.0) + 6.0;
-        (w <= 336.0 && m(label, BODY) <= room - w - 14.0).then_some(w)
+        (w <= 346.0 && m(label, BODY) <= room - w - 14.0).then_some(w)
     }
 
     /// Groups from `y` down (`.bgt`, `.bgrp`): a title, then a card with the rows 4 px inside it and 2 px apart; two cards with
@@ -617,7 +618,7 @@ impl SettingsPanel {
                     return 34.0;
                 }
                 let beside = Self::beside(m, label, opts, w - 17.0);
-                let h = if note.is_empty() { 44.0 } else { 48.0 };
+                let h = if note.is_empty() { 46.0 } else { 50.0 };
                 let ly = if beside.is_none() { y + 9.0 } else if note.is_empty() { y + 14.0 } else { y + 7.0 };
                 b.text(Rect::new(x + 10.0, ly, w - 20.0, 16.0), *label, BODY, ink);
                 if !note.is_empty() {
@@ -629,7 +630,7 @@ impl SettingsPanel {
                         h
                     }
                     None => {
-                        let top = if note.is_empty() { 33.0 } else { 51.0 };
+                        let top = if note.is_empty() { 34.0 } else { 52.0 };
                         control(b, Rect::new(x + 7.0, y + top, w - 14.0, 34.0));
                         top + 41.0
                     }

@@ -440,7 +440,7 @@ fn draw_seg(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, labels: &[String], c
         let id = base + k as i32;
         let sel = f.tween(id, 8, f32::from(k == cur), 200, EASE);
         let hot = f.hover(id, 200, EASE);
-        let col = DIM.mix(INK, sel.max(hot));
+        let col = if base < 0 { DIM } else { DIM.mix(INK, sel.max(hot)) }; // (a greyed one says it with the thumb only)
         c.text(l, Rect::new(r.x + 3.0 + k as f32 * w, r.y + 3.0, w, 28.0), LABEL, col, Align::Center);
     }
 }
@@ -518,7 +518,8 @@ fn draw_glass_preview(c: &mut Canvas<'_>, r: Rect, d: &Dc<'_>, on: bool, flat: b
             }
         } else {
             c.fill(bar, rad, Rgba::colorref(pal().bg).alpha(f32::from(style::bar_opacity()) / 100.0));
-            c.ring(bar, rad, 0.5, Rgba::white(0.2));
+            // (a classic one has an edge at the top only: the others are off the picture)
+            c.ring(if rad == 0.0 { Rect::new(bar.x - 1.0, bar.y, bar.w + 2.0, bar.h + 1.0) } else { bar }, rad, 0.5, Rgba::white(0.2));
         }
         // seven of the project's own app icons, the first four running
         let x0 = bar.cx() - (7.0 * icon + 6.0 * 4.0) / 2.0;
@@ -549,12 +550,7 @@ fn draw_hero(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, when: &str, d: &Dc<
     c.outside(logo, 16.0, |c| c.shadow(logo, 16.0, 8.0, 20.0, Rgba::css(0, 0, 0, 0.35)));
     c.gradient(logo, 16.0, Rgba::css(35, 37, 46, 1.0), Rgba::css(23, 24, 30, 1.0));
     c.ring(logo, 16.0, 1.0, Rgba::white(0.08));
-    let (lx, ly) = (logo.cx() - 12.0 * 32.0 / 24.0, logo.cy() - 12.0 * 32.0 / 24.0);
-    let k = 32.0 / 24.0;
-    for (i, (sx, sy)) in [(2.0, 2.0), (2.0, 13.0)].into_iter().enumerate() {
-        c.fill(Rect::new(lx + sx * k, ly + sy * k, 9.0 * k, 9.0 * k), 2.2 * k, d.accent.fade(if i == 0 { 1.0 } else { 0.7 }));
-    }
-    c.icon("M14.5 4.5h3.2a3.2 3.2 0 0 1 0 6.4h-3.2zM14.5 10.9l5.4 9.6M14.5 4.5v16", (logo.cx(), logo.cy()), 32.0, 2.2, INK, 0.0);
+    frame::art(c, winrust_common::glass::APP, Rect::new(logo.cx() - 20.0, logo.cy() - 20.0, 40.0, 40.0), 1.0);
     c.text("WinRust:RE", Rect::new(r.x + 88.0, r.y + 26.5, 150.0, 15.0), SMALL, SOFT, Align::Start);
     c.text(&d.version, Rect::new(r.x + 88.0, r.y + 45.5, 150.0, 24.0), Font::new(24.0, 600).tracking(-0.02).tabular(), INK, Align::Start);
     // the status chip

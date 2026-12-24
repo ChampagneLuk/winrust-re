@@ -152,14 +152,14 @@ fn link_name(from: Page, to: Page) -> &'static str {
     match (from, to) {
         (Page::Start, Page::Layout) => t!("Кнопка «Пуск» слева", "Start button on the left", ja: "スタートボタンを左に配置", pt: "Botão Iniciar à esquerda", zh: "开始按钮靠左"),
         (Page::Start, Page::Items) => t!("Поиск на панели", "Search on the bar", ja: "バーの検索", pt: "Pesquisa na barra", zh: "任务栏上的搜索"),
-        (Page::Start, _) => t!("На других мониторах", "On the other monitors", ja: "ほかのモニター", pt: "Nos outros monitores", zh: "其他显示器上"),
+        (Page::Start, _) => t!("На других мониторах", "On other monitors", ja: "ほかのモニター", pt: "Nos outros monitores", zh: "其他显示器上"),
         (Page::Island, Page::Look) => t!("Движение интерфейса", "Interface motion", ja: "インターフェイスの動き", pt: "Movimento da interface", zh: "界面动效"),
         (Page::Windows, Page::AppButtons) => t!("Клик по кнопке", "Clicking a button", ja: "ボタンのクリック", pt: "Clique no botão", zh: "单击按钮"),
         (Page::Windows | Page::Keys, Page::Displays) => t!("Win+D на мониторах", "Win+D on monitors", ja: "モニターごとの Win+D", pt: "Win+D nos monitores", zh: "显示器上的 Win+D"),
         (Page::Keys, _) => "Alt+Tab",
         (Page::Glass, Page::Look) => t!("Непрозрачность панели", "Bar opacity", ja: "バーの不透明度", pt: "Opacidade da barra", zh: "任务栏不透明度"),
         (Page::Glass, Page::AppButtons) => t!("Подъём значков", "Lift on hover", ja: "アイコンの持ち上げ", pt: "Elevação dos ícones", zh: "图标抬起"),
-        (Page::Glass, _) => t!("Поверх полноэкранного окна", "Over a full-screen window", ja: "全画面ウィンドウの上", pt: "Sobre janela em tela cheia", zh: "全屏窗口上方"),
+        (Page::Glass, _) => t!("Над полным экраном", "Over full screen", ja: "全画面ウィンドウの上", pt: "Sobre janela em tela cheia", zh: "全屏窗口上方"),
         (Page::System, Page::Help) => t!("Удалить WinRust:RE", "Uninstall WinRust:RE", ja: "WinRust:RE をアンインストール", pt: "Desinstalar o WinRust:RE", zh: "卸载 WinRust:RE"),
         _ => title(to),
     }
@@ -179,15 +179,15 @@ impl SettingsPanel {
         let here = self.wanted().is_empty().then(|| section(self.page));
         let foot = Rect::new(10.0, h - FOOT_CARD.0 - FOOT_CARD.1, NAV - 20.0, FOOT_CARD.0);
         // 52 px a row (50 and a gap); a low screen has them closer, and below 46 without the second line
-        let step = ((foot.y - 8.0 - LIST) / ABOUT as f32).clamp(26.0, 52.0);
-        for n in 0..ABOUT {
+        let step = ((foot.y - 8.0 - LIST) / ABOUT as f32).clamp(20.0, 52.0);
+        for (n, sec) in SECS[..ABOUT].iter().enumerate() {
             let r = Rect::new(10.0, LIST + n as f32 * step, NAV - 20.0, step - 2.0);
-            b.put(SECT + n as i32, r, K::Nav { n, on: here == Some(n), dot: SECS[n].pages.iter().any(|&p| self.changed(p)), small: step < 46.0 });
+            b.put(SECT + n as i32, r, K::Nav { n, on: here == Some(n), dot: sec.pages.iter().any(|&p| self.changed(p)), small: step < 46.0 });
         }
         let state = match self.upd {
             Upd::Busy(_) => t!("проверяю обновления", "checking for updates", ja: "更新を確認中", pt: "procurando atualizações", zh: "正在检查更新"),
             Upd::Done(_) => t!("проверка запущена", "check started", ja: "確認を開始しました", pt: "verificação iniciada", zh: "已开始检查"),
-            Upd::Idle => t!("обновления и помощь", "updates and help", ja: "更新とヘルプ", pt: "atualizações e ajuda", zh: "更新和帮助"),
+            Upd::Idle => t!("обновления", "updates and help", ja: "更新とヘルプ", pt: "atualizações", zh: "更新和帮助"),
         };
         b.put(SECT + ABOUT as i32, foot, K::About { sub: format!("{} · {state}", self.info.version), on: here == Some(ABOUT) });
     }
@@ -274,13 +274,13 @@ impl SettingsPanel {
         if to.is_empty() {
             return y;
         }
-        b.text(Rect::new(X0 + 4.0, y + 18.0, CW - 8.0, 15.0), t!("Рядом по теме", "Related", ja: "関連", pt: "Relacionado", zh: "相关"), LABEL, Tone::Dim);
-        let (mut x, mut y) = (X0, y + 18.0 + 15.0 + 8.0);
+        b.text(Rect::new(X0 + 10.0, y + 18.0, CW - 20.0, 15.0), t!("Рядом по теме", "Related", ja: "関連", pt: "Relacionado", zh: "相关"), LABEL, Tone::Dim);
+        let (mut x, mut y) = (X0 + 10.0, y + 18.0 + 15.0 + 8.0);
         for (i, &p) in to.iter().enumerate() {
             let name = link_name(page, p);
             let w = 11.0 + m(name, LABEL).ceil() + 6.0 + 11.0 + 9.0;
-            if x + w > X0 + CW && x > X0 {
-                (x, y) = (X0, y + 36.0);
+            if x + w > X0 + CW && x > X0 + 10.0 {
+                (x, y) = (X0 + 10.0, y + 36.0);
             }
             b.put(REL + i as i32, Rect::new(x, y, w, 30.0), K::Rel(name));
             x += w + 6.0;

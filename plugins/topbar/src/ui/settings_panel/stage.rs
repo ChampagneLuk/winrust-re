@@ -4,6 +4,7 @@ use winrust_common::glass;
 
 use super::frame::art;
 use super::*;
+use crate::ui::gfx::Xf;
 
 /// A part of a picture.
 #[derive(Clone)]
@@ -27,6 +28,8 @@ pub(super) enum P {
     StartName { compact: bool, on: bool },
 }
 
+/// How high a screen with Start on it is.
+const START_H: f32 = 218.0;
 const SMALL_BOLD: Font = Font::new(11.0, 600);
 /// The buttons of the bar's picture in the order of their ids: what stands there (a word, or an icon) and what it is called.
 fn strip_button(n: usize) -> (&'static str, &'static str, &'static str) {
@@ -76,11 +79,7 @@ impl SettingsPanel {
     pub(super) fn stage(&self, b: &mut B, m: Measure<'_>, y: f32) -> f32 {
         match self.page {
             Page::Glass => {
-                let (mut y, on, why) = (y, style::GLASS.get(), (self.info.glass)());
-                if let Some(sub) = why.filter(|_| on).and_then(glass_note) {
-                    b.put(0, Rect::new(X0, y, CW, 56.0), K::GlassNote { title: t!("Стекло недоступно", "Glass is unavailable", ja: "ガラスを使用できません", pt: "Vidro indisponível", zh: "玻璃不可用"), sub });
-                    y += 64.0;
-                }
+                let (on, why) = (style::GLASS.get(), (self.info.glass)());
                 b.put(0, Rect::new(X0, y, CW, 140.0), K::GlassPreview { on, flat: on && why.is_some() });
                 y + 152.0
             }
@@ -99,7 +98,7 @@ impl SettingsPanel {
                 b.put(0, Rect::new(X0, y, CW, 128.0), K::Stage(P::Apps));
                 y + 140.0
             }
-            Page::Displays if self.displays.len() > 1 => self.pictures(b, y) + 8.0,
+            Page::Displays if !self.displays.is_empty() => self.pictures(b, y) + 8.0,
             Page::Island | Page::Windows => {
                 let island = self.page == Page::Island;
                 let w = (CW - 20.0) / 3.0;
@@ -114,6 +113,13 @@ impl SettingsPanel {
             }
             _ => y,
         }
+    }
+
+    /// Why there is no glass, over the rows of its page (nothing when it is there, or off); returns the y under it.
+    pub(super) fn glass_note(&self, b: &mut B, y: f32) -> f32 {
+        let Some(sub) = (self.info.glass)().filter(|_| style::GLASS.get()).and_then(glass_note) else { return y };
+        b.put(0, Rect::new(X0 + 4.0, y + 4.0, CW - 8.0, 44.0), K::GlassNote { title: t!("Стекло недоступно", "Glass is unavailable", ja: "ガラスを使用できません", pt: "Vidro indisponível", zh: "玻璃不可用"), sub });
+        y + 60.0
     }
 
     /// The bar as it is now, with every button it can have: the ones that are off are dim and come back with a click.
@@ -151,16 +157,16 @@ impl SettingsPanel {
 
     /// The two sizes of Start as screens side by side, each with its name; returns the height of the row.
     pub(super) fn start_pictures(b: &mut B, y: f32) -> f32 {
-        let (x, w) = (X0 + 12.0, (CW - 24.0 - 12.0) / 2.0);
-        b.text(Rect::new(x + 3.0, y + 10.0, 300.0, 16.0), super::pages::start_size_name(), BODY, Tone::Ink);
+        let (x, w) = (X0 + 11.0, (CW - 22.0 - 10.0) / 2.0);
+        b.text(Rect::new(x + 4.0, y + 10.0, 300.0, 16.0), super::pages::start_size_name(), BODY, Tone::Ink);
         for k in 0..2 {
-            let (compact, r) = (k == 1, Rect::new(x + k as f32 * (w + 12.0), y + 36.0, w, 216.0));
+            let (compact, r) = (k == 1, Rect::new(x + k as f32 * (w + 10.0), y + 35.0, w, START_H));
             let on = compact == style::START_COMPACT.get();
             // the words are a part of the same button
             b.put(0, r, K::Stage(P::Start { compact, on }));
-            b.put(START_SIZE + k, Rect::new(r.x, r.y, w, 216.0 + 8.0 + 20.0), K::Stage(P::StartName { compact, on }));
+            b.put(START_SIZE + k, Rect::new(r.x, r.y, w, START_H + 24.0), K::Stage(P::StartName { compact, on }));
         }
-        36.0 + 216.0 + 8.0 + 20.0 + 8.0
+        35.0 + START_H + 24.0 + 12.0
     }
 }
 
@@ -228,12 +234,15 @@ pub(super) fn draw(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, p: &P, d: &
         P::Place => draw_place(c, f, r, d),
         P::Edge(n) => {
             let hot = f.hover(it.id, 140, EASE);
-            c.faded(0.75 + 0.25 * hot, |c| {
+            // (an edge at a side goes behind a bar that is as long as the bottom one)
+            let behind = *n > 0 && style::side() == Side::Bottom && style::style() != Style::Dock && !style::FIT_CONTENT.get() && style::autohide_mode() != style::AutoHide::Always;
+            let high = if behind { r.h + 14.0 - bar_thick() - bar_edge() } else { r.h + 1.0 };
+            c.clipped(Rect::new(r.x - 1.0, r.y - 1.0, r.w + 2.0, high + 1.0), |c| c.faded(0.75 + 0.25 * hot, |c| {
                 c.fill(r, 8.0, lit(0x08_0a10, 0.34).mix(d.accent.fade(0.38), hot));
                 c.dashed_round(r, 8.0, 1.0, 3.0, 3.0, Rgba::pure_white(0.34).mix(d.accent, hot));
                 let arrow = ["M12 6v11M7.5 12.5L12 17l4.5-4.5", "M18 12H7M11.5 7.5L7 12l4.5 4.5", "M6 12h11M12.5 7.5L17 12l-4.5 4.5"][*n];
                 c.icon(arrow, (r.cx(), r.cy()), 13.0, 2.4, Rgba::pure_white(0.9), 0.0);
-            });
+            }));
         }
         P::Apps => draw_apps(c, f, r, d),
         P::Island(n) => draw_island(c, r, *n, d),
@@ -242,7 +251,7 @@ pub(super) fn draw(c: &mut Canvas<'_>, f: &mut Frame<'_>, it: &Item, p: &P, d: &
         P::StartName { compact, on } => {
             // the ring of the picture lies over it, and with it the radio button and the name
             let hot = f.hover(it.id, 140, EASE);
-            let pic = Rect::new(r.x, r.y, r.w, 216.0);
+            let pic = Rect::new(r.x, r.y, r.w, START_H);
             if *on {
                 c.ring(pic, 12.0, 2.0, d.accent);
             } else {
@@ -292,18 +301,26 @@ fn bar_fill() -> Rgba {
     Rgba::colorref(pal().bg).alpha((f32::from(style::bar_opacity()) / 100.0).max(0.3))
 }
 
+/// How thick the bar is on the picture of its place, and how far it stands from the edge.
+fn bar_thick() -> f32 {
+    match style::bar_size() {
+        style::TINY => 16.0,
+        0 => 20.0,
+        1 => 24.0,
+        _ => 30.0,
+    }
+}
+
+fn bar_edge() -> f32 {
+    if style::style() == Style::Classic { 0.0 } else { 6.0 }
+}
+
 /// The screen with a window and the bar: its edge, size, style, what is on the left, whether it hides or lies over windows.
 fn draw_place(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
     const APPS: [&[u8]; 5] = [glass::EXPLORER, glass::STORE, glass::NOTEPAD, glass::MUSIC, glass::PHOTO];
     let (side, st) = (style::side(), style::style());
     let (dock, bottom) = (st == Style::Dock, side == Side::Bottom);
-    let thick = match style::bar_size() {
-        style::TINY => 16.0,
-        0 => 20.0,
-        1 => 24.0,
-        _ => 30.0,
-    };
-    let edge = if st == Style::Classic { 0.0 } else { 6.0 };
+    let (thick, edge) = (bar_thick(), bar_edge());
     let icon = thick - 10.0;
     let (gap, pad) = (7.0, 9.0);
     let run = 6.0 * icon + 5.0 * gap; // Start and five apps
@@ -327,7 +344,7 @@ fn draw_place(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
     let taken = if hides || style::BAR_OVER.get() && !style::autohide() { 0.0 } else { thick + edge };
     let taken = f.tween(PREVIEW, 4, taken, 300, SNAP);
     wallpaper(c, r, 14.0, d.walls.and_then(|w| w.preview.as_ref()), 1.0, false);
-    c.clipped(r, |c| {
+    c.masked(r, 14.0, Xf::NONE, |c| {
         let (l, ri, bo) = match side {
             Side::Bottom => (34.0, 34.0, taken + 10.0),
             Side::Left => (taken + 10.0, 34.0, 34.0),
@@ -393,7 +410,7 @@ fn draw_apps(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
         Style::Dock => (Rect::new(r.cx() - run / 2.0 - 6.0, r.y + r.h - 10.0 - bh, run + 12.0, bh), 15.0),
     };
     wallpaper(c, r, 14.0, d.walls.and_then(|w| w.preview.as_ref()), 1.0, false);
-    c.clipped(r, |c| {
+    c.masked(r, 14.0, Xf::NONE, |c| {
         c.fill(bar, rad, bar_fill());
         c.ring(bar, rad, 0.5, Rgba::white(0.2));
         let mark = style::mark();
@@ -424,7 +441,7 @@ fn draw_apps(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
             // the marks of the programs that run: a long one under the current, short ones under the rest
             let wide = match i {
                 1 => 16.0,
-                2 | 3 => 7.0,
+                2.. => 7.0,
                 _ => 0.0,
             };
             let wide = if mark == style::Mark::Dot && wide > 0.0 { 3.0 } else { wide };
@@ -447,7 +464,7 @@ fn draw_apps(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, d: &Dc<'_>) {
 /// The frame of a little picture: the wallpaper dimmed, what `draw` puts on it, and the ring.
 fn picture(c: &mut Canvas<'_>, r: Rect, d: &Dc<'_>, draw: impl FnOnce(&mut Canvas<'_>)) {
     wallpaper(c, r, 11.0, d.walls.and_then(|w| w.card.as_ref()), 0.55, false);
-    c.clipped(r, draw);
+    c.masked(r, 11.0, Xf::NONE, draw);
     c.ring(r, 11.0, 1.0, Rgba::white(0.12));
 }
 
@@ -572,16 +589,15 @@ fn draw_start(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, compact: bool, on:
                 None => {
                     c.fill(t, side * 0.28, white(0.24));
                     for (k, hex) in DOTS.into_iter().enumerate() {
-                        let s = side * 0.2;
-                        let (dx, dy) = ((k % 2) as f32, (k / 2) as f32);
-                        c.fill(Rect::new(t.cx() - s - 0.75 + dx * (s + 1.5), t.cy() - s - 0.75 + dy * (s + 1.5), s, s), s * 0.3, lit(hex, 1.0));
+                        let (dx, dy) = ((k % 2) as f32 - 0.5, (k / 2) as f32 - 0.5);
+                        c.circle(t.cx() + dx * side * 0.39, t.cy() + dy * side * 0.33, side * 0.16, lit(hex, 1.0));
                     }
                 }
             }
         }
     };
     wallpaper(c, r, 12.0, d.walls.and_then(|w| w.screen.as_ref()), 0.8 + 0.05 * lift, false);
-    c.clipped(r, |c| {
+    c.masked(r, 12.0, Xf::NONE, |c| {
         let bar = Rect::new(r.x, r.y + r.h - 11.0, r.w, 11.0);
         if compact {
             for (w, hex) in [(Rect::new(r.x + 14.0, r.y + 18.0, 112.0, 100.0), 0x20_222b), (Rect::new(r.x + r.w - 130.0, r.y + 32.0, 116.0, 112.0), 0x28_2b36)] {
@@ -596,19 +612,16 @@ fn draw_start(c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect, compact: bool, on:
             draw(c, card.cx() - (6.0 * 15.0 + 5.0 * 7.6) / 2.0, card.y + 33.0, 6, 15.0, 7.6);
             let w = (card.w - 18.0) * 0.48;
             for x in [card.x + 9.0, card.x + card.w - 9.0 - w] {
-                c.fill(Rect::new(x, card.y + card.h - 24.0, w, 15.0), 4.0, white(0.14));
+                c.fill(Rect::new(x, card.y + card.h - 24.0, w, 15.0), 0.0, white(0.14));
             }
         } else {
             c.fill(Rect::new(r.x, r.y, r.w, r.h - 11.0), 0.0, lit(0x08_0a12, 0.74));
             c.fill(Rect::new(r.cx() - 48.0, r.y + 24.0, 96.0, 11.0), 5.0, white(0.3));
             draw(c, r.cx() - (8.0 * 19.0 + 7.0 * 10.0) / 2.0, r.y + 54.0, 8, 19.0, 10.0);
             for k in 0..4 {
-                c.fill(Rect::new(r.cx() - 75.0 + k as f32 * 38.5, r.y + r.h - 31.0, 34.5, 11.0), 3.0, white(0.18));
+                c.fill(Rect::new(r.cx() - 75.0 + k as f32 * 38.5, r.y + r.h - 43.0, 34.5, 11.0), 0.0, white(0.18));
             }
         }
         c.fill(bar, 0.0, lit(0x10_1118, 0.92));
-        for k in 0..5 {
-            c.fill(Rect::new(bar.cx() - 14.5 + 6.0 * k as f32, bar.cy() - 2.5, 5.0, 5.0), 1.0, if k == 0 { d.accent } else { white(0.5) });
-        }
     });
 }

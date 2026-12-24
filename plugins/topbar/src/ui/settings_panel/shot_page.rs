@@ -390,8 +390,8 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f3
     };
     let inside = if rec == 0 { caps.iter().map(|k| m(k, KBD) + 12.0).sum::<f32>() + 3.0 * (caps.len() as f32 - 1.0) } else { 7.0 + 7.0 + m(wait, SMALL) };
     let bw = (inside + 16.0).ceil().max(124.0);
-    let btn = Rect::new(x + w - 10.0 - bw, y + 5.0, bw, 34.0);
-    b.put(0, Rect::new(x, y, w, 44.0), K::Shot(S::Key {
+    let btn = Rect::new(x + w - 10.0 - bw, y + 8.0, bw, 34.0);
+    b.put(0, Rect::new(x, y, w, 50.0), K::Shot(S::Key {
         label: t!("Клавиша снимка", "Screenshot key", ja: "スクリーンショット キー", pt: "Tecla de captura", zh: "截图键").to_string(),
         sub: t!("С Alt — только активное окно", "With Alt, only the active window", ja: "Alt を押すとアクティブ ウィンドウのみ", pt: "Com Alt, só a janela ativa", zh: "按住 Alt 仅截取活动窗口").to_string(),
         caps,
@@ -403,7 +403,7 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f3
     if capture {
         b.put(KEY, btn, K::Hit);
     }
-    y += 44.0 + 2.0;
+    y += 50.0 + 2.0;
     let mut note = |b: &mut B, y: f32, s: &str, bad: bool| {
         let lines = wrap(&mut *m, s, SMALL, w - 20.0);
         let h = 16.8 * lines.len() as f32 + 8.0;
@@ -438,10 +438,10 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f3
     let dim = !c.file;
     let change = t!("Изменить…", "Change…", ja: "変更…", pt: "Alterar…", zh: "更改…");
     let cw = (m(change, LABEL) + 20.0).ceil();
-    let cbtn = Rect::new(x + w - 10.0 - cw, y + 8.0, cw, 28.0);
-    let open = Rect::new(cbtn.x - 12.0 - 28.0, y + 8.0, 28.0, 28.0);
+    let cbtn = Rect::new(x + w - 10.0 - cw, y + 11.0, cw, 28.0);
+    let open = Rect::new(cbtn.x - 12.0 - 28.0, y + 11.0, 28.0, 28.0);
     let set = !c.folder.trim().is_empty();
-    b.put(0, Rect::new(x, y, w, 44.0), K::Shot(S::Folder {
+    b.put(0, Rect::new(x, y, w, 50.0), K::Shot(S::Folder {
         label: t!("Папка", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹").to_string(),
         path: if set { short_path(c.folder.trim()) } else { t!("Изображения \u{203a} Снимки экрана", "Pictures \u{203a} Screenshots", ja: "ピクチャ \u{203a} スクリーンショット", pt: "Imagens \u{203a} Capturas", zh: "图片 \u{203a} 屏幕截图").to_string() },
         set,
@@ -454,7 +454,7 @@ pub(super) fn page(p: &SettingsPanel, b: &mut B, m: Measure<'_>, top: f32) -> f3
         b.put(OPEN, open, K::Hit);
         b.put(CHANGE, cbtn, K::Hit);
     }
-    y += 44.0 + 2.0;
+    y += 50.0 + 2.0;
     // the name (`.ssname`): padding 6 10 10, 8 between its four lines
     let (nx, nw) = (x + 10.0, w - 20.0);
     y += 6.0;

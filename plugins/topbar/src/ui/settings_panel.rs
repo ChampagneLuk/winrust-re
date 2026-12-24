@@ -915,7 +915,10 @@ impl SettingsPanel {
             Page::Reset => Self::confirm_page(&mut b, y, RESET, true),
             Page::Rollback => Self::confirm_page(&mut b, y, TRASH, false),
             Page::Upd => self.upd_page(&mut b, m, y),
-            _ => Self::groups(&mut b, m, y, &self.rows(self.page)),
+            page => {
+                y = if page == Page::Glass { self.glass_note(&mut b, y) } else { y };
+                Self::groups(&mut b, m, y, &self.rows(page))
+            }
         };
         let end = Self::related(&mut b, m, self.page, y);
         Laid { items: b.items, fixed, top, end }

@@ -13,7 +13,7 @@ impl SettingsPanel {
         let s1 = wrap(m, t!("Раз в день, файлы заменяются на месте", "Once a day, files are swapped in place"), SMALL, CW - 118.0);
         let h1 = 12.0 + 17.5 + 2.0 + 16.2 * s1.len() as f32 + 12.0;
         let t2 = t!("Обновления подписаны", "Updates are signed");
-        let s2 = wrap(m, t!("Перед установкой релиз сверяется с ключом WinRust", "Each release is checked against the WinRust key before it is installed"), SMALL, CW - 70.0);
+        let s2 = wrap(m, t!("Перед установкой релиз сверяется с ключом WinRust:RE", "Each release is checked against the WinRust:RE key before it is installed"), SMALL, CW - 70.0);
         let h2 = 12.0 + 17.5 + 2.0 + 16.2 * s2.len() as f32 + 12.0;
         b.put(0, Rect::new(X0, y, CW, h1 + 1.0 + h2), K::Card);
         b.put(if auto.is_some() { AUTO_UPDATE } else { 0 }, Rect::new(X0, y, CW, h1), K::UpdToggle { label: t1.to_string(), sub: s1, on: auto });
@@ -48,9 +48,9 @@ impl SettingsPanel {
         }
     }
 
-    /// "Reset everything?" and "Remove every plugin?": the badge, the question and the two buttons in the middle of the page.
+    /// "Reset everything?" and "Remove every plugin?": the badge, the question and the two buttons.
     pub(super) fn confirm_page(b: &mut B, y: f32, icon: &'static str, reset: bool) -> f32 {
-        let y = y + 56.0;
+        let y = y + 7.0;
         let mid = X0 + CW / 2.0;
         b.put(0, Rect::new(mid - 24.0, y, 48.0, 48.0), K::Badge(icon));
         let (q, sub) = if reset {
@@ -62,8 +62,8 @@ impl SettingsPanel {
         b.put(0, Rect::new(X0, y + 86.0, CW, 16.0), K::Text { s: sub.to_string(), font: BODY, ink: Tone::Soft, align: Align::Center });
         let cancel = t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消");
         let yes = if reset { t!("Да, сбросить", "Yes, reset", ja: "はい、リセットします", pt: "Sim, restaurar", zh: "是，重置") } else { t!("Да, удалить", "Yes, remove") };
-        b.put(if reset { CANCEL } else { UNDO }, Rect::new(mid - 182.0, y + 120.0, 178.0, 40.0), K::Button { label: cancel.to_string(), red: false });
-        b.put(if reset { YES } else { REMOVE_YES }, Rect::new(mid + 4.0, y + 120.0, 178.0, 40.0), K::Button { label: yes.to_string(), red: true });
+        b.put(if reset { CANCEL } else { UNDO }, Rect::new(X0 + 6.0, y + 120.0, mid - X0 - 10.0, 40.0), K::Button { label: cancel.to_string(), red: false });
+        b.put(if reset { YES } else { REMOVE_YES }, Rect::new(mid + 4.0, y + 120.0, mid - X0 - 10.0, 40.0), K::Button { label: yes.to_string(), red: true });
         y + 160.0
     }
 }

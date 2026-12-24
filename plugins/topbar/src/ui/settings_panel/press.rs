@@ -18,7 +18,7 @@ impl SettingsPanel {
             BACK => self.go(frame::parent(self.page).unwrap_or(self.page), Way::Back),
             CLOSE => cx.close(),
             DEFAULTS => {
-                self.to_defaults();
+                self.put_defaults();
                 self.relook(cx);
             }
             UNDO_RESET => {
