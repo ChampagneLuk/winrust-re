@@ -79,6 +79,22 @@ const APPS: [(&str, &str, &str, (u32, u32)); 37] = [
     ("a11y", "Accessibility", "M12 5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM5 8l7 1.5L19 8M12 9.5V15M9 21l3-6 3 6", BLUE),
 ];
 
+/// The apps the boards of the compact Start and of the Windows folders have besides those (see [`board`]).
+const MORE: [(&str, &str, &str, (u32, u32)); 9] = [
+    ("video", "Video player", "M11.6 6.6v10.8l8-5.4zM7.6 8.2v7.6M4.2 9.8v4.4", CORAL),
+    ("blender", "Blender", CUBE, ORANGE),
+    ("regedit", "Registry Editor", SLIDERS, SKY),
+    ("events", "Event Viewer", SHEET, AMBER),
+    ("dskm", "Disk Management", "M4 4h9v10H4zM15 4h5v6h-5zM15 12h5v8h-5zM4 16h9v4H4z", STEEL),
+    ("devm", "Device Manager", SLIDERS, STEEL),
+    ("services", "Services", SLIDERS, TEAL),
+    ("zipfm", "7-Zip File Manager", CUBE, DARK),
+    ("ziphelp", "7-Zip Help", SHEET, DARK),
+];
+const CUBE: &str = "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5";
+const SLIDERS: &str = "M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M6 15v4";
+const SHEET: &str = "M6 3h9l3 3v15H6zM9 9h6M9 13h6M9 17h4";
+
 /// Made-up Steam games (neutral names, app ids no game has) for the states that show games: the id, the name, a line glyph and the
 /// tile's colours. In the grid they stand where the machine's would, among the apps after the built-in ones.
 const GAMES: [(u32, &str, &str, (u32, u32)); 3] = [
@@ -162,7 +178,7 @@ pub fn art(name: &str) -> Art {
     if let Some(icon) = glass_icon(id) {
         return Art::Icon(icon);
     }
-    APPS.iter().find(|a| a.0.eq_ignore_ascii_case(id)).map_or(Art::Wait, |&(_, _, d, (a, b))| Art::Tile(d, a, b))
+    APPS.iter().chain(&MORE).find(|a| a.0.eq_ignore_ascii_case(id)).map_or(Art::Wait, |&(_, _, d, (a, b))| Art::Tile(d, a, b))
 }
 
 /// The picture of a demo file: `None` for a folder (and for anything that is not of the demo), which has the plain one.
@@ -241,6 +257,57 @@ pub fn tabs(state: &str) -> Tabs {
         _ => {}
     }
     t
+}
+
+/// The folder of Windows' own Start menu a demo app is in.
+#[must_use]
+pub fn win_folder(app: &App) -> Option<String> {
+    let name = crate::wstr_of(&app.path);
+    Some(
+        match name.strip_prefix(PREFIX)? {
+            "regedit" | "events" | "dskm" | "devm" | "services" | "cpanel" => "Windows Tools",
+            "zipfm" | "ziphelp" => "7-Zip",
+            "gitbash" | "gitgui" => "Git",
+            "blender" => "Blender",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+/// The machine of the boards of the compact Start and of the Windows folders: a few more apps, so that "All apps" has a second
+/// page, and the tabs and folders each state needs (`many`, `empty`, `addtab`, `first`, `norec`, `win*`, `fo<n>`: a folder of n).
+#[must_use]
+pub fn board(state: &str, n_desks: usize) -> Data {
+    let mut ids: Vec<&str> = APPS.iter().map(|a| a.0).collect();
+    let after = |ids: &[&str], id: &str| ids.iter().position(|x| *x == id).map_or(ids.len(), |i| i + 1);
+    let at = after(&ids, "photos");
+    ids.insert(at, "video");
+    let at = if state.starts_with("win") { after(&ids, "inno") } else { ids.len() };
+    ids.splice(at..at, MORE[2..].iter().map(|a| a.0));
+    let at = after(&ids, "a11y");
+    ids.insert(at, "blender");
+    let mut t = tabs(match state {
+        "many" | "empty" => state,
+        "first" => "welcome",
+        _ => "",
+    });
+    match state {
+        "empty" => t.tabs.retain(|t| t.name != "Craft"),
+        "addtab" => t.tabs.truncate(1),
+        "first" => t.all = tabs("").all,
+        _ => {}
+    }
+    let size = state.strip_prefix("fo").map(|n| n.parse().unwrap_or(4)).unwrap_or(0usize);
+    if size > 0 {
+        let names = ["photos", "paint", "camera", "maps", "weather", "store", "notepad", "calendar", "video", "disk", "terminal", "settings", "regedit", "events", "dskm", "devm"];
+        let inside = &names[..size.min(names.len())];
+        ids.retain(|id| !inside.contains(id));
+        ids.splice(8..8, inside.iter().copied());
+        t.all.push(folder(if size == 2 { "Pictures" } else if size > 9 { "Everything else" } else { "Everyday" }, inside));
+    }
+    let app = |id: &str| APPS.iter().chain(&MORE).find(|a| a.0 == id).map(|a| App { name: a.1.to_string(), path: key(a.0).encode_utf16().collect() });
+    Data { tabs: t, apps: Some(ids.into_iter().filter_map(app).collect()), recent: if state == "norec" { Vec::new() } else { recent() }, ..data("", n_desks) }
 }
 
 /// The desktops of the design: `n` of them, the first the current one, with the windows the design draws on the first three.

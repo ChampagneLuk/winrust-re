@@ -308,6 +308,14 @@ pub struct StartPanel {
     fixed: bool,
     /// Every app, the pinned ones first: what "All apps" and the picker list.
     base: Vec<App>,
+    /// How many of them are pinned to Start: they stand first and loose, whatever folder Windows has them in.
+    pinned: usize,
+    /// "All apps" shows the folders of Windows' own Start menu.
+    win: bool,
+    /// The folder Windows has an app in (the machine's answer, or the made-up machine's).
+    win_dir: fn(&App) -> Option<String>,
+    /// The folders of Windows that "All apps" shows now: the name and the places in `base` of the apps in it.
+    win_dirs: Vec<(String, Vec<usize>)>,
     /// By the app's name in the tabs file, lower case: its place in `base`.
     index: HashMap<String, usize>,
     cells: Vec<Cell>,
@@ -454,6 +462,9 @@ fn picks(name: &str, q: &str) -> bool {
     q.split_whitespace().all(|w| name.contains(w))
 }
 
+/// From this slot on a folder of "All apps" is one of Windows' own Start menu, by its place in `StartPanel::win_dirs`.
+const WIN_SLOT: usize = 1_000_000;
+
 /// The name an app goes by in the tabs file.
 fn key_of(app: &App) -> String {
     crate::wstr_of(&app.path)
@@ -527,6 +538,8 @@ impl StartPanel {
         let mut p = Self::with_data(data, side, bar);
         p.term = winrust_common::terminal::exe();
         p.claude = results::has_claude(|key| winrust_common::reg::exists(key, None), &p.base);
+        (p.win, p.win_dir) = (style::START_FOLDERS.get(), apps::win_folder);
+        p.fill();
         p.removal = crate::uninstall::removal;
         (p.bar_pinned, p.bar_pin) = (crate::pins::launcher_pinned, crate::pins::launcher_toggle);
         p
@@ -540,6 +553,10 @@ impl StartPanel {
             tabs: data.tabs,
             fixed: data.apps.is_some(),
             base: data.apps.unwrap_or_default(),
+            pinned: 0,
+            win: false,
+            win_dir: crate::start_demo::win_folder,
+            win_dirs: Vec::new(),
             index: HashMap::new(),
             cells: Vec::new(),
             recent: data.recent,
@@ -659,6 +676,7 @@ impl StartPanel {
         if !self.fixed {
             // what the user pinned to Start stands first, then ours, the default browser and the built-ins with a glyph, then every other app A to Z
             let mut base = apps::pinned();
+            self.pinned = base.len();
             let pinned: std::collections::HashSet<Vec<u16>> = base.iter().map(|a| a.path.clone()).collect();
             base.extend(apps::launcher_all().into_iter().filter(|a| !pinned.contains(&a.path)));
             self.base = base;
@@ -670,8 +688,43 @@ impl StartPanel {
         }
     }
 
+    /// The folders of Windows' Start menu for "All apps": every one with two free apps or more. An app is free when no folder of the
+    /// user's has it, the user has not taken it out, and it is not pinned to Start.
+    fn windows_folders(&self) -> Vec<(String, Vec<usize>)> {
+        let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+        if !self.win {
+            return out;
+        }
+        let own: std::collections::HashSet<String> = self.tabs.all.iter().filter_map(|it| if let Item::Folder(f) = it { Some(&f.apps) } else { None }).flatten().map(|a| a.to_lowercase()).collect();
+        for (i, a) in self.base.iter().enumerate().skip(self.pinned) {
+            let id = key_of(a);
+            let Some(name) = (self.win_dir)(a).filter(|_| !own.contains(&id.to_lowercase()) && !self.tabs.is_loose(&id)) else { continue };
+            match out.iter_mut().find(|f| f.0.eq_ignore_ascii_case(&name)) {
+                Some(f) => f.1.push(i),
+                None => out.push((name, vec![i])),
+            }
+        }
+        out.retain(|f| f.1.len() > 1);
+        out
+    }
+
+    /// The names of the apps of the Windows folder in `slot`, as the tabs file has them; `None` for a folder of the user's.
+    fn win_apps(&self, slot: usize) -> Option<(String, Vec<String>)> {
+        let (name, apps) = self.win_dirs.get(slot.checked_sub(WIN_SLOT)?)?;
+        Some((name.clone(), apps.iter().map(|&i| key_of(&self.base[i])).collect()))
+    }
+
+    /// The slot of a folder to change: a folder of Windows becomes the user's own first.
+    fn own_slot(&mut self, slot: usize) -> usize {
+        match self.win_apps(slot) {
+            Some((name, apps)) => self.tabs.adopt(&name, apps),
+            None => slot,
+        }
+    }
+
     /// The cells of the grid for the tab that is shown.
     fn fill(&mut self) {
+        self.win_dirs = self.windows_folders();
         let by_name = |id: &str| self.index.get(&id.to_lowercase()).copied();
         self.tab = self.tab.filter(|&t| t < self.tabs.tabs.len());
         self.picking = self.picking.filter(|&t| t < self.tabs.tabs.len());
@@ -703,6 +756,11 @@ impl StartPanel {
                 let Some(&first) = at.iter().min() else { continue };
                 inside.extend(at.iter().copied());
                 folders.push((first, Cell::Folder { slot, name: f.name.clone(), apps: at.iter().map(|&i| self.base[i].clone()).collect() }));
+            }
+            // and the folders of Windows' Start menu the same way, with the apps no folder of the user's has
+            for (k, (name, at)) in self.win_dirs.iter().enumerate() {
+                inside.extend(at.iter().copied());
+                folders.push((at[0], Cell::Folder { slot: WIN_SLOT + k, name: name.clone(), apps: at.iter().map(|&i| self.base[i].clone()).collect() }));
             }
             let mut out = Vec::with_capacity(self.base.len());
             for (i, a) in self.base.iter().enumerate() {
@@ -775,6 +833,14 @@ impl StartPanel {
 
     fn say(&mut self, text: String, undo: Option<(usize, tabs::Tab)>) {
         self.toast = Some(Toast { text, undo, t0: None, still: false });
+    }
+
+    /// "All apps" with or without the folders of Windows' own Start menu (the renders and the tests; [`Self::new`] asks the setting).
+    #[must_use]
+    pub fn windows_folders_on(mut self, on: bool) -> Self {
+        self.win = on;
+        self.fill();
+        self
     }
 
     /// A picture of desktop `i`'s tile with its menu open (the renders).

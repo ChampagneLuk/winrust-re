@@ -76,7 +76,11 @@ impl StartPanel {
                 self.tabs.rename_tab(tab, &name);
             }
             Edit::Folder { name } => {
-                if let Some(slot) = self.folder.or(self.folder_was) {
+                // (a folder of Windows whose name was left as it is stays Windows')
+                if let Some(slot) = self.folder.or(self.folder_was).filter(|&s| self.win_apps(s).is_none_or(|w| w.0 != name.trim())) {
+                    let open = self.folder.is_some();
+                    let slot = self.own_slot(slot);
+                    (self.folder, self.folder_was) = (open.then_some(slot), Some(slot));
                     self.tabs.rename_folder(self.place(), slot, &name, t!("Папка", "Folder", ja: "フォルダー", pt: "Pasta", zh: "文件夹"));
                     self.fill();
                 }
@@ -116,11 +120,22 @@ impl StartPanel {
                     self.open_folder(slot, true);
                 }
             }
-            Some(Cell::Folder { slot, name, .. }) if self.tabs.merge(place, Onto::Folder(slot), &id, "").is_some() => {
-                self.say(tf!("{} теперь в папке «{}»", "{} moved to {}", ja: "{} を「{}」に移動しました", pt: "{} movido para {}", zh: "已将 {} 移到“{}”", app.name, name), None);
+            Some(Cell::Folder { slot, name, .. }) => {
+                let slot = self.own_slot(slot);
+                if self.tabs.merge(place, Onto::Folder(slot), &id, "").is_some() {
+                    self.say(tf!("{} теперь в папке «{}»", "{} moved to {}", ja: "{} を「{}」に移動しました", pt: "{} movido para {}", zh: "已将 {} 移到“{}”", app.name, name), None);
+                }
                 self.fill();
             }
             _ => {}
+        }
+    }
+
+    /// Apps that leave a folder of "All apps" stand loose, and Windows' own folder does not take them back.
+    fn keep_loose(&mut self, apps: &[String]) {
+        if self.win && self.tab.is_none() {
+            let of_windows: Vec<String> = apps.iter().filter(|id| self.index.get(&id.to_lowercase()).is_some_and(|&i| (self.win_dir)(&self.base[i]).is_some())).cloned().collect();
+            self.tabs.loosen(&of_windows);
         }
     }
 
@@ -350,12 +365,15 @@ impl StartPanel {
             }
             Act::NewTabWith(app) => self.start_tab(Some(app)),
             Act::RemoveFromFolder(slot, app) => {
+                self.keep_loose(&[key_of(&app)]);
                 self.tabs.remove_from_folder(place, slot, &key_of(&app));
                 self.fill();
             }
             Act::OpenFolder(slot) => self.open_folder(slot, false),
             Act::RenameFolder(slot) => self.open_folder(slot, true),
             Act::Unpack(slot) => {
+                let apps: Vec<String> = self.folder_cell(slot).map_or_else(Vec::new, |f| f.2.iter().map(key_of).collect());
+                self.keep_loose(&apps);
                 self.tabs.unpack(place, slot);
                 self.folder = None;
                 self.fill();

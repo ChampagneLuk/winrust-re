@@ -1158,6 +1158,97 @@ fn the_launcher_waits_for_the_lookup_of_uninstall_and_acts_on_its_answer_only_if
 // ---- Steam games ----
 
 /// The launcher over the made-up machine with its three made-up games; the machine's own answer to "can it be removed" is a game's.
+/// "All apps" with the folders of Windows' own Start menu.
+fn win_panel() -> StartPanel {
+    let mut p = StartPanel::with_data(demo::board("win", 3), Side::Bottom, 56.0).windows_folders_on(true);
+    p.fit((1440.0, 900.0));
+    p
+}
+
+fn kids(p: &StartPanel, folder: &str) -> Vec<String> {
+    match &p.cells[cell_named(p, folder)] {
+        Cell::Folder { apps, .. } => apps.iter().map(|a| a.name.clone()).collect(),
+        Cell::App(_) => panic!("{folder} is an app"),
+    }
+}
+
+fn has_cell(p: &StartPanel, name: &str) -> bool {
+    p.cells.iter().any(|c| match c {
+        Cell::App(a) => a.name == name,
+        Cell::Folder { name: n, .. } => n == name,
+    })
+}
+
+#[test]
+fn the_folders_of_windows_stand_in_all_apps_with_the_apps_the_users_own_folders_leave() {
+    let p = win_panel();
+    // where the first of its apps would stand; the Control Panel is in the user's Utilities and stays there
+    assert_eq!(kids(&p, "Windows Tools"), ["Registry Editor", "Event Viewer", "Disk Management", "Device Manager", "Services"]);
+    assert_eq!((cell_named(&p, "Windows Tools"), cell_named(&p, "7-Zip"), cell_named(&p, "Notepad")), (15, 16, 17));
+    assert!(kids(&p, "Utilities").contains(&"Control Panel".to_string()));
+    assert!(!has_cell(&p, "Git"), "both its apps are in the user's Developer");
+    assert!(matches!(&p.cells[cell_named(&p, "Blender")], Cell::App(_)), "a folder of one app is no folder");
+    assert_eq!(p.tabs.all.len(), 3, "none of them is the user's");
+    // a tab of the user's has none of them, and neither has a launcher with the switch off
+    let mut tab = win_panel();
+    tab.show_tab(Some(0));
+    assert!(!has_cell(&tab, "Windows Tools"));
+    let off = StartPanel::with_data(demo::board("win", 3), Side::Bottom, 56.0);
+    assert!(!has_cell(&off, "Windows Tools") && has_cell(&off, "Services"));
+}
+
+#[test]
+fn unpacking_a_folder_of_windows_or_taking_an_app_out_of_it_is_remembered() {
+    let mut p = win_panel();
+    let at = middle(p.lay.cell(cell_named(&p, "Windows Tools"), 0.0));
+    right_click(&mut p, at);
+    choose(&mut p, G_UNPACK);
+    assert!(!has_cell(&p, "Windows Tools") && has_cell(&p, "Services") && has_cell(&p, "7-Zip"));
+    p.fill();
+    assert!(!has_cell(&p, "Windows Tools"), "it does not come back");
+    // of two apps one leaves: the other stands loose as well, a folder of one is none
+    let mut p = win_panel();
+    let slot = match &p.cells[cell_named(&p, "7-Zip")] { Cell::Folder { slot, .. } => *slot, Cell::App(_) => unreachable!() };
+    p.open_folder(slot, false);
+    let app = p.folder_cell(slot).unwrap().2[1].clone();
+    p.act(Act::RemoveFromFolder(slot, app), &mut Cx::default());
+    assert!(!has_cell(&p, "7-Zip") && has_cell(&p, "7-Zip Help") && has_cell(&p, "7-Zip File Manager"));
+    assert_eq!((p.folder, p.tabs.loose.len()), (None, 1));
+}
+
+#[test]
+fn a_folder_of_windows_that_is_renamed_or_given_an_app_becomes_the_users() {
+    let mut p = win_panel();
+    let slot = match &p.cells[cell_named(&p, "Windows Tools")] { Cell::Folder { slot, .. } => *slot, Cell::App(_) => unreachable!() };
+    // looked at and left as it is: still Windows'
+    p.open_folder(slot, true);
+    p.enter(None, Mods::default(), &mut Cx::default());
+    assert_eq!(p.tabs.all.len(), 3);
+    p.open_folder(slot, true);
+    type_in(&mut p, "Admin");
+    p.enter(None, Mods::default(), &mut Cx::default());
+    assert_eq!((kids(&p, "Admin").len(), has_cell(&p, "Windows Tools"), p.tabs.all.len()), (5, false, 4));
+    assert!(p.folder.is_some_and(|s| p.folder_cell(s).is_some_and(|f| f.1 == "Admin")), "it stays open under its new name");
+    p.close_folder();
+    // an app dropped on the other one
+    let paint = p.base.iter().find(|a| a.name == "Paint").cloned().unwrap();
+    let onto = cell_named(&p, "7-Zip");
+    p.drop_on(paint, Drop::Cell(onto));
+    assert_eq!(kids(&p, "7-Zip"), ["7-Zip File Manager", "7-Zip Help", "Paint"]);
+    assert_eq!(p.tabs.all.len(), 5);
+}
+
+#[test]
+fn an_app_pinned_to_start_stands_loose_whatever_folder_windows_has_it_in() {
+    let mut p = win_panel();
+    let i = p.base.iter().position(|a| a.name == "Services").unwrap();
+    let app = p.base.remove(i);
+    p.base.insert(0, app);
+    p.pinned = 1;
+    p.update();
+    assert_eq!((cell_named(&p, "Services"), kids(&p, "Windows Tools").len()), (0, 4));
+}
+
 fn games_panel() -> StartPanel {
     let mut p = StartPanel::with_data(demo::data("games", 3), Side::Bottom, 56.0);
     p.removal = |a| apps::steam_id(&a.path).map(Removal::Steam);

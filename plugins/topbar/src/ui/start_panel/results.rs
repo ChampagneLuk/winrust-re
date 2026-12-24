@@ -355,8 +355,9 @@ impl StartPanel {
         let cand = |kind, name: &str, kw: String, floor, what| Cand { kind, name: name.to_string(), kw, floor, what };
         let mut v = Vec::with_capacity(self.base.len() + self.recent.len() + 32);
         // the apps of the launcher's own list; one that lives in a folder says which
-        let folders: HashMap<String, &str> =
+        let mut folders: HashMap<String, &str> =
             self.tabs.all.iter().filter_map(|it| if let Item::Folder(f) = it { Some(f) } else { None }).flat_map(|f| f.apps.iter().map(move |a| (a.to_lowercase(), f.name.as_str()))).collect();
+        folders.extend(self.win_dirs.iter().flat_map(|(name, at)| at.iter().map(move |&i| (key_of(&self.base[i]).to_lowercase(), name.as_str()))));
         let app = t!("Приложение", "App", ja: "アプリ", pt: "App", zh: "应用");
         for a in &self.base {
             let kind = if apps::steam_id(&a.path).is_some() { apps::steam_game_label() } else { app };
