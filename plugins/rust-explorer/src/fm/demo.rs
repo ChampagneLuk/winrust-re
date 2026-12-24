@@ -20,10 +20,11 @@ use super::{
 use crate::Row;
 
 /// The states of the mockup, as `--render-all` goes through them.
-pub const STATES: [&str; 47] = [
+pub const STATES: [&str; 57] = [
     "folder", "this-pc", "images", "empty", "search", "nothing-found", "large-icons", "grouped", "no-preview", "file-menu", "folder-menu", "renaming", "copy", "usb-ejected", "pictures-list", "deep", "many", "recycle-bin", "recycle-bin-empty",
     "recycle-bin-menu", "recycle-bin-search", "recycle-bin-ask", "delete-ask", "place-menu", "open-with-failed", "searching", "recycle-bin-loading", "net-share", "shortcuts", "new-menu", "view-menu", "tab-tear",
     "search-pc", "icons-xl", "icons-m", "icons-s", "icons-s-pictures", "close-ask", "copy-details", "copy-paused", "copy-paused-row", "copy-calc", "copy-queue", "copy-queue-row", "copy-failed", "copy-done", "copy-cancelled",
+    "pins-open", "pins-folded", "pins-folded-open", "pins-none", "pins-long", "pins-only", "pins-scrolled", "pins-drag", "pins-drag-standard", "pins-drop",
 ];
 
 const GIB: f64 = 1_073_741_824.0;
@@ -135,21 +136,22 @@ fn drive_list() -> Vec<DriveInfo> {
     ]
 }
 
+/// The standard folders of the profile, in the order of `pins::known_dirs`.
+const STANDARD: [(&str, Special); 6] = [("Desktop", Special::Desktop), ("Downloads", Special::Downloads), ("Documents", Special::Documents), ("Pictures", Special::Pictures), ("Music", Special::Music), ("Videos", Special::Videos)];
+
+/// The list of pins the made-up machine starts with: the standard folders and three of the user's own.
+fn pin_list() -> Vec<PathBuf> {
+    STANDARD.iter().map(|(n, _)| p(&format!(r"{HOME}\{n}"))).chain([r"C:\Projects", r"C:\Projects\atlas", r"C:\Projects\duet"].map(p)).collect()
+}
+
 fn places(drives: Vec<DriveInfo>, pins: &[PathBuf]) -> Places {
-    let sp = |t: &str, name: &str, s: Special| Place { title: t.into(), path: p(&format!(r"{HOME}\{name}")), icon: IconKind::Folder(Some(s)), pinned: true };
-    let mut quick = vec![
-        Place { title: "Home".into(), path: p(HOME), icon: IconKind::Home, pinned: false },
-        sp("Desktop", "Desktop", Special::Desktop),
-        sp("Downloads", "Downloads", Special::Downloads),
-        sp("Documents", "Documents", Special::Documents),
-        sp("Pictures", "Pictures", Special::Pictures),
-        sp("Music", "Music", Special::Music),
-        sp("Videos", "Videos", Special::Videos),
-    ];
-    for q in pins {
-        quick.push(Place { title: q.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()), path: q.clone(), icon: IconKind::Folder(None), pinned: true });
-    }
-    Places { quick, drives }
+    let home = Place { title: "Home".into(), path: p(HOME), icon: IconKind::Home, pinned: false };
+    let pin = |q: &PathBuf| {
+        let title = q.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let special = STANDARD.iter().find(|(n, _)| *q == p(&format!(r"{HOME}\{n}"))).map(|s| s.1);
+        Place { title, path: q.clone(), icon: IconKind::Folder(special), pinned: true }
+    };
+    Places::new([home].into_iter().chain(pins.iter().map(pin)).collect(), drives)
 }
 
 /// A made-up photograph: a soft gradient, so that the thumbnails of a state have something to show. `seed` picks the colours.
@@ -180,6 +182,7 @@ pub struct Fake {
     pub drives: Mutex<Vec<DriveInfo>>,
     /// The Recycle Bin: what the window asks to restore or delete is gone from it here, so that the next listing shows it.
     pub bin: Mutex<Vec<BinItem>>,
+    /// The list of Quick access as the pins file has it: the standard folders and the user's own in one.
     pub pins: Mutex<Vec<PathBuf>>,
     flags: Mutex<(bool, bool)>,
     pub job: Mutex<Option<JobView>>,
@@ -202,7 +205,7 @@ pub struct Fake {
 
 impl Default for Fake {
     fn default() -> Self {
-        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(vec![p(r"C:\Projects")]), flags: Mutex::new((false, true)), job: Mutex::new(None), queue: Mutex::new(Vec::new()), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
+        Self { fs: Mutex::new(tree()), drives: Mutex::new(drive_list()), bin: Mutex::new(bin_list()), pins: Mutex::new(pin_list()), flags: Mutex::new((false, true)), job: Mutex::new(None), queue: Mutex::new(Vec::new()), calls: Mutex::new(Vec::new()), era: AtomicU32::new(1), single: AtomicBool::new(false), slow: AtomicBool::new(false), clip_empty: AtomicBool::new(false), settings: Mutex::new(HashMap::new()), clip: Mutex::new(None) }
     }
 }
 
@@ -433,6 +436,8 @@ impl Backend for Fake {
                     j.paused = *on;
                 }
             }
+            Do::Pin(q) => _ = crate::pins::toggle(&mut self.pins.lock().unwrap(), q),
+            Do::MovePin { path, before } => _ = crate::pins::move_before(&mut self.pins.lock().unwrap(), path, before.as_deref()),
             Do::JobDrop(id) => self.queue.lock().unwrap().retain(|q| q.id != *id),
             Do::BinRestore(ids) | Do::BinPurge(ids) | Do::BinEmpty(ids) | Do::BinTake { ids, .. } => self.bin.lock().unwrap().retain(|i| !ids.contains(&i.info)),
             _ => {}
@@ -644,6 +649,30 @@ pub fn build(state: &str) -> (Fm, Arc<Fake>) {
                 fm.hook = Hook::CloseAsk;
             }
             fm.select_names(&["Projects".to_string()]);
+        }
+        s if s.starts_with("pins-") => {
+            // the mockup's "Pinned folders", and what it has no state for: a long name, only own pins, a row in the hand, files over one
+            match s {
+                "pins-none" => fake.pins.lock().unwrap().truncate(STANDARD.len()),
+                "pins-only" => _ = fake.pins.lock().unwrap().drain(..STANDARD.len()),
+                "pins-long" => *fake.pins.lock().unwrap() = [r"C:\Projects\Contracts and invoices 2026 (signed)", r"\\atlas\design\Фото", r"C:\Projects"].map(p).to_vec(),
+                _ => {}
+            }
+            fm.places = fake.places();
+            fm.pins_folded = s.starts_with("pins-folded");
+            if s.ends_with("open") {
+                go(&mut fm, r"C:\Projects\atlas", &mut cx);
+            }
+            match s {
+                "pins-scrolled" => {
+                    fm.side.set_extent(4000.0, 100.0);
+                    fm.side.follow(220.0, 0);
+                }
+                "pins-drag" => (fm.pin_press, fm.pin_moved, fm.pin_gap) = (Some((9, 0.0, 0.0)), true, Some(7)),
+                "pins-drag-standard" => (fm.pin_press, fm.pin_moved, fm.pin_gap) = (Some((2, 0.0, 0.0)), true, Some(7)),
+                "pins-drop" => fm.drop_hl = Some(super::model::DropAt::Place(p(r"C:\Projects\duet"))),
+                _ => {}
+            }
         }
         "usb-ejected" => {
             fake.drives.lock().unwrap().retain(|d| d.root != p(r"E:\"));

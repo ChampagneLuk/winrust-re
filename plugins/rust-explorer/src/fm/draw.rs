@@ -38,6 +38,10 @@ pub const SIDE_MAX: f32 = 480.0;
 pub fn clamp_side(side: f32, w: f32) -> f32 {
     side.clamp(SIDE_MIN, SIDE_MAX.min(w - 320.0).max(SIDE_MIN))
 }
+/// The line between two groups of the sidebar with the space round it.
+const SIDE_LINE_H: f32 = 20.0;
+/// A browser puts the 12 px text of a 28 high heading on the lower of the two pixels its middle falls between.
+const HEAD_DY: f32 = 0.5;
 /// The preview pane: 264 wide and a hairline (1) on its left.
 pub const PV_W: f32 = 265.0;
 pub const PV_INNER: f32 = 264.0;
@@ -51,6 +55,10 @@ pub const INFO_H: f32 = 37.0;
 const SEARCH_IC: &str = "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4";
 const CHEVRON: &str = "M9 6l6 6-6 6";
 const CLOSE_X: &str = "M6 6l12 12M18 6L6 18";
+/// The sidebar's folding heading points down when it is open.
+const FOLD: &str = "M6 9l6 6 6-6";
+/// "Unpin" at the end of a pinned folder.
+const UNPIN: &str = "M9 4h6l-1 6 3 3H7l3-3zM12 13v7";
 const PLUS: &str = "M12 5v14M5 12h14";
 /// The Recycle Bin's glyph (the design's `I.bin`).
 const BIN_IC: &str = "M4 7h16M6.5 7l1 13h9l1-13M9 7V4.5h6V7";
@@ -524,44 +532,53 @@ impl Fm {
     fn sidebar(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, r: Rect) {
         c.fill(r, 0.0, SIDE);
         c.fill(Rect::new(r.x + r.w - 1.0, r.y, 1.0, r.h), 0.0, ink(0.05));
-        let (np, nd) = (self.places.quick.len(), self.places.drives.len());
-        let content_h = 10.0 + 28.0 + np as f32 * 33.0 + 10.0 + 33.0 + nd as f32 * 54.0 + 33.0 + 10.0 + 33.0 + 10.0;
+        let nd = self.places.drives.len();
+        let (own, listed) = self.own_pins();
+        let stock = self.places.quick.len() - own;
+        // a heading and a row have 1 under them, a line between two groups has 9 over it and 10 under it
+        let pins_h = if own > 0 { SIDE_LINE_H + 29.0 + listed.len() as f32 * 33.0 } else { 0.0 };
+        let content_h = 10.0 + 29.0 + stock as f32 * 33.0 + pins_h + SIDE_LINE_H + 33.0 + nd as f32 * 54.0 + 33.0 + SIDE_LINE_H + 33.0 + 10.0;
         let mut side = std::mem::take(&mut self.side);
         let pc_cur = self.at_pc() && !self.searching();
         let bin_cur = self.at_bin();
         let (dir, searching) = (self.dir.clone(), self.searching());
         let hl = self.drop_hl.clone();
         let mut places_geo: Vec<(Rect, std::path::PathBuf)> = Vec::new();
-        let (pin_gap, held) = (self.pin_gap, self.pin_press.filter(|_| self.pin_moved).map(|p| p.0));
+        let mut unpin = None;
+        if let Some((_, since)) = self.pin_new.as_mut().filter(|n| n.1 == 0) {
+            *since = f.now;
+        }
         scroll(c, f, ID_SIDE, r, &mut side, content_h, |c, f, v| {
             let x = r.x + 8.0;
             let wd = r.w - 16.0 - 1.0;
             let mut y = 10.0;
-            c.text(t!("Быстрый доступ", "Quick access", ja: "クイック アクセス", pt: "Acesso rápido", zh: "快速访问"), Rect::new(x + 10.0, v.at(y), wd - 20.0, 28.0), Font::new(12.0, 500), T3, Align::Start);
-            y += 28.0;
-            for (i, p) in self.places.quick.iter().enumerate() {
-                let b = Rect::new(x, v.at(y), wd, 32.0);
-                y += 33.0;
-                let cur = p.path == dir && !searching;
-                let hot = f.item(ID_PLACE + i as Id, b);
-                f.hand();
-                let drop = matches!(&hl, Some(DropAt::Place(q)) if *q == p.path);
-                plate(c, b, cur, hot.hover, drop);
-                if held == Some(i) {
-                    c.ring(b, 8.0, 1.0, accent().alpha(0.5)); // the pin in the hand
+            c.text_fit(t!("Быстрый доступ", "Quick access", ja: "クイック アクセス", pt: "Acesso rápido", zh: "快速访问"), Rect::new(x + 10.0, v.at(y) + HEAD_DY, wd - 20.0, 28.0), Font::new(12.0, 500), T3, Align::Start);
+            y += 29.0;
+            let line = |c: &mut Canvas<'_>, y: &mut f32| {
+                c.fill(Rect::new(x + 10.0, v.at(*y + 9.0), wd - 20.0, 1.0), 0.0, ink(0.09));
+                *y += SIDE_LINE_H;
+            };
+            let mut row = |c: &mut Canvas<'_>, f: &mut Frame<'_>, y: &mut f32, i: usize| {
+                let b = Rect::new(x, v.at(*y), wd, 32.0);
+                *y += 33.0;
+                if self.place_row(c, f, i, b) {
+                    unpin = Some(i);
                 }
-                // the gap it would land in: a line in the accent colour between two rows
-                if pin_gap == Some(i) {
-                    c.fill(Rect::new(b.x + 6.0, b.y - 1.5, b.w - 12.0, 2.0), 1.0, accent());
-                } else if pin_gap == Some(i + 1) && i + 1 == np {
-                    c.fill(Rect::new(b.x + 6.0, b.y + b.h + 0.5, b.w - 12.0, 2.0), 1.0, accent());
-                }
-                let (col, icol) = (if cur { T1 } else { T2 }, if cur { accent() } else { T3 });
-                c.icon(place_glyph(p.icon), (b.x + 10.0 + 8.0, b.cy()), 16.0, 1.9, icol, 0.0);
-                c.text_fit(&p.title, Rect::new(b.x + 10.0 + 16.0 + 10.0, b.y, b.w - 46.0 - 10.0, b.h), BODY_M, col, Align::Start);
-                places_geo.push((b, p.path.clone()));
+                places_geo.push((b, self.places.quick[i].path.clone()));
+            };
+            for i in 0..stock {
+                row(c, f, &mut y, i);
             }
-            y += 10.0;
+            // the user's own pins: a group that folds, and is not there when there are none
+            if own > 0 {
+                line(c, &mut y);
+                self.pins_head(c, f, own, Rect::new(x, v.at(y), wd, 28.0));
+                y += 29.0;
+                for &i in &listed {
+                    row(c, f, &mut y, i);
+                }
+            }
+            line(c, &mut y);
             let b = Rect::new(x, v.at(y), wd, 32.0);
             y += 33.0;
             let hot = f.item(ID_PC, b);
@@ -613,7 +630,7 @@ impl Fm {
             c.icon(PLUS, (b.x + 10.0 + 8.0, b.cy()), 16.0, 1.9, T3, 0.0);
             c.text_fit(map, Rect::new(b.x + 36.0, b.y, b.w - 46.0, b.h), BODY_M, T2, Align::Start);
             // the Recycle Bin closes the list
-            y += 10.0;
+            line(c, &mut y);
             let b = Rect::new(x, v.at(y), wd, 32.0);
             let hot = f.item(ID_BIN, b);
             f.hand();
@@ -623,6 +640,94 @@ impl Fm {
         });
         self.side = side;
         self.geo.places = places_geo;
+        self.geo.unpin = unpin;
+    }
+
+    /// The heading of the user's own pins: their number, and a chevron that shows with the pointer, the focus, and while the group is
+    /// folded.
+    fn pins_head(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, n: usize, b: Rect) {
+        let hot = f.focusable(ID_PINS, b);
+        f.hand();
+        if hot.focus {
+            c.ring(b.inset(-1.0), 9.0, 2.0, look_ring());
+        }
+        let col = T3.mix(T1, hot.hover);
+        let font = Font::new(12.0, 500);
+        let label = t!("Закреплённые", "Pinned", ja: "ピン留め", pt: "Fixadas", zh: "已固定");
+        let n = n.to_string();
+        let nw = c.measure(&n, font.tabular()).ceil();
+        let room = b.w - 20.0 - 6.0 - nw - 6.0 - 12.0;
+        let lw = c.measure(label, font).min(room);
+        c.text_fit(label, Rect::new(b.x + 10.0, b.y + HEAD_DY, lw + 1.0, b.h), font, col, Align::Start);
+        c.text(&n, Rect::new(b.x + 10.0 + lw + 6.0, b.y + HEAD_DY, nw + 2.0, b.h), font.tabular(), T4, Align::Start);
+        let turn = f.tween(ID_PINS, 2, if self.pins_folded { -90.0 } else { 0.0 }, 200, EASE);
+        let seen = f.tween(ID_PINS, 3, f32::from(self.pins_folded || hot.focus || f.hover == Some(ID_PINS)), 160, EASE);
+        c.icon(FOLD, (b.x + b.w - 10.0 - 6.0, b.cy()), 12.0, 2.4, col.fade(seen), turn);
+    }
+
+    /// One row of Quick access or of the pins under it, in the box `b`. True when its "Unpin" can be seen.
+    fn place_row(&self, c: &mut Canvas<'_>, f: &mut Frame<'_>, i: usize, b: Rect) -> bool {
+        let p = &self.places.quick[i];
+        let (own, cur) = (p.own(), self.place_cur(i));
+        let (id, un) = (ID_PLACE + i as Id, ID_UNPIN + i as Id);
+        let hot = if own { f.focusable(id, b) } else { f.item(id, b) };
+        f.hand();
+        if own {
+            f.tip(p.path.to_string_lossy().into_owned());
+        }
+        let held = self.pin_press.filter(|_| self.pin_moved).map(|p| p.0);
+        // the button stands over the end of the row
+        let ub = Rect::new(b.x + b.w - 28.0, b.y + 4.0, 24.0, 24.0);
+        let uh = if own { f.focusable(un, ub) } else { Default::default() };
+        let seen = own && held.is_none() && (uh.focus || f.hover == Some(id) || f.hover == Some(un));
+        // the folder that was pinned last slides in
+        let t = match &self.pin_new {
+            Some((q, since)) if *q == p.path && !f.still() => (f.now.saturating_sub(*since) as f32 / 300.0).min(1.0),
+            _ => 1.0,
+        };
+        if t < 1.0 {
+            f.due(f.now + 8);
+        }
+        let e = EASE.ease(t);
+        c.faded(e, |c| {
+            c.transformed(b.cx(), b.cy(), 1.0, -8.0 * (1.0 - e), 0.0, |c| {
+                plate(c, b, cur, hot.hover, matches!(&self.drop_hl, Some(DropAt::Place(q)) if *q == p.path));
+                if held == Some(i) {
+                    c.ring(b, 8.0, 1.0, accent().alpha(0.5)); // the pin in the hand
+                }
+                let col = if cur { T1 } else { T2 };
+                if own {
+                    plates_icon(c, IconKind::Folder(None), (b.x + 18.5, b.cy() + 0.5), 17.0);
+                    c.text_fit(&p.title, Rect::new(b.x + 36.5, b.y, b.w - 36.5 - if seen { 32.0 } else { 10.0 }, b.h), BODY_M, col, Align::Start);
+                } else {
+                    c.icon(place_glyph(p.icon), (b.x + 10.0 + 8.0, b.cy()), 16.0, 1.9, if cur { accent() } else { T3 }, 0.0);
+                    c.text_fit(&p.title, Rect::new(b.x + 10.0 + 16.0 + 10.0, b.y, b.w - 46.0, b.h), BODY_M, col, Align::Start);
+                }
+            });
+        });
+        if hot.focus {
+            c.ring(b.inset(-1.0), 9.0, 2.0, look_ring());
+        }
+        if own {
+            f.hand();
+            f.tip(t!("Открепить", "Unpin", ja: "ピン留めを解除", pt: "Desafixar", zh: "取消固定"));
+            let k = f.tween(un, 2, f32::from(seen), 140, EASE);
+            c.fill(ub, 6.0, ink(0.12 * uh.hover * k));
+            c.icon(UNPIN, (ub.cx(), ub.cy()), 14.0, 2.0, T2.mix(T1, uh.hover).fade(k), 0.0);
+            if uh.focus {
+                c.ring(ub.inset(-1.0), 7.0, 2.0, look_ring());
+            }
+        }
+        // the gap the pin in the hand would land in: a line in the accent colour between two rows of its group
+        if let (Some(gap), Some(k)) = (self.pin_gap, held) {
+            let g = self.pin_group(k);
+            if gap == i && g.contains(&i) {
+                c.fill(Rect::new(b.x + 6.0, b.y - 1.5, b.w - 12.0, 2.0), 1.0, accent());
+            } else if gap == i + 1 && gap == g.end {
+                c.fill(Rect::new(b.x + 6.0, b.y + b.h + 0.5, b.w - 12.0, 2.0), 1.0, accent());
+            }
+        }
+        seen
     }
 
     // -----------------------------------------------------------------------------------------------------------------

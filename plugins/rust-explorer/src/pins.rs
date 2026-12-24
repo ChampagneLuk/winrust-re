@@ -14,7 +14,8 @@ const HEADER_ANY: &str = "# WinRust Quick access v";
 
 fn pins_file() -> Option<PathBuf> { env::var_os("APPDATA").map(|a| PathBuf::from(a).join("WinRust").join("rust-explorer-pins.txt")) }
 
-fn same(a: &Path, b: &Path) -> bool { a.as_os_str().eq_ignore_ascii_case(b.as_os_str()) }
+/// The same folder: the case of a path does not matter.
+pub fn same(a: &Path, b: &Path) -> bool { a.as_os_str().eq_ignore_ascii_case(b.as_os_str()) }
 
 /// The list a pins file means (`defaults`: the standard folders, for the old format); None for a version this build does not know.
 fn decode(text: &str, defaults: &[PathBuf]) -> Option<Vec<PathBuf>> {
@@ -41,11 +42,22 @@ fn encode(list: &[PathBuf]) -> String {
 
 /// Pins `p` in `file` (or unpins it when it is pinned). The new list goes into a file beside it that then takes its name, so a reader
 /// sees the whole old list or the whole new one. A file that cannot be read, or is of a newer version, is not written over.
-fn toggle_in(file: &Path, defaults: &[PathBuf], p: &Path) -> io::Result<()> {
+/// True when it is pinned now.
+fn toggle_in(file: &Path, defaults: &[PathBuf], p: &Path) -> io::Result<bool> {
+    let mut pinned = false;
     update_in(file, defaults, |v| {
-        if let Some(i) = v.iter().position(|x| same(x, p)) { v.remove(i); } else { v.push(p.to_path_buf()); }
+        pinned = toggle(v, p);
         true
-    })
+    })?;
+    Ok(pinned)
+}
+
+/// Pins `p` at the end of the list, or takes it out when it is there. True when it is pinned now.
+pub fn toggle(v: &mut Vec<PathBuf>, p: &Path) -> bool {
+    match v.iter().position(|x| same(x, p)) {
+        Some(i) => { v.remove(i); false }
+        None => { v.push(p.to_path_buf()); true }
+    }
 }
 
 /// Where the pin at `from` stands after a drop into the gap before the pin at `gap` (`len` is the gap after the last): the pin takes
@@ -63,7 +75,9 @@ fn reorder(v: &mut Vec<PathBuf>, from: usize, to: usize) -> bool {
 }
 
 /// Moves `p` into the gap before `before` (the end of the list when `before` is None or not a pin). False when nothing moved.
-fn move_before(v: &mut Vec<PathBuf>, p: &Path, before: Option<&Path>) -> bool {
+/// The sidebar shows the one list as two groups (the standard folders, the user's own) and `before` is a pin of the same group as `p`:
+/// so the others keep their order, and the end of the list is the end of either group.
+pub fn move_before(v: &mut Vec<PathBuf>, p: &Path, before: Option<&Path>) -> bool {
     let Some(from) = v.iter().position(|x| same(x, p)) else { return false };
     let gap = before.and_then(|b| v.iter().position(|x| same(x, b))).unwrap_or(v.len());
     reorder(v, from, drop_place(from, gap))
@@ -178,8 +192,9 @@ pub fn changed_msg() -> u32 {
     *MSG.get_or_init(|| unsafe { windows_sys::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(crate::w("WinRustQuickAccessChanged").as_ptr()) })
 }
 
-/// Pins `p` (or unpins it when already pinned) and tells the open windows. The error is what to tell the user when it was not saved.
-pub fn toggle_pin(p: &Path) -> Result<(), String> {
+/// Pins `p` (or unpins it when already pinned) and tells the open windows. True when it is pinned now; the error is what to tell the
+/// user when it was not saved.
+pub fn toggle_pin(p: &Path) -> Result<bool, String> {
     save_and_tell(|f, defaults| toggle_in(f, defaults, p))
 }
 
@@ -188,14 +203,14 @@ pub fn move_pin(p: &Path, before: Option<&Path>) -> Result<(), String> {
     save_and_tell(|f, defaults| update_in(f, defaults, |v| move_before(v, p, before)))
 }
 
-fn save_and_tell(write: impl FnOnce(&Path, &[PathBuf]) -> io::Result<()>) -> Result<(), String> {
+fn save_and_tell<T>(write: impl FnOnce(&Path, &[PathBuf]) -> io::Result<T>) -> Result<T, String> {
     let defaults: Vec<PathBuf> = known_dirs().into_iter().flatten().collect();
     let saved = pins_file().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound)).and_then(|f| write(&f, &defaults));
-    if saved.is_err() {
+    let Ok(done) = saved else {
         return Err(winrust_common::t!("Не удалось сохранить быстрый доступ", "Couldn\u{2019}t save Quick access", ja: "クイック アクセスを保存できませんでした", pt: "Não foi possível salvar o Acesso rápido", zh: "无法保存快速访问").to_string());
-    }
+    };
     tell();
-    Ok(())
+    Ok(done)
 }
 
 #[cfg(test)]

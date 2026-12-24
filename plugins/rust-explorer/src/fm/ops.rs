@@ -433,8 +433,7 @@ impl Fm {
             I_EXTRACT => self.be.run(self.hwnd, Do::Extract { dir: self.dir.clone(), paths }),
             I_PIN => {
                 if let Some(p) = paths.first().cloned() {
-                    self.be.run(self.hwnd, Do::Pin(p));
-                    self.places = self.be.places();
+                    self.pin_toggle(p);
                 }
             }
             I_DELETE => self.delete_or_purge(false, cx),
@@ -546,10 +545,7 @@ impl Fm {
             F_REFRESH => self.reload(cx),
             F_TERMINAL => self.be.run(self.hwnd, Do::Terminal(self.dir.clone())),
             F_DISK => self.be.run(self.hwnd, Do::DiskUsage(self.dir.clone())),
-            F_PIN => {
-                self.be.run(self.hwnd, Do::Pin(self.dir.clone()));
-                self.places = self.be.places();
-            }
+            F_PIN => self.pin_toggle(self.dir.clone()),
             F_PROPS => self.props(),
             F_BIN_RESTORE_ALL => self.bin_restore(true),
             F_BIN_EMPTY => self.bin_empty_ask(cx),
@@ -578,10 +574,7 @@ impl Fm {
         match choice {
             I_OPEN => self.go(p, cx),
             I_OPEN_TAB => self.tab_open(p, cx),
-            I_PIN => {
-                self.be.run(self.hwnd, Do::Pin(p));
-                self.places = self.be.places();
-            }
+            I_PIN => self.pin_toggle(p),
             _ => {}
         }
         cx.invalidate();
@@ -640,6 +633,7 @@ impl Fm {
         if let Some(w) = self.be.setting("nav").and_then(|s| s.trim().parse::<f32>().ok()).filter(|w| w.is_finite()) {
             self.side_w = w.clamp(super::draw::SIDE_MIN, super::draw::SIDE_MAX);
         }
+        self.pins_folded = self.be.setting("pins-folded").is_some_and(|s| s.trim() == "1");
         self.scope = self.be.setting("search-scope").and_then(|s| Scope::from_name(&s));
         // the size the window was left at (#780)
         if let Some(at) = super::zoom::kept(self.be.setting(super::zoom::KEY).as_deref(), self.be.setting(super::zoom::OLD_KEY).as_deref()) {

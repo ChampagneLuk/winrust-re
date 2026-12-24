@@ -135,7 +135,7 @@ impl Fm {
                 }
             }
             ID_JOB_CLOSE => self.fail_close(),
-            i if (ID_JOB_DROP..ID_LIST).contains(&i) => {
+            i if (ID_JOB_DROP..ID_UNPIN).contains(&i) => {
                 if let Some(&q) = self.geo.queue.get((i - ID_JOB_DROP) as usize) {
                     self.be.run(self.hwnd, Do::JobDrop(q));
                 }
@@ -319,7 +319,7 @@ impl Fm {
         let all = queue.len() as f32 * Q_ROW;
         let bar = if all > area.h { 14.0 } else { 0.0 };
         // (an id for each cross: up to ID_LIST)
-        self.geo.queue = queue.iter().take((ID_LIST - ID_JOB_DROP) as usize).map(|q| q.id).collect();
+        self.geo.queue = queue.iter().take((ID_UNPIN - ID_JOB_DROP) as usize).map(|q| q.id).collect();
         let to: Vec<String> = queue.iter().map(|q| if q.to.as_os_str().is_empty() { String::new() } else { format!("\u{2192} {}", self.label_of(&q.to)) }).collect();
         let mut s = std::mem::take(&mut self.job_queue);
         scroll(c, f, ID_JOB_QUEUE, area, &mut s, all, |c, f, v| {
@@ -332,7 +332,7 @@ impl Fm {
                 let nw = (c.measure(&q.label, SMALL).ceil() + 1.0).min(room);
                 c.text_fit(&q.label, Rect::new(row.x + 8.0, row.y, nw, row.h), SMALL, T1, Align::Start);
                 c.text_fit(&to[i], Rect::new(row.x + 8.0 + nw + 8.0, row.y, (room - nw - 8.0).max(0.0), row.h), SMALL, T3, Align::Start);
-                if ID_JOB_DROP + (i as Id) < ID_LIST {
+                if ID_JOB_DROP + (i as Id) < ID_UNPIN {
                     small_button(c, f, ID_JOB_DROP + i as Id, x, (CROSS, 11.0, 2.4), T3, t!("Убрать из очереди", "Remove from the queue", ja: "待機リストから外す", pt: "Remover da fila", zh: "从队列中移除"));
                 }
             }

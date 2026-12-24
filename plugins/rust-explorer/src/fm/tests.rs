@@ -1382,70 +1382,238 @@ fn the_sidebar_is_dragged_between_its_limits_and_its_width_is_kept() {
     assert_eq!(fm.side_w, 250.0, "text that is no width is ignored");
 }
 
+/// The sidebar as it was drawn: the listed places, 33 DIPs apart (`lay_out`), and the middle of the row of one.
+fn lay_out(t: &mut T) {
+    t.fm.geo.size = (1200.0, 800.0);
+    let q = &t.fm.places.quick;
+    let shown = (0..q.len() - t.fm.own_pins().0).chain(t.fm.own_pins().1);
+    t.fm.geo.places = shown.enumerate().map(|(at, i)| (Rect::new(8.0, 100.0 + 33.0 * at as f32, 200.0, 32.0), q[i].path.clone())).collect();
+}
+
+fn place_named(t: &T, title: &str) -> usize {
+    t.fm.places.quick.iter().position(|p| p.title == title).unwrap_or_else(|| panic!("no place {title}"))
+}
+
+fn mid_of(t: &T, title: &str) -> f32 {
+    let path = &t.fm.places.quick[place_named(t, title)].path;
+    t.fm.geo.places.iter().find(|(_, p)| p == path).map(|(r, _)| r.cy()).unwrap()
+}
+
+/// Takes a pin by its middle to the height `y` and lets it go there.
+fn carry(t: &mut T, title: &str, y: f32) {
+    lay_out(t);
+    let (id, from) = (ID_PLACE + place_named(t, title) as Id, mid_of(t, title));
+    let mut cx = t.cx(false);
+    t.fm.down(id, Button::Left, 100.0, from, &mut cx);
+    t.fm.drag(id, 100.0, y, &mut cx);
+    t.fm.release(id, &mut cx);
+    t.settle(cx);
+    t.message(MSG_PLACES);
+}
+
+/// The titles of the two groups of the sidebar.
+fn groups(t: &T) -> (Vec<&str>, Vec<&str>) {
+    let (own, _) = t.fm.own_pins();
+    let titles: Vec<&str> = t.fm.places.quick.iter().map(|p| p.title.as_str()).collect();
+    let (a, b) = titles.split_at(titles.len() - own);
+    (a.to_vec(), b.to_vec())
+}
+
+/// The list as the pins file would have it: the last part of each path.
+fn pin_file(t: &T) -> Vec<String> {
+    t.fake.pins.lock().unwrap().iter().map(|p| p.to_string_lossy().rsplit('\\').next().unwrap().to_string()).collect()
+}
+
+fn set_pins(t: &mut T, list: &[&str]) {
+    *t.fake.pins.lock().unwrap() = list.iter().map(PathBuf::from).collect();
+    t.message(MSG_PLACES);
+}
+
+const MIXED: [&str; 6] = [r"C:\Projects", r"C:\Users\Alex\Music", r"\\nas\share\Photos", r"C:\Users\Alex\Desktop", r"C:\Projects\duet", r"C:\Users\Alex\Videos"];
+
 #[test]
 fn a_pin_of_quick_access_is_dragged_into_a_gap_and_a_drag_is_no_click() {
     let mut t = T::new("folder");
-    // the sidebar as it was drawn: Home and seven pins, 33 DIPs apart
-    let n = t.fm.places.quick.len();
-    assert_eq!(n, 8);
-    t.fm.geo.size = (1200.0, 800.0);
-    t.fm.geo.places = t.fm.places.quick.iter().enumerate().map(|(i, p)| (Rect::new(8.0, 100.0 + 33.0 * i as f32, 200.0, 32.0), p.path.clone())).collect();
-    let row_y = |i: usize| 100.0 + 33.0 * i as f32 + 16.0;
-    let paths: Vec<String> = t.fm.places.quick.iter().map(|p| p.path.to_string_lossy().into_owned()).collect();
-    let path = |i: usize| paths[i].clone();
-    let (projects, desktop) = (path(7), path(1));
+    lay_out(&mut t);
+    let k = place_named(&t, "duet");
+    let (id, at) = (ID_PLACE + k as Id, mid_of(&t, "duet"));
     let mut cx = Cx::default();
-    let id = ID_PLACE + 7;
-    // pulled above the first pin, and not above Home: the gap is before Desktop
-    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
-    assert!(t.fm.pin_press.is_some());
-    t.fm.drag(id, 100.0, row_y(7) - 2.0, &mut cx);
+    t.fm.down(id, Button::Left, 100.0, at, &mut cx);
+    t.fm.drag(id, 100.0, at - 2.0, &mut cx);
     assert_eq!(t.fm.pin_gap, None, "a pointer that has not moved far is still a click");
-    t.fm.drag(id, 100.0, 10.0, &mut cx);
-    assert_eq!(t.fm.pin_gap, Some(1));
+    let y = mid_of(&t, "atlas") - 5.0;
+    t.fm.drag(id, 100.0, y, &mut cx);
     t.fm.release(id, &mut cx);
-    t.fm.click(id, Button::Left, 100.0, 10.0, &mut cx);
-    assert_eq!(t.calls(), [format!("MovePin {{ path: {projects:?}, before: Some({desktop:?}) }}")], "moved, and it did not open");
+    t.fm.click(id, Button::Left, 100.0, y, &mut cx);
+    assert_eq!(t.calls(), [r#"MovePin { path: "C:\\Projects\\duet", before: Some("C:\\Projects\\atlas") }"#], "moved, and it did not open");
     assert_eq!(t.dir(), r"C:\");
+    t.message(MSG_PLACES);
+    assert_eq!(groups(&t).1, ["Projects", "duet", "atlas"]);
     // held over the gap it is in, or off the sidebar: nothing happens
-    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
-    t.fm.drag(id, 100.0, row_y(7) + 20.0, &mut cx);
-    assert_eq!(t.fm.pin_gap, Some(8), "below the last: the end of the list");
-    t.fm.release(id, &mut cx);
-    t.fm.click(id, Button::Left, 100.0, row_y(7) + 20.0, &mut cx);
-    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
-    t.fm.drag(id, 600.0, row_y(3), &mut cx);
+    carry(&mut t, "atlas", 790.0);
+    lay_out(&mut t);
+    let (id, at) = (ID_PLACE + place_named(&t, "atlas") as Id, mid_of(&t, "atlas"));
+    t.fm.down(id, Button::Left, 100.0, at, &mut cx);
+    t.fm.drag(id, 600.0, mid_of(&t, "Projects"), &mut cx);
     assert_eq!(t.fm.pin_gap, None);
     t.fm.release(id, &mut cx);
     assert_eq!(t.calls(), Vec::<String>::new());
-    // into the middle: the gap before Pictures (4), and the pin of the middle is moved down to the end
-    t.fm.down(ID_PLACE + 2, Button::Left, 100.0, row_y(2), &mut cx);
-    t.fm.drag(ID_PLACE + 2, 100.0, row_y(4) - 5.0, &mut cx);
-    t.fm.release(ID_PLACE + 2, &mut cx);
-    assert_eq!(t.calls(), [format!("MovePin {{ path: {:?}, before: Some({:?}) }}", path(2), path(4))]);
     // a plain click still opens it, and a right click still has its menu after a drag
-    t.click(ID_PLACE + 7, Button::Left);
-    assert_eq!(t.dir(), projects);
-    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.click(id, Button::Left);
+    assert_eq!(t.dir(), r"C:\Projects\atlas");
+    t.fm.down(id, Button::Left, 100.0, at, &mut cx);
     t.fm.drag(id, 100.0, 10.0, &mut cx);
     t.fm.release(id, &mut cx);
-    t.fm.down(id, Button::Right, 100.0, row_y(7), &mut cx);
-    t.fm.click(id, Button::Right, 100.0, row_y(7), &mut cx);
+    t.fm.down(id, Button::Right, 100.0, at, &mut cx);
+    t.fm.click(id, Button::Right, 100.0, at, &mut cx);
     t.fm.release(id, &mut cx);
     t.settle(cx);
     assert!(t.menu.as_ref().is_some_and(|(tag, _)| *tag == TAG_PLACE));
-    // Home is no pin: it is not held; and with one pin only there is nothing to put in order
-    t.fm.down(ID_PLACE, Button::Left, 100.0, row_y(0), &mut Cx::default());
+    // Home is no pin: it is not held
+    t.fm.down(ID_PLACE, Button::Left, 100.0, 116.0, &mut Cx::default());
     assert!(t.fm.pin_press.is_none());
     // the release went elsewhere (Win+L in the middle of the drag): the pin goes back, nothing is moved
+    t.message(MSG_PLACES);
     t.calls();
     let mut cx = Cx::default();
-    t.fm.down(id, Button::Left, 100.0, row_y(7), &mut cx);
+    t.fm.down(id, Button::Left, 100.0, at, &mut cx);
     t.fm.drag(id, 100.0, 10.0, &mut cx);
     assert!(t.fm.pin_gap.is_some());
     t.fm.cancel(id, &mut cx);
     assert!(t.fm.pin_press.is_none() && t.fm.pin_gap.is_none());
     assert_eq!(t.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn the_one_list_of_pins_is_shown_as_two_groups_each_in_its_own_order() {
+    let mut t = T::new("folder");
+    set_pins(&mut t, &MIXED);
+    assert_eq!(groups(&t), (vec!["Home", "Music", "Desktop", "Videos"], vec!["Projects", "Photos", "duet"]));
+    assert_eq!(pin_file(&t), ["Projects", "Music", "Photos", "Desktop", "duet", "Videos"], "showing it changes nothing on disk");
+    // every row opens the folder it names
+    for (title, dir) in [("Desktop", r"C:\Users\Alex\Desktop"), ("duet", r"C:\Projects\duet")] {
+        let k = place_named(&t, title);
+        t.click(ID_PLACE + k as Id, Button::Left);
+        assert_eq!(t.dir(), dir);
+    }
+    let k = place_named(&t, "Projects");
+    t.click(ID_PLACE + k as Id, Button::Middle);
+    assert_eq!(t.fm.tabs.last(), Some(&PathBuf::from(r"C:\Projects")), "the middle button opens a tab");
+    // no pins of the user's own: no group
+    set_pins(&mut t, &[r"C:\Users\Alex\Desktop"]);
+    assert_eq!(groups(&t), (vec!["Home", "Desktop"], vec![]));
+    set_pins(&mut t, &[r"C:\Projects"]);
+    assert_eq!(groups(&t), (vec!["Home"], vec!["Projects"]));
+}
+
+#[test]
+fn a_pin_moves_within_its_group_and_the_other_group_keeps_its_order_in_the_list() {
+    let others = |t: &T, own: bool| -> Vec<String> {
+        let g = groups(t);
+        pin_file(t).into_iter().filter(|n| if own { g.1.contains(&n.as_str()) } else { g.0.contains(&n.as_str()) }).collect()
+    };
+    // (the pin, over which row's middle it is let go or None for far below, the group after it)
+    for (pin, over, own, want) in [
+        ("duet", Some("Projects"), true, ["duet", "Projects", "Photos"]),
+        ("Projects", Some("duet"), true, ["Photos", "Projects", "duet"]),
+        ("Projects", None, true, ["Photos", "duet", "Projects"]),
+        ("Videos", Some("Music"), false, ["Videos", "Music", "Desktop"]),
+        ("Music", Some("Videos"), false, ["Desktop", "Music", "Videos"]),
+        ("Music", None, false, ["Desktop", "Videos", "Music"]),
+        // over the other group a pin stays in its own: at its nearer end
+        ("Music", Some("duet"), false, ["Desktop", "Videos", "Music"]),
+        ("duet", Some("Music"), true, ["duet", "Projects", "Photos"]),
+    ] {
+        let mut t = T::new("folder");
+        set_pins(&mut t, &MIXED);
+        lay_out(&mut t);
+        let before = others(&t, !own);
+        let y = over.map_or(790.0, |o| mid_of(&t, o) - 5.0);
+        carry(&mut t, pin, y);
+        let g = groups(&t);
+        assert_eq!(if own { g.1 } else { g.0[1..].to_vec() }, want, "{pin} over {over:?}");
+        assert_eq!(others(&t, !own), before, "{pin} over {over:?}: the other group");
+        assert_eq!(pin_file(&t).len(), MIXED.len());
+    }
+    // the only one of its group has nowhere to go
+    let mut t = T::new("folder");
+    set_pins(&mut t, &[r"C:\Projects", r"C:\Users\Alex\Music", r"C:\Users\Alex\Desktop"]);
+    t.calls();
+    carry(&mut t, "Projects", 101.0);
+    assert_eq!(t.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn the_group_of_pins_folds_to_the_folder_shown_and_the_next_window_finds_it_so() {
+    let mut t = T::new("folder");
+    let listed = |t: &T| t.fm.own_pins().1.iter().map(|&i| t.fm.places.quick[i].title.clone()).collect::<Vec<_>>();
+    assert_eq!(listed(&t), ["Projects", "atlas", "duet"]);
+    t.click(ID_PINS, Button::Right);
+    assert!(!t.fm.pins_folded);
+    t.click(ID_PINS, Button::Left);
+    assert_eq!((listed(&t), t.fm.own_pins().0), (vec![], 3), "none is listed, all are counted");
+    // the folder shown is still to be seen among the places, but there is nothing to put it in order with
+    t.fm.go(PathBuf::from(r"C:\Projects\atlas"), &mut Cx::default());
+    assert_eq!(listed(&t), ["atlas"]);
+    t.calls();
+    carry(&mut t, "atlas", 101.0);
+    assert_eq!(t.calls(), Vec::<String>::new());
+    // another window
+    let (mut fm, _) = build("folder");
+    fm.be = t.fake.clone();
+    fm.flags_from_backend();
+    assert!(fm.pins_folded);
+    t.click(ID_PINS, Button::Left);
+    assert_eq!(listed(&t), ["Projects", "atlas", "duet"]);
+    fm.flags_from_backend();
+    assert!(!fm.pins_folded);
+}
+
+#[test]
+fn the_button_at_the_end_of_a_pin_unpins_it_only_when_it_can_be_seen() {
+    let mut t = T::new("folder");
+    set_pins(&mut t, &MIXED);
+    let k = place_named(&t, "Photos");
+    // no pointer and no focus on the row: a finger that taps its end opens the folder, as anywhere else on it
+    t.click(ID_UNPIN + k as Id, Button::Middle);
+    assert_eq!(pin_file(&t).len(), 6);
+    let duet = place_named(&t, "duet");
+    t.click(ID_UNPIN + duet as Id, Button::Left);
+    assert_eq!((t.dir().as_str(), pin_file(&t).len()), (r"C:\Projects\duet", 6));
+    // the pointer is on the row of the network folder
+    t.fm.geo.unpin = Some(k);
+    t.click(ID_UNPIN + k as Id, Button::Right);
+    assert_eq!((t.menu.take().map(|m| m.0), pin_file(&t).len()), (Some(TAG_PLACE), 6), "the other buttons are the row's");
+    t.click(ID_UNPIN + k as Id, Button::Left);
+    assert_eq!(pin_file(&t), ["Projects", "Music", "Desktop", "duet", "Videos"]);
+    assert_eq!(groups(&t).1, ["Projects", "duet"]);
+    assert_eq!(t.dir(), r"C:\Projects\duet", "and it was not opened");
+}
+
+#[test]
+fn a_standard_folder_is_unpinned_and_pinned_again_into_quick_access() {
+    let mut t = T::new("folder");
+    let docs = place_named(&t, "Documents");
+    t.click(ID_PLACE + docs as Id, Button::Right);
+    t.fm.command(TAG_PLACE, I_PIN, &mut Cx::default());
+    assert!(!groups(&t).0.contains(&"Documents"));
+    t.fm.go(PathBuf::from(r"C:\Users\Alex"), &mut Cx::default());
+    t.select("Documents");
+    t.fm.item_command(I_PIN, &mut Cx::default());
+    assert_eq!(groups(&t).0.last(), Some(&"Documents"), "the last of its group, not among the user's own");
+    assert_eq!(groups(&t).1, ["Projects", "atlas", "duet"]);
+}
+
+#[test]
+fn a_pin_has_the_name_of_its_folder_a_standard_one_its_own_and_a_share_is_not_asked() {
+    use super::{live::pin_title, look::{DriveKind, IconKind, Special}};
+    let dirs = [Some(PathBuf::from(r"C:\Users\Alex\Desktop")), None, Some(PathBuf::from(r"D:\Docs"))];
+    let of = |p: &str| pin_title(&PathBuf::from(p), &dirs);
+    assert_eq!(of(r"d:\docs"), ("Документы".into(), IconKind::Folder(Some(Special::Documents))), "however its path is written");
+    assert_eq!(of(r"D:\Work\Docs"), ("Docs".into(), IconKind::Folder(None)));
+    assert_eq!(of(r"D:\"), (r"D:\".into(), IconKind::Folder(None)));
+    assert_eq!(of(r"\\nas\share\Фото\"), ("Фото".into(), IconKind::Drive(DriveKind::Net)));
+    assert_eq!(of(r"\\nas\share"), ("share".into(), IconKind::Drive(DriveKind::Net)));
 }
 
 #[test]
@@ -1733,8 +1901,12 @@ fn this_pc_sorts_its_drives_and_has_the_drives_menu() {
 
 #[test]
 fn the_rows_of_quick_access_never_reach_the_id_of_this_pc() {
-    // the click handler maps ID_PLACE..ID_PLACE + MAX_PLACES to places, and ID_PC must stay clear of them
-    assert!(ID_PLACE + MAX_PLACES as Id <= ID_PC);
+    let mut t = T::new("folder");
+    let many: Vec<String> = (0..200).map(|i| format!(r"C:\Many\{i}")).chain([r"C:\Users\Alex\Music".into()]).collect();
+    set_pins(&mut t, &many.iter().map(String::as_str).collect::<Vec<_>>());
+    let n = t.fm.places.quick.len();
+    assert_eq!((n, ID_PLACE + n as Id <= ID_PC, ID_UNPIN + n as Id <= ID_LIST), (MAX_PLACES, true, true));
+    assert_eq!(groups(&t).0, ["Home", "Music"], "a standard folder is not pushed out by the user's own");
 }
 
 #[test]

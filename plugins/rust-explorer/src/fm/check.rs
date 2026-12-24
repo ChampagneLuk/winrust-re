@@ -445,6 +445,13 @@ fn selftest() -> i32 {
     rep.check(centre(hwnd, ID_TAB).is_some_and(|(x, y)| probe::nc_hit(hwnd, x, y) == HT_CLIENT), "over a tab: the client's, so a tab can be clicked and dragged");
     rep.check(probe::nc_hit(hwnd, 400.0, 2.0) == HT_TOP && probe::nc_hit(hwnd, 400.0, 300.0) == HT_CLIENT, "the top edge is HTTOP, the list the client's");
 
+    // the sidebar is higher than this window until the pinned folders are folded
+    let own = |hwnd| (ID_PLACE + 7..ID_PLACE + 10).filter(|&i| has(hwnd, i)).count();
+    let listed = own(hwnd);
+    click_id(hwnd, ID_PINS, false);
+    probe::pump(300);
+    rep.check((listed, own(hwnd)) == (3, 0), &format!("a click on the heading folds the pinned folders ({listed} -> {})", own(hwnd)));
+
     // everything of the design is named
     let named = [ID_BACK, ID_FWD, ID_UP, ID_ADDR_PILL, ID_SEARCH, ID_VIEW, ID_VIEW + 1, ID_PV, ID_MORE, ID_NEWTAB, ID_TAB, ID_TAB + 1, ID_PC, ID_DRIVE + 3, ID_MAPDRIVE, ID_EJECT + 2, ID_COLS, ID_COLS + 3, ID_PV_OPEN];
     let missing: Vec<Id> = named.iter().copied().filter(|&i| !has(hwnd, i)).collect();

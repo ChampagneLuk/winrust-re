@@ -415,7 +415,7 @@ impl App for Fm {
             // a pin of Quick access may be dragged to another place of the list (#692); the click is the release's, as any
             self.pin_moved = false;
             let k = (id - ID_PLACE) as usize;
-            if b == Button::Left && self.place(k).is_some_and(|p| p.pinned) && self.places.quick.iter().filter(|p| p.pinned).count() > 1 {
+            if b == Button::Left && self.pin_moves(k) {
                 self.pin_press = Some((k, x, y));
             }
         } else if let Some(ColItem::Grip(k)) = col_of(ID_COLS, id) {
@@ -464,7 +464,7 @@ impl App for Fm {
         {
             self.pin_moved = true;
             // over the sidebar the gap shows; off it the drop is cancelled
-            self.pin_gap = if (0.0..super::draw::clamp_side(self.side_w, self.geo.size.0)).contains(&x) { self.pin_gap_at(y) } else { None };
+            self.pin_gap = if (0.0..super::draw::clamp_side(self.side_w, self.geo.size.0)).contains(&x) { Some(self.pin_gap_at(k, y)) } else { None };
         } else if let (Some((i, px, py)), false) = (self.press, self.dragging)
             && row_of(ID_LIST, id) == Some(i)
             && winrust_ui::widgets::list_model::drag_threshold(x - px, y - py)
@@ -609,8 +609,19 @@ impl App for Fm {
             ID_BIN => {
                 if b == Button::Middle { self.tab_open(bin_dir(), cx) } else { self.go(bin_dir(), cx) }
             }
-            i if (ID_PLACE..ID_PLACE + 90).contains(&i) => {
-                let k = (i - ID_PLACE) as usize;
+            ID_PINS => {
+                if b == Button::Left {
+                    self.pins_fold();
+                }
+            }
+            i if b == Button::Left && self.geo.unpin.is_some_and(|k| i == ID_UNPIN + k as Id) => {
+                if let Some(p) = self.place((i - ID_UNPIN) as usize).map(|p| p.path.clone()) {
+                    self.pin_toggle(p);
+                }
+            }
+            // (the end of a row whose "Unpin" is not pressed is the row)
+            i if (ID_PLACE..ID_PLACE + MAX_PLACES as Id).contains(&i) || (ID_UNPIN..ID_UNPIN + MAX_PLACES as Id).contains(&i) => {
+                let k = (i - if i < ID_UNPIN { ID_PLACE } else { ID_UNPIN }) as usize;
                 // a pin that was dragged is no click
                 if let Some(p) = self.place(k).map(|p| p.path.clone()).filter(|_| !std::mem::take(&mut self.pin_moved)) {
                     match b {
@@ -928,10 +939,10 @@ impl App for Fm {
             MSG_TICK => self.job = self.be.job(),
             MSG_RELOAD | MSG_DONE => {
                 self.job = self.be.job();
-                self.places = self.be.places(); // what was copied or deleted changed the free space of a drive
+                self.places_again(); // what was copied or deleted changed the free space of a drive
                 self.reload(cx);
             }
-            MSG_PLACES => self.places = self.be.places(),
+            MSG_PLACES => self.places_again(),
             // the clipboard changed: what was cut or copied is marked in the rows (#681)
             MSG_CLIPCUE => self.clip_refresh(),
             MSG_SAY => {

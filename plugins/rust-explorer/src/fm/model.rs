@@ -70,6 +70,8 @@ pub const ID_EJECT: Id = 350; // 350..390
 pub const ID_MAPDRIVE: Id = 394;
 /// The Recycle Bin of the sidebar.
 pub const ID_BIN: Id = 395;
+/// The heading of the group "Pinned" of the sidebar: it folds the group.
+pub const ID_PINS: Id = 396;
 pub const ID_COLS: Id = 400; // 400..528: the header's titles and grips
 pub const ID_JOB_CANCEL: Id = 530;
 pub const ID_JOB_PAUSE: Id = 545;
@@ -80,7 +82,9 @@ pub const ID_JOB_CLOSE: Id = 548;
 pub const ID_JOB_PANEL: Id = 549;
 pub const ID_JOB_ERRS: Id = 550; // the files that did not go through; 551 its bar
 pub const ID_JOB_QUEUE: Id = 552; // what waits; 553 its bar
-pub const ID_JOB_DROP: Id = 560; // 560..1000: the crosses of the queue's rows
+pub const ID_JOB_DROP: Id = 560; // 560..900: the crosses of the queue's rows
+/// "Unpin" at the right end of a pinned folder, one for each row of ID_PLACE.
+pub const ID_UNPIN: Id = 900; // 900..990
 pub const ID_PV_OPEN: Id = 531;
 pub const ID_PV_MORE: Id = 532;
 pub const ID_EMPTY_BTN: Id = 533;
@@ -172,6 +176,9 @@ pub struct Geo {
     pub tabs: Vec<Rect>,
     pub crumbs: Vec<(Id, Rect, PathBuf)>,
     pub places: Vec<(Rect, PathBuf)>,
+    /// The place whose "Unpin" was in sight (it comes with the pointer or the focus): only that one can be pressed. A finger that taps
+    /// the end of a row where no button shows opens the folder.
+    pub unpin: Option<usize>,
     /// The rows in view: their rectangle and row number.
     pub rows: Vec<(Rect, usize)>,
     pub rows_per_page: usize,
@@ -298,6 +305,10 @@ pub struct Fm {
     // the sidebar
     pub places: Places,
     pub side: Scroll,
+    /// The group "Pinned" is folded to its heading (and the folder shown, when it is a pin).
+    pub pins_folded: bool,
+    /// The folder that was pinned last slides in: since when (0: no frame has shown it yet).
+    pub pin_new: Option<(PathBuf, u64)>,
     // pictures
     pub thumbs: Lru<Thumb>,
     pub asked: HashSet<PathBuf>,
@@ -435,6 +446,8 @@ impl Fm {
             ren: None,
             places: Places::default(),
             side: Scroll::default(),
+            pins_folded: false,
+            pin_new: None,
             thumbs: Lru::new(THUMB_BUDGET),
             asked: HashSet::new(),
             facts: None,
@@ -762,7 +775,7 @@ impl Fm {
             self.clock = self.be.clock();
             rows = self.bin_rows();
         } else if dir == pc_dir() {
-            self.places = self.be.places();
+            self.places_again();
             self.drives = self.places.drives.clone();
             rows = self
                 .drives
@@ -1361,13 +1374,67 @@ impl Fm {
         self.places.quick.get(i)
     }
 
-    /// The gap of Quick access a pin dropped at height `y` would go into: the place before which it lands (the length of the list is
-    /// the gap after the last), among the pins only (Home is no pin and stays first). `rects` are the places on screen.
+    /// Place `i` is the folder shown.
     #[must_use]
-    pub fn pin_gap_at(&self, y: f32) -> Option<usize> {
-        let pins = || self.places.quick.iter().enumerate().filter(|(_, p)| p.pinned).map(|(i, _)| i);
-        let last = pins().last()?;
-        Some(pins().find(|&i| self.geo.places.get(i).is_some_and(|(r, _)| y < r.cy())).unwrap_or(last + 1))
+    pub fn place_cur(&self, i: usize) -> bool {
+        !self.searching() && self.place(i).is_some_and(|p| p.path == self.dir)
+    }
+
+    /// The pins that place `k` is put in order with: the standard folders, or the user's own. (Home is no pin and stays first.)
+    #[must_use]
+    pub fn pin_group(&self, k: usize) -> std::ops::Range<usize> {
+        let q = &self.places.quick;
+        let own = q.iter().position(Place::own).unwrap_or(q.len());
+        if k >= own { own..q.len() } else { q[..own].iter().position(|p| p.pinned).unwrap_or(own)..own }
+    }
+
+    /// The user's own pins, and those of them that are listed: all, or in a folded group only the folder shown.
+    #[must_use]
+    pub fn own_pins(&self) -> (usize, Vec<usize>) {
+        let q = &self.places.quick;
+        let own = q.iter().position(Place::own).unwrap_or(q.len())..q.len();
+        (own.len(), own.filter(|&i| !self.pins_folded || self.place_cur(i)).collect())
+    }
+
+    /// Place `k` can be dragged to another place of its group: there is one, and it is on the screen.
+    #[must_use]
+    pub fn pin_moves(&self, k: usize) -> bool {
+        self.place(k).is_some_and(|p| p.pinned && !(p.own() && self.pins_folded)) && self.pin_group(k).len() > 1
+    }
+
+    /// The gap of its group that pin `k` dropped at height `y` would go into: the place before which it lands (the end of the group is
+    /// the gap after its last).
+    #[must_use]
+    pub fn pin_gap_at(&self, k: usize, y: f32) -> usize {
+        let g = self.pin_group(k);
+        let mid = |i: usize| self.geo.places.iter().find(|(_, p)| *p == self.places.quick[i].path).map(|(r, _)| r.cy());
+        g.clone().find(|&i| mid(i).is_some_and(|m| y < m)).unwrap_or(g.end)
+    }
+
+    /// Folds the group "Pinned" or opens it, and keeps it so for next time.
+    pub fn pins_fold(&mut self) {
+        self.pins_folded = !self.pins_folded;
+        self.be.set_setting("pins-folded", if self.pins_folded { "1" } else { "0" });
+    }
+
+    /// Asks the machine for the places again (a folder was pinned, a drive came or went).
+    pub fn places_again(&mut self) {
+        let new = self.be.places();
+        if new.quick != self.places.quick {
+            // a pin in the hand is another one now
+            (self.pin_press, self.pin_gap) = (None, None);
+            let old = &self.places.quick;
+            if let Some(p) = new.quick.iter().rfind(|p| p.own() && !old.iter().any(|q| q.path == p.path)) {
+                self.pin_new = Some((p.path.clone(), 0));
+            }
+        }
+        self.places = new;
+    }
+
+    /// Unpins (or pins) a folder of Quick access.
+    pub fn pin_toggle(&mut self, p: PathBuf) {
+        self.be.run(self.hwnd, Do::Pin(p));
+        self.places_again();
     }
 
     /// The clipboard changed: asks the machine what files are on it.
@@ -1383,7 +1450,8 @@ impl Fm {
         if gap == k || gap == k + 1 {
             return;
         }
-        let before = self.places.quick.get(gap).map(|b| b.path.clone());
+        // after the last of its group: the end of the whole list, which leaves the other group as it is
+        let before = self.places.quick.get(gap).filter(|_| gap < self.pin_group(k).end).map(|b| b.path.clone());
         self.be.run(self.hwnd, Do::MovePin { path: p.path.clone(), before });
     }
 }

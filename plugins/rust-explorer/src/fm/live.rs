@@ -265,9 +265,14 @@ unsafe extern "system" fn subclass(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
 }
 
 /// Pins or unpins a folder of Quick access. The sidebar is listed again (every open window is told the list changed, this one too);
-/// a list that could not be saved is said in a toast.
+/// what was done, or that the list could not be saved, is said in a toast.
 fn toggle_pin(owner: isize, p: &std::path::Path) {
-    pin_done(owner, crate::pins::toggle_pin(p));
+    let done = crate::pins::toggle_pin(p);
+    if let Ok(pinned) = done {
+        let name = pin_title(p, &crate::pins::known_dirs()).0;
+        post_boxed(owner, MSG_SAY, if pinned { tf!("«{}» в быстром доступе", "Pinned \u{201C}{}\u{201D} to Quick access", ja: "「{}」をクイック アクセスにピン留めしました", pt: "\u{201C}{}\u{201D} fixado no Acesso rápido", zh: "已将「{}」固定到快速访问", name) } else { tf!("«{}» откреплено", "Unpinned \u{201C}{}\u{201D}", ja: "「{}」のピン留めを解除しました", pt: "\u{201C}{}\u{201D} desafixado", zh: "已取消固定「{}」", name) });
+    }
+    pin_done(owner, done.map(|_| ()));
 }
 
 /// A pin dragged to another place of Quick access (#692).
@@ -645,14 +650,14 @@ fn hand_tab(owner: isize, dir: &std::path::Path) -> bool {
 // ---------------------------------------------------------------------------------------------------------------------
 // the places of the sidebar
 
-/// Home, the user's known folders, the folders pinned to Quick access, and the drives with how full they are.
-pub fn places() -> Places {
-    let mut quick = Vec::new();
-    let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
-    if home.is_dir() {
-        quick.push(Place { title: t!("Главная", "Home", ja: "ホーム", pt: "Início", zh: "主页").into(), path: home, icon: IconKind::Home, pinned: false });
-    }
-    // the standard folders, in the order of `pins::known_dirs`: pins like the others (they can be unpinned), with their own names and icons
+/// A pinned network folder (its server may be away: it is not asked of anything).
+fn on_a_share(p: &std::path::Path) -> bool {
+    p.to_string_lossy().starts_with(r"\\") && !p.to_string_lossy().starts_with(r"\\?\")
+}
+
+/// What a pin is called and its icon: a standard folder (`dirs`: `pins::known_dirs`) has a name of its own.
+pub(super) fn pin_title(p: &std::path::Path, dirs: &[Option<PathBuf>]) -> (String, IconKind) {
+    // in the order of `pins::known_dirs`
     let known = [
         (t!("Рабочий стол", "Desktop", ja: "デスクトップ", pt: "Área de Trabalho", zh: "桌面"), Special::Desktop),
         (t!("Загрузки", "Downloads", ja: "ダウンロード", pt: "Downloads", zh: "下载"), Special::Downloads),
@@ -661,22 +666,29 @@ pub fn places() -> Places {
         (t!("Музыка", "Music", ja: "ミュージック", pt: "Música", zh: "音乐"), Special::Music),
         (t!("Видео", "Videos", ja: "ビデオ", pt: "Vídeos", zh: "视频"), Special::Videos),
     ];
+    match dirs.iter().position(|d| d.as_ref().is_some_and(|d| crate::pins::same(d, p))) {
+        Some(i) => (known[i].0.to_string(), IconKind::Folder(Some(known[i].1))),
+        None if on_a_share(p) => (p.to_string_lossy().trim_end_matches('\\').rsplit('\\').next().unwrap_or_default().to_string(), IconKind::Drive(DriveKind::Net)),
+        None => (p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()), IconKind::Folder(None)),
+    }
+}
+
+/// Home, the folders pinned to Quick access (the user's known folders among them), and the drives with how full they are.
+pub fn places() -> Places {
+    let mut quick = Vec::new();
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
+    if home.is_dir() {
+        quick.push(Place { title: t!("Главная", "Home", ja: "ホーム", pt: "Início", zh: "主页").into(), path: home, icon: IconKind::Home, pinned: false });
+    }
     let dirs = crate::pins::known_dirs();
     for p in crate::pins::pins() {
         // a pinned network folder stays in the list while its server is away (asking a share whether it is a folder would stall the window)
-        let net = p.to_string_lossy().starts_with(r"\\") && !p.to_string_lossy().starts_with(r"\\?\");
-        if net || p.is_dir() {
-            let (title, icon) = match dirs.iter().position(|d| d.as_ref() == Some(&p)) {
-                Some(i) => (known[i].0.to_string(), IconKind::Folder(Some(known[i].1))),
-                None if net => (p.to_string_lossy().trim_end_matches('\\').rsplit('\\').next().unwrap_or_default().to_string(), IconKind::Drive(DriveKind::Net)),
-                None => (p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()), IconKind::Folder(None)),
-            };
+        if on_a_share(&p) || p.is_dir() {
+            let (title, icon) = pin_title(&p, &dirs);
             quick.push(Place { title, path: p, icon, pinned: true });
         }
     }
-    // the rows of Quick access have ids 210 and up, and 300 is This PC: the 91st pin would open This PC and the next ones the drives
-    quick.truncate(super::model::MAX_PLACES);
-    Places { quick, drives: drives() }
+    Places::new(quick, drives())
 }
 
 fn drives() -> Vec<DriveInfo> {

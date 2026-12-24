@@ -45,6 +45,15 @@ pub struct Place {
     pub pinned: bool,
 }
 
+impl Place {
+    /// A folder the user pinned: it stands in the group "Pinned". (The standard folders are pins too, with an icon of their own, and
+    /// stay under "Quick access" with Home.)
+    #[must_use]
+    pub fn own(&self) -> bool {
+        self.pinned && !matches!(self.icon, IconKind::Folder(Some(_)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DriveInfo {
     pub root: PathBuf,
@@ -67,8 +76,21 @@ impl DriveInfo {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Places {
+    /// The rows over the drives as the sidebar shows them: Home, the standard folders that are pinned, then the user's own pins. The two
+    /// groups are one list on disk (`crate::pins`), and each keeps the order it has there.
     pub quick: Vec<Place>,
     pub drives: Vec<DriveInfo>,
+}
+
+impl Places {
+    /// `quick` in the order of the list of pins (Home first): the user's own pins go under the rest.
+    #[must_use]
+    pub fn new(mut quick: Vec<Place>, drives: Vec<DriveInfo>) -> Self {
+        quick.sort_by_key(Place::own);
+        // the rows have ids 210 and up, and 300 is This PC: the 91st would open This PC and the next ones the drives
+        quick.truncate(super::model::MAX_PLACES);
+        Self { quick, drives }
+    }
 }
 
 /// What a search found.
