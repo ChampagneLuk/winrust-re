@@ -192,9 +192,36 @@ pub(crate) fn autohide_needed(state: usize) -> bool {
     state & ABS_AUTOHIDE as usize == 0
 }
 
-/// Tells every app to re-register its tray icon with whichever Shell_TrayWnd is found first.
+/// Tells the apps to register their tray icons with whichever Shell_TrayWnd is found first: every window while we have no icons or
+/// no host (they go back to Explorer), else only the windows whose icon we do not have. Some apps make a new icon each time they
+/// are told (Intel Graphics Software, our #7, after upstream #1019).
 pub(crate) unsafe fn announce() {
-    PostMessageW(HWND_BROADCAST, RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), 0, 0);
+    let msg = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
+    if HOST.get().is_null() || TAPPS.with_borrow(|t| t.is_empty()) {
+        PostMessageW(HWND_BROADCAST, msg, 0, 0);
+    } else {
+        EnumWindows(Some(ask_missing), msg as LPARAM);
+    }
+}
+
+/// Posts the message `msg` to a window that has no icon with us.
+unsafe extern "system" fn ask_missing(h: HWND, msg: LPARAM) -> i32 {
+    let pid = window_pid(h);
+    if !TAPPS.with_borrow(|t| t.iter().any(|x| x.hwnd == h && x.pid == pid)) {
+        PostMessageW(h, msg as u32, 0, 0);
+    }
+    1
+}
+
+/// Programs with a single tray icon that add it again under a new id, window or GUID: whatever they add is that icon.
+fn single_icon(exe: &str) -> bool {
+    exe == "intelgraphicssoftware.exe"
+}
+
+/// The new icon (`uid`, `guid`) of the process `pid`, whose program is `exe`, is the icon `x` added again. The same uid and GUID
+/// from a new window is the same icon (#799); two icons of one process that share a uid collapse, upgrade if one shows up.
+fn added_again(x: &TIcon, pid: u32, exe: &str, uid: u32, guid: &[u8; 16]) -> bool {
+    pid != 0 && x.pid == pid && (single_icon(exe) || (x.uid == uid && x.guid == *guid))
 }
 
 pub(crate) fn hide_onedrive() -> bool {
@@ -286,10 +313,9 @@ pub(crate) unsafe fn tray_request(d: &[u8]) -> (bool, bool) {
                         if (n == "explorer.exe" && own_icon(&guid)) || n == "topbar.exe" || (n == "onedrive.exe" && hide_onedrive()) {
                             return; // the system's own icons are drawn by the bar itself
                         }
-                        // the same process, uid and GUID from a new window is the same icon (Intel Graphics Software adds a fresh window on
-                        // every TaskbarCreated, #799); two icons of one process that share a uid collapse, upgrade if one shows up
                         let pid = window_pid(h);
-                        if let Some(j) = t.iter().position(|x| pid != 0 && x.uid == uid && x.guid == guid && window_pid(x.hwnd) == pid) {
+                        if let Some(j) = t.iter().position(|x| added_again(x, pid, n, uid, &guid) && window_pid(x.hwnd) == pid) {
+                            t[j].guid = guid;
                             j
                         } else {
                             t.push(TIcon { hwnd: h, uid, guid, pid, icon: null_mut(), cb: 0, ver: 0, hidden: false, tip: String::new(), key: n.to_string(), exe: exe.clone(), changed: [0; 3] });
@@ -1093,6 +1119,22 @@ mod tests {
             assert_eq!(TAPPS.with_borrow(|t| (t.len(), t[0].hwnd)), (1, b));
             tray_msg(&add(a, 4)); // another uid is another icon
             assert_eq!(TAPPS.with_borrow(|t| t.len()), 2);
+            // a retry asks the window without an icon, not the one whose icon is here
+            TAPPS.with_borrow_mut(|t| t.retain(|x| x.hwnd == b));
+            let asked = |w: HWND| {
+                let mut m: MSG = zeroed();
+                PeekMessageW(&mut m, w, WM_APP + 42, WM_APP + 42, PM_REMOVE) != 0
+            };
+            ask_missing(a, (WM_APP + 42) as LPARAM);
+            ask_missing(b, (WM_APP + 42) as LPARAM);
+            assert!(asked(a) && !asked(b));
+            // Intel's program has one icon, whatever id it comes back with
+            TAPPS.with_borrow(|t| {
+                let (x, pid) = (&t[0], window_pid(b));
+                assert!(added_again(x, pid, "intelgraphicssoftware.exe", 9, &[0; 16]));
+                assert!(!added_again(x, pid, "other.exe", 9, &[0; 16]) && added_again(x, pid, "other.exe", 3, &[0; 16]));
+                assert!(!added_again(x, pid + 4, "intelgraphicssoftware.exe", 3, &[0; 16]), "another process");
+            });
             TAPPS.set(Vec::new());
             DestroyWindow(a);
             DestroyWindow(b);

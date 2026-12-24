@@ -297,8 +297,8 @@ pub(crate) fn refresh_status() {
             // The empty-tray check below misses this when some icons already reached the bar.
             announce();
         }
-        // no icons yet (apps started before us, or explorer restarted): ask them to register again. Every 4 s for the first
-        // minute, then once a minute: a PC with no tray apps at all should not wake every window in the session forever (#482)
+        // no icons yet (apps started before us, or explorer restarted): ask them to register again. Less and less often in the
+        // first minute, then once a minute: a PC with no tray apps at all should not wake every window in the session forever (#482)
         // In the first minute some icons are not a full tray: the system's arrive at once while apps started before the bar kept
         // theirs in Explorer's hidden tray (#585); after it only an empty tray is worth waking every window
         if announce_due(n) && (n < 60 || TAPPS.with_borrow(|t| t.is_empty())) {
@@ -330,7 +330,7 @@ pub(crate) fn refresh_status() {
 
 /// Whether tick `n` of the status loop may ask the apps to register their tray icons again (when there are none).
 fn announce_due(n: u32) -> bool {
-    if n < 60 { n % 4 == 2 } else { n % 60 == 2 }
+    matches!(n, 2 | 6 | 14 | 26 | 42 | 58) || (n >= 60 && n % 60 == 2)
 }
 
 thread_local! {
@@ -403,7 +403,7 @@ mod tests {
     #[test]
     fn the_tray_announce_slows_down_after_a_minute() {
         use super::announce_due;
-        assert!(announce_due(2) && announce_due(6) && announce_due(58) && !announce_due(3));
+        assert_eq!((0..60u32).filter(|&n| announce_due(n)).collect::<Vec<_>>(), [2, 6, 14, 26, 42, 58]);
         assert!(!announce_due(66), "past the first minute: not every 4 s");
         assert!(announce_due(62) && announce_due(122), "once a minute");
         assert_eq!((60..300u32).filter(|&n| announce_due(n)).count(), 4);
