@@ -229,6 +229,44 @@ impl Canvas<'_> {
         unsafe { ctx.PopLayer() };
     }
 
+    /// Runs `f` with everything it draws inside `r` blurred by a Gaussian of `sigma` DIPs (CSS `filter: blur()` on a group). What is
+    /// drawn already stays sharp. With nothing to blur, or no room for the picture, it just runs `f`.
+    pub fn softened(&mut self, r: Rect, sigma: f32, f: impl FnOnce(&mut Self)) {
+        if sigma < 0.2 || r.w <= 0.0 || r.h <= 0.0 {
+            return f(self);
+        }
+        let (rt, was) = (self.own(), self.dev().cur.clone());
+        let size = D2D_SIZE_F { width: r.w, height: r.h };
+        // SAFETY: an off-screen target of this device; it is begun here and ended below, and nothing else draws into it.
+        let pane = unsafe {
+            rt.CreateCompatibleRenderTarget(Some(&size), None, None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE).ok().and_then(|t| {
+                let ctx = t.cast::<ID2D1DeviceContext>().ok()?;
+                ctx.BeginDraw();
+                ctx.Clear(Some(&Rgba::TRANSPARENT.d2d()));
+                ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                ctx.SetTransform(&Matrix3x2::translation(-r.x, -r.y));
+                Some((t, ctx))
+            })
+        };
+        let Some((target, ctx)) = pane else { return f(self) };
+        self.dev().cur = ctx.clone();
+        f(self);
+        self.dev().cur = was.clone();
+        // SAFETY: ends the draw begun above; the effect and its input live within this call.
+        let _ = unsafe {
+            (|| -> Result<()> {
+                ctx.EndDraw(None, None)?;
+                let blur = self.dev().ctx.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+                blur.SetInput(0, &target.GetBitmap()?, true);
+                blur.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &sigma.to_le_bytes())?;
+                was.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                was.DrawImage(&blur.GetOutput()?, Some(&Vector2 { X: r.x, Y: r.y }), None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                was.PopAxisAlignedClip();
+                Ok(())
+            })()
+        };
+    }
+
     /// The transform in force (what enclosing [`Canvas::transformed`] calls built up).
     pub(super) fn world(&mut self) -> Matrix3x2 {
         let rt = self.rt();
