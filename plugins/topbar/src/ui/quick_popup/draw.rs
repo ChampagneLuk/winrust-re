@@ -2,9 +2,16 @@
 //! pieces both pages draw with (a slider, the battery, the signal).
 use super::*;
 
+/// The value (0..1) slider `id` is drawn at: under the pointer at once while it is held (`grip`), else it glides to `v`.
+pub(super) fn slid(f: &mut Frame<'_>, id: i32, v: f32, grip: Option<(i32, f32)>) -> f32 {
+    match grip {
+        Some((g, at)) if g == id && f.press == Some(id) => f.tween(id, 1, at, 0, EASE_OUT),
+        _ => f.tween(id, 1, v, 120, EASE_OUT),
+    }
+}
+
 /// A slider of the mockup: a 28 px track, the fill (at least a full circle) and a 24 px knob that grows under the pointer.
 fn slider(c: &mut Canvas<'_>, f: &mut Frame<'_>, id: i32, track: Rect, v: f32, fill: Rgba) {
-    let v = f.tween(id, 1, v, 120, EASE_OUT);
     let (hot, held) = (f.hover(id, 250, SPRING), f32::from(f.press == Some(id)));
     let grow = f.tween(id, 2, 1.0 + 0.08 * hot - 0.14 * held, 250, SPRING);
     c.fill(track, 14.0, Rgba::white(0.1));
@@ -177,12 +184,14 @@ impl QuickPanel {
         let icon = if shown == 0 { SPEAKER_0 } else if shown < 40 { SPEAKER_1 } else { SPEAKER_2 };
         c.icon(icon, (g.mute.cx(), g.mute.cy()), 19.0, 2.0, INK.mix(MUTED, mute_t), 0.0);
         let fill = accent.accent_fill().mix(Rgba::white(0.18), mute_t);
-        slider(c, f, VOL, g.vol, shown as f32 / 100.0, fill);
+        let at = slid(f, VOL, shown as f32 / 100.0, self.grip);
+        slider(c, f, VOL, g.vol, at, fill);
         let num = if muted { t!("Выкл.", "Muted", ja: "ミュート", pt: "Mudo", zh: "静音").to_string() } else { format!("{vol}%") };
         c.text(&num, g.vol_num, Font::new(13.0, 600).tabular(), DIM.mix(MUTED, mute_t), Align::End);
         if let Some(b) = self.st.bright {
             c.icon(SUN, (g.bright_icon.cx(), g.bright_icon.cy()), 19.0, 2.0, INK, 0.0);
-            slider(c, f, BRIGHT, g.bright, b as f32 / 100.0, accent);
+            let at = slid(f, BRIGHT, b as f32 / 100.0, self.grip);
+            slider(c, f, BRIGHT, g.bright, at, accent);
             c.text(&format!("{b}%"), g.bright_num, Font::new(13.0, 600).tabular(), DIM, Align::End);
         }
 

@@ -606,6 +606,10 @@ impl Content for StartPanel {
         true
     }
 
+    fn wheel_seen(&mut self, fine: bool) {
+        self.wheel_gate.seen(super::anim::now_ms(), fine);
+    }
+
     fn wheel(&mut self, x: f32, y: f32, up: bool) {
         if self.is_compact() && self.wheel_over(x, y, up) {
             return;
@@ -626,7 +630,7 @@ impl Content for StartPanel {
         } else if self.lay.tabs_row().contains(x, y) && self.picking.is_none() {
             // a row of more chips than fit scrolls sideways
             self.tabs_scroll = (self.tabs_scroll + if up { -120.0 } else { 120.0 }).clamp(0.0, self.tabs_over());
-        } else if self.lay.grid().contains(x, y) && self.wheel_gate.turn(super::anim::now_ms()) {
+        } else if self.lay.grid().contains(x, y) && self.wheel_gate.turn(super::anim::now_ms(), up) {
             self.page = if up { self.page.saturating_sub(1) } else { (self.page + 1).min(self.pages() - 1) };
         }
     }

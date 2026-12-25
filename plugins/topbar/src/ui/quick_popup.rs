@@ -645,6 +645,8 @@ pub struct QuickPanel {
     device_w: f32,
     back_w: f32,
     bright_v: i32,
+    /// The slider in the hand and where on it (0..1) the pointer is: the knob stands there, not at the nearest percent.
+    grip: Option<(i32, f32)>,
     size: (f32, f32),
     slide: Slide,
     /// The button of the Sound card was pressed: the list opens or closes at the next frame (which knows the time).
@@ -681,6 +683,7 @@ impl QuickPanel {
         let mut panel = Self {
             bright: st.bright.is_some(),
             bright_v: st.bright.unwrap_or(0),
+            grip: None,
             host,
             side,
             page: if wifi { Page::Wifi } else { Page::Main },
@@ -885,6 +888,9 @@ impl Content for QuickPanel {
             let bt = self.host.bt();
             f.hover = bt::same_device(f.hover, &self.bt.paired, &bt.paired);
             self.bt = bt;
+        }
+        if f.press.is_none() {
+            self.grip = None;
         }
         if self.page == Page::Mix && f.press.is_none() {
             self.mix = self.host.mix(); // (a slider in the hand is not moved under it)
@@ -1098,9 +1104,15 @@ impl Content for QuickPanel {
             t if (0..NT as i32).contains(&t) => self.carry(t as usize, x, y),
             NIGHT_V => self.night_drag(x),
             i if (MIX_VOL..MIX_VOL + LISTED).contains(&i) => self.mix_drag((i - MIX_VOL) as usize, x),
-            VOL => self.host.volume((slider_value(g.vol, x) * 100.0).round() as i32),
+            VOL => {
+                if let Some(v) = self.gripped(VOL, slider_value(g.vol, x)) {
+                    self.host.volume(v);
+                }
+            }
             BRIGHT => {
-                self.bright_v = ((slider_value(g.bright, x) * 100.0).round() as i32).max(1);
+                let v = slider_value(g.bright, x);
+                self.grip = Some((BRIGHT, v));
+                self.bright_v = ((v * 100.0).round() as i32).max(1);
                 self.host.brightness(self.bright_v, false);
             }
             _ => {}
@@ -1108,6 +1120,7 @@ impl Content for QuickPanel {
     }
 
     fn released(&mut self, id: i32, cx: &mut Cx) {
+        self.grip = None;
         if id == BRIGHT {
             self.host.brightness(self.bright_v, true);
         }

@@ -239,7 +239,7 @@ impl QuickPanel {
                 }
                 let t = Self::mix_track(r);
                 c.text_fit(&a.name, Rect::new(t.x, r.cy() - 17.0, t.w, 16.0), Font::new(13.0, 500), INK, Align::Start);
-                let v = f.tween(vol, 1, if a.muted { 0.0 } else { a.vol as f32 / 100.0 }, 120, EASE_OUT);
+                let v = draw::slid(f, vol, if a.muted { 0.0 } else { a.vol as f32 / 100.0 }, self.grip);
                 c.fill(t, 2.0, Rgba::white(0.14));
                 c.fill(Rect::new(t.x, t.y, t.w * v, t.h), 2.0, accent.accent_fill());
                 let knob = Rect::new(t.x + t.w * v - 7.0, t.cy() - 7.0, 14.0, 14.0);
@@ -307,7 +307,17 @@ impl QuickPanel {
 
     pub(super) fn mix_drag(&mut self, i: usize, x: f32) {
         let t = Self::mix_track(self.mix_row(i));
-        self.mix_set(i, (((x - t.x) / t.w).clamp(0.0, 1.0) * 100.0).round() as i32);
+        if let Some(v) = self.gripped(MIX_VOL + i as i32, ((x - t.x) / t.w).clamp(0.0, 1.0)) {
+            self.mix_set(i, v);
+        }
+    }
+
+    /// The pointer holds slider `id` at `at` (0..1): the percent to set, `None` while it is the one set already. Setting it asks
+    /// the sound service several things, too much for every move of the mouse.
+    pub(super) fn gripped(&mut self, id: i32, at: f32) -> Option<i32> {
+        let percent = |v: f32| (v * 100.0).round() as i32;
+        let was = self.grip.replace((id, at));
+        (was.is_none_or(|(i, v)| i != id || percent(v) != percent(at))).then_some(percent(at))
     }
 
     pub(super) fn mix_mute(&mut self, i: usize) {

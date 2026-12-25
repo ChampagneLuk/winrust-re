@@ -281,6 +281,9 @@ pub trait Content {
     }
     /// The wheel turned over the panel at a point of the box (`up`: away from the user).
     fn wheel(&mut self, _x: f32, _y: f32, _up: bool) {}
+    /// A wheel message came, before the notches it completes (it may complete none); `fine`: from a touchpad or a wheel that
+    /// reports parts of a notch.
+    fn wheel_seen(&mut self, _fine: bool) {}
     /// Files dropped on the panel.
     fn files(&mut self, _paths: Vec<String>, _cx: &mut Cx) {}
     /// The panel stays open when a file drag that began in another window takes the focus.
@@ -447,6 +450,21 @@ pub struct Shown {
 /// Pixels of a screen rectangle (left, top, width, height).
 type Capture = (Vec<u32>, (i32, i32, i32, i32));
 
+/// One notch of a wheel (`WHEEL_DELTA`).
+const NOTCH: i32 = 120;
+
+/// The whole notches (up: positive) `delta` completes together with what was `turned` before; the rest is kept. A touchpad and a
+/// fine wheel send many small parts of a notch, and each used to count as a whole one.
+fn notches(turned: &mut i32, delta: i32) -> i32 {
+    if turned.signum() * delta.signum() < 0 {
+        *turned = 0; // the other way: nothing to take back first
+    }
+    *turned += delta;
+    let n = *turned / NOTCH;
+    *turned %= NOTCH;
+    n
+}
+
 pub struct Popup {
     content: Box<dyn Content>,
     id: Id,
@@ -474,6 +492,8 @@ pub struct Popup {
     closing: Option<(u64, f32)>,
     hover: Option<i32>,
     press: Option<i32>,
+    /// The part of a wheel notch that has been turned (see [`notches`]).
+    turned: i32,
     mo: Motion,
     /// What was on the screen under the window, until the first frame bakes it: pixels and their screen rectangle.
     cap: Option<Capture>,
@@ -604,6 +624,7 @@ impl Popup {
             closing: None,
             hover: None,
             press: None,
+            turned: 0,
             mo: Motion::default(),
             cap,
             cap_kept: None,
@@ -875,11 +896,16 @@ impl Popup {
         cx
     }
 
-    /// The wheel turned with the pointer at a client point.
-    pub fn wheel(&mut self, x: i32, y: i32, up: bool) {
+    /// The wheel turned by `delta` (120 a notch) with the pointer at a client point.
+    pub fn wheel(&mut self, x: i32, y: i32, delta: i32) {
         if self.closing.is_none() {
             let (lx, ly) = self.local(x, y);
-            self.content.wheel(lx, ly, up);
+            let fine = delta % NOTCH != 0 || self.turned != 0;
+            let n = notches(&mut self.turned, delta);
+            self.content.wheel_seen(fine);
+            for _ in 0..n.abs() {
+                self.content.wheel(lx, ly, n > 0);
+            }
         }
     }
 

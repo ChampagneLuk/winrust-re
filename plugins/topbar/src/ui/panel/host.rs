@@ -501,7 +501,8 @@ impl Host {
         if done {
             self.hide();
         } else {
-            self.timer(shown.busy);
+            let held = self.popup.as_ref().is_some_and(Popup::pressed);
+            self.timer(shown.busy || held);
             self.pulse(shown.pulse);
         }
     }
@@ -518,6 +519,12 @@ impl Host {
                 }
             }
         }
+    }
+
+    /// An item is held and frames come with the screen's own rhythm: a move of the mouse only says where the next one draws it.
+    /// A mouse moves up to a thousand times a second, and a frame for each left the panel behind the hand.
+    fn paced(&self) -> bool {
+        self.timer && self.popup.as_ref().is_some_and(Popup::pressed)
     }
 
     fn timer(&mut self, on: bool) {
@@ -593,7 +600,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                 TrackMouseEvent(&mut tme);
             }
-            hovered(|p| p.pointer(x, y));
+            with(|h| {
+                if h.popup.as_mut().is_some_and(|p| p.pointer(x, y)) && !h.paced() {
+                    h.sync_tip();
+                    h.frame(now());
+                }
+            });
         }
         // SAFETY: a plain query.
         WM_MOUSELEAVE => hovered(|p| p.leave(unsafe { GetCapture() } == hwnd)),
@@ -681,10 +693,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let mut pt = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
             // SAFETY: the point is a local; the window is ours.
             unsafe { ScreenToClient(hwnd, &mut pt) };
-            let up = (wp >> 16) as i16 > 0;
+            let delta = i32::from((wp >> 16) as i16);
             with(|h| {
                 if let Some(p) = h.popup.as_mut() {
-                    p.wheel(pt.x, pt.y, up);
+                    p.wheel(pt.x, pt.y, delta);
                 }
                 h.frame(now());
             });

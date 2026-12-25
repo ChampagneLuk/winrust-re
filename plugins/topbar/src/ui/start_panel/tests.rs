@@ -344,19 +344,24 @@ fn typing_in_the_picker_narrows_its_apps_and_runs_no_search() {
 }
 
 #[test]
-fn the_wheel_turns_one_page_per_gesture() {
+fn the_wheel_turns_one_page_for_a_flick_and_goes_on_while_it_is_turned() {
+    // events of (time, notch up); a page turned is counted
+    let pages = |fine: bool, events: &[(u64, bool)]| {
+        let mut g = super::WheelGate::default();
+        events.iter().filter(|&&(t, up)| { g.seen(t, fine); g.turn(t, up) }).count()
+    };
+    let every = |n: u64, ms: u64| (0..n).map(|i| (10_000 + i * ms, false)).collect::<Vec<_>>();
+    assert_eq!(pages(false, &every(3, 60)), 1, "a flick of three notches is one page");
+    assert_eq!(pages(false, &every(5, 250)), 5, "notch by notch: every notch is a page");
+    assert_eq!(pages(false, &every(21, 100)), 6, "kept turning for two seconds: page after page");
+    assert_eq!(pages(true, &every(60, 16)), 1, "a swipe on a touchpad with its coasting is one page");
+    let mut two = every(60, 16);
+    two.push((10_000 + 59 * 16 + 250, false));
+    assert_eq!(pages(true, &two), 2, "the next swipe turns the next page");
+    assert_eq!(pages(false, &[(10_000, false), (10_050, true)]), 2, "back at once");
     let mut g = super::WheelGate::default();
-    assert!(g.turn(10_000), "the first notch turns a page");
-    // a touchpad swipe: an event every 16 ms for a second, coasting included
-    assert!((1..60).all(|i| !g.turn(10_000 + i * 16)), "the rest of the swipe turns nothing");
-    assert!(g.turn(10_000 + 59 * 16 + 200), "the next swipe, after a pause, turns the next page");
-    // a wheel turned notch by notch, 400 ms apart: every notch is a page
-    let mut g = super::WheelGate::default();
-    assert!((0..5).all(|i| g.turn(20_000 + i * 400)));
-    // notches 200 ms apart: the slide is let finish, every other one turns
-    let mut g = super::WheelGate::default();
-    let turned = (0..6).filter(|&i| g.turn(30_000 + i * 200)).count();
-    assert_eq!(turned, 3);
+    let turned = (0..60u64).filter(|i| { g.seen(10_000 + i * 16, i % 10 != 0); g.turn(10_000 + i * 16, false) }).count();
+    assert_eq!(turned, 1, "a swipe with a whole notch in it here and there is still one");
 }
 
 #[test]

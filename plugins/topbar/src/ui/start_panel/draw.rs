@@ -388,7 +388,7 @@ impl StartPanel {
 
     fn draw_grid(&mut self, c: &mut Canvas<'_>, f: &mut Frame<'_>, accent: Rgba) {
         let g = self.lay.grid();
-        let page = f.tween(K_PAGE, 0, self.page as f32, 450, SPRING);
+        let page = f.tween(K_PAGE, 0, self.page as f32, 300, SPRING);
         let t0 = self.grid_t0.unwrap_or(f.now); // stamped by `draw`
         if f.now < t0 + 900 {
             self.busy_until = self.busy_until.max(t0 + 900);
@@ -422,7 +422,7 @@ impl StartPanel {
         let dragged = drag.is_some_and(|d| d.cell == i);
         let merge = f.tween(id, 3, f32::from(drag.is_some_and(|d| d.over == Some(Drop::Cell(i)))), 200, SPRING);
         let by_keys = self.keys.get() && f.hover == Some(id) && self.menu.is_none();
-        let hot = if drag.is_some() { 0.0 } else { f.hover(id, 300, SPRING) };
+        let hot = if drag.is_some() { 0.0 } else { f.hover(id, 160, SPRING) };
         let down = f.tween(id, 2, f32::from(f.press == Some(id) && drag.is_none()), 150, SPRING);
         let ticked = self.picking.and_then(|t| match &self.cells[i] {
             Cell::App(a) => Some(self.tabs.has(t, &key_of(a))),

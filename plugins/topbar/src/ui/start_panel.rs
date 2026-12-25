@@ -361,7 +361,7 @@ pub struct StartPanel {
     /// The user's tab that is shown; `None` is "All apps".
     tab: Option<usize>,
     page: usize,
-    /// One page per gesture of the wheel (see `WheelGate`).
+    /// When the wheel turns a page (see `WheelGate`).
     wheel_gate: WheelGate,
     /// The tab whose apps are being chosen: the grid lists every app with a tick.
     picking: Option<usize>,
@@ -462,34 +462,42 @@ pub struct StartPanel {
     busy_until: u64,
 }
 
-/// The wheel over the grid turns one page per gesture. A touchpad sends dozens of small events for one swipe (and more while it
-/// coasts), a quick spin of a wheel a burst of notches: each used to turn a page, so the pages flew past and the slide was sent
-/// elsewhere halfway. After a turn the wheel waits for the slide, and events that keep coming close together belong to the
-/// gesture that has already turned its page.
+/// The wheel over the grid. A touchpad sends dozens of small events for one swipe (and more while it coasts): one swipe is one
+/// page. A wheel turns one page for a flick, however many notches it has, and goes on page by page while it is kept turning.
+/// The other way answers at once.
 #[derive(Clone, Copy, Debug, Default)]
 struct WheelGate {
+    /// The last event, and whether it came from a touchpad.
     last: u64,
-    locked_until: u64,
+    fine: bool,
+    /// When a page was turned last, which way, and whether the gesture going on has turned one.
+    turned: u64,
+    up: bool,
+    done: bool,
 }
 
 impl WheelGate {
-    /// How long a turn holds the wheel: most of the page's slide (the `K_PAGE` tween runs 450 ms).
-    const TURN_MS: u64 = 320;
+    /// A wheel that is kept turning turns a page this often: about the page's slide (the `K_PAGE` tween runs 300 ms).
+    const REPEAT_MS: u64 = 320;
     /// Events closer together than this are one gesture.
-    const GAP_MS: u64 = 160;
+    const GAP_MS: u64 = 200;
 
-    /// A wheel event at `now` (ms): whether it turns a page.
-    fn turn(&mut self, now: u64) -> bool {
-        let same = now.saturating_sub(self.last) < Self::GAP_MS;
-        self.last = now;
-        if now < self.locked_until {
-            if same {
-                self.locked_until = self.locked_until.max(now + Self::GAP_MS);
-            }
-            return false;
+    /// A wheel event came at `now` (ms), whether it completes a notch or not.
+    fn seen(&mut self, now: u64, fine: bool) {
+        if now.saturating_sub(self.last) >= Self::GAP_MS {
+            (self.done, self.fine) = (false, false);
         }
-        self.locked_until = now + Self::TURN_MS;
-        true
+        // (one whole notch among the parts does not make the swipe a wheel's)
+        (self.last, self.fine) = (now, self.fine || fine);
+    }
+
+    /// A notch at `now`: whether it turns a page.
+    fn turn(&mut self, now: u64, up: bool) -> bool {
+        let ok = !self.done || up != self.up || (!self.fine && now.saturating_sub(self.turned) >= Self::REPEAT_MS);
+        if ok {
+            (self.turned, self.up, self.done) = (now, up, true);
+        }
+        ok
     }
 }
 

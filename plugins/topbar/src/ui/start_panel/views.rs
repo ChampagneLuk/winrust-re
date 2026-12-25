@@ -144,7 +144,7 @@ impl StartPanel {
                 for (k, app) in apps.iter().enumerate() {
                     let r = Self::kid_rect(b, cols, k);
                     let id = KID + k as i32;
-                    let hot = f.hover(id, 300, SPRING);
+                    let hot = f.hover(id, 160, SPRING);
                     let by_keys = self.keys.get() && f.hover == Some(id);
                     if by_keys {
                         c.fill(r, 18.0, Rgba::white(0.09));

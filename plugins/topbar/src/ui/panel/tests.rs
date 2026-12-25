@@ -166,3 +166,12 @@ fn a_click_beside_a_menu_closes_it_and_the_room_for_its_submenu_catches_nothing_
         assert!(p.button(mx - 40, my + 50, b).close && p.button(mx + 50, my + h + 40, b).close);
     }
 }
+
+#[test]
+fn parts_of_a_wheel_notch_add_up_to_one() {
+    let mut turned = 0;
+    let mut all = |d: &[i32]| d.iter().map(|&d| notches(&mut turned, d)).collect::<Vec<_>>();
+    assert_eq!(all(&[120, -120, 240]), [1, -1, 2], "a plain wheel: notch by notch");
+    assert_eq!(all(&[-30, -30, -30, -30, -30]), [0, 0, 0, -1, 0], "a fine one: four parts are a notch, the rest is kept");
+    assert_eq!(all(&[60, 60]), [0, 1], "the other way starts from nothing");
+}

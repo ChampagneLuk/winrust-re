@@ -492,3 +492,36 @@ fn the_bluetooth_page_is_as_tall_as_its_list_and_only_what_can_answer_is_clicked
     p.click(BACK, Button::Left, &mut cx);
     assert!(shown_page() == Page::Main && p.size(&mut g).1 == 508.0);
 }
+
+#[test]
+fn a_held_slider_stands_under_the_pointer_and_glides_only_when_it_is_let_go() {
+    let mut mo = super::super::panel::Motion::default();
+    let mut at = |now: u64, press: Option<i32>, v: f32, grip: Option<(i32, f32)>| {
+        let mut f = Frame { now, age: now, leaving: 0, hover: None, press, size: (380.0, 508.0), opacity: 1.0, mo: &mut mo };
+        slid(&mut f, VOL, v, grip)
+    };
+    let anim = style::anim();
+    assert_eq!(at(1000, None, 0.5, None), 0.5);
+    assert_eq!(at(1016, Some(VOL), 0.5, Some((VOL, 0.813))), 0.813, "at once, and not at the nearest percent");
+    assert_eq!(at(1032, Some(VOL), 0.81, Some((VOL, 0.2))), 0.2);
+    // another slider's grip is not this one's, and one that was let go glides
+    if anim == style::Anim::Full {
+        let v = at(1048, None, 1.0, Some((VOL, 0.2)));
+        assert!((0.2..1.0).contains(&v), "{v}");
+    }
+    assert_eq!(at(3000, Some(BRIGHT), 1.0, Some((BRIGHT, 0.4))), 1.0);
+}
+
+#[test]
+fn a_dragged_level_is_set_once_for_each_percent() {
+    let ((mut p, log), mut cx) = (panel(qs_order::DEFAULT, &[]), Cx::default());
+    p.click(MIXER, Button::Left, &mut cx);
+    // 228 px of track: half a pixel is less than a percent
+    for x in [129.0, 129.5, 128.8, 186.0, 186.2] {
+        p.drag(MIX_VOL, x, 95.0);
+    }
+    assert_eq!(log.borrow().levels.iter().map(|l| l.1).collect::<Vec<_>>(), [25, 50]);
+    p.released(MIX_VOL, &mut cx);
+    p.drag(MIX_VOL, 186.0, 95.0);
+    assert_eq!(log.borrow().levels.len(), 3, "taken again, it is set again");
+}
