@@ -272,6 +272,63 @@ fn an_app_dropped_on_another_makes_a_folder_that_opens_to_be_named() {
     assert!(apps.iter().any(|a| a.name == "Maps") && p.folder.is_none(), "it joined, and the folder did not open");
 }
 
+fn open_kids(p: &StartPanel) -> Vec<String> {
+    p.folder_cell(p.folder.expect("a folder is open")).unwrap().2.iter().map(|a| a.name.clone()).collect()
+}
+
+/// Presses app `from` of the open folder and carries it to the middle of place `to`.
+fn carry(p: &mut StartPanel, from: usize, to: usize) -> (f32, f32) {
+    let (b, cols, _) = p.folder_box(p.folder.unwrap()).unwrap();
+    let place = |p: &StartPanel, k| middle(if p.is_compact() { p.kid_cell(b, k, p.folder_scroll) } else { StartPanel::kid_rect(b, cols, k) });
+    let (a, z) = (place(p, from), place(p, to));
+    press(p, a);
+    p.drag(KID + from as i32, z.0, z.1);
+    z
+}
+
+#[test]
+fn an_app_dragged_inside_its_folder_takes_another_place_there() {
+    let compact = compact_on("fo9", (1440.0, 900.0), Side::Bottom, false);
+    let everyday = compact.cells.iter().position(|c| matches!(c, Cell::Folder { apps, .. } if apps.len() == 9)).unwrap();
+    let full = panel();
+    let craft = cell_named(&full, "Craft");
+    for (mut p, cell) in [(full, craft), (compact, everyday)] {
+        p.activate(cell, &mut Cx::default());
+        let was = open_kids(&p);
+        // a press and a release in place starts the app; so does Enter on it
+        let (b, cols, _) = p.folder_box(p.folder.unwrap()).unwrap();
+        let first = middle(if p.is_compact() { p.kid_cell(b, 0, 0.0) } else { StartPanel::kid_rect(b, cols, 0) });
+        assert!(!press(&mut p, first).close_asked(), "not before the button comes up");
+        let mut cx = Cx::default();
+        p.released(KID, &mut cx);
+        assert!(cx.close_asked() && p.kid.is_none());
+        let mut cx = Cx::default();
+        p.enter(Some(KID + 1), Mods::default(), &mut cx);
+        assert!(cx.close_asked() && p.kid.is_none());
+        // carried over the fourth place: the apps between make room, nothing is written down yet
+        carry(&mut p, 0, 3);
+        assert_eq!((0..5).map(|k| p.kid_now(k)).collect::<Vec<_>>(), [3, 0, 1, 2, 4]);
+        assert_eq!(open_kids(&p), was);
+        let mut cx = Cx::default();
+        p.released(KID, &mut cx);
+        assert!(!cx.close_asked() && p.folder.is_some(), "a drag starts nothing and the folder stays open");
+        assert_eq!(open_kids(&p)[..5], [&was[1], &was[2], &was[3], &was[0], &was[4]].map(Clone::clone));
+        // and back
+        carry(&mut p, 3, 0);
+        p.released(KID + 3, &mut Cx::default());
+        assert_eq!(open_kids(&p), was);
+        // let go outside the folder, or Esc on the way: it stays where it was
+        carry(&mut p, 0, 3);
+        p.drag(KID, 2.0, 2.0);
+        assert_eq!(p.kid_now(1), 1);
+        p.released(KID, &mut Cx::default());
+        carry(&mut p, 0, 3);
+        assert!(p.escape() && p.folder.is_some() && p.kid.is_none());
+        p.released(KID, &mut Cx::default());
+        assert_eq!(open_kids(&p), was);
+    }
+}
+
 #[test]
 fn plus_names_a_tab_and_opens_the_picker_for_it() {
     let mut p = panel();
@@ -674,7 +731,7 @@ fn a_popup_of_the_launcher_covers_the_screen_and_draws_every_state() {
     let anchor = Anchor { side: Side::Bottom, button: (552, 852, 594, 894), bar: (0, 844, 1440, 900), screen: (1440, 900), origin: (0, 0) };
     assert_eq!(StartPanel::bar_room(&anchor, 1.0), 56.0);
     let mut grab = |_x, _y, w: i32, h: i32| Some(vec![0xff10_1010u32; (w * h) as usize]);
-    for state in ["default", "tab", "picker", "newtab", "rename", "drag-tab", "drag-app", "welcome", "empty", "folder", "folder-new", "menu-app", "menu-folder", "menu-tab", "recent", "recent-img", "norecent", "kb", "many", "notabs", "toast"] {
+    for state in ["default", "tab", "picker", "newtab", "rename", "drag-tab", "drag-app", "welcome", "empty", "folder", "fodrag", "folder-new", "menu-app", "menu-folder", "menu-tab", "recent", "recent-img", "norecent", "kb", "many", "notabs", "toast"] {
         let panel = StartPanel::with_data(demo::data(state, 3), Side::Bottom, 56.0).in_state(state);
         let mut p = Popup::new(&mut g, Box::new(panel), anchor, 0, &mut grab);
         assert_eq!(p.rect(), (0, 0, 1440, 900), "{state}");
@@ -1415,8 +1472,8 @@ fn a_popup_of_the_card_draws_every_state_dims_nothing_and_leaves_the_rest_of_the
         // a second monitor to the right of a 1440 wide one
         let anchor = Anchor { side: Side::Bottom, button: (px(552.0), px(852.0), px(594.0), px(894.0)), bar: (0, px(844.0), px(1440.0), px(900.0)), screen: (px(1440.0), px(900.0)), origin: (1440, 0) };
         let mut grab = |_x, _y, w: i32, h: i32| Some(vec![0xff10_1010u32; (w * h) as usize]);
-        for state in ["default", "page2", "work", "many", "picker", "addtab", "rename", "empty", "fo2", "fo9", "fo16", "foren", "drag-tab", "drag-plus", "drag-app", "menu-edge", "menu-edge-folders", "menu-left", "power", "ask", "first", "recent", "norec", "kb", "toast"] {
-            let panel = StartPanel::with_data(demo::board(if state == "foren" { "fo4" } else { state }, 1), Side::Bottom, 56.0).compact_on(true, false, None).on_screen((1440.0, 900.0)).in_state(state);
+        for state in ["default", "page2", "work", "many", "picker", "addtab", "rename", "empty", "fo2", "fo9", "fo16", "foren", "fodrag", "drag-tab", "drag-plus", "drag-app", "menu-edge", "menu-edge-folders", "menu-left", "power", "ask", "first", "recent", "norec", "kb", "toast"] {
+            let panel = StartPanel::with_data(demo::board(match state { "foren" => "fo4", "fodrag" => "fo9", s => s }, 1), Side::Bottom, 56.0).compact_on(true, false, None).on_screen((1440.0, 900.0)).in_state(state);
             let mut p = Popup::new(&mut g, Box::new(panel), anchor, 0, &mut grab);
             let shown = p.frame(&mut g, 0);
             assert!(shown.busy && !shown.done && shown.scrim.is_none(), "{state}: it comes in, over a screen that is not dimmed");
@@ -1513,6 +1570,21 @@ fn a_folder_of_windows_that_is_renamed_or_given_an_app_becomes_the_users() {
     p.drop_on(paint, Drop::Cell(onto));
     assert_eq!(kids(&p, "7-Zip"), ["7-Zip File Manager", "7-Zip Help", "Paint"]);
     assert_eq!(p.tabs.all.len(), 5);
+}
+
+#[test]
+fn a_folder_of_windows_whose_apps_are_put_in_another_order_becomes_the_users() {
+    let mut p = win_panel();
+    let slot = match &p.cells[cell_named(&p, "Windows Tools")] { Cell::Folder { slot, .. } => *slot, Cell::App(_) => unreachable!() };
+    p.open_folder(slot, false);
+    // put back on its own place: still Windows'
+    carry(&mut p, 1, 1);
+    p.released(KID + 1, &mut Cx::default());
+    assert_eq!(p.tabs.all.len(), 3);
+    carry(&mut p, 4, 0);
+    p.released(KID + 4, &mut Cx::default());
+    assert_eq!(open_kids(&p), ["Services", "Registry Editor", "Event Viewer", "Disk Management", "Device Manager"]);
+    assert_eq!((kids(&p, "Windows Tools").len(), p.tabs.all.len()), (5, 4), "one folder, the user's, and it stays open");
 }
 
 #[test]

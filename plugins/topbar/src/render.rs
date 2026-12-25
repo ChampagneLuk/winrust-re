@@ -1052,7 +1052,7 @@ pub(crate) unsafe fn render_panel(args: &[String]) {
             let compact = get("view=") == Some("compact");
             let winf = get("winf=") == Some("1");
             let mut data = if compact || winf {
-                let data = crate::start_demo::board(if state == "foren" { "fo4" } else { state }, desks);
+                let data = crate::start_demo::board(match state { "foren" => "fo4", "fodrag" => "fo9", s => s }, desks);
                 apps::set_demo(data.apps.iter().flatten().map(|a| (a.name.clone(), a.path.clone())).collect());
                 data
             } else {

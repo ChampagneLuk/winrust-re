@@ -294,6 +294,7 @@ impl StartPanel {
         }
         if let Some(slot) = self.folder {
             self.folder_scroll = (self.folder_scroll + by(self.lay.cell.1)).clamp(0.0, self.kids_scroll_max(slot));
+            self.kid_over();
             return true;
         }
         false
@@ -341,12 +342,17 @@ impl StartPanel {
                 let fade = |more: f32| more.clamp(0.0, 18.0);
                 c.faded_edges(v, fade(scroll), fade(max - scroll), |c| {
                     for (k, app) in apps.iter().enumerate() {
-                        let r = self.kid_cell(b, k, scroll);
+                        let (r, held) = self.kid_box(f, k, |k| self.kid_cell(b, k, scroll));
                         if r.y + r.h < v.y || r.y > v.y + v.h {
                             continue;
                         }
+                        if held {
+                            c.faded(0.35, |c| Self::draw_art_c(c, self.art(app), (r.cx(), r.y + 36.0)));
+                            continue;
+                        }
                         let id = KID + k as i32;
-                        let (hot, by_keys) = (f.hover(id, 200, EASE), self.keys.get() && f.hover == Some(id));
+                        let hot = if self.kid.as_ref().is_some_and(|d| d.live) { 0.0 } else { f.hover(id, 200, EASE) };
+                        let (hot, by_keys) = (hot, self.keys.get() && f.hover == Some(id));
                         c.fill(r, CELL_R, Rgba::white(if by_keys { 0.08 } else { 0.06 * hot }));
                         if by_keys {
                             c.ring(r, CELL_R, 1.5, accent.alpha(0.55));

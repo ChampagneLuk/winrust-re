@@ -66,6 +66,15 @@ impl StartPanel {
                     self.open_folder(slot, false);
                 }
             }
+            // the first app of a folder carried over its third place
+            "fodrag" => {
+                if let Some((slot, app)) = self.cells.iter().find_map(|c| if let Cell::Folder { slot, apps, .. } = c { (apps.len() > 4).then(|| (*slot, apps[0].clone())) } else { None }) {
+                    self.open_folder(slot, false);
+                    let to = self.folder_box(slot).map_or(Rect::default(), |(b, cols, _)| if self.is_compact() { self.kid_cell(b, 2, 0.0) } else { Self::kid_rect(b, cols, 2) });
+                    let at = (to.cx() + 12.0, to.y + 60.0);
+                    self.kid = Some(Drag { cell: 0, app, from: Some(at), at, live: true, over: Some(Drop::Cell(2)) });
+                }
+            }
             // the folders of the compact boards (see `start_demo::board`)
             s if s.starts_with("fo") && s[2..].parse::<usize>().is_ok() || s == "foren" || s == "winfo" => {
                 let found = self.cells.iter().find_map(|c| match c {

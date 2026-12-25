@@ -432,6 +432,21 @@ impl Tabs {
         left
     }
 
+    /// An app of a folder dropped on the place of another app of it: it takes that place, and the apps between the two move one
+    /// place towards where it was. (By their names: the folder may hold apps that are not installed now, and they are not shown.)
+    pub fn move_in_folder(&mut self, p: Place, slot: usize, app: &str, onto: &str) -> bool {
+        let Some(Item::Folder(f)) = self.list_mut(p).and_then(|l| l.get_mut(slot)) else { return false };
+        let at = |id: &str| f.apps.iter().position(|a| same(a, id));
+        let (Some(from), Some(to)) = (at(app), at(onto)) else { return false };
+        if from == to {
+            return false;
+        }
+        let it = f.apps.remove(from);
+        f.apps.insert(to, it);
+        self.changed();
+        true
+    }
+
     /// "Unpack folder": its apps stand loose where the folder stood.
     pub fn unpack(&mut self, p: Place, slot: usize) {
         let implicit = p == Place::All;
@@ -617,6 +632,18 @@ mod tests {
         assert_eq!(t.all, vec![folder("New folder", &["calc", "paint"])], "the app is loose again: the app list has it");
         t.unpack(Place::All, 0);
         assert!(t.all.is_empty());
+    }
+
+    #[test]
+    fn an_app_takes_the_place_of_another_in_its_folder() {
+        let mut t = Tabs::memory();
+        t.all = vec![folder("F", &["a", "b", "c", "d"])];
+        assert!(t.move_in_folder(Place::All, 0, "A", "c"), "forward: it stands where c stood");
+        assert_eq!(t.all, vec![folder("F", &["b", "c", "a", "d"])]);
+        assert!(t.move_in_folder(Place::All, 0, "d", "b"), "and back to the first place");
+        assert_eq!(t.all, vec![folder("F", &["d", "b", "c", "a"])]);
+        assert!(!t.move_in_folder(Place::All, 0, "b", "b") && !t.move_in_folder(Place::All, 0, "x", "b") && !t.move_in_folder(Place::All, 3, "a", "b"));
+        assert_eq!(t.all, vec![folder("F", &["d", "b", "c", "a"])]);
     }
 
     #[test]

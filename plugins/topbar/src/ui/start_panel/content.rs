@@ -36,7 +36,7 @@ impl Content for StartPanel {
 
     /// A menu and the app in the pointer's hand may leave the compact card.
     fn beyond(&self) -> bool {
-        self.compact && (self.menu.is_some() || self.drag.as_ref().is_some_and(|d| d.live))
+        self.compact && (self.menu.is_some() || self.drag.as_ref().or(self.kid.as_ref()).is_some_and(|d| d.live))
     }
 
     /// The whole screen: the bar stays above it (and takes its own clicks), the launcher keeps to the rest.
@@ -356,7 +356,8 @@ impl Content for StartPanel {
             n if (KID..F_CLOSE).contains(&n) => {
                 let app = self.folder.and_then(|s| self.folder_cell(s)).and_then(|f| f.2.get((n - KID) as usize)).cloned();
                 match (app, b, self.folder) {
-                    (Some(app), Button::Left, _) => self.launch(app, cx),
+                    // as in the grid: it starts when the button comes up, unless it was dragged (see `released`)
+                    (Some(app), Button::Left, _) => self.kid = Some(Drag { cell: (n - KID) as usize, app, from: None, at, live: false, over: None }),
                     (Some(app), Button::Right, Some(slot)) => self.open_menu(MenuOf::App(app, Some(slot)), at),
                     _ => {}
                 }
@@ -396,8 +397,14 @@ impl Content for StartPanel {
     }
 
     /// The pointer moves with the button down on an app: past six pixels it is a drag, and the app follows the pointer over
-    /// the chips and the other apps.
+    /// the chips and the other apps (in an open folder: over its places).
     fn drag(&mut self, _id: i32, x: f32, y: f32) {
+        if let Some(d) = &mut self.kid {
+            let from = *d.from.get_or_insert((x, y));
+            d.at = (x, y);
+            d.live |= (x - from.0).hypot(y - from.1) > 6.0;
+            return self.kid_over();
+        }
         let Some(d) = &mut self.drag else { return };
         let from = *d.from.get_or_insert((x, y));
         d.at = (x, y);
@@ -413,6 +420,14 @@ impl Content for StartPanel {
     }
 
     fn released(&mut self, _id: i32, cx: &mut Cx) {
+        if let Some(d) = self.kid.take() {
+            return match d.over {
+                _ if self.folder.is_none() => {}
+                _ if !d.live => self.launch(d.app, cx),
+                Some(Drop::Cell(to)) => self.move_kid(&d.app, to),
+                _ => {}
+            };
+        }
         let Some(d) = self.drag.take() else { return };
         if !d.live {
             return self.activate(d.cell, cx);
@@ -448,6 +463,11 @@ impl Content for StartPanel {
         }
         match hover {
             Some(h) if (0..self.cells.len() as i32).contains(&h) && self.folder.is_none() && !self.recent_view => self.activate(h as usize, cx),
+            Some(h) if (KID..F_CLOSE).contains(&h) => {
+                if let Some(app) = self.folder.and_then(|s| self.folder_cell(s)).and_then(|f| f.2.get((h - KID) as usize)).cloned() {
+                    self.launch(app, cx);
+                }
+            }
             Some(h) if h != VEIL && h != F_BOX => self.click(h, Button::Left, cx),
             _ if self.picking.is_some() && !self.query.trim().is_empty() && !self.cells.is_empty() => self.activate(0, cx),
             _ => {}
@@ -580,6 +600,9 @@ impl Content for StartPanel {
     /// Esc steps back once: out of a name's field, the menu, the folder, the list of recent files, the picker, the search;
     /// with nothing of those left, it closes the launcher.
     fn escape(&mut self) -> bool {
+        if self.kid.take().is_some_and(|d| d.live) {
+            return true; // the app in the hand goes back to its place
+        }
         if !matches!(self.edit, Edit::None) {
             (self.edit, self.all) = (Edit::None, false);
             self.lay_chips();

@@ -491,6 +491,50 @@ impl StartPanel {
         (apps.len().div_ceil(cols) as f32 * self.lay.cell.1 - self.kids_view(b).h).max(0.0)
     }
 
+    /// The place of the open folder under a point: past the last app it is the last one's; `None` outside the folder.
+    pub(super) fn kid_place(&self, x: f32, y: f32) -> Option<usize> {
+        let slot = self.folder?;
+        let (b, cols, _) = self.folder_box(slot)?;
+        let last = self.folder_cell(slot)?.2.len().checked_sub(1)?;
+        let (area, first) = if self.is_compact() { (self.kids_view(b), self.kid_cell(b, 0, self.folder_scroll)) } else { (b, Self::kid_rect(b, cols, 0)) };
+        let at = |d: f32, size: f32| (d / size).floor().max(0.0) as usize;
+        area.contains(x, y).then(|| (at(y - first.y, first.h) * cols + at(x - first.x, first.w).min(cols - 1)).min(last))
+    }
+
+    /// The dragged app of the open folder, or the folder under it, has moved: the place it would take now.
+    pub(super) fn kid_over(&mut self) {
+        let Some((x, y)) = self.kid.as_ref().filter(|d| d.live).map(|d| d.at) else { return };
+        let over = self.kid_place(x, y).map(Drop::Cell);
+        if let Some(d) = &mut self.kid {
+            d.over = over;
+        }
+    }
+
+    /// Where app `k` of the open folder stands while one of them is dragged: the others make room for it.
+    pub(super) fn kid_now(&self, k: usize) -> usize {
+        let Some((from, to)) = self.kid.as_ref().filter(|d| d.live).and_then(|d| if let Some(Drop::Cell(to)) = d.over { Some((d.cell, to)) } else { None }) else { return k };
+        if k == from {
+            to
+        } else if from < k && k <= to {
+            k - 1
+        } else if to <= k && k < from {
+            k + 1
+        } else {
+            k
+        }
+    }
+
+    /// The box app `k` of the open folder is drawn in (`place` gives the box of a place), and whether it is the one in the hand.
+    pub(super) fn kid_box(&self, f: &mut Frame<'_>, k: usize, place: impl Fn(usize) -> Rect) -> (Rect, bool) {
+        let live = self.kid.as_ref().filter(|d| d.live);
+        let held = live.is_some_and(|d| d.cell == k);
+        let (r, to) = (place(k), place(self.kid_now(k)));
+        // once it is let go the apps are in their new order: nothing is left to slide
+        let dur = if live.is_some() && !held { 180 } else { 0 };
+        let (dx, dy) = (f.tween(KID + k as i32, 6, to.x - r.x, dur, EASE), f.tween(KID + k as i32, 7, to.y - r.y, dur, EASE));
+        (r.shift(dx, dy), held)
+    }
+
     /// The way back and the title in the head of the folder at `b`.
     pub(super) fn folder_head(&self, b: Rect) -> (Rect, Rect) {
         (Rect::new(b.x - 4.0, b.y + 4.0, 32.0, 32.0), Rect::new(b.x + 32.0, b.y + 4.0, self.title_w, 32.0))

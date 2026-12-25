@@ -403,6 +403,8 @@ pub struct StartPanel {
     demo_on: u8,
     reread_at: u64,
     drag: Option<Drag>,
+    /// An app of the open folder in the pointer's hand: `cell` is its place in the folder, `over` the place it would take.
+    kid: Option<Drag>,
     /// Since when the dragged app is held over a page edge.
     edge_t0: Option<u64>,
     toast: Option<Toast>,
@@ -650,6 +652,7 @@ impl StartPanel {
             demo_on: 0b11, // Bluetooth and Wi-Fi, as the design has them
             reread_at: 0,
             drag: None,
+            kid: None,
             edge_t0: None,
             toast: None,
             pulse: None,

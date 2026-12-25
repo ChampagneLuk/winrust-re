@@ -142,9 +142,14 @@ impl StartPanel {
                 c.circle(x.cx(), x.cy(), 15.0, Rgba::white(0.07 + 0.09 * hot));
                 c.icon(CROSS, (x.cx(), x.cy()), 12.0, 2.4, MUTED.mix(INK, hot), 90.0 * hot);
                 for (k, app) in apps.iter().enumerate() {
-                    let r = Self::kid_rect(b, cols, k);
+                    let (r, held) = self.kid_box(f, k, |k| Self::kid_rect(b, cols, k));
+                    if held {
+                        // the place it would take; the app itself is under the pointer
+                        c.faded(0.35, |c| Self::draw_art(c, self.art(app), (r.cx(), r.y + 9.0 + 36.0), TILE));
+                        continue;
+                    }
                     let id = KID + k as i32;
-                    let hot = f.hover(id, 160, SPRING);
+                    let hot = if self.kid.as_ref().is_some_and(|d| d.live) { 0.0 } else { f.hover(id, 160, SPRING) };
                     let by_keys = self.keys.get() && f.hover == Some(id);
                     if by_keys {
                         c.fill(r, 18.0, Rgba::white(0.09));
@@ -280,7 +285,7 @@ impl StartPanel {
 
     /// The app being dragged, under the pointer.
     pub(super) fn draw_ghost(&self, c: &mut Canvas<'_>) {
-        let Some(d) = self.drag.as_ref().filter(|d| d.live) else { return };
+        let Some(d) = self.drag.as_ref().or(self.kid.as_ref()).filter(|d| d.live) else { return };
         let (x, y) = d.at;
         c.faded(0.92, |c| c.transformed(x, y, 1.08, 0.0, 0.0, |c| if self.is_compact() { Self::draw_art_c(c, self.art(&d.app), (x, y)) } else { Self::draw_art(c, self.art(&d.app), (x, y), TILE) }));
     }

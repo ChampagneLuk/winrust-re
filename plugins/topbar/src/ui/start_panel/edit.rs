@@ -123,6 +123,17 @@ impl StartPanel {
         }
     }
 
+    /// The app of the open folder that was dragged is let go over place `to`: it stands there, and the order is kept. (A folder of
+    /// Windows becomes the user's own with it, as when it is renamed.)
+    pub(super) fn move_kid(&mut self, app: &App, to: usize) {
+        let Some(slot) = self.folder else { return };
+        let Some(onto) = self.folder_cell(slot).and_then(|f| f.2.get(to)).map(key_of).filter(|k| *k != key_of(app)) else { return };
+        let slot = self.own_slot(slot);
+        (self.folder, self.folder_was) = (Some(slot), Some(slot));
+        self.tabs.move_in_folder(self.place(), slot, &key_of(app), &onto);
+        self.fill();
+    }
+
     /// The app joins the folder in cell `i`, or makes one with the app there (which opens to be named).
     pub(super) fn merge_into(&mut self, i: usize, app: App) {
         let (id, place) = (key_of(&app), self.place());
