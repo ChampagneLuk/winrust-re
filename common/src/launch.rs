@@ -166,6 +166,17 @@ pub fn start_exe_args(exe: &str, args: &[String]) -> bool {
     start_line(&line, exe, &line_params(&line))
 }
 
+/// A typed command from an elevated caller, with the session's own token: as a program, else through the shell (a script, a
+/// document, a name only the shell knows, such as `chrome`). Not through `runas`, which counts as started whatever became of it.
+pub fn start_in_session(target: &str, args: &[String]) -> bool {
+    in_session(target, args, session_starts)
+}
+
+fn in_session(target: &str, args: &[String], mut start: impl FnMut(&str) -> bool) -> bool {
+    let line = format_command_line(target, args);
+    !target.contains('"') && (start(&line) || start(&shell_line(target, &line_params(&line))))
+}
+
 /// Opens a shortcut, a document or an address with the desktop user's normal token, through Explorer when the short way fails.
 fn open_target(target: &str) -> bool {
     use std::os::windows::process::CommandExt;
@@ -599,6 +610,23 @@ mod tests {
         let mut n = 0;
         assert!(!super::start_for_user("x", r"C:\no\such.exe", "", |_| { n += 1; false }, |_| false));
         assert_eq!(n, 1);
+    }
+
+    /// `start` has to reach cmd without quotes: cmd does not know its own command in them.
+    #[test]
+    fn a_typed_command_that_is_no_program_goes_to_the_shell() {
+        let cmd = crate::system::system32().join("cmd.exe").display().to_string();
+        let mut asked: Vec<String> = Vec::new();
+        let args = ["--incognito".to_string(), "https://example.com/?a=1&b=2".to_string()];
+        assert!(super::in_session("chrome", &args, |l| {
+            asked.push(l.to_string());
+            asked.len() == 2
+        }));
+        assert_eq!(asked, [
+            r#""chrome" "--incognito" "https://example.com/?a=1&b=2""#.to_string(),
+            format!(r#""{cmd}" /c start "" "chrome" "--incognito" "https://example.com/?a=1&b=2""#),
+        ]);
+        assert!(!super::in_session("chrome", &args, |_| false), "nothing started is said so");
     }
 
     #[test]
