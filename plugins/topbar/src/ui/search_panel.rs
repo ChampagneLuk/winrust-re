@@ -1283,10 +1283,12 @@ fn run_command(cmd: &str, admin: bool) {
             use winrust_common::proc::spawn_as_user;
             // not a program the system can start by itself (a script, a document): through `cmd /c start`, still as the user.
             // When neither can be given the user's token, nothing starts: never with the bar's own.
-            if spawn_as_user(std::path::Path::new(&target), &argv).is_err() {
+            if spawn_as_user(std::path::Path::new(&target), &argv).is_err() && !winrust_common::launch::start_exe_args(&target, &argv) {
                 let cmd = winrust_common::system::tool_path("cmd");
                 let line: Vec<String> = ["/c", "start", ""].into_iter().map(str::to_string).chain([target]).chain(argv).collect();
-                let _ = spawn_as_user(&cmd, &line);
+                if spawn_as_user(&cmd, &line).is_err() {
+                    let _ = winrust_common::launch::start_as_session_user(&winrust_common::launch::format_command_line(&cmd.to_string_lossy(), &line));
+                }
             }
         }
         Start::Admin(target, args) => {

@@ -183,15 +183,16 @@ pub fn shell_open(target: &str) -> bool {
         UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
         UI::WindowsAndMessaging::SW_SHOWNORMAL,
     };
-    let (verb, file) = (crate::wide("open"), crate::wide(target));
+    let file = crate::wide(target);
     // a document is opened in its own folder, not in the caller's (System32); a shortcut brings its own
     let dir = std::path::Path::new(target).parent().filter(|d| d.is_absolute()).map(|d| crate::wide(&d.to_string_lossy()));
     // SAFETY: a plain C struct with NUL-terminated strings that outlive the call.
+    // lpVerb = null uses the shell's default verb (e.g. `cplopen` for `.cpl`, which has no `open` verb).
     unsafe {
         let mut x: SHELLEXECUTEINFOW = std::mem::zeroed();
         x.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
         x.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-        (x.lpVerb, x.lpFile, x.nShow) = (verb.as_ptr(), file.as_ptr(), SW_SHOWNORMAL);
+        (x.lpVerb, x.lpFile, x.nShow) = (std::ptr::null(), file.as_ptr(), SW_SHOWNORMAL);
         x.lpDirectory = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
         ShellExecuteExW(&mut x) != 0 || GetLastError() == ERROR_CANCELLED
     }
@@ -451,18 +452,19 @@ fn shell_execute_args(file: &str, args: &str) -> bool {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL};
     use crate::wide;
-    let (verb, file, args) = (wide("open"), wide(file), wide(args));
-    // SAFETY: NUL-terminated strings that outlive the call.
-    unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), if args.len() > 1 { args.as_ptr() } else { null() }, null(), SW_SHOWNORMAL) as isize > 32 }
+    let (file, args) = (wide(file), wide(args));
+    // SAFETY: NUL-terminated strings that outlive the call; null verb invokes the default shell association.
+    unsafe { ShellExecuteW(null_mut(), null(), file.as_ptr(), if args.len() > 1 { args.as_ptr() } else { null() }, null(), SW_SHOWNORMAL) as isize > 32 }
 }
 
-/// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.cpl` / `.bat`.
+/// The shell's default association: the last resort, and the normal way for `.msc` / `.cpl` / `.bat`.
 fn shell_execute(target: &str) -> bool {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL};
     use crate::wide;
-    let (verb, file) = (wide("open"), wide(target));
-    unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) as isize > 32 }
+    let file = wide(target);
+    // SAFETY: NUL-terminated string; null verb invokes `cplopen` for `.cpl` and the default verb otherwise.
+    unsafe { ShellExecuteW(null_mut(), null(), file.as_ptr(), null(), null(), SW_SHOWNORMAL) as isize > 32 }
 }
 
 #[cfg(test)]
