@@ -377,11 +377,33 @@ fn hotkey_loop() {
 /// desktops shown (a plain `--restore` leaves them hidden for the next bar, which takes them back onto their desktops).
 const GIVE_BACK: [&str; 2] = ["--restore", "--show-hidden"];
 
-/// Keeps topbar alive; if it will not stay up, hands the session to explorer.exe and ends the shell.
+/// Keeps topbar and the desktop alive in shell mode; if topbar will not stay up, hands the session to explorer.exe and ends the shell.
 fn supervise() {
-    let (mut starts, mut since, mut misses) = (0, Instant::now(), 0);
+    let desktop = dir().join("rust-explorer.exe");
+    let desktop_up = || unsafe { !FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr()).is_null() };
+    let (mut starts, mut since, mut misses, mut dmiss, mut orphan) = (0, Instant::now(), 0, 0, 0);
     loop {
         unsafe { EnumWindows(Some(park), 0) };
+        // `common/src/settings.rs` ends `rust-explorer --desktop` while Explorer is lent for Windows Settings and relies
+        // on rs-shell to bring it back once the lend ends (matching `overlay_watch`).
+        if DesktopPolicy::current().custom_desktop && desktop.exists() && !desktop_up() && !winrust_common::settings::explorer_lent() {
+            if !winrust_common::proc::shell_explorers().is_empty() {
+                (orphan, dmiss) = (orphan + 1, 0);
+                if orphan >= 6 {
+                    log("orphaned shell Explorer (no lend marker), ending it");
+                    kill_shell_explorer();
+                    orphan = 0;
+                }
+            } else {
+                (orphan, dmiss) = (0, dmiss + 1);
+            }
+        } else {
+            (orphan, dmiss) = (0, 0);
+        }
+        if dmiss >= 4 {
+            log(&format!("desktop respawn -> {:?}", quiet(&desktop).arg("--desktop").spawn().map(|_| ())));
+            dmiss = 0;
+        }
         if bar_up() { misses = 0; } else { misses += 1; }
         if misses >= 6 { // ~6 s: the loop ticks every second now
             if since.elapsed() > Duration::from_secs(120) { (starts, since) = (0, Instant::now()); }
