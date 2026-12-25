@@ -266,6 +266,8 @@ pub(crate) unsafe fn redraw(hwnd: HWND) {
     // next step (and again from the frame it brings), so the bar is drawn once a step and never between
     let pulse = if p.gone {
         0
+    } else if p.glide {
+        barui::GLIDE_MS
     } else if p.pulse {
         100
     } else if p.steps {

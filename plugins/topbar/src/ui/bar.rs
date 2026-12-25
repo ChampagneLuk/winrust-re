@@ -974,8 +974,18 @@ impl Motion {
         self.t.entry((key, prop)).or_insert_with(|| Transition::new(to)).snap(to);
     }
 
+    /// Something moves that wants every frame of the screen; the load capsule's readings do not (see `gliding`).
     fn running(&self, now: u64) -> bool {
-        self.t.values().any(|t| t.running(now))
+        self.t.iter().any(|(k, t)| !Self::reading(k.1) && t.running(now))
+    }
+
+    /// A ring or a graph of the load capsule is on its way to a new reading.
+    fn gliding(&self, now: u64) -> bool {
+        self.t.iter().any(|(k, t)| Self::reading(k.1) && t.running(now))
+    }
+
+    fn reading(prop: u8) -> bool {
+        prop == ARC || (BAR0..BAR0 + 12).contains(&prop)
     }
 
     /// The theme is changing the bar's own shape (thickness, gap, corner, edge, ring): its click region would lag behind it.
@@ -1061,6 +1071,9 @@ pub struct Placement {
     pub gone: bool,
     /// Another frame is needed (something is moving).
     pub busy: bool,
+    /// The load capsule moves to a new reading: a frame is wanted every `GLIDE_MS`. It does so for most of every second, and at
+    /// the screen's own rate the whole bar was drawn again a hundred times for it.
+    pub glide: bool,
     /// Something on the bar pulses by itself (a segment under high load, a blinking tray icon): a frame is wanted every 100 ms.
     pub pulse: bool,
     /// The battery charges and its bars are shown: a frame is wanted at each step of theirs (`CHARGE_STEP_MS`), and no other.
@@ -1069,6 +1082,8 @@ pub struct Placement {
 
 /// A charging battery fills bar by bar: one more every step, from none to all four, then over again (after upstream #421).
 pub const CHARGE_STEP_MS: u64 = 400;
+/// The time between two frames of the load capsule on its way to a new reading.
+pub const GLIDE_MS: u32 = 33;
 const CHARGE_BARS: u64 = 4;
 
 /// How many bars the battery shows at `now` while it charges. `None`: it shows its level and stands still (no battery, not on
@@ -1357,6 +1372,7 @@ impl Bar {
             shadow_alpha,
             gone: hide >= 0.999 && live.hidden && !tab,
             busy: self.motion.running(now),
+            glide: self.motion.gliding(now),
             pulse: style::anim() == style::Anim::Full && (v.mon.iter().any(|s| s.pct >= MON_HOT) || (v.tray2 && v.blink.contains(&true)) || v.alarm.as_ref().is_some_and(|a| a.state == PillState::Ring)),
             // only where the battery is drawn: a bar without it has nothing to step
             steps: charge_of(v, now).is_some() && self.lay.qs.iter().any(|q| q.0 == BAT_I),
@@ -1492,9 +1508,11 @@ impl Bar {
                     let a = if hover { if it.kind == Kind::Power { 0.16 } else { 0.1 } } else if open { open_a } else { 0.0 };
                     m.go(key, BG, a, now, 250, EASE);
                     if let Some(seg) = v.mon.get(it.idx).filter(|_| it.kind == Kind::Mon) {
-                        m.go(key, ARC, seg.pct as f32, now, 700, SPRING);
+                        // what is not drawn (the ring or the graph) is where it belongs, without a glide nobody sees
+                        let graph = v.mon_graph && !vert;
+                        if graph { m.snap(key, ARC, seg.pct as f32) } else { m.go(key, ARC, seg.pct as f32, now, 700, SPRING) }
                         for (i, h) in seg.bars.iter().enumerate() {
-                            m.go(key, BAR0 + i as u8, *h, now, 500, SPRING);
+                            if graph { m.go(key, BAR0 + i as u8, *h, now, 500, SPRING) } else { m.snap(key, BAR0 + i as u8, *h) }
                         }
                     }
                     match it.kind {

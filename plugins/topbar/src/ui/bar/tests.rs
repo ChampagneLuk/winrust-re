@@ -552,13 +552,18 @@ fn the_arc_glides_to_a_new_reading_and_only_a_segment_under_high_load_keeps_aski
     assert_eq!(b.motion.val(MON_CPU, ARC, 0), 20.0, "the first sight is where it is");
     b.frame(&View { mon: segs(60, 48), ..view(3) }, &live(10_000));
     let (mid, p) = (b.motion.val(MON_CPU, ARC, 10_350), b.frame(&View { mon: segs(60, 48), ..view(3) }, &live(10_350)));
-    assert!(mid > 20.0 && mid < 60.0 && p.busy, "half way after .35 s: {mid}");
+    assert!(mid > 20.0 && mid < 60.0 && p.glide && !p.busy, "half way after .35 s, and not at every refresh: {mid}");
     let p = b.frame(&View { mon: segs(60, 48), ..view(3) }, &live(10_701));
-    assert_eq!((b.motion.val(MON_CPU, ARC, 10_701), p.busy, p.pulse), (60.0, false, false), "there after .7 s, and the bar is at rest");
-    // the bars take .5 s
+    assert_eq!((b.motion.val(MON_CPU, ARC, 10_701), p.busy, p.glide, p.pulse), (60.0, false, false, false), "there after .7 s, and the bar is at rest");
+    // the bars take .5 s where they are shown; behind the ring they ask for nothing
     let mut tall = segs(60, 48);
     tall[0].bars = [1.0; 12];
-    b.frame(&View { mon: tall.clone(), ..view(3) }, &live(20_000));
+    assert!(!b.frame(&View { mon: tall.clone(), ..view(3) }, &live(15_000)).glide);
+    tall[0].bars = [0.5; 12];
+    let graph = |tall: &[MonSeg]| View { mon: tall.to_vec(), mon_graph: true, ..view(3) };
+    b.frame(&graph(&tall), &live(19_000));
+    tall[0].bars = [1.0; 12];
+    assert!(b.frame(&graph(&tall), &live(20_000)).glide);
     assert!(b.motion.val(MON_CPU, BAR0 + 11, 20_250) < 1.0);
     assert_eq!(b.motion.val(MON_CPU, BAR0 + 11, 20_500), 1.0);
     // 85 % is high load: the segment breathes, so the bar wants its slow pulse (and nothing else)
