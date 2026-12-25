@@ -498,11 +498,12 @@ fn open_path(p: String) {
             return;
         }
         let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0; // shell handlers want an STA
-        let (verb, file) = (wide("open"), wide(&p));
+        let file = wide(&p);
         let mut ei: SHELLEXECUTEINFOW = zeroed();
         ei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
         ei.fMask = SEE_MASK_NOASYNC; // this thread ends right after: the shell must finish before it does
-        ei.lpVerb = verb.as_ptr();
+        // Null verb invokes the default shell association (`cplopen` for `.cpl`, which has no `open` verb).
+        ei.lpVerb = null();
         ei.lpFile = file.as_ptr();
         ei.nShow = SW_SHOWNORMAL;
         ShellExecuteExW(&mut ei);
@@ -566,11 +567,13 @@ unsafe fn run_selected(h: HWND, line: &str, admin: bool) {
 /// Starts `file` from the user's folder; the Windows error when it did not start.
 unsafe fn start(file: &str, args: &str, admin: bool, flags: u32) -> Result<(), u32> {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
-    let (verb, file_w, args_w, dir_w) = (wide(if admin { "runas" } else { "open" }), wide(file), wide(args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
+    let verb = admin.then(|| wide("runas"));
+    let (file_w, args_w, dir_w) = (wide(file), wide(args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
     let mut ei: SHELLEXECUTEINFOW = zeroed();
     ei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
     ei.fMask = SEE_MASK_FLAG_NO_UI | flags;
-    ei.lpVerb = verb.as_ptr();
+    // Null verb invokes the default shell association (`cplopen` for `.cpl`, which has no `open` verb).
+    ei.lpVerb = verb.as_ref().map_or(null(), |v| v.as_ptr());
     ei.lpFile = file_w.as_ptr();
     ei.lpParameters = if args.is_empty() { null() } else { args_w.as_ptr() };
     ei.lpDirectory = dir_w.as_ptr();

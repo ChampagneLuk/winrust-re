@@ -966,8 +966,8 @@ pub fn open_link(target: &str) -> bool {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     match link_kind(target) {
         Link::Windows => winrust_common::settings::open_windows(target),
-        // SAFETY: a documented call with an address that was just checked.
-        Link::Shell => return unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(target).as_ptr(), null(), null(), SW_SHOWNORMAL) } as isize > 32,
+        // SAFETY: a documented call with an address that was just checked; null verb uses the default shell association.
+        Link::Shell => return unsafe { ShellExecuteW(null_mut(), null(), wide(target).as_ptr(), null(), null(), SW_SHOWNORMAL) } as isize > 32,
         Link::Refused => return false,
     }
     true

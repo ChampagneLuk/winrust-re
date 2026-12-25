@@ -394,6 +394,8 @@ struct St {
     /// When the card last changed (the list's swap animation).
     swap: Option<u64>,
     last_now: u64,
+    /// An action was chosen and scheduled via `close_then`, so `Drop` must not send a premature `Do::Nothing`.
+    picked: bool,
 }
 
 pub struct FileMenu {
@@ -569,6 +571,7 @@ impl FileMenu {
             Do::Less => self.set_more(false, now),
             a => {
                 // handed to the host once the panel has closed
+                self.st.borrow_mut().picked = true;
                 let (a, hooks) = (a.clone(), Rc::clone(&self.hooks));
                 cx.close_then(move || (hooks.pick)(&a));
             }
@@ -598,8 +601,12 @@ impl FileMenu {
 
 impl Drop for FileMenu {
     fn drop(&mut self) {
-        // the menu is gone whether or not something was chosen: the host tells rust-explorer to let go of it
-        (self.hooks.pick)(&Do::Nothing);
+        // When dismissed without a choice, tell rust-explorer to release the menu session.
+        // Skip if an action was picked: with animations off, `close()` drops this panel before
+        // `cx.then` runs, so emitting `Do::Nothing` here would clear the session before the action arrives.
+        if !self.st.borrow().picked {
+            (self.hooks.pick)(&Do::Nothing);
+        }
     }
 }
 

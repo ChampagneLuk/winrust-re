@@ -414,3 +414,20 @@ fn the_whole_lists_rows_and_a_third_level_never_reach_the_panel_as_a_submenu_of_
     // a row of the menu answers while the submenu is open
     assert_eq!(p.hit(c.x + 40.0, c.y + g.list_y + g.rows[4].0 + 10.0), Some(ROW + 4));
 }
+
+#[test]
+fn dropping_after_picking_an_item_does_not_cancel_the_session_before_the_action_runs() {
+    // Mirrors `Anim::Off`, where `host::close()` drops `FileMenu` synchronously before `cx.then` runs.
+    let (mut p, picked, ..) = panel();
+    let mut cx = Cx::default();
+    p.click(ROW + 9, Button::Left, &mut cx); // Properties -> Do::Shell(3)
+    drop(p);
+    assert!(picked.borrow().is_empty(), "Drop after a pick must not send Do::Nothing / Act::Done");
+    cx.run_for_test();
+    assert_eq!(*picked.borrow(), vec![Do::Shell(3)]);
+
+    // Dismissing without choosing an action still notifies rust-explorer to release the session.
+    let (p, picked, ..) = panel();
+    drop(p);
+    assert_eq!(*picked.borrow(), vec![Do::Nothing]);
+}
