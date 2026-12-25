@@ -501,8 +501,7 @@ impl Host {
         if done {
             self.hide();
         } else {
-            let held = self.popup.as_ref().is_some_and(Popup::pressed);
-            self.timer(shown.busy || held);
+            self.timer(shown.busy);
             self.pulse(shown.pulse);
         }
     }
@@ -519,12 +518,6 @@ impl Host {
                 }
             }
         }
-    }
-
-    /// An item is held and frames come with the screen's own rhythm: a move of the mouse only says where the next one draws it.
-    /// A mouse moves up to a thousand times a second, and a frame for each left the panel behind the hand.
-    fn paced(&self) -> bool {
-        self.timer && self.popup.as_ref().is_some_and(Popup::pressed)
     }
 
     fn timer(&mut self, on: bool) {
@@ -601,9 +594,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 TrackMouseEvent(&mut tme);
             }
             with(|h| {
-                if h.popup.as_mut().is_some_and(|p| p.pointer(x, y)) && !h.paced() {
+                if h.popup.as_mut().is_some_and(|p| p.pointer(x, y)) {
                     h.sync_tip();
-                    h.frame(now());
+                    if h.popup.as_ref().is_some_and(Popup::pressed) {
+                        // A mouse moves up to a thousand times a second, and a frame for each left the panel behind the hand:
+                        // a held item is drawn with the screen's next frame. One frame for a move, never frames for as long as
+                        // the button is down: their messages go before the mouse's, and where a frame takes longer than the
+                        // screen's the button's release would never come.
+                        h.timer(true);
+                    } else {
+                        h.frame(now());
+                    }
                 }
             });
         }
