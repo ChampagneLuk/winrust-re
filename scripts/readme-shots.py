@@ -25,10 +25,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 ROOT = Path(__file__).resolve().parent.parent
 SCALE = 1.5
 RADIUS = 24  # the app window's corner, 16 DIPs, at the renders' scale 1.5
-PANEL_RADIUS = 35  # quick settings and the gear's panel: 22 DIPs and their 1-DIP ring, at 1.5
+PANEL_RADIUS = 35  # quick settings: 22 DIPs and their 1-DIP ring, at 1.5
 FEATURE = (1600, 1000)  # every picture of the feature table: the backdrop's size before it is saved at FEATURE_W
 FEATURE_W = 1200
 STAGE = (5, 7, 12)  # the panels' made-up desktop behind what they draw (plugins/topbar/src/render.rs)
+
+# the screen under the bar's settings: small enough to read them in the picture
+SET = ["width=1200", "height=750"]
 
 # (render name, exe, arguments after the PNG path, flag); every one is drawn dark and with `light`
 RENDERS = [
@@ -37,16 +40,18 @@ RENDERS = [
     ("start-picker", "topbar.exe", ["start", "state=picker"], "--render-panel"),
     # quick settings with the Dark style tile picked up and carried most of the way to the second slot
     ("quick-drag", "topbar.exe", ["quick", "floating", "drag=5,1,0.55"], "--render-panel"),
-    # the gear's panel over the floating bar: the three shapes, the accent, light or dark, the bar's place and tiling
-    ("bar-settings", "topbar.exe", ["settings:main", "floating"], "--render-panel"),
+    # the compact Start, a card over the bar
+    ("start-compact", "topbar.exe", ["start", "view=compact", "state=all", "floating", "whole", "wall={wall}", "width=1280", "height=800"], "--render-panel"),
     # the screenshot picker over its made-up desktop, the region marked up
     ("shot", "topbar.exe", ["shot-marks"], "--render-panel"),
     # whole screens on one of the demo's wallpapers ({wall}: dark and light): the Win+V card, the calendar with made-up events next
     # to the clock, the screenshot settings, and the glass dock under its own settings page (`whole` comes before `dock`)
     ("clipboard", "topbar.exe", ["clipboard", "state=three", "floating", "whole", "wall={wall}", "width=960", "height=600", "apps=5"], "--render-panel"),
     ("calendar", "topbar.exe", ["calendar", "cal=on", "notes=empty", "floating", "whole", "wall={wall}", "width=1280", "height=800"], "--render-panel"),
-    ("shot-settings", "topbar.exe", ["settings:shot", "floating", "whole", "wall={wall}", "width=1440", "height=900"], "--render-panel"),
-    ("glass", "topbar.exe", ["settings:glass", "whole", "dock", "glass", "gl=on", "wall=sea"], "--render-panel"),
+    # the bar's settings: what the bar shows, the screenshots, the glass
+    ("bar", "topbar.exe", ["settings:items", "floating", "whole", "wall={wall}", *SET], "--render-panel"),
+    ("shot-settings", "topbar.exe", ["settings:shot", "floating", "whole", "wall={wall}", *SET], "--render-panel"),
+    ("glass", "topbar.exe", ["settings:glass", "whole", "dock", "glass", "gl=on", "wall=sea", *SET], "--render-panel"),
     # blocks on the left, htop taking the right-hand pane of a split
     ("term-split", "rs-term.exe", ["state=split-live"], "--render"),
     ("explorer-images", "rust-explorer.exe", ["state=images"], "--render"),
@@ -57,7 +62,7 @@ RENDERS = [
     ("settings-live", "rust-settings.exe", ["state=live-plays"], "--render"),
     ("settings-keys", "rust-settings.exe", ["state=keys-rows"], "--render"),
     ("settings-security", "rust-settings.exe", ["state=security"], "--render"),
-    ("settings-bt-pair", "rust-settings.exe", ["state=bt-pair-compare"], "--render"),
+    ("settings-bt", "rust-settings.exe", ["state=bluetooth"], "--render"),
     ("tm-processes", "rtaskmgr-win32.exe", ["state=processes"], "--render"),
     ("tm-speed", "rtaskmgr-win32.exe", ["state=speed"], "--render"),
     ("disk-drive-map", "winrust-disk.exe", ["state=drive-map"], "--render"),
@@ -75,7 +80,7 @@ RENDERS = [
 WINDOWS = {
     "terminal": "term-split",
     "explorer": "explorer-images",
-    "settings": "settings-bt-pair",
+    "settings": "settings-bt",
     "explorer-search": "explorer-search",
     "explorer-copy": "explorer-copy",
     "wallpapers": "settings-live",
@@ -93,7 +98,7 @@ WINDOWS = {
 
 
 # feature pictures that are the whole screen of a frame (the picture's name is the render's)
-SCREENS = ("clipboard", "calendar", "shot-settings", "glass")
+SCREENS = ("start-compact", "bar", "clipboard", "calendar", "shot-settings", "glass")
 
 
 def render_all(bin_dir: Path, shots: Path):
@@ -285,7 +290,6 @@ def main():
         for light in (False, True):
             hero(shots, a.out, light)
             start(shots, a.out, light)
-            corner(shots, a.out, light, "bar-settings", "bar", right=False, panel_radius=PANEL_RADIUS)
             corner(shots, a.out, light, "quick-drag", "quick", right=True, panel_radius=PANEL_RADIUS)
             screen(shots, a.out, light, "shot", "capture")
             for name in SCREENS:

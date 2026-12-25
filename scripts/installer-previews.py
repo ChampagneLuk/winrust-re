@@ -13,8 +13,10 @@ Needs Pillow (pip install pillow). debloat and purge have no window: their card 
 Never pass `real` to the Start launcher or render `search`: those show this machine's own apps, files and account.
 """
 import argparse
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from PIL import Image
@@ -53,11 +55,14 @@ def main():
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     total = 0
+    # settings folders of their own: no picture shows, or writes to, what this PC's user has set
+    own = tempfile.TemporaryDirectory(prefix="winrust-previews-", ignore_cleanup_errors=True)
+    env = {**os.environ, **{k: own.name for k in ("ProgramData", "APPDATA", "LOCALAPPDATA")}}
     for name, exe, args in RENDERS:
         png = a.out / f"{name}.png"
         png.unlink(missing_ok=True)
         # the renders end with odd exit codes (see ui_preview.rs): the picture is what says whether it worked
-        subprocess.run([str(a.bin / exe), *[x.replace("{png}", str(png)) for x in args]], timeout=120)
+        subprocess.run([str(a.bin / exe), *[x.replace("{png}", str(png)) for x in args]], timeout=120, env=env)
         if not png.exists():
             sys.exit(f"{exe} drew no {png.name}")
         im = Image.open(png).convert("RGB")

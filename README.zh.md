@@ -59,15 +59,29 @@
 <tr>
 <td width="50%" valign="middle">
 
+### 也可以是紧凑的开始菜单
+
+同样的应用、标签和搜索，放进任务栏上方的一张卡片里，在任务栏设置中一个开关即可切换。两种大小的“所有应用”列表都可以保留 Windows 开始菜单里的文件夹。
+
+[源码 →](plugins/topbar/src/ui/start_panel/compact.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/start-compact-light.webp"><img src="docs/screenshots/start-compact.webp" width="100%" alt="任务栏上方卡片形式的紧凑开始菜单：搜索框、应用标签、夹有文件夹的应用网格、最近打开的文件和账户"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 随心的任务栏
 
-选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。可选的灵动岛会显示正在播放的内容、时钟和下一个提醒，在最大化窗口旁则收成一条细线。放不下的应用图标会变小，再放不下就收进“+N”；把文件拖到应用按钮上即可用它打开。并排贴靠的窗口可以从应用预览里一起恢复，任务栏右键菜单里有什么也由你决定。
+选择 Classic、Floating 或 Dock，放在每台显示器的底部、左侧或右侧，拖动固定的按钮调整顺序。在全屏视频上，把指针停在边缘，任务栏就会滑出来。可选的灵动岛会显示正在播放的内容、时钟和下一个提醒，在最大化窗口旁则收成一条细线。放不下的应用图标会变小，再放不下就收进“+N”；把文件拖到应用按钮上即可用它打开。并排贴靠的窗口可以从应用预览里一起恢复，任务栏右键菜单里有什么也由你决定。任务栏设置会用画面直接展示每个开关的效果，可以按名称找到任何设置，也可以把一页恢复为默认值，并能撤销。
 
 [源码 →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="任务栏设置面板展开在浮动任务栏上方：Classic、Floating 和 Dock 三种形态，五种强调色，浅色、深色或自动，以及颜色、模板、任务栏布局、显示器、应用按钮、小组件与托盘、窗口、快捷键、集成和语言的入口"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="任务栏设置的 What to show 页面：左侧是带图标的分区，上方是标签页，一条可点击图标的任务栏实时预览，以及搜索、任务视图和电脑负载的开关"></picture>
 </td>
 </tr>
 <tr>
@@ -81,7 +95,7 @@
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="海景壁纸上的玻璃停靠栏和上方的 Glass and icons 页面：玻璃开关、浓度、色调、发光边缘和停靠栏图标大小"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="海景壁纸上的玻璃停靠栏和任务栏设置的 Glass 页面：停靠栏实时预览、玻璃开关、浓度、色调、发光边缘和使用电池时关闭模糊"></picture>
 </td>
 </tr>
 <tr>
@@ -145,7 +159,7 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 
 ### 文件管理器
 
-用标签页和预览窗格浏览，像打开文件夹一样打开 .zip，复制成千上万个小文件的速度约为资源管理器引擎的七倍。重命名、复制和移动不会不经询问就顶替另一个文件。它还能绘制你的桌面。
+用标签页和预览窗格浏览，像打开文件夹一样打开 .zip，复制成千上万个小文件的速度约为资源管理器引擎的七倍。重命名、复制和移动不会不经询问就顶替另一个文件。它还能绘制你的桌面。你固定的文件夹在侧栏里自成一组。
 
 [性能数据 →](#性能数据)
 
@@ -187,13 +201,13 @@ Wi-Fi、蓝牙、夜间模式、声音、正在播放的媒体和电池，在任
 
 ### 设置
 
-调整分辨率、缩放、亮度和 HDR，切换声音设备并设置每个应用的音量，连接 Wi-Fi，配对蓝牙时先核对配对码再连接。分辨率或缩放的更改如果不确认，15 秒后会自动恢复。
+调整分辨率、缩放、亮度和 HDR，切换声音设备并设置每个应用的音量，连接 Wi-Fi，配对蓝牙时先核对配对码再连接。分辨率或缩放的更改如果不确认，15 秒后会自动恢复。许多页面可以一键恢复为 Windows 的初始值，并且可以撤销。
 
 [源码 →](plugins/rust-settings)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="设置中的蓝牙页面在配对前询问手机是否显示相同的六位数配对码，并有 Cancel 和 Codes match 按钮"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="设置中的蓝牙页面：左侧是分区，上方是 Network 和 Bluetooth 标签页，下面是已配对的耳机、鼠标和键盘卡片，其中两个显示电量"></picture>
 </td>
 </tr>
 <tr>

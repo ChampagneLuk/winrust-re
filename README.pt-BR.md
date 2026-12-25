@@ -59,15 +59,29 @@ Aperte Win e o Iniciar ocupa a tela: suas áreas de trabalho no topo, uma busca 
 <tr>
 <td width="50%" valign="middle">
 
+### Ou um Iniciar compacto
+
+Os mesmos apps, abas e busca num cartão acima da barra, com uma só chave nas configurações da barra. A lista de todos os apps pode manter as pastas do menu Iniciar do Windows, nos dois tamanhos.
+
+[Código →](plugins/topbar/src/ui/start_panel/compact.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/start-compact-light.webp"><img src="docs/screenshots/start-compact.webp" width="100%" alt="O Iniciar compacto como um cartão acima da barra: o campo de busca, abas de apps, uma grade de apps com pastas, os arquivos abertos por último e a conta"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### Uma barra do seu jeito
 
-Escolha Classic, Floating ou Dock, na borda de baixo, da esquerda ou da direita de cada monitor, e arraste os fixados para reordenar. Sobre um vídeo em tela cheia, pare o ponteiro na borda e ela aparece. Uma Dynamic Island opcional mostra o que está tocando, o relógio e o próximo lembrete, e ao lado de uma janela maximizada ela se recolhe numa linha fina. Apps que não cabem ganham ícones menores e depois vão para o "+N"; solte arquivos no botão de um app para abri-los nele. Janelas encaixadas lado a lado voltam juntas pela prévia de um app, e você escolhe o que há no menu do botão direito da barra.
+Escolha Classic, Floating ou Dock, na borda de baixo, da esquerda ou da direita de cada monitor, e arraste os fixados para reordenar. Sobre um vídeo em tela cheia, pare o ponteiro na borda e ela aparece. Uma Dynamic Island opcional mostra o que está tocando, o relógio e o próximo lembrete, e ao lado de uma janela maximizada ela se recolhe numa linha fina. Apps que não cabem ganham ícones menores e depois vão para o "+N"; solte arquivos no botão de um app para abri-los nele. Janelas encaixadas lado a lado voltam juntas pela prévia de um app, e você escolhe o que há no menu do botão direito da barra. As configurações da barra mostram na hora o que cada chave muda, acham qualquer opção pelo nome e devolvem uma página aos valores iniciais, o que também dá para desfazer.
 
 [Código →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="O painel de configurações da barra aberto acima da barra flutuante: as formas Classic, Floating e Dock, cinco cores de destaque, claro, escuro ou automático e blocos para cores, modelos, layout da barra, telas, botões dos apps, widgets e bandeja, janelas, atalhos, integração e idioma"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="As configurações da barra em What to show: seções com ícones à esquerda, abas acima, uma amostra viva da barra em que se clica nos ícones e chaves para busca, visão de tarefas e medidores do PC"></picture>
 </td>
 </tr>
 <tr>
@@ -81,7 +95,7 @@ Ligue e a área de trabalho aparece desfocada através da barra: três densidade
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="A página Glass and icons sobre um dock de vidro num papel de parede de mar: a chave do vidro, densidade, tom, borda iluminada e o tamanho dos ícones do dock"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="A página Glass das configurações da barra sobre um dock de vidro num papel de parede de mar: uma amostra viva do dock, a chave do vidro, densidade, tom, borda iluminada e sem desfoque na bateria"></picture>
 </td>
 </tr>
 <tr>
@@ -145,7 +159,7 @@ Cada comando volta como um bloco com a pasta, o branch, o código de saída e um
 
 ### Gerenciador de arquivos
 
-Navegue em abas com painel de visualização, abra um .zip como pasta e copie milhares de arquivos pequenos cerca de sete vezes mais rápido que o motor do Explorer. Renomear, copiar ou mover não toma o lugar de outro arquivo sem perguntar. Ele também pode desenhar a sua área de trabalho.
+Navegue em abas com painel de visualização, abra um .zip como pasta e copie milhares de arquivos pequenos cerca de sete vezes mais rápido que o motor do Explorer. Renomear, copiar ou mover não toma o lugar de outro arquivo sem perguntar. Ele também pode desenhar a sua área de trabalho. As pastas que você fixa ficam num grupo próprio na barra lateral.
 
 [Números →](#números)
 
@@ -187,13 +201,13 @@ A cópia mostra o arquivo, a velocidade, o tempo restante e a fila, com Pausar e
 
 ### Configurações
 
-Mude resolução, escala, brilho e HDR, troque o dispositivo de som e ajuste o volume de cada app, entre no Wi-Fi e pareie Bluetooth conferindo o código antes de conectar. Uma mudança de resolução ou de escala volta sozinha em 15 segundos se você não a mantiver.
+Mude resolução, escala, brilho e HDR, troque o dispositivo de som e ajuste o volume de cada app, entre no Wi-Fi e pareie Bluetooth conferindo o código antes de conectar. Uma mudança de resolução ou de escala volta sozinha em 15 segundos se você não a mantiver. Muitas páginas voltam aos valores iniciais do Windows com um clique, e isso pode ser desfeito.
 
 [Código →](plugins/rust-settings)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="A página Bluetooth das Configurações perguntando se o celular mostra o mesmo código de seis dígitos antes de parear, com os botões Cancel e Codes match"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="A página Bluetooth das Configurações: seções à esquerda, abas Network e Bluetooth e cartões de fones, mouse e teclado pareados, dois deles com a carga"></picture>
 </td>
 </tr>
 <tr>

@@ -59,15 +59,29 @@ Press Win and Start fills the screen: your desktops along the top, a search for 
 <tr>
 <td width="50%" valign="middle">
 
+### Or a compact Start
+
+The same apps, tabs and search in a card over the bar, one switch in the bar's settings. The list of all apps can keep the folders of Windows' own Start menu, in both sizes.
+
+[Source →](plugins/topbar/src/ui/start_panel/compact.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/start-compact-light.webp"><img src="docs/screenshots/start-compact.webp" width="100%" alt="The compact Start as a card above the bar: the search field, tabs of apps, a grid of apps with folders among them, the files opened last and the account"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### A bar your way
 
-Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out. An optional Dynamic Island shows what is playing, the clock and your next reminder, and beside a maximized window it folds to a thin line. Apps that do not fit get smaller icons, then go under "+N"; drop files on an app's button to open them in it. Windows snapped beside each other come back together from an app's preview, and you choose what is in the bar's right-click menu.
+Pick Classic, Floating or Dock, on the bottom, left or right edge of every monitor, and drag pins into order. Over a fullscreen video, rest the pointer at the edge and it slides out. An optional Dynamic Island shows what is playing, the clock and your next reminder, and beside a maximized window it folds to a thin line. Apps that do not fit get smaller icons, then go under "+N"; drop files on an app's button to open them in it. Windows snapped beside each other come back together from an app's preview, and you choose what is in the bar's right-click menu. The bar's settings show what a switch does before you look at the bar, find any setting by its name, and put a page back to its defaults with an undo.
 
 [Source →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="The bar's settings panel open above the floating bar: the Classic, Floating and Dock shapes, five accent colours, Light, Dark or Auto, and tiles for colours, templates, bar layout, displays, app buttons, widgets and tray, windows, shortcuts, integration and language"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="The bar's settings above the bar, on What to show: sections with icons on the left, tabs above, a live strip of the bar to click icons on, and switches for search, task view and the PC load meters"></picture>
 </td>
 </tr>
 <tr>
@@ -81,7 +95,7 @@ Switch it on and the desktop shows through the bar, blurred: three densities, fo
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="The bar's Glass and icons page over a glass dock on a sea wallpaper: the glass switch, density, tint, lit edge and the size of the icons on the dock"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="The Glass page of the bar's settings over a glass dock on a sea wallpaper: a live picture of the dock, the glass switch, density, tint, lit edge and no blur on battery"></picture>
 </td>
 </tr>
 <tr>
@@ -145,7 +159,7 @@ Each command comes back as a block with its folder, branch, exit status and a "D
 
 ### File manager
 
-Browse in tabs with a preview pane, open a .zip like a folder, and copy thousands of small files about seven times faster than Explorer's engine. A rename, copy or move does not take another file's place unasked. It can draw your desktop too.
+Browse in tabs with a preview pane, open a .zip like a folder, and copy thousands of small files about seven times faster than Explorer's engine. A rename, copy or move does not take another file's place unasked. It can draw your desktop too. The folders you pin are a group of their own in the sidebar.
 
 [Numbers →](#numbers)
 
@@ -187,13 +201,13 @@ A copy shows its file, speed, time left and queue, with Pause and Cancel. What f
 
 ### Settings
 
-Change resolution, scale, brightness and HDR, switch sound devices and set each app's loudness, join Wi-Fi and pair Bluetooth, comparing the code before anything connects. A change of resolution or scale goes back after 15 seconds unless you keep it.
+Change resolution, scale, brightness and HDR, switch sound devices and set each app's loudness, join Wi-Fi and pair Bluetooth, comparing the code before anything connects. A change of resolution or scale goes back after 15 seconds unless you keep it. Many pages go back to what Windows starts with in one click, and that can be undone.
 
 [Source →](plugins/rust-settings)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="The Bluetooth page of Settings asking whether a phone shows the same six-digit code before pairing, with Cancel and Codes match buttons"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="The Bluetooth page of Settings: sections on the left, tabs for Network and Bluetooth, and cards for paired headphones, a mouse and a keyboard, two of them with their charge"></picture>
 </td>
 </tr>
 <tr>

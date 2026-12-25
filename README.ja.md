@@ -59,15 +59,29 @@ Win キーを押すとスタートが画面を覆います。上にはデスク�
 <tr>
 <td width="50%" valign="middle">
 
+### コンパクトなスタートも
+
+同じアプリ、タブ、検索を、バーの上のカードに。バーの設定のスイッチ 1 つで切り替わります。すべてのアプリの一覧には、どちらのサイズでも Windows のスタート メニューのフォルダーを残せます。
+
+[ソース →](plugins/topbar/src/ui/start_panel/compact.rs)
+
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/start-compact-light.webp"><img src="docs/screenshots/start-compact.webp" width="100%" alt="バーの上のカードになったコンパクトなスタート。検索欄、アプリのタブ、フォルダーの混じったアプリの一覧、最近開いたファイル、アカウント"></picture>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
 ### 思いどおりのバー
 
-Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。任意の Dynamic Island が、再生中のもの、時計、次のリマインダーを表示し、最大化したウィンドウの横では細い線にたたまれます。収まらないアプリはアイコンが小さくなり、それでも入らなければ「+N」にまとまります。アプリのボタンにファイルをドロップすると、そのアプリで開きます。並べてスナップしたウィンドウはアプリのプレビューからまとめて戻せ、バーの右クリック メニューの中身も選べます。
+Classic、Floating、Dock の形を選び、各モニターの下・左・右に置き、ピン留めボタンはドラッグで並べ替え。全画面の動画の上でも、端にポインターを置けばバーが出てきます。任意の Dynamic Island が、再生中のもの、時計、次のリマインダーを表示し、最大化したウィンドウの横では細い線にたたまれます。収まらないアプリはアイコンが小さくなり、それでも入らなければ「+N」にまとまります。アプリのボタンにファイルをドロップすると、そのアプリで開きます。並べてスナップしたウィンドウはアプリのプレビューからまとめて戻せ、バーの右クリック メニューの中身も選べます。バーの設定は、スイッチで何が変わるかをその場の絵で見せ、名前でどの設定も探せ、ページごとに初期値へ戻せます。戻したあとの取り消しもできます。
 
 [ソース →](plugins/topbar)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="バーの設定パネルがフローティング バーの上に開いた様子。Classic・Floating・Dock の形、5 つのアクセント色、ライト・ダーク・自動、そして色、テンプレート、バーのレイアウト、ディスプレイ、アプリのボタン、ウィジェットとトレイ、ウィンドウ、ショートカット、連携、言語の項目"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-light.webp"><img src="docs/screenshots/bar.webp" width="100%" alt="バーの設定の What to show ページ。左にアイコン付きのセクション、上にタブ、アイコンをクリックで切り替えられるバーの見本、検索・タスク ビュー・PC の負荷のスイッチ"></picture>
 </td>
 </tr>
 <tr>
@@ -81,7 +95,7 @@ Classic、Floating、Dock の形を選び、各モニターの下・左・右に
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="海の壁紙の上のガラスのドックと、その上の Glass and icons ページ。ガラスのスイッチ、濃さ、色合い、光る縁、ドックのアイコン サイズ"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/glass-light.webp"><img src="docs/screenshots/glass.webp" width="100%" alt="海の壁紙の上のガラスのドックと、バーの設定の Glass ページ。ドックの見本、ガラスのスイッチ、濃さ、色合い、光る縁、バッテリー時のぼかしオフ"></picture>
 </td>
 </tr>
 <tr>
@@ -145,7 +159,7 @@ Google、iCloud、Outlook のカレンダーや任意の .ics フィードの iC
 
 ### ファイル マネージャー
 
-タブとプレビュー ペインで閲覧し、.zip はフォルダーのように開けます。小さなファイル数千個のコピーはエクスプローラーのエンジンの約 7 倍の速さ。名前変更・コピー・移動で、確認なしに別のファイルが上書きされることはありません。デスクトップの描画も担えます。
+タブとプレビュー ペインで閲覧し、.zip はフォルダーのように開けます。小さなファイル数千個のコピーはエクスプローラーのエンジンの約 7 倍の速さ。名前変更・コピー・移動で、確認なしに別のファイルが上書きされることはありません。デスクトップの描画も担えます。ピン留めしたフォルダーは、サイドバーの独立したグループに並びます。
 
 [数値 →](#数値)
 
@@ -187,13 +201,13 @@ Google、iCloud、Outlook のカレンダーや任意の .ics フィードの iC
 
 ### 設定
 
-解像度、拡大率、明るさ、HDR、サウンド デバイスの切り替えとアプリごとの音量、Wi-Fi への接続、そして接続前にコードを照合する Bluetooth のペアリング。解像度や拡大率の変更は、確定しなければ 15 秒で元に戻ります。
+解像度、拡大率、明るさ、HDR、サウンド デバイスの切り替えとアプリごとの音量、Wi-Fi への接続、そして接続前にコードを照合する Bluetooth のペアリング。解像度や拡大率の変更は、確定しなければ 15 秒で元に戻ります。多くのページはワンクリックで Windows の初期値に戻せ、取り消しもできます。
 
 [ソース →](plugins/rust-settings)
 
 </td>
 <td width="50%">
-<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="設定の Bluetooth ページで、スマートフォンに同じ 6 桁のコードが出ているかを尋ねるダイアログと Cancel・Codes match ボタン"></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/settings-light.webp"><img src="docs/screenshots/settings.webp" width="100%" alt="設定の Bluetooth ページ。左にセクション、上に Network と Bluetooth のタブ、ヘッドホン・マウス・キーボードのカード、うち 2 つにバッテリー残量"></picture>
 </td>
 </tr>
 <tr>
